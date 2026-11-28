@@ -830,6 +830,8 @@ export const dashboardConfig = {
     inactiveDays: 14, // أكتر من كده من غير شرا = متوقف - more days than this without buying = inactive
     // "🛠️ مراجعة وتصحيح" في كل خط: "مش نشط" = مشتراش من أكتر من كده (أو عمره ما اشترى) - "not active" in each route's review
     reviewInactiveDays: 30,
+    // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
+    showPrintButton: false,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)
     basketReasons: ["مقفول", "مش بيتعامل", "نقل لمندوب تاني", "أخرى"] as string[],
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately

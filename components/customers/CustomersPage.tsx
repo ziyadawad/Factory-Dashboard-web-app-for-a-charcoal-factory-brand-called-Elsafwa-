@@ -398,13 +398,14 @@ function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<st
 // Navigation inside the page (the URL is updated so a refresh returns to the same place):
 //   (لا حاجة) = الخطوط · ?route=karim = صفحة خط · ?route=karim&view=areas|insights · ?view=all|areas|quality|insights|misfits
 //   &area=<key> &status=<status> &customer=<id>
-type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors";
+type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket";
 // review = مراجعة وتصحيح، basket = السلة، print = تقرير الخط للطباعة - review, basket, print
 type RouteView = "areas" | "insights" | "review" | "basket" | "print";
 // seg = جملة / قطاعي جوه صفحة الخط (null = الكل) - wholesale / retail inside a route page (null = both)
-type Nav = { route: string | null; view: GlobalView | RouteView | null; area: string | null; status: Status | null; customer: string | null; seg: SegKey | null };
-const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null };
-const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors"]);
+// rf = فلتر الخط في صفحات المراجعة والسلة اللي لكل الخطوط - the route filter on the all-routes review / basket pages
+type Nav = { route: string | null; view: GlobalView | RouteView | null; area: string | null; status: Status | null; customer: string | null; seg: SegKey | null; rf: string | null };
+const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null };
+const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
 const STATUSES = new Set(["active", "inactive", "new", "debt", "lost", "month"]);
 
@@ -421,6 +422,7 @@ function readNav(): Nav {
     status: status && STATUSES.has(status) ? (status as Status) : null,
     customer: p.get("customer"),
     seg: p.get("seg") === "wholesale" || p.get("seg") === "retail" ? (p.get("seg") as SegKey) : null,
+    rf: p.get("rf"),
   };
 }
 
@@ -428,6 +430,7 @@ function navUrl(nav: Nav): string {
   const p = new URLSearchParams();
   if (nav.route) p.set("route", nav.route);
   if (nav.seg) p.set("seg", nav.seg);
+  if (nav.rf) p.set("rf", nav.rf);
   if (nav.view) p.set("view", nav.view);
   if (nav.area !== null) p.set("area", nav.area);
   if (nav.status) p.set("status", nav.status);
@@ -940,12 +943,19 @@ function MisfitsView({ rows, reps, routes, onOpen }: { rows: CustomerRow[]; reps
   );
 }
 
+const SEG_DETAILS_KEY = "elsafwa:customers-seg-details";
+// زرار "🖨️ طباعة تقرير الخط" (الكود موجود، والزرار مستخبي لحد ما customers.showPrintButton = true)
+// The route report print button (the code stays; the button is hidden until customers.showPrintButton = true)
+const SHOW_PRINT = dashboardConfig.customers.showPrintButton;
+
 const GLOBAL_TITLES: Record<GlobalView, string> = {
   all: "📋 كل العملاء",
   areas: "📍 المناطق",
   quality: "🧹 جودة البيانات",
   insights: "🧠 تحليل واقتراحات",
   misfits: "⚠ عملاء مش متظبطين",
+  review: "🛠️ مراجعة وتصحيح — كل الخطوط",
+  basket: "🗑️ سلة العملاء — كل الخطوط",
   distributors: "🚛 الموزعين",
 };
 
@@ -1052,6 +1062,23 @@ export default function CustomersPage() {
   // ===== السلة / المراجعة / القفل في ERPNext - basket / review / lock in ERPNext =====
   const [basketAsk, setBasketAsk] = useState<string[] | null>(null);
   const [selectMode, setSelectMode] = useState(false);
+  // "▾ التفاصيل" بتاعة الجملة / القطاعي (محفوظة في المتصفح، مقفولة أول مرة) - the segment details toggle (remembered, closed by default)
+  const [segDetails, setSegDetails] = useState(false);
+  useEffect(() => {
+    try {
+      setSegDetails(window.localStorage.getItem(SEG_DETAILS_KEY) === "1");
+    } catch {}
+  }, []);
+  const toggleSegDetails = useCallback(
+    () =>
+      setSegDetails((was) => {
+        try {
+          window.localStorage.setItem(SEG_DETAILS_KEY, was ? "0" : "1");
+        } catch {}
+        return !was;
+      }),
+    []
+  );
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => {
     setSelectMode(false);
@@ -1080,12 +1107,20 @@ export default function CustomersPage() {
     async (reason: string, by: string) => {
       const ids = basketAsk ?? [];
       setBasketAsk(null);
-      if (await postBasket({ action: "add", ids, route: nav.route ?? "", reason, by })) {
+      // كل عميل بيتسجل في السلة على خطه (في صفحة كل الخطوط ممكن يبقوا من كذا خط) - each customer is filed under his route
+      const byRoute = new Map<string, string[]>();
+      for (const id of ids) {
+        const route = nav.route ?? rawById.get(id)?.repId ?? "";
+        byRoute.set(route, [...(byRoute.get(route) ?? []), id]);
+      }
+      let ok = true;
+      for (const [route, group] of Array.from(byRoute.entries())) ok = (await postBasket({ action: "add", ids: group, route, reason, by })) && ok;
+      if (ok) {
         setPicked(new Set());
         setSelectMode(false);
       }
     },
-    [basketAsk, postBasket, nav.route]
+    [basketAsk, postBasket, nav.route, rawById]
   );
   const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
   const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
@@ -1110,6 +1145,16 @@ export default function CustomersPage() {
 
   const onNoteSaved = useCallback((id: string, note: CustomerNote | null) => setLocalNotes((was) => ({ ...was, [id]: note })), []);
   const open = nav.customer ? rawById.get(nav.customer) : undefined;
+  // مشاكل كل خط، والعدد اللي لسه متراجعش (للصندوق في الصفحة الرئيسية ولصفحة المراجعة) - every route's problems + unreviewed counts
+  const reviewAll = useMemo(() => {
+    const perRoute = (data?.routes ?? []).map((rt) => {
+      const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
+      const ids = new Set(Object.values(issues).flat().filter((r) => !reviewed.has(r.id)).map((r) => r.id));
+      return { ...rt, issues, count: ids.size, ids };
+    });
+    const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
+    return { perRoute, count: allIds.size };
+  }, [data, byRoute, all, reviewed]);
   const areaLabel = nav.area === null ? null : nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
   const pillTitle = routeRep ? `العملاء · ${routeNames.get(routeRep.id) ?? routeRep.name}` : "العملاء";
 
@@ -1132,9 +1177,6 @@ export default function CustomersPage() {
   if (data && !nav.route && !nav.view) {
     // ===== الخطوط (الصفحة الرئيسية) - the routes landing =====
     const noRep = misfits.filter((r) => r.repId === null).length;
-    // المتعارضين (اشتروا من أكتر من مندوب) لكل خط - the conflicted customers (bought from 2+ reps) per route
-    const conflicts = misfits.filter((r) => r.reps.length > 1);
-    const conflictsByRoute = data.routes.map((rt) => ({ ...rt, count: conflicts.filter((r) => r.reps.includes(rt.repId)).length }));
     body = (
       <>
         <div className="shrink-0 flex items-center gap-3">
@@ -1200,35 +1242,56 @@ export default function CustomersPage() {
               </span>
               <span className="text-[13px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
             </button>
-            {/* عداد بس: اللي اشتروا من أكتر من مندوب بيتراجعوا جوه "🛠️ مراجعة وتصحيح" في كل خط
-                A counter only: customers who bought from 2+ reps are reviewed inside each route's "🛠️ مراجعة وتصحيح" */}
-            <div className="rounded-2xl border-2 border-statusAmber/60 bg-statusAmber/10 p-4 max-[1599px]:p-3 flex flex-col gap-1.5">
-              <p className="text-[17px] max-[1599px]:text-[15px] font-extrabold text-statusAmber">⚠ عملاء مش متظبطين</p>
+            {/* "🛠️ مراجعة وتصحيح" لكل الخطوط: العدد اللي لسه متراجعش، ولكل خط - the review for every route: unreviewed count, per route */}
+            <button
+              type="button"
+              onClick={() => go({ view: "review" })}
+              className="rounded-2xl border-2 border-statusAmber/60 bg-statusAmber/10 hover:bg-statusAmber/20 p-4 max-[1599px]:p-3 flex flex-col gap-1.5 text-start transition-colors"
+            >
+              <p className="text-[17px] max-[1599px]:text-[15px] font-extrabold text-statusAmber">🛠️ مراجعة وتصحيح</p>
               <p className="leading-[1.3]">
-                <N value={conflicts.length} className="text-[38px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
-                <span className="text-gray-400 text-[14px]">اشتروا من أكتر من مندوب</span>
+                <N value={reviewAll.count} className="text-[38px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
+                <span className="text-gray-400 text-[14px]">عميل محتاج مراجعة</span>
               </p>
-              <div className="flex flex-wrap gap-1.5">
-                {conflictsByRoute.map((rt) => {
+              <span className="flex flex-wrap gap-1.5">
+                {reviewAll.perRoute.map((rt) => {
                   const rep = reps.get(rt.repId);
                   return (
-                    <button
+                    <span
                       key={rt.repId}
-                      type="button"
-                      onClick={() => go({ route: rt.repId, view: "review" })}
+                      role="link"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        go({ view: "review", rf: rt.repId });
+                      }}
+                      onKeyDown={(e) => e.key === "Enter" && (e.stopPropagation(), go({ view: "review", rf: rt.repId }))}
                       className="rounded-full border px-2 py-0.5 text-[13px] font-bold text-gray-100 hover:brightness-125"
                       style={{ borderColor: `${rep?.color ?? "#9CA3AF"}99`, background: `${rep?.color ?? "#9CA3AF"}26` }}
-                      title={`مراجعة ${rt.name}`}
                     >
-                      {rt.name} <span className="font-numbers">{formatNumber(rt.count)}</span> ←
-                    </button>
+                      {rt.name} <span className="font-numbers">{formatNumber(rt.count)}</span>
+                    </span>
                   );
                 })}
-              </div>
-              <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
-                🏭 بدون مندوب (مبيعات المصنع) {formatNumber(noRep)} ←
-              </button>
-            </div>
+              </span>
+              <span className="text-[12px] text-gray-500 max-[1599px]:hidden">من غير عنوان / موبايل / منطقة · مش نشط · أكتر من مندوب</span>
+            </button>
+            {/* 🗑️ السلة لكل الخطوط - the basket for every route */}
+            <button
+              type="button"
+              onClick={() => go({ view: "basket" })}
+              className="rounded-2xl border border-cardBorder bg-card/90 hover:bg-white/[0.06] px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-2 flex items-center gap-3 text-start transition-colors"
+            >
+              <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🗑️</span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">سلة العملاء</span>
+                <span className="block text-[12px] text-gray-500">مستخبيين من الداشبورد بس</span>
+              </span>
+              <N value={(basketData?.basket ?? []).length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
+            </button>
+            <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
+              🏭 بدون مندوب (مبيعات المصنع) {formatNumber(noRep)} ←
+            </button>
           </div>
         </div>
       </>
@@ -1246,8 +1309,6 @@ export default function CustomersPage() {
       const routeName = routeNames.get(routeRep.id) ?? "";
       const toggleView = (v: RouteView) => go({ route: routeRep.id, view: nav.view === v ? null : v });
       const issues = routeIssues(routeRows, all, routeRep.id);
-      // العدد على الزرار = العملاء اللي عندهم مشكلة ولسه متراجعوش - the button count = customers with a problem, not yet reviewed
-      const reviewCount = new Set(Object.values(issues).flat().filter((r) => !reviewed.has(r.id)).map((r) => r.id)).size;
       const routeBasket = (basketData?.basket ?? []).filter((b) => b.route === routeRep.id);
       const badge = (
         <>
@@ -1280,28 +1341,8 @@ export default function CustomersPage() {
               driving={!!presence[routeRep.id]?.present && !arrived.has(routeRep.id)}
               flash={arrived.has(routeRep.id)}
             />
+            {/* التحليل بس في هيدر الخط (المراجعة والسلة في الصفحة الرئيسية لكل الخطوط) - only the analysis here */}
             <div className="ms-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => toggleView("areas")}
-                aria-pressed={nav.view === "areas"}
-                className={`px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
-                  nav.view === "areas" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "bg-card border-cardBorder text-gray-300 hover:bg-white/5"
-                }`}
-              >
-                📍 مناطق الخط
-              </button>
-              {/* المراجعة والتحليل والسلة والتقرير لعملاء الخط ده بس - review, analysis, basket and report for this route only */}
-              <button
-                type="button"
-                onClick={() => toggleView("review")}
-                aria-pressed={nav.view === "review"}
-                className={`px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
-                  nav.view === "review" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "bg-card border-cardBorder text-gray-300 hover:bg-white/5"
-                }`}
-              >
-                🛠️ مراجعة وتصحيح <span className="font-numbers text-brandOrange">{formatNumber(reviewCount)}</span>
-              </button>
               <button
                 type="button"
                 onClick={() => toggleView("insights")}
@@ -1312,29 +1353,51 @@ export default function CustomersPage() {
               >
                 🧠 تحليل واقتراحات
               </button>
-              <button
-                type="button"
-                onClick={() => toggleView("basket")}
-                aria-pressed={nav.view === "basket"}
-                className={`px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
-                  nav.view === "basket" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "bg-card border-cardBorder text-gray-300 hover:bg-white/5"
-                }`}
-                title="العملاء اللي اتنقلوا للسلة (مستخبيين من الداشبورد بس)"
-              >
-                🗑️ سلة <span className="font-numbers text-gray-400">{formatNumber(routeBasket.length)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => go({ route: routeRep.id, view: "print" })}
-                className="px-3 py-1.5 rounded-xl text-[15px] font-extrabold border border-cardBorder bg-card text-gray-300 hover:bg-white/5"
-              >
-                🖨️ طباعة تقرير الخط
-              </button>
+              {SHOW_PRINT && (
+                <button
+                  type="button"
+                  onClick={() => go({ route: routeRep.id, view: "print" })}
+                  className="px-3 py-1.5 rounded-xl text-[15px] font-extrabold border border-cardBorder bg-card text-gray-300 hover:bg-white/5"
+                >
+                  🖨️ طباعة تقرير الخط
+                </button>
+              )}
             </div>
           </div>
-          {/* تلات تابات كبيرة: الكل (أول واحد على اليمين، ومختار لما الخط يتفتح) ثم جملة ثم قطاعي
-              Three big tabs: الكل first (on the right, selected when the route opens), then جملة, then قطاعي */}
+          {/* الكل / جملة / قطاعي: 3 شرايح صغيرة بالعدد (الضغط بيفلتر)، و"▾ التفاصيل" بتفتح الكروت الكاملة (مقفولة أول مرة)
+              الكل / جملة / قطاعي: 3 small chips with counts (a click filters); "▾ التفاصيل" opens the full cards (closed by default) */}
           {!nav.view && (
+            <div className="shrink-0 flex flex-wrap items-center gap-2">
+              {[
+                { key: null, label: "الكل", color: routeRep.color, rows: routeRows },
+                { key: "wholesale" as SegKey, label: "🏪 جملة", color: SEG_COLOR["جملة"], rows: routeRows.filter((r) => r.segment === "جملة") },
+                { key: "retail" as SegKey, label: "🛒 قطاعي", color: SEG_COLOR["قطاعي"], rows: routeRows.filter((r) => r.segment === "قطاعي") },
+              ].map((x) => {
+                const on = nav.seg === x.key;
+                return (
+                  <button
+                    key={x.label}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => go({ route: routeRep.id, seg: x.key }, { replace: true })}
+                    className="px-3 py-1 rounded-full border text-[15px] font-extrabold transition-colors"
+                    style={on ? { borderColor: x.color, background: `${x.color}33`, color: "#fff" } : { borderColor: `${x.color}55`, color: "#D1D5DB" }}
+                  >
+                    {x.label} <span className="font-numbers">{formatNumber(x.rows.length)}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={toggleSegDetails}
+                aria-expanded={segDetails}
+                className="px-2.5 py-1 rounded-xl border border-cardBorder text-[13px] font-bold text-gray-400 hover:text-white hover:bg-white/5"
+              >
+                {segDetails ? "▴ اخفي التفاصيل" : "▾ التفاصيل"}
+              </button>
+            </div>
+          )}
+          {!nav.view && segDetails && (
             <div className="shrink-0 grid gap-3 grid-cols-3">
               <SegCard title="الكل" color={routeRep.color} rows={routeRows} selected={nav.seg === null} inactiveDays={inactiveDays}
                 onClick={() => go({ route: routeRep.id }, { replace: true })} />
@@ -1453,6 +1516,43 @@ export default function CustomersPage() {
     // ===== صفحات كل العملاء: الكل / المناطق / جودة البيانات / التحليل / المش متظبطين - the all-customers pages =====
     const view = nav.view as GlobalView;
     const listed = view === "all" || view === "misfits";
+    // فلتر الخط في المراجعة والسلة (rf) - the route filter on review / basket (rf)
+    const rf = nav.rf && data.routes.some((r) => r.repId === nav.rf) ? nav.rf : null;
+    const routeFilter = (view === "review" || view === "basket") && (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={chip(rf === null)} onClick={() => go({ view, rf: null }, { replace: true })}>
+          كل الخطوط
+        </button>
+        {data.routes.map((rt) => {
+          const rep = reps.get(rt.repId);
+          const count = view === "review" ? reviewAll.perRoute.find((x) => x.repId === rt.repId)?.count ?? 0 : (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
+          return (
+            <button
+              key={rt.repId}
+              type="button"
+              onClick={() => go({ view, rf: rt.repId }, { replace: true })}
+              className={chip(rf === rt.repId)}
+              style={rf === rt.repId ? { borderColor: rep?.color, background: `${rep?.color}33` } : undefined}
+            >
+              {rt.name} · {rep?.name} <span className="font-numbers text-gray-400">{formatNumber(count)}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+    // مشاكل الخطوط المختارة، والعميل مرة واحدة بس في كل نوع - the chosen routes' problems, each customer once per type
+    const reviewIssues = (() => {
+      const routes = reviewAll.perRoute.filter((r) => rf === null || r.repId === rf);
+      const merged = {} as ReturnType<typeof routeIssues>;
+      for (const r of routes) {
+        for (const [k, list] of Object.entries(r.issues) as [keyof typeof merged, CustomerRow[]][]) {
+          const seen = new Set((merged[k] ?? []).map((x) => x.id));
+          merged[k] = [...(merged[k] ?? []), ...list.filter((x) => !seen.has(x.id))];
+        }
+      }
+      return merged;
+    })();
+    const basketEntries = (basketData?.basket ?? []).filter((b) => rf === null || b.route === rf);
     const distTotal = view === "distributors" ? kpisOf(distributors) : null;
     body = (
       <>
@@ -1461,6 +1561,7 @@ export default function CustomersPage() {
           <h1 className="text-[24px] font-extrabold text-white">{GLOBAL_TITLES[view]}</h1>
           {listed && <SearchSort query={query} setQuery={setQuery} sort={sort} setSort={setSort} />}
           {listed && filterChips}
+          {routeFilter}
           {distTotal && (
             <p className="ms-auto text-gray-400 text-[14px] whitespace-nowrap">
               <N value={distTotal.total} className="text-white font-bold" /> موزع · باكت الشهر{" "}
@@ -1478,6 +1579,32 @@ export default function CustomersPage() {
         <div className="flex-1 min-h-0">
           {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} />}
           {view === "distributors" && <DistributorsView rows={distributors} products={data.products} inactiveDays={inactiveDays} onOpen={openCustomer} />}
+          {view === "review" && (
+            <ReviewView
+              issues={reviewIssues}
+              reviewed={reviewed}
+              reps={reps}
+              repId={rf ?? ""}
+              erpBase={data.erpCustomerBase}
+              enabled={!!basketData?.enabled}
+              onOpen={openCustomer}
+              onBasket={(ids) => setBasketAsk(ids)}
+              onReview={markReviewed}
+              onUnreview={unmarkReviewed}
+              routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : "")}
+            />
+          )}
+          {view === "basket" && (
+            <BasketView
+              entries={basketEntries}
+              byId={rawById}
+              enabled={!!basketData?.enabled}
+              onOpen={openCustomer}
+              onRestore={restore}
+              onDisable={disableInErp}
+              routeName={rf ? undefined : (id) => routeNames.get(id) ?? ""}
+            />
+          )}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} />}
           {view === "areas" && <AreasView rows={all} reps={reps} onPick={(key) => go({ view: "all", area: key })} />}
           {view === "quality" && <QualityView rows={all} reps={reps} onOpen={openCustomer} />}

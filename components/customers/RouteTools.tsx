@@ -125,7 +125,7 @@ export function ReasonDialog({ count, onConfirm, onClose }: { count: number; onC
 }
 
 // ===== 🛠️ مراجعة وتصحيح - the review list =====
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Map<string, ReviewEntry>;
   reps: Map<string, CustomersRep>;
@@ -136,6 +136,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   onBasket: (ids: string[]) => void;
   onReview: (ids: string[]) => void;
   onUnreview: (ids: string[]) => void;
+  routeOf?: (r: CustomerRow) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
 }) {
   const [showReviewed, setShowReviewed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -194,6 +195,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                           <input type="checkbox" aria-label="تحديد الكل" checked={rows.every((r) => selected.has(r.id))} onChange={() => toggleAll(rows)} />
                         </th>
                         <th className={`${th} text-start`}>الاسم</th>
+                        {routeOf && <th className={th}>الخط</th>}
                         <th className={th}>المنطقة</th>
                         <th className={th}>الموبايل</th>
                         <th className={th}>آخر شراء</th>
@@ -217,6 +219,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                               </button>
                               {done && <span className="ms-2 text-[12px] text-statusGreen">✓ اتراجع</span>}
                             </td>
+                            {routeOf && <td className={`${td} text-gray-200 font-bold`}>{routeOf(r) || "—"}</td>}
                             <td className={`${td} text-gray-300`}>{r.area ?? <span className="text-statusRed">—</span>}</td>
                             <td className={`${td} font-numbers text-gray-300`} dir="ltr">{r.mobile ?? <span className="text-statusRed">—</span>}</td>
                             <td className={`${td} text-gray-300`}>{lastText(r)}</td>
@@ -290,13 +293,14 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 }
 
 // ===== 🗑️ السلة - the basket =====
-export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable }: {
+export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, routeName }: {
   entries: BasketEntry[];
   byId: Map<string, CustomerRow>;
   enabled: boolean;
   onOpen: (id: string) => void;
   onRestore: (ids: string[]) => void;
   onDisable: (id: string, name: string) => void;
+  routeName?: (repId: string) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
 }) {
   const th = "px-2 py-1.5 text-center font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
   const td = "px-2 border-b border-cardBorder/60 text-center whitespace-nowrap";
@@ -314,6 +318,7 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
             <thead className="sticky top-0 bg-card z-[1]">
               <tr>
                 <th className={`${th} text-start ps-4`}>الاسم</th>
+                {routeName && <th className={th}>الخط</th>}
                 <th className={th}>المنطقة</th>
                 <th className={th}>السبب</th>
                 <th className={th}>مين نقله</th>
@@ -334,6 +339,7 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
                         <span className="text-gray-400">{name} <span className="text-[12px]">(مقفول أو اتمسح في ERPNext)</span></span>
                       )}
                     </td>
+                    {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(e.route) || "—"}</td>}
                     <td className={`${td} text-gray-300`}>{r?.area ?? "—"}</td>
                     <td className={`${td} text-gray-200`}>{e.reason}</td>
                     <td className={`${td} text-gray-300`}>{e.by || "—"}</td>
