@@ -105,7 +105,7 @@ async function loadModel(): Promise<Model> {
   const today = erpToday();
   const month = today.slice(0, 7);
   const child = "`tabSales Invoice Item`";
-  const [customers, addresses, headers, lines, unlinked] = await Promise.all([
+  const [customers, addresses, headers, lines, unlinked, territoryRows] = await Promise.all([
     list<CustomerDoc>({
       doctype: "Customer",
       filters: [["disabled", "=", 0]],
@@ -132,6 +132,8 @@ async function loadModel(): Promise<Model> {
       group_by: `name, ${child}.item_code, ${child}.warehouse`,
     }),
     loadUnlinkedPayments().catch(() => new Map<string, number>()),
+    // المناطق الموجودة في ERPNext (لقايمة المناطق في التعديل ولملف Territory.csv) - existing territories (edit dropdown + Territory.csv)
+    list<{ name: string; is_group: number }>({ doctype: "Territory", fields: ["name", "is_group"] }).catch(() => [] as { name: string; is_group: number }[]),
   ]);
 
   // ===== الفواتير - invoices =====
@@ -284,6 +286,9 @@ async function loadModel(): Promise<Model> {
       areaKey,
       address: addressLine || null,
       gps: gpsOf(a?.address_line2, a?.address_line1),
+      // العنوان الحقيقي في ERPNext (لملف الرفع) - the real ERPNext address (for the import files)
+      addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), city: (a.city ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
+      territory: c.territory?.trim() || null,
       type: typeOf(c),
       group: c.customer_group?.trim() || null,
       ...(() => {
@@ -342,6 +347,7 @@ async function loadModel(): Promise<Model> {
       products: sales.products.map((p) => p.label),
       segmentMinAvgPackets: cfg.segmentRule.minAvgPackets,
       erpCustomerBase: erpDocUrl("Customer", ""),
+      territories: territoryRows.filter((t) => !t.is_group && !GENERIC_TERRITORY.has(t.name)).map((t) => t.name),
       customers: rows,
       updatedAt: new Date().toISOString(),
     },
@@ -402,6 +408,12 @@ export async function saveNote(id: string, text: string, tags: string[]): Promis
 export async function customersData(): Promise<CustomersData> {
   const [m, notes] = await Promise.all([model(), allNotes()]);
   return { ...m.data, notes, notesEnabled: notesEnabled() };
+}
+
+// تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)
+export async function reloadCustomers(): Promise<Model["data"]> {
+  cache = null;
+  return (await model()).data;
 }
 
 export async function customerExists(id: string): Promise<boolean> {

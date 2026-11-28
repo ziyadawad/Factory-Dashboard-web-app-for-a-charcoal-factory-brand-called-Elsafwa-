@@ -8,6 +8,8 @@ export type Query = (text: string, params?: unknown[]) => Promise<Record<string,
 
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
+export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي" };
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>> };
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_basket (
@@ -15,6 +17,10 @@ export const SCHEMA = [
      moved_by text NOT NULL DEFAULT '', moved_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_reviewed (
      customer_id text PRIMARY KEY, reviewed_by text NOT NULL DEFAULT '', reviewed_at timestamptz NOT NULL DEFAULT now())`,
+  // تعديلات مستنية الرفع لـ ERPNext - edits waiting for the ERPNext upload
+  `CREATE TABLE IF NOT EXISTS customer_drafts (
+     customer_id text PRIMARY KEY, fields jsonb NOT NULL DEFAULT '{}'::jsonb, mismatch jsonb,
+     edited_by text NOT NULL DEFAULT '', edited_at timestamptz NOT NULL DEFAULT now())`,
 ];
 
 const iso = (v: unknown) => {
@@ -69,6 +75,40 @@ export function makeStore(query: Query) {
          ON CONFLICT (customer_id) DO UPDATE SET reviewed_by = EXCLUDED.reviewed_by, reviewed_at = now()`,
         [ids, by]
       );
+    },
+    async drafts(): Promise<DraftEntry[]> {
+      const rows = await q(`SELECT customer_id, fields, mismatch, edited_by, edited_at FROM customer_drafts ORDER BY edited_at DESC`);
+      const obj = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v ?? undefined);
+      return rows.map((x) => ({ id: text(x.customer_id), fields: obj(x.fields) ?? {}, mismatch: obj(x.mismatch) ?? undefined, by: text(x.edited_by), at: iso(x.edited_at) }));
+    },
+    // الحقول الجديدة بتتدمج مع القديمة (حقل فاضي = اتشال)، وأي فرق قديم بيتمسح - new fields merge into old ones (empty = removed)
+    async setDraft(id: string, fields: DraftFields, by: string) {
+      const clean = Object.fromEntries(Object.entries(fields).filter(([, v]) => typeof v === "string"));
+      await q(
+        `INSERT INTO customer_drafts (customer_id, fields, mismatch, edited_by, edited_at) VALUES ($1, $2::jsonb, NULL, $3, now())
+         ON CONFLICT (customer_id) DO UPDATE SET fields = customer_drafts.fields || EXCLUDED.fields, mismatch = NULL,
+           edited_by = EXCLUDED.edited_by, edited_at = now()`,
+        [id, JSON.stringify(clean), by]
+      );
+      // الحقول اللي اتبعتت فاضية بتتشال، والمسودة الفاضية بتتمسح - fields sent empty are removed; an empty draft is deleted
+      await q(
+        `UPDATE customer_drafts SET fields = (SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(fields) WHERE value <> '""'::jsonb)
+         WHERE customer_id = $1`,
+        [id]
+      );
+      await q(`DELETE FROM customer_drafts WHERE customer_id = $1 AND fields = '{}'::jsonb`, [id]);
+    },
+    // بعد المراجعة على ERPNext: اللي فضل (ومعاه الفرق) أو مسح - after the ERPNext re-check: what remains (+ the difference) or delete
+    async settleDraft(id: string, fields: DraftFields, mismatch: Partial<Record<keyof DraftFields, string>>) {
+      if (Object.keys(fields).length === 0) {
+        await q(`DELETE FROM customer_drafts WHERE customer_id = $1`, [id]);
+        return;
+      }
+      await q(`UPDATE customer_drafts SET fields = $2::jsonb, mismatch = $3::jsonb WHERE customer_id = $1`, [id, JSON.stringify(fields), JSON.stringify(mismatch)]);
+    },
+    async undraft(ids: string[]) {
+      if (ids.length === 0) return;
+      await q(`DELETE FROM customer_drafts WHERE customer_id = ANY($1::text[])`, [ids]);
     },
     async unreview(ids: string[]) {
       if (ids.length === 0) return;

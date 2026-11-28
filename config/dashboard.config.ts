@@ -849,6 +849,9 @@ export const dashboardConfig = {
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,
+    // "🛠️ مراجعة وتصحيح": التعديلات بتتحفظ مسودة عندنا وبتترفع بملفات Data Import. true = زرار "رفع مباشر" كمان (محتاج يوزر
+    // المبيعات SALES_API_* يكون عنده Write على Customer و Address و Territory) - true = a "direct write" button as well
+    directWrite: false,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)
     basketReasons: ["مقفول", "مش بيتعامل", "نقل لمندوب تاني", "أخرى"] as string[],
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately

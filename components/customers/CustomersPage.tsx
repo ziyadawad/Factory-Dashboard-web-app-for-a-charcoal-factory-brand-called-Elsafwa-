@@ -20,14 +20,14 @@ import {
   buildInsights, DISTRIBUTORS, isLost, isMisfit, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
 } from "@/lib/customer-insights";
 import Header from "../Header";
-import type { BasketData, CustomerNote, CustomerRow, CustomersData, CustomersRep, ReviewEntry, Segment } from "@/lib/customer-types";
+import type { BasketData, CustomerNote, CustomerRow, CustomersData, CustomersRep, DraftFields, ReviewEntry, Segment } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues } from "./RouteTools";
+import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1241,7 +1241,7 @@ export default function CustomersPage() {
           alert(out.error ?? `حصلت مشكلة (${res.status})`);
           return false;
         }
-        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed }, { revalidate: false });
+        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
         else mutateBasket();
         return true;
       } catch {
@@ -1270,6 +1270,46 @@ export default function CustomersPage() {
     },
     [basketAsk, postBasket, nav.route, rawById]
   );
+  // ===== التعديلات المستنية الرفع لـ ERPNext - the edits waiting for the ERPNext upload =====
+  const [draftBusy, setDraftBusy] = useState(false);
+  const draftApi: DraftApi = useMemo(() => {
+    const areas = Array.from(new Set([...(data?.territories ?? []), ...(data?.customers ?? []).map((r) => r.area).filter((a): a is string => !!a)])).sort((a, b) =>
+      a.localeCompare(b, "ar")
+    );
+    const after = (verb: string, out: { result?: { cleared: number; remaining: number }; pushed?: { done: number; errors: string[] } }) => {
+      const r = out.result;
+      const errs = out.pushed?.errors ?? [];
+      const pushed = out.pushed ? `اترفع ${out.pushed.done} عميل${errs.length ? ` — ${errs.length} أخطاء:\n${errs.slice(0, 5).join("\n")}` : ""}\n` : "";
+      if (r) alert(`${verb}\n${pushed}✓ ${r.cleared} تعديل اتطابق مع ERPNext واتشال\n${r.remaining ? `⚠ ${r.remaining} لسه مختلف (الفرق ظاهر تحت الخانة)` : "مفيش حاجة فاضلة"}`);
+    };
+    const run = async (action: "verify" | "push") => {
+      setDraftBusy(true);
+      try {
+        const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return alert(out.error ?? `حصلت مشكلة (${res.status})`);
+        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
+        mutate(); // بيانات العملاء الجديدة من ERPNext - the fresh customers data
+        after(action === "push" ? "🚀 الرفع المباشر خلص" : "✓ المراجعة على ERPNext خلصت", out);
+      } finally {
+        setDraftBusy(false);
+      }
+    };
+    return {
+      map: new Map((basketData?.drafts ?? []).map((d) => [d.id, d])),
+      areas,
+      enabled: !!basketData?.enabled,
+      directWrite: !!basketData?.directWrite,
+      busy: draftBusy,
+      save: (id: string, fields: DraftFields) => postBasket({ action: "draft", id, fields, by: reviewerName() }),
+      undo: (id: string) => void postBasket({ action: "undraft", ids: [id] }),
+      verify: () => void run("verify"),
+      push: () => {
+        if (window.confirm("هترفع كل التعديلات المستنية على ERPNext مباشرة (Customer / Address / Territory).\nمتأكد؟")) void run("push");
+      },
+    };
+  }, [data, basketData, draftBusy, postBasket, mutateBasket, mutate]);
+
   const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
   const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
   const restore = useCallback((ids: string[]) => postBasket({ action: "restore", ids }), [postBasket]);
@@ -1587,6 +1627,7 @@ export default function CustomersPage() {
               onBasket={(ids) => setBasketAsk(ids)}
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
+              drafts={draftApi}
             />
           </div>
         ) : (
@@ -1752,6 +1793,7 @@ export default function CustomersPage() {
                 onBasket={(ids) => setBasketAsk(ids)}
                 onReview={markReviewed}
                 onUnreview={unmarkReviewed}
+              drafts={draftApi}
               />
             </div>
           ) : nav.view === "basket" ? (
@@ -1944,6 +1986,7 @@ export default function CustomersPage() {
               onBasket={(ids) => setBasketAsk(ids)}
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
+              drafts={draftApi}
               routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : "")}
             />
           )}

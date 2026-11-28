@@ -13,6 +13,8 @@ export type CustomerRow = {
   area: string | null; // المنطقة (Territory أو مدينة العنوان) - territory or address city
   areaKey: string; // المنطقة بعد التوحيد (للتجميع) - normalized area (grouping key), "" = none
   address: string | null;
+  addr: { id: string; line1: string; city: string; phone: string } | null; // العنوان في ERPNext - the ERPNext address
+  territory: string | null; // Territory في ERPNext (لو مش عامة) - the ERPNext territory (non-generic)
   gps: { lat: number; lng: number } | null;
   group: string | null; // مجموعة العميل في ERPNext - the ERPNext customer group
   segment: Segment;
@@ -53,7 +55,10 @@ export type CustomersRoute = { repId: string; name: string };
 // السلة وعلامة "تمت المراجعة" (Postgres بتاعنا) - the basket and the "reviewed" flag (our Postgres)
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
-export type BasketData = { enabled: boolean; basket: BasketEntry[]; reviewed: ReviewEntry[] };
+// تعديل مستني الرفع لـ ERPNext (مسودة في Postgres بتاعنا) - an edit waiting for the ERPNext upload (a draft in our Postgres)
+export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي" };
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>> };
+export type BasketData = { enabled: boolean; basket: BasketEntry[]; reviewed: ReviewEntry[]; drafts?: DraftEntry[]; directWrite?: boolean };
 
 export type CustomersData = {
   today: string;
@@ -65,7 +70,8 @@ export type CustomersData = {
   tags: string[];
   products: string[]; // أسامي المنتجات (ربع / نص / كيلو...) - product labels
   segmentMinAvgPackets: number;
-  erpCustomerBase: string; // رابط العميل في ERPNext من غير الكود (لزرار ✏️ تعديل) - the ERPNext customer link prefix
+  erpCustomerBase: string;
+  territories: string[]; // المناطق (Territory) الموجودة في ERPNext - the existing ERPNext territories // رابط العميل في ERPNext من غير الكود (لزرار ✏️ تعديل) - the ERPNext customer link prefix
   customers: CustomerRow[];
   notes: Record<string, CustomerNote>;
   notesEnabled: boolean;
