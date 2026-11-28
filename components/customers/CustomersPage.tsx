@@ -7,7 +7,7 @@
 // for all / areas / data quality / insights + the unsettled customers. A route opens its page (areas and customers),
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { ArrowRight, Download, MapPin, Phone, RefreshCw, Search, Users } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -70,8 +70,8 @@ function sortRows(rows: CustomerRow[], sort: Sort): CustomerRow[] {
 
 // كارت مؤشر (زي الأول): أرقام المندوب المختار بشريحة باسمه، والضغط بيفلتر - a KPI card (as before): the chosen rep's
 // numbers with a chip of his name; clicking filters the list
-function Kpi({ label, value, sub, note, color = "text-white", money = false, rep, selected, onClick }: {
-  label: string; value: number; sub?: string; note?: string; color?: string; money?: boolean;
+function Kpi({ label, value, sub, note, extra, color = "text-white", money = false, rep, selected, onClick }: {
+  label: string; value: number; sub?: string; note?: string; extra?: ReactNode; color?: string; money?: boolean;
   rep: { name: string; color: string } | null; selected: boolean; onClick: () => void;
 }) {
   return (
@@ -79,16 +79,22 @@ function Kpi({ label, value, sub, note, color = "text-white", money = false, rep
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      className={`relative flex-1 min-w-[170px] text-start rounded-2xl border px-4 py-2.5 transition-colors ${
+      className={`relative min-w-0 overflow-hidden text-start rounded-2xl border px-4 max-[1599px]:px-3 py-2.5 max-[1599px]:py-1 transition-colors ${
         selected ? "border-brandOrange/70 bg-brandOrange/10 shadow-[0_0_16px_rgba(255,122,0,0.25)]" : "border-cardBorder bg-card/90 hover:bg-white/[0.05]"
       }`}
     >
-      <p className="text-gray-400 font-semibold text-[15px] leading-[1.7] whitespace-nowrap">{label}</p>
-      <p className="leading-[1.25] whitespace-nowrap">
-        {money ? <Money value={value} className={`text-[30px] font-extrabold ${color}`} /> : <N value={value} className={`text-[30px] font-extrabold ${color}`} />}
+      <p className="text-gray-400 font-semibold text-[15px] max-[1599px]:text-[13px] leading-[1.7] max-[1599px]:leading-[1.5] whitespace-nowrap">{label}</p>
+      {/* تحت 1600 (3×2) الكارت أقصر عشان الصفحة تفضل من غير سكرول - under 1600 (3×2) the card is shorter so the page doesn't scroll */}
+      <p className="leading-[1.25] max-[1599px]:leading-[1.15] whitespace-nowrap">
+        {money ? (
+          <Money value={value} className={`text-[30px] max-[1599px]:text-[24px] font-extrabold ${color}`} />
+        ) : (
+          <N value={value} className={`text-[30px] max-[1599px]:text-[24px] font-extrabold ${color}`} />
+        )}
         {sub && <span className="text-gray-500 text-[14px] ms-2">{sub}</span>}
       </p>
-      {note && <p className="text-[12px] text-gray-500 whitespace-nowrap leading-[1.6]">{note}</p>}
+      {note && <p className="text-[12px] max-[1599px]:text-[11px] text-gray-500 whitespace-nowrap leading-[1.6] max-[1599px]:leading-[1.4] truncate">{note}</p>}
+      {extra}
       {/* شريحة المندوب في الركن فوق (الاسم الأول بس) عشان العنوان والرقم ميتغطوش - the rep chip in the top corner (first name
           only) so the label and number are never covered; the full name on hover */}
       {rep && (
@@ -474,6 +480,8 @@ function kpisOf(rows: CustomerRow[]) {
     inactive: rows.filter((r) => r.inactive).length,
     debt: rows.reduce((t, r) => t + r.debt, 0),
     debtors: rows.filter((r) => r.debt > 0.5).length,
+    packets: rows.reduce((t, r) => t + r.month.packets, 0),
+    lastPackets: rows.reduce((t, r) => t + r.lastMonth.packets, 0),
   };
 }
 
@@ -488,12 +496,28 @@ function KpiRow({ rows, inactiveDays, status, onStatus, split = false }: {
   const note = (pick: (x: ReturnType<typeof kpisOf>) => number) =>
     parts ? `مناديب ${formatNumber(Math.round(pick(parts.reps)))} · موزعين ${formatNumber(Math.round(pick(parts.dist)))}` : undefined;
   return (
-    <div className="shrink-0 flex flex-wrap gap-3">
+    // 6 كروت في صف على 1920، و3×2 تحت 1600 - 6 cards in one row at 1920, 3×2 under 1600
+    <div className="shrink-0 grid gap-3 grid-cols-6 max-[1599px]:grid-cols-3 max-[1599px]:gap-2">
       <Kpi label="👥 إجمالي العملاء" value={k.total} note={note((x) => x.total)} rep={null} selected={false} onClick={() => onStatus(null)} />
       <Kpi label="🟢 اشتروا الشهر ده" value={k.activeMonth} note={note((x) => x.activeMonth)} color="text-statusGreen" rep={null} selected={status === "month"} onClick={() => toggle("month")} />
       <Kpi label="✨ جداد الشهر ده" value={k.isNew} note={note((x) => x.isNew)} color="text-sky-300" rep={null} selected={status === "new"} onClick={() => toggle("new")} />
       <Kpi label={`🔴 متوقفين (أكتر من ${inactiveDays} يوم)`} value={k.inactive} note={note((x) => x.inactive)} color="text-statusRed" rep={null} selected={status === "inactive"} onClick={() => toggle("inactive")} />
       <Kpi label="💰 إجمالي المديونية" value={k.debt} sub={`عند ${k.debtors} عميل`} note={note((x) => x.debt)} color="text-brandOrange" money rep={null} selected={status === "debt"} onClick={() => toggle("debt")} />
+      {/* باكت الشهر لكل العملاء (أو الخط)، ومقارنة بالشهر اللي فات كله - this month's packets (all or the route) vs all of last month */}
+      <Kpi
+        label="📦 باكت الشهر"
+        value={k.packets}
+        note={note((x) => x.packets)}
+        extra={
+          <p className="text-[12px] max-[1599px]:text-[11px] text-gray-500 whitespace-nowrap leading-[1.6] max-[1599px]:leading-[1.4] truncate">
+            الشهر اللي فات <N value={k.lastPackets} className="text-gray-300 font-bold" />
+          </p>
+        }
+        color="text-brandYellow"
+        rep={null}
+        selected={status === "month"}
+        onClick={() => toggle("month")}
+      />
     </div>
   );
 }
