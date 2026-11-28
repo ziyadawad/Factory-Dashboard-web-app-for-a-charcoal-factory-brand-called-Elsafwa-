@@ -312,7 +312,10 @@ async function loadModel(): Promise<Model> {
       oldestUnpaid: oldestUnpaid ? { date: oldestUnpaid, days: Math.max(0, daysBetween(oldestUnpaid, today)) } : null,
       isNew: firstDate ? firstDate.startsWith(month) : !!created?.startsWith(month),
       activeMonth: !!lastDate?.startsWith(month),
-      inactive: daysSince === null || daysSince > cfg.inactiveDays,
+      // الحالة من customers.status - the status from customers.status
+      activity:
+        daysSince !== null && daysSince <= cfg.status.activeDays ? "active" : daysSince !== null && daysSince <= cfg.status.stoppedDays ? "notActive" : "stopped",
+      inactive: daysSince === null || daysSince > cfg.status.stoppedDays,
     };
   });
 
@@ -327,7 +330,8 @@ async function loadModel(): Promise<Model> {
     data: {
       today,
       month,
-      inactiveDays: cfg.inactiveDays,
+      inactiveDays: cfg.status.activeDays,
+      stoppedDays: cfg.status.stoppedDays,
       reps: sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, color: cfg.repColors[r.id] ?? "#9CA3AF" })),
       // الخطوط بترتيب الكونفج (والمناديب اللي مش مكتوبين بيتضافوا في الآخر) - routes in config order (unlisted reps appended)
       routes: [

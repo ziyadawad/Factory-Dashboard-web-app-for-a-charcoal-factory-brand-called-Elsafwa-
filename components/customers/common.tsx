@@ -2,6 +2,7 @@
 
 // حاجات مشتركة بين صفحة العملاء ولوحة العميل - shared bits of the customers page and the customer panel
 import { formatNumber } from "@/lib/format";
+import { dashboardConfig } from "@/config/dashboard.config";
 import type { CustomerRow, CustomersRep } from "@/lib/customer-types";
 
 export async function fetcher<T>(url: string): Promise<T> {
@@ -39,12 +40,13 @@ export function Money({ value, className = "" }: { value: number; className?: st
   );
 }
 
-// لون آخر شرا: أخضر أقل من 7 أيام، كهرماني 7–14، أحمر أكتر - recency color: green < 7, amber 7–14, red > 14
-export function recency(days: number | null, inactiveDays: number) {
+// لون آخر شرا بالحالة: أخضر نشط (آخر activeDays)، كهرماني مش نشط (لحد stoppedDays)، أحمر متوقف
+// The recency color by status: green active (within activeDays), amber not active (up to stoppedDays), red stopped
+export function recency(days: number | null, activeDays: number) {
   if (days === null) return { text: "لسه مشتراش", cls: "text-gray-400 border-gray-600/50 bg-gray-500/10" };
   const text = days === 0 ? "النهارده" : days === 1 ? "امبارح" : `من ${days} يوم`;
-  if (days < 7) return { text, cls: "text-statusGreen border-statusGreen/40 bg-statusGreen/10" };
-  if (days <= inactiveDays) return { text, cls: "text-statusAmber border-statusAmber/40 bg-statusAmber/10" };
+  if (days <= activeDays) return { text, cls: "text-statusGreen border-statusGreen/40 bg-statusGreen/10" };
+  if (days <= dashboardConfig.customers.status.stoppedDays) return { text, cls: "text-statusAmber border-statusAmber/40 bg-statusAmber/10" };
   return { text, cls: "text-statusRed border-statusRed/40 bg-statusRed/10" };
 }
 

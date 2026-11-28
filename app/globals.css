@@ -901,3 +901,26 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @container (max-width: 260px) {
   .kpi-card .kpi-sub-optional { display: none; }
 }
+
+/* ===== عجلة مناطق الخط: بتلف ببطء (customers.wheel.spinSeconds) والكلام فاضل معدول، وبتقف لما تقف عليها =====
+   The route areas wheel: spins slowly, labels stay upright (counter-rotation), pauses on hover / touch */
+.areas-wheel .wheel-spin {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: wheel-spin var(--wheel-spin, 60s) linear infinite;
+}
+.areas-wheel .wheel-counter {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wheel-spin-back var(--wheel-spin, 60s) linear infinite;
+}
+.areas-wheel:hover .wheel-spin,
+.areas-wheel:hover .wheel-counter,
+.areas-wheel-paused .wheel-spin,
+.areas-wheel-paused .wheel-counter { animation-play-state: paused; }
+@keyframes wheel-spin { to { transform: rotate(360deg); } }
+@keyframes wheel-spin-back { to { transform: rotate(-360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .areas-wheel .wheel-spin,
+  .areas-wheel .wheel-counter { animation: none; }
+}

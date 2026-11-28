@@ -827,9 +827,26 @@ export const dashboardConfig = {
   // ============================================================
   customers: {
     cacheMinutes: 5, // السيرفر بيكلم ERPNext مرة كل 5 دقايق بالكتير - ERPNext is asked at most every 5 min
-    inactiveDays: 14, // أكتر من كده من غير شرا = متوقف - more days than this without buying = inactive
-    // "🛠️ مراجعة وتصحيح" في كل خط: "مش نشط" = مشتراش من أكتر من كده (أو عمره ما اشترى) - "not active" in each route's review
-    reviewInactiveDays: 30,
+    // ===== حالة العميل (بتتستخدم في كل حتة: المؤشرات، كروت الخطوط، القوايم، التحليل، المراجعة) =====
+    // نشط = اشترى مرة على الأقل آخر activeDays يوم
+    // مش نشط = مشتراش آخر activeDays يوم، بس اشترى في آخر stoppedDays يوم
+    // متوقف = مشتراش من أكتر من stoppedDays يوم (أو عمره ما اشترى)
+    // جديد = أول شرا ليه في الشهر الحالي
+    // Customer status (used everywhere: KPIs, route cards, lists, analysis, review): active = bought at least once in
+    // the last activeDays days; not active = no purchase in activeDays but bought within stoppedDays; stopped = no
+    // purchase for more than stoppedDays (or never bought); new = first purchase in the current month
+    status: {
+      activeDays: 30,
+      stoppedDays: 60,
+    },
+    // ===== عجلة المناطق في صفحة الخط - the areas wheel on a route page =====
+    wheel: {
+      minCustomers: 3, // منطقة فيها أقل من كده = بتدخل شريحة "مناطق صغيرة" - fewer customers = grouped into "مناطق صغيرة"
+      greenActiveShare: 0.4, // نسبة النشطين من كده وفوق = أخضر - an active share from this up = green
+      amberLiveShare: 0.4, // (نشط + مش نشط) من كده وفوق = كهرماني، وأقل = أحمر - (active + not active) from this up = amber, else red
+      labelMinDegrees: 16, // الشريحة الأصغر من كده من غير كلام (اسمها في القايمة والتلميح) - smaller slices have no label
+      spinSeconds: 60, // لفة كاملة - one full turn
+    },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)

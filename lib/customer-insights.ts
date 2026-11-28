@@ -17,7 +17,8 @@ export const SEG_OF: Record<SegKey, Segment> = { wholesale: "جملة", retail: 
 
 // lost = اشترى آخر 3 شهور ووقف أكتر من inactiveDays (بيتفتح من الاقتراحات بس) - bought in 90 days then stopped (from suggestions)
 // month = اشترى الشهر ده (من كارت المؤشرات) - bought this month (from the KPI card)
-export type CustomerStatus = "active" | "inactive" | "new" | "debt" | "lost" | "month";
+// notActive = مش نشط (مشتراش آخر شهر بس اشترى آخر شهرين)، inactive = متوقف (+شهرين) - not active / stopped
+export type CustomerStatus = "active" | "notActive" | "inactive" | "new" | "debt" | "lost" | "month";
 export const isLost = (r: CustomerRow, inactiveDays: number) => r.daysSince !== null && r.daysSince > inactiveDays && r.three.invoices > 0;
 // فلتر بيتطبق لما تدوس على اقتراح - the filter a suggestion applies
 export type InsightLink = { rep: string; area: string | null; status: CustomerStatus | null; seg?: SegKey | null };
@@ -69,7 +70,7 @@ export type Insights = {
 export function segStat(rows: CustomerRow[], inactiveDays: number): SegStat {
   const s: SegStat = { customers: rows.length, active: 0, lost: 0, month: 0, amount: 0, lastMonthToDate: 0, growth: null, debt: 0, threeAmount: 0 };
   for (const r of rows) {
-    if (!r.inactive) s.active += 1;
+    if (r.activity === "active") s.active += 1;
     if (isLost(r, inactiveDays)) s.lost += 1;
     s.month += r.month.packets;
     s.amount += r.month.amount;
@@ -97,7 +98,7 @@ function areaStats(rows: CustomerRow[], inactiveDays: number): AreaStat[] {
       map.set(r.areaKey, a);
     }
     a.customers += 1;
-    if (!r.inactive) a.active += 1;
+    if (r.activity === "active") a.active += 1;
     if (isLost(r, inactiveDays)) a.lost += 1;
     a.month += r.month.packets;
     a.lastMonthToDate += r.lastMonthToDate.packets;

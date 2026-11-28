@@ -28,7 +28,7 @@ export const ISSUES: { key: IssueKey; icon: string; label: string }[] = [
   { key: "address", icon: "❌", label: "من غير عنوان / مكان" },
   { key: "mobile", icon: "☎️", label: "من غير رقم موبايل" },
   { key: "area", icon: "📍", label: "من غير منطقة" },
-  { key: "inactive", icon: "⏸", label: `مش نشط (مشتراش من أكتر من ${cfg.reviewInactiveDays} يوم)` },
+  { key: "inactive", icon: "⏸", label: `مش نشط (مشتراش من أكتر من ${cfg.status.activeDays} يوم)` },
   { key: "conflict", icon: "🔀", label: "اشترى من أكتر من مندوب" },
 ];
 
@@ -38,13 +38,14 @@ export function routeIssues(routeRows: CustomerRow[], all: CustomerRow[], repId:
     address: routeRows.filter((r) => !r.address && !r.gps),
     mobile: routeRows.filter((r) => !r.mobile),
     area: routeRows.filter((r) => !r.areaKey),
-    inactive: routeRows.filter((r) => r.daysSince === null || r.daysSince > cfg.reviewInactiveDays),
+    inactive: routeRows.filter((r) => r.activity !== "active"),
     conflict: all.filter((r) => isMisfit(r) && r.reps.length > 1 && r.reps.includes(repId)),
   };
 }
 
-const statusText = (r: CustomerRow, inactiveDays: number) =>
-  r.daysSince === null ? "مشتراش" : r.isNew ? "جديد" : r.daysSince > inactiveDays ? "متوقف" : "نشط";
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const statusText = (r: CustomerRow, _inactiveDays: number) =>
+  r.daysSince === null ? "مشتراش" : r.isNew ? "جديد" : r.activity === "active" ? "نشط" : r.activity === "notActive" ? "مش نشط" : "متوقف";
 const lastText = (r: CustomerRow) => (r.lastDate ? `${fmtDate(r.lastDate)} (${r.daysSince} يوم)` : "—");
 
 // ===== نافذة السبب (للسلة) - the reason dialog (to the basket) =====
@@ -412,7 +413,7 @@ export function RouteReport({ routeName, rep, reps, badge, rows, issues, inactiv
   const summary: [string, number][] = [
     ["العملاء", rows.length],
     [`نشطين (آخر ${inactiveDays} يوم)`, active],
-    [`مش نشطين (+${cfg.reviewInactiveDays} يوم)`, issues.inactive.length],
+    [`مش نشطين (+${cfg.status.activeDays} يوم)`, issues.inactive.length],
     ["من غير عنوان", issues.address.length],
     ["من غير موبايل", issues.mobile.length],
     ["من غير منطقة", issues.area.length],

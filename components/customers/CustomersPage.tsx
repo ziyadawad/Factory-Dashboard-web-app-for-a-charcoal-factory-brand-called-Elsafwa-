@@ -26,6 +26,7 @@ import CustomerPanel from "./CustomerPanel";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
+import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
 import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
@@ -38,13 +39,14 @@ type TableKey =
   | "threePackets" | "allPackets" | "allAmount" | "avg" | "debt" | "oldestUnpaid";
 
 const STATUS: { id: Status; label: string; test: (r: CustomerRow) => boolean }[] = [
-  { id: "active", label: "🟢 نشط", test: (r) => !r.inactive },
+  { id: "active", label: "🟢 نشط", test: (r) => r.activity === "active" },
+  { id: "notActive", label: "🟡 مش نشط", test: (r) => r.activity === "notActive" },
   { id: "new", label: "✨ جديد", test: (r) => r.isNew },
   { id: "inactive", label: "🔴 متوقف", test: (r) => r.inactive },
   { id: "debt", label: "💰 عليه مديونية", test: (r) => r.debt > 0.5 },
 ];
 // فلاتر مش في الشرايح (بتيجي من كارت مؤشر أو اقتراح) - filters not among the chips (from a KPI card or a suggestion)
-const EXTRA_LABEL: Partial<Record<Status, string>> = { lost: "🚶 وقفوا قريب", month: "🟢 اشتروا الشهر ده" };
+const EXTRA_LABEL: Partial<Record<Status, string>> = { lost: "🚶 وقفوا قريب", month: "🛒 اشتروا الشهر ده" };
 const statusLabel = (s: Status) => EXTRA_LABEL[s] ?? STATUS.find((x) => x.id === s)?.label ?? s;
 
 const SORTS: { id: Sort; label: string }[] = [
@@ -316,7 +318,7 @@ function AreasView({ rows, reps, onPick }: { rows: CustomerRow[]; reps: Map<stri
     for (const r of rows) {
       const a = map.get(r.areaKey) ?? { key: r.areaKey, label: r.area ?? "بدون منطقة", count: 0, active: 0, month: 0, debt: 0, reps: new Map() };
       a.count += 1;
-      if (!r.inactive) a.active += 1;
+      if (r.activity === "active") a.active += 1;
       a.month += r.month.packets;
       a.debt += r.debt;
       const rep = r.repId ?? NO_REP;
@@ -417,7 +419,7 @@ type Nav = {
 const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null };
 const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
-const STATUSES = new Set(["active", "inactive", "new", "debt", "lost", "month"]);
+const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
 
 function readNav(): Nav {
   const p = new URLSearchParams(window.location.search);
@@ -485,6 +487,7 @@ function kpisOf(rows: CustomerRow[]) {
     total: rows.length,
     activeMonth: rows.filter((r) => r.activeMonth).length,
     isNew: rows.filter((r) => r.isNew).length,
+    notActive: rows.filter((r) => r.activity === "notActive").length,
     inactive: rows.filter((r) => r.inactive).length,
     debt: rows.reduce((t, r) => t + r.debt, 0),
     debtors: rows.filter((r) => r.debt > 0.5).length,
@@ -494,8 +497,8 @@ function kpisOf(rows: CustomerRow[]) {
 }
 
 // ===== تفصيل كل مؤشر بالخط: كروت المؤشرات ← صناديق لكل خط ← الجدول - every KPI broken down by route: KPI → boxes → table =====
-type KpiId = "total" | "month" | "new" | "inactive" | "debt" | "packets" | "review" | "basket";
-const KPI_IDS = new Set(["total", "month", "new", "inactive", "debt", "packets", "review", "basket"]);
+type KpiId = "total" | "month" | "new" | "notActive" | "inactive" | "debt" | "packets" | "review" | "basket";
+const KPI_IDS = new Set(["total", "month", "new", "notActive", "inactive", "debt", "packets", "review", "basket"]);
 type KpiDef = {
   label: string;
   color: string;
@@ -506,7 +509,7 @@ type KpiDef = {
 };
 const sumOf = (rows: CustomerRow[], pick: (r: CustomerRow) => number) => rows.reduce((t, r) => t + pick(r), 0);
 const fmtN = (n: number) => formatNumber(Math.round(n));
-function kpiDefs(inactiveDays: number): Record<Exclude<KpiId, "review" | "basket">, KpiDef> {
+function kpiDefs(): Record<Exclude<KpiId, "review" | "basket">, KpiDef> {
   return {
     total: { label: "👥 إجمالي العملاء", color: "text-white", test: () => true, value: (r) => r.length, secondary: (r) => `${fmtN(sumOf(r, (x) => x.month.packets))} باكت الشهر` },
     month: {
@@ -519,8 +522,13 @@ function kpiDefs(inactiveDays: number): Record<Exclude<KpiId, "review" | "basket
       value: (r) => r.filter((x) => x.isNew).length,
       secondary: (r) => `${fmtN(sumOf(r.filter((x) => x.isNew), (x) => x.month.packets))} باكت الشهر`,
     },
+    notActive: {
+      label: "🟡 مش نشطين (الشهر ده)", color: "text-statusAmber", test: (r) => r.activity === "notActive",
+      value: (r) => r.filter((x) => x.activity === "notActive").length,
+      secondary: (r) => `مديونية ${fmtN(sumOf(r.filter((x) => x.activity === "notActive"), (x) => x.debt))} ج.م`,
+    },
     inactive: {
-      label: `🔴 متوقفين (أكتر من ${inactiveDays} يوم)`, color: "text-statusRed", test: (r) => r.inactive,
+      label: "🔴 متوقفين (أكتر من شهرين)", color: "text-statusRed", test: (r) => r.inactive,
       value: (r) => r.filter((x) => x.inactive).length,
       secondary: (r) => `مديونية ${fmtN(sumOf(r.filter((x) => x.inactive), (x) => x.debt))} ج.م`,
     },
@@ -600,23 +608,24 @@ function Breadcrumb({ items }: { items: { label: string; onClick?: () => void }[
 // split = سطر صغير "مناديب X · موزعين Y" تحت كل رقم - a small "reps X · distributors Y" line under each number
 // onKpi = الضغط بيفتح تفصيل المؤشر بالخط (الصفحة الرئيسية)؛ من غيره الضغط بيفلتر القايمة (جوه الخط)
 // onKpi = a click opens the KPI broken down by route (the landing); without it a click filters the list (inside a route)
-function KpiRow({ rows, inactiveDays, status, onStatus, split = false, onKpi }: {
-  rows: CustomerRow[]; inactiveDays: number; status: Status | null; onStatus: (s: Status | null) => void; split?: boolean; onKpi?: (k: KpiId) => void;
+function KpiRow({ rows, status, onStatus, split = false, onKpi }: {
+  rows: CustomerRow[]; inactiveDays?: number; status: Status | null; onStatus: (s: Status | null) => void; split?: boolean; onKpi?: (k: KpiId) => void;
 }) {
   const k = kpisOf(rows);
   const toggleRaw = (s: Status) => onStatus(status === s ? null : s);
-  const STATUS_KPI: Partial<Record<Status, KpiId>> = { month: "month", new: "new", inactive: "inactive", debt: "debt" };
+  const STATUS_KPI: Partial<Record<Status, KpiId>> = { month: "month", new: "new", notActive: "notActive", inactive: "inactive", debt: "debt" };
   const toggle = (s: Status) => (onKpi ? onKpi(STATUS_KPI[s] ?? "total") : toggleRaw(s));
   const parts = split ? { reps: kpisOf(rows.filter((r) => !r.isDistributor)), dist: kpisOf(rows.filter((r) => r.isDistributor)) } : null;
   const note = (pick: (x: ReturnType<typeof kpisOf>) => number) =>
     parts ? `مناديب ${formatNumber(Math.round(pick(parts.reps)))} · موزعين ${formatNumber(Math.round(pick(parts.dist)))}` : undefined;
   return (
-    // 6 كروت في صف واحد دايما، بعرض متساوي - 6 cards always in one row, equal widths
-    <div className="shrink-0 grid gap-3 max-[1599px]:gap-2 grid-cols-6">
+    // 7 كروت في صف واحد دايما، بعرض متساوي - 7 cards always in one row, equal widths
+    <div className="shrink-0 grid gap-3 max-[1599px]:gap-2 grid-cols-7">
       <Kpi label="👥 إجمالي العملاء" value={k.total} note={note((x) => x.total)} rep={null} selected={false} onClick={() => (onKpi ? onKpi("total") : onStatus(null))} />
       <Kpi label="🟢 اشتروا الشهر ده" value={k.activeMonth} note={note((x) => x.activeMonth)} color="text-statusGreen" rep={null} selected={status === "month"} onClick={() => toggle("month")} />
       <Kpi label="✨ جداد الشهر ده" value={k.isNew} note={note((x) => x.isNew)} color="text-sky-300" rep={null} selected={status === "new"} onClick={() => toggle("new")} />
-      <Kpi label={`🔴 متوقفين (أكتر من ${inactiveDays} يوم)`} value={k.inactive} note={note((x) => x.inactive)} color="text-statusRed" rep={null} selected={status === "inactive"} onClick={() => toggle("inactive")} />
+      <Kpi label="🟡 مش نشطين (الشهر ده)" value={k.notActive} note={note((x) => x.notActive)} color="text-statusAmber" rep={null} selected={status === "notActive"} onClick={() => toggle("notActive")} />
+      <Kpi label="🔴 متوقفين (أكتر من شهرين)" value={k.inactive} note={note((x) => x.inactive)} color="text-statusRed" rep={null} selected={status === "inactive"} onClick={() => toggle("inactive")} />
       <Kpi label="💰 إجمالي المديونية" value={k.debt} sub={`عند ${k.debtors} عميل`} subOptional note={note((x) => x.debt)} color="text-brandOrange" money rep={null} selected={status === "debt"} onClick={() => toggle("debt")} />
       {/* باكت الشهر لكل العملاء (أو الخط)، ومقارنة بالشهر اللي فات كله - this month's packets (all or the route) vs all of last month */}
       <Kpi
@@ -789,37 +798,6 @@ function SearchSort({ query, setQuery, sort, setSort }: { query: string; setQuer
         ))}
       </select>
     </>
-  );
-}
-
-// شرايح المناطق بعددها (بتتزحلق بالعرض) - area chips with counts (scroll sideways)
-function AreaChips({ rows, area, onArea, children }: { rows: CustomerRow[]; area: string | null; onArea: (a: string | null) => void; children?: React.ReactNode }) {
-  const chips = useMemo(() => {
-    const map = new Map<string, { key: string; label: string; count: number }>();
-    for (const r of rows) {
-      const a = map.get(r.areaKey) ?? { key: r.areaKey, label: r.area ?? "بدون منطقة", count: 0 };
-      a.count += 1;
-      map.set(r.areaKey, a);
-    }
-    return Array.from(map.values()).sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : b.count - a.count));
-  }, [rows]);
-  return (
-    <div className="shrink-0 flex items-center gap-2 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2 min-w-0">
-      <MapPin size={15} className="shrink-0 text-gray-500" />
-      <div className="flex-1 min-w-0 overflow-x-auto [scrollbar-width:thin]">
-        <div className="flex items-center gap-1.5 w-max pb-0.5">
-          <button type="button" className={chip(area === null)} onClick={() => onArea(null)}>
-            كل المناطق <span className="font-numbers text-gray-400">{rows.length}</span>
-          </button>
-          {chips.map((a) => (
-            <button key={a.key || "none"} type="button" className={chip(area === a.key)} onClick={() => onArea(area === a.key ? null : a.key)}>
-              {a.label} <span className="font-numbers text-gray-400">{a.count}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -1201,7 +1179,12 @@ export default function CustomersPage() {
   const routeRows = useMemo(() => (nav.route ? byRoute.get(nav.route) ?? [] : []), [byRoute, nav.route]);
   // التاب المختار (جملة / قطاعي / الكل) - the chosen tab (wholesale / retail / all)
   const segRows = useMemo(() => (nav.seg ? routeRows.filter((r) => r.segment === SEG_OF[nav.seg!]) : routeRows), [routeRows, nav.seg]);
-  const routeFiltered = useFiltered(segRows, nav.area, nav.status, query, sort, inactiveDays);
+  // صفحة المنطقة: منطقة واحدة، أو "مناطق صغيرة" (كل اللي أقل من wheel.minCustomers) - the area page: one area or "small areas"
+  const smallKeys = useMemo(() => smallAreaKeys(segRows), [segRows]);
+  const areaBase = useMemo(() => (nav.area === SMALL_AREAS ? segRows.filter((r) => smallKeys.has(r.areaKey)) : segRows), [segRows, smallKeys, nav.area]);
+  const routeFiltered = useFiltered(areaBase, nav.area === SMALL_AREAS ? null : nav.area, nav.status, query, sort, inactiveDays);
+  // العجلة: عملاء الخط بفلتر الحالة (كروت المؤشرات) بس - the wheel: the route's customers with the status filter (KPI cards) only
+  const wheelRows = useFiltered(segRows, null, nav.status, "", "top", inactiveDays);
   const globalBase = nav.view === "misfits" ? misfits : all;
   const globalFiltered = useFiltered(globalBase, nav.area, nav.status, query, sort, inactiveDays);
 
@@ -1319,7 +1302,7 @@ export default function CustomersPage() {
   }, [data, byRoute, all, reviewed]);
 
   // ===== تفصيل المؤشرات بالخط - the KPI breakdown by route =====
-  const defs = useMemo(() => kpiDefs(inactiveDays), [inactiveDays]);
+  const defs = useMemo(() => kpiDefs(), []);
   // عملاء المصنع = من غير مندوب، و"أكتر من مندوب" = اشتروا من كذا عربية (مش جوه الخطوط) - factory = no rep; multi = several vans
   const factoryRows = useMemo(() => all.filter((r) => isMisfit(r) && r.repId === null), [all]);
   const multiRows = useMemo(() => all.filter((r) => isMisfit(r) && r.repId !== null), [all]);
@@ -1709,6 +1692,17 @@ export default function CustomersPage() {
               >
                 {segDetails ? "▴ اخفي التفاصيل" : "▾ التفاصيل"}
               </button>
+              {/* بحث في كل عملاء الخط (بيعرض النتايج مكان العجلة) - search the whole route (results replace the wheel) */}
+              {nav.area === null && (
+                <div className="ms-auto flex items-center gap-2">
+                  <SearchSort query={query} setQuery={setQuery} sort={sort} setSort={setSort} />
+                  {nav.status !== null && (
+                    <button type="button" className={`shrink-0 ${chip(true)}`} onClick={() => go({ route: routeRep.id, seg: nav.seg }, { replace: true })}>
+                      {statusLabel(nav.status)} ✕
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {!nav.view && segDetails && (
@@ -1721,7 +1715,7 @@ export default function CustomersPage() {
                 onClick={() => go({ route: routeRep.id, seg: "retail" }, { replace: true })} />
             </div>
           )}
-          {nav.view !== "review" && nav.view !== "basket" && (
+          {nav.view !== "review" && nav.view !== "basket" && nav.area === null && (
             <KpiRow rows={segRows} inactiveDays={inactiveDays} status={nav.status} onStatus={(s) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: s }, { replace: true })} />
           )}
           {nav.view === "print" && (
@@ -1767,60 +1761,102 @@ export default function CustomersPage() {
             </div>
           ) : (
             <>
-              {/* مناطق التاب المختار، والبحث والترتيب في نفس السطر - the chosen tab's areas, with search and sort on the same row */}
-              <AreaChips rows={segRows} area={nav.area} onArea={(a) => go({ route: routeRep.id, seg: nav.seg, area: a, status: nav.status }, { replace: true })}>
-                <SearchSort query={query} setQuery={setQuery} sort={sort} setSort={setSort} />
-                {nav.status !== null && (
-                  <button type="button" className={`shrink-0 ${chip(true)}`} onClick={() => go({ route: routeRep.id, seg: nav.seg, area: nav.area }, { replace: true })}>
-                    {statusLabel(nav.status)} ✕
-                  </button>
-                )}
-                <p className="shrink-0 text-gray-400 text-[13px] whitespace-nowrap">
-                  ظاهر <N value={routeFiltered.length} className="text-white font-bold" /> من <N value={segRows.length} />
-                </p>
-                {/* تحديد كذا عميل ونقلهم للسلة - select several customers and move them to the basket */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectMode((v) => !v);
-                    setPicked(new Set());
-                  }}
-                  aria-pressed={selectMode}
-                  className={`shrink-0 px-2.5 py-1 rounded-xl border text-[13px] font-bold ${selectMode ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-card text-gray-300 hover:bg-white/5"}`}
-                >
-                  ☑️ تحديد
-                </button>
-              </AreaChips>
-              {selectMode && (
-                <div className="shrink-0 flex items-center gap-2 rounded-2xl border border-brandOrange/50 bg-brandOrange/10 px-3 py-1.5">
-                  <span className="font-bold text-white">تم تحديد {formatNumber(picked.size)} عميل</span>
-                  <button type="button" onClick={() => setPicked(new Set(routeFiltered.map((r) => r.id)))} className="px-3 py-0.5 rounded-xl border border-cardBorder text-gray-200 text-[13px]">
-                    تحديد كل الظاهرين ({formatNumber(routeFiltered.length)})
-                  </button>
-                  <button
-                    type="button"
-                    disabled={picked.size === 0 || !basketData?.enabled}
-                    onClick={() => setBasketAsk(Array.from(picked))}
-                    className="px-3 py-0.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40"
-                  >
-                    📦 نقل للسلة
-                  </button>
-                  {!basketData?.enabled && <span className="text-[12px] text-statusRed">DATABASE_URL مش متظبط</span>}
-                  <button type="button" onClick={() => { setSelectMode(false); setPicked(new Set()); }} className="ms-auto px-3 py-0.5 rounded-xl border border-cardBorder text-gray-300 text-[13px]">
-                    إلغاء
-                  </button>
-                </div>
-              )}
-              <div className="flex-1 min-h-[300px]">
-                <AreaGroups
-                  rows={routeFiltered}
-                  notes={notes}
-                  inactiveDays={inactiveDays}
-                  color={routeRep.color}
-                  onOpen={selectMode ? togglePick : openCustomer}
-                  selected={selectMode ? picked : undefined}
+              {nav.area === null && !query.trim() ? (
+                // ===== عجلة المناطق - the areas wheel =====
+                <AreasWheel
+                  slices={areaSlices(wheelRows, smallKeys)}
+                  center={
+                    <>
+                      <RouteSign name={routeName} color={routeRep.color} small />
+                      <RepAvatar id={routeRep.id} name={routeRep.name} color={routeRep.color} size={40} />
+                    </>
+                  }
+                  onPick={(key) => go({ route: routeRep.id, seg: nav.seg, area: key, status: nav.status })}
                 />
-              </div>
+              ) : (
+                <>
+                  {/* صفحة المنطقة (أو نتايج البحث في الخط كله) - the area page (or the search results over the whole route) */}
+                  {nav.area !== null && (() => {
+                    const k = kpisOf(areaBase.filter((r) => nav.area === SMALL_AREAS || r.areaKey === nav.area));
+                    const areaName =
+                      nav.area === SMALL_AREAS ? `مناطق صغيرة (أقل من ${dashboardConfig.customers.wheel.minCustomers} عملاء)` : nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
+                    const setStatus = (st: Status | null) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: nav.status === st ? null : st }, { replace: true });
+                    return (
+                      <>
+                        <div className="shrink-0 flex flex-wrap items-center gap-3">
+                          <Breadcrumb
+                            items={[
+                              { label: "👥 العملاء", onClick: () => go({}) },
+                              { label: routeName, onClick: () => go({ route: routeRep.id, seg: nav.seg }) },
+                              { label: `📍 ${areaName}` },
+                            ]}
+                          />
+                        </div>
+                        <div className="shrink-0 grid gap-3 max-[1599px]:gap-2 grid-cols-6">
+                          <Kpi label="👥 العملاء" value={k.total} rep={null} selected={nav.status === null} onClick={() => setStatus(null)} />
+                          <Kpi label="🟢 نشط" value={k.total - k.notActive - k.inactive} color="text-statusGreen" rep={null} selected={nav.status === "active"} onClick={() => setStatus("active")} />
+                          <Kpi label="🟡 مش نشط" value={k.notActive} color="text-statusAmber" rep={null} selected={nav.status === "notActive"} onClick={() => setStatus("notActive")} />
+                          <Kpi label="🔴 متوقف" value={k.inactive} color="text-statusRed" rep={null} selected={nav.status === "inactive"} onClick={() => setStatus("inactive")} />
+                          <Kpi label="📦 باكت الشهر" value={k.packets} color="text-brandYellow" rep={null} selected={false} onClick={() => setStatus(null)} />
+                          <Kpi label="💰 المديونية" value={k.debt} color="text-brandOrange" money rep={null} selected={nav.status === "debt"} onClick={() => setStatus("debt")} />
+                        </div>
+                        <div className="shrink-0 flex flex-wrap items-center gap-2">
+                          {(["active", "notActive", "inactive", "new"] as Status[]).map((st) => (
+                            <button key={st} type="button" className={chip(nav.status === st)} onClick={() => setStatus(st)}>
+                              {statusLabel(st)}
+                            </button>
+                          ))}
+                          <SearchSort query={query} setQuery={setQuery} sort={sort} setSort={setSort} />
+                          <p className="shrink-0 text-gray-400 text-[13px] whitespace-nowrap">
+                            ظاهر <N value={routeFiltered.length} className="text-white font-bold" /> من <N value={k.total} />
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectMode((v) => !v);
+                              setPicked(new Set());
+                            }}
+                            aria-pressed={selectMode}
+                            className={`ms-auto shrink-0 px-2.5 py-1 rounded-xl border text-[13px] font-bold ${selectMode ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-card text-gray-300 hover:bg-white/5"}`}
+                          >
+                            ☑️ تحديد
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                  {selectMode && (
+                    <div className="shrink-0 flex items-center gap-2 rounded-2xl border border-brandOrange/50 bg-brandOrange/10 px-3 py-1.5">
+                      <span className="font-bold text-white">تم تحديد {formatNumber(picked.size)} عميل</span>
+                      <button type="button" onClick={() => setPicked(new Set(routeFiltered.map((r) => r.id)))} className="px-3 py-0.5 rounded-xl border border-cardBorder text-gray-200 text-[13px]">
+                        تحديد كل الظاهرين ({formatNumber(routeFiltered.length)})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={picked.size === 0 || !basketData?.enabled}
+                        onClick={() => setBasketAsk(Array.from(picked))}
+                        className="px-3 py-0.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40"
+                      >
+                        📦 نقل للسلة
+                      </button>
+                      {!basketData?.enabled && <span className="text-[12px] text-statusRed">DATABASE_URL مش متظبط</span>}
+                      <button type="button" onClick={() => { setSelectMode(false); setPicked(new Set()); }} className="ms-auto px-3 py-0.5 rounded-xl border border-cardBorder text-gray-300 text-[13px]">
+                        إلغاء
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex-1 min-h-[300px]">
+                    <AreaGroups
+                      rows={routeFiltered}
+                      notes={notes}
+                      inactiveDays={inactiveDays}
+                      color={routeRep.color}
+                      onOpen={selectMode ? togglePick : openCustomer}
+                      selected={selectMode ? picked : undefined}
+                    />
+                  </div>
+                </>
+              )}
             </>
           )}
         </>

@@ -41,7 +41,9 @@ export type CustomerRow = {
   oldestUnpaid: { date: string; days: number } | null;
   isNew: boolean; // أول شرا الشهر ده (أو اتضاف الشهر ده ولسه) - first purchase this month (or added this month)
   activeMonth: boolean; // اشترى الشهر ده - bought this month
-  inactive: boolean; // أكتر من inactiveDays من غير شرا - more than inactiveDays without buying
+  // نشط (آخر 30 يوم) / مش نشط (31–60) / متوقف (+60 أو عمره ما اشترى) - customers.status
+  activity: "active" | "notActive" | "stopped";
+  inactive: boolean; // متوقف (activity === "stopped") - stopped
 };
 
 export type CustomersRep = { id: string; name: string; van: string; color: string };
@@ -56,7 +58,8 @@ export type BasketData = { enabled: boolean; basket: BasketEntry[]; reviewed: Re
 export type CustomersData = {
   today: string;
   month: string;
-  inactiveDays: number;
+  inactiveDays: number; // = customers.status.activeDays (حد "نشط") - the "active" limit
+  stoppedDays: number; // = customers.status.stoppedDays (حد "متوقف") - the "stopped" limit
   reps: CustomersRep[];
   routes: CustomersRoute[];
   tags: string[];
