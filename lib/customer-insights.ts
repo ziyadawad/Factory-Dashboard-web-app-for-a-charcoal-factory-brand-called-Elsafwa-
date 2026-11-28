@@ -124,7 +124,7 @@ export function buildInsights(
   rows: CustomerRow[], all: CustomerRow[], repId: string, reps: Map<string, CustomersRep>, inactiveDays: number,
   routes: { repId: string; name: string }[] = []
 ): Insights {
-  const name = (id: string | null | undefined) => (id ? reps.get(id)?.name ?? id : "بدون مندوب");
+  const name = (id: string | null | undefined) => (id ? reps.get(id)?.name ?? id : "عملاء المصنع");
   const scoped = repId !== "all";
   const areas = areaStats(rows, inactiveDays).sort((a, b) => b.month - a.month || b.three - a.three);
   const allAreas = areaStats(all, inactiveDays);

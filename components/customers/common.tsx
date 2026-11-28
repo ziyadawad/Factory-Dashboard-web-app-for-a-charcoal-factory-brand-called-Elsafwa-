@@ -49,7 +49,7 @@ export function recency(days: number | null, inactiveDays: number) {
 }
 
 export function RepChip({ rep, small = false }: { rep: CustomersRep | undefined; small?: boolean }) {
-  if (!rep) return <span className={`text-gray-500 ${small ? "text-[12px]" : "text-[13px]"}`}>بدون مندوب</span>;
+  if (!rep) return <span className={`text-gray-500 ${small ? "text-[12px]" : "text-[13px]"}`}>عملاء المصنع</span>;
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${small ? "px-1.5 text-[12px]" : "px-2 py-0.5 text-[13px]"}`}
