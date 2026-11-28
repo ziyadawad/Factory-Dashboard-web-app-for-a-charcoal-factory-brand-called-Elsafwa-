@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
 import { customerExists } from "@/lib/customers";
-import { pushDrafts, settleDrafts } from "@/lib/customer-drafts";
+import { pushDrafts, routeCustomerIds, settleDrafts } from "@/lib/customer-drafts";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields } from "@/lib/customer-store";
 import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
@@ -97,16 +97,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
   // بعد الرفع على ERPNext: مراجعة كل التعديلات (اللي اتطابق بيتشال) - after the ERPNext import: re-check every draft
+  // { action: "verify", route? } (route = تعديلات الخط ده بس - that route's edits only)
   if (action === "verify") {
-    const result = await settleDrafts(await store.drafts(), (id, f, m) => store.settleDraft(id, f, m));
+    const route = clean(body.route, 60);
+    const ids = route ? await routeCustomerIds(route) : null;
+    const drafts = (await store.drafts()).filter((d) => !ids || ids.has(d.id));
+    const result = await settleDrafts(drafts, (id, f, m) => store.settleDraft(id, f, m));
     return NextResponse.json({ ...(await full()), result }, { headers: NO_STORE });
   }
   // الرفع المباشر (customers.directWrite بس)، وبعده مراجعة - the direct write (customers.directWrite only), then a re-check
   if (action === "push") {
     if (!dashboardConfig.customers.directWrite) return NextResponse.json({ error: "الرفع المباشر مقفول (customers.directWrite)" }, { status: 403, headers: NO_STORE });
     try {
-      const pushed = await pushDrafts(await store.drafts());
-      const result = await settleDrafts(await store.drafts(), (id, f, m) => store.settleDraft(id, f, m));
+      // route = الخط ده بس - that route only
+      const route = clean(body.route, 60);
+      const ids = route ? await routeCustomerIds(route) : null;
+      const mine = async () => (await store.drafts()).filter((d) => !ids || ids.has(d.id));
+      const pushed = await pushDrafts(await mine());
+      const result = await settleDrafts(await mine(), (id, f, m) => store.settleDraft(id, f, m));
       return NextResponse.json({ ...(await full()), result, pushed }, { headers: NO_STORE });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

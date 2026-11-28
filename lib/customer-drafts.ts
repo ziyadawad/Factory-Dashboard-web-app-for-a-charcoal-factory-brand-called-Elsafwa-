@@ -7,6 +7,7 @@ import { normalizeArabic } from "./arabic";
 import { buildImportFiles, type ImportRow } from "./customer-import";
 import type { DraftEntry, DraftFields } from "./customer-store";
 import { customerRows, reloadCustomers } from "./customers";
+import { inRoute, isMisfit } from "./customer-insights";
 import { erpPostAs, salesErpAuth } from "./erp";
 
 const cfg = dashboardConfig.customers;
@@ -16,6 +17,12 @@ function groupFor(): Partial<Record<"جملة" | "قطاعي", string>> {
   const out: Partial<Record<"جملة" | "قطاعي", string>> = {};
   for (const [group, seg] of Object.entries(cfg.segmentRule.groups)) if (!out[seg]) out[seg] = group;
   return out;
+}
+
+// عملاء خط (زي صفحة المراجعة: عملاء الخط + اللي اشتروا من مندوبه ومن مندوب تاني) - a route's customers (as on its review page)
+export async function routeCustomerIds(route: string): Promise<Set<string>> {
+  const { rows } = await customerRows();
+  return new Set(rows.filter((r) => inRoute(r, route) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id));
 }
 
 export async function importZip(drafts: DraftEntry[]): Promise<{ buffer: ArrayBuffer; fileName: string; count: number }> {
@@ -33,6 +40,15 @@ export async function importZip(drafts: DraftEntry[]): Promise<{ buffer: ArrayBu
   for (const f of files) zip.file(f.name, f.content);
   const buffer = await zip.generateAsync({ type: "arraybuffer" });
   return { buffer, fileName: `رفع-عملاء-ERPNext-${data.today}.zip`, count: drafts.length };
+}
+
+// ملف خط واحد: "رفع-خط-2-<تاريخ>.zip" - one route's zip
+export async function routeImportZip(drafts: DraftEntry[], route: string, routeName: string) {
+  const ids = await routeCustomerIds(route);
+  const own = drafts.filter((d) => ids.has(d.id));
+  const out = await importZip(own);
+  const { data } = await customerRows();
+  return { ...out, count: own.length, fileName: `رفع-${routeName.trim().replace(/\s+/g, "-")}-${data.today}.zip` };
 }
 
 // مقارنة المسودة بـ ERPNext بعد تحميل جديد: اللي اتطابق بيتشال، والباقي بيفضل ومعاه قيمة ERPNext

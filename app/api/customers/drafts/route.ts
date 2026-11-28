@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
-import { importZip } from "@/lib/customer-drafts";
+import { importZip, routeImportZip } from "@/lib/customer-drafts";
+import { dashboardConfig } from "@/config/dashboard.config";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // "⬇️ ملف الرفع لـ ERPNext": zip فيه Territory / Customer / Address CSV + README-ar.txt بترتيب الرفع - محمي بكوكي الدخول
 // "⬇️ ملف الرفع لـ ERPNext": a zip with the Territory / Customer / Address CSVs + README-ar.txt in import order
-// GET /api/customers/drafts
+// GET /api/customers/drafts[?route=karim]  (route = تعديلات الخط ده بس - that route's edits only)
 export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -16,8 +17,11 @@ export async function GET(request: NextRequest) {
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط" }, { status: 503, headers: NO_STORE });
   try {
     const drafts = await store.drafts();
-    if (drafts.length === 0) return NextResponse.json({ error: "مفيش تعديلات مستنية الرفع" }, { status: 404, headers: NO_STORE });
-    const { buffer, fileName } = await importZip(drafts);
+    const route = request.nextUrl.searchParams.get("route");
+    const routeName = dashboardConfig.customers.routes.find((r) => r.repId === route)?.name;
+    const out = route && routeName ? await routeImportZip(drafts, route, routeName) : await importZip(drafts);
+    if (out.count === 0) return NextResponse.json({ error: "مفيش تعديلات للرفع" }, { status: 404, headers: NO_STORE });
+    const { buffer, fileName } = out;
     return new NextResponse(buffer, {
       headers: {
         ...NO_STORE,

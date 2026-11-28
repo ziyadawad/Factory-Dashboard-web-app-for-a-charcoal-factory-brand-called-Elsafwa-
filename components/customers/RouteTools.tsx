@@ -3,7 +3,7 @@
 // أدوات كل خط: "🛠️ مراجعة وتصحيح"، "🗑️ سلة"، و"🖨️ تقرير الخط" للطباعة (A4 بالطول، أبيض، للقعدة مع المندوب)
 // Per-route tools: the review list, the basket, and the printable route report (A4 portrait, white, to sit with the rep)
 
-import { Fragment, ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, Printer, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -133,9 +133,6 @@ export type DraftApi = {
   directWrite: boolean;
   save: (id: string, fields: DraftFields) => Promise<boolean>;
   undo: (id: string) => void;
-  verify: () => void;
-  push: () => void;
-  busy: boolean;
 };
 type FieldKey = keyof DraftFields;
 const NEW_AREA = "__new__";
@@ -145,15 +142,20 @@ const currentOf = (r: CustomerRow, k: FieldKey): string =>
   k === "mobile" ? r.mobile ?? "" : k === "area" ? r.area ?? "" : k === "address" ? r.addr?.line1 || r.address || "" : r.segment;
 
 // مدخل حقل واحد: موبايل / منطقة (قايمة + "منطقة جديدة") / عنوان / جملة-قطاعي - one field input
-function FieldInput({ k, value, areas, onChange, onEnter, autoFocus = false }: {
-  k: FieldKey; value: string; areas: string[]; onChange: (v: string) => void; onEnter?: () => void; autoFocus?: boolean;
+// onCommit = حفظ تلقائي: المدخل لما يسيبه أو Enter، والقايمة أول ما تتغير - auto-save: inputs on blur / Enter, selects on change
+function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = false }: {
+  k: FieldKey; value: string; areas: string[]; onChange: (v: string) => void; onEnter?: () => void; onCommit?: (v: string) => void; autoFocus?: boolean;
 }) {
   const [newArea, setNewArea] = useState(k === "area" && !!value && !areas.includes(value));
   const base = "w-full min-w-[120px] px-2 py-0.5 rounded-lg border bg-background text-white text-[13px] outline-none focus:border-brandOrange";
-  const key = (e: React.KeyboardEvent) => e.key === "Enter" && onEnter?.();
+  const key = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    onEnter?.();
+    onCommit?.((e.target as HTMLInputElement).value);
+  };
   if (k === "segment") {
     return (
-      <select autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} className={`${base} border-cardBorder`}>
+      <select autoFocus={autoFocus} value={value} onChange={(e) => (onChange(e.target.value), onCommit?.(e.target.value))} className={`${base} border-cardBorder`}>
         <option value="جملة">🏪 جملة</option>
         <option value="قطاعي">🛒 قطاعي</option>
       </select>
@@ -164,7 +166,7 @@ function FieldInput({ k, value, areas, onChange, onEnter, autoFocus = false }: {
       <select
         autoFocus={autoFocus}
         value={value}
-        onChange={(e) => (e.target.value === NEW_AREA ? (setNewArea(true), onChange("")) : onChange(e.target.value))}
+        onChange={(e) => (e.target.value === NEW_AREA ? (setNewArea(true), onChange("")) : (onChange(e.target.value), onCommit?.(e.target.value)))}
         className={`${base} border-cardBorder`}
       >
         <option value="">— اختار المنطقة —</option>
@@ -187,13 +189,14 @@ function FieldInput({ k, value, areas, onChange, onEnter, autoFocus = false }: {
       placeholder={k === "mobile" ? "01xxxxxxxxx" : k === "area" ? "اسم المنطقة الجديدة" : "العنوان بالتفصيل"}
       onChange={(e) => onChange(k === "mobile" ? digitsOnly(e.target.value).slice(0, 11) : e.target.value)}
       onKeyDown={key}
+      onBlur={(e) => onCommit?.(e.target.value)}
       className={`${base} ${bad ? "border-statusRed" : "border-cardBorder"} ${k === "mobile" ? "font-numbers" : ""}`}
     />
   );
 }
 
-// خانة قابلة للتعديل: الضغط بيفتح المدخل، Enter / بره = حفظ، Esc = إلغاء. المتعدل بيتنور كهرماني
-// An editable cell: a click opens the input, Enter / blur saves, Esc cancels. Edited cells glow amber
+// خانة قابلة للتعديل: الضغط بيفتح المدخل، وبيتحفظ لوحده (بره / Enter / اختيار من القايمة)، Esc = إلغاء. المتعدل بيتنور كهرماني
+// An editable cell: a click opens the input; it saves by itself (blur / Enter / picking from the list), Esc cancels
 function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; api: DraftApi; className?: string }) {
   const draft = api.map.get(r.id);
   const drafted = draft?.fields[k];
@@ -201,27 +204,36 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(shown);
   const [err, setErr] = useState("");
-  const save = async () => {
-    if (k === "mobile" && !mobileOk(value)) {
+  const done = useRef(false); // اتحفظ أو اتلغى (عشان الـ blur ميحفظش تاني) - saved or cancelled (so blur doesn't save again)
+  const commit = async (v: string) => {
+    if (done.current) return;
+    if (k === "mobile" && !mobileOk(v)) {
       setErr("لازم 11 رقم ويبدأ بـ 01");
       return;
     }
-    if (value.trim() === shown.trim()) {
-      setEditing(false);
-      return;
+    done.current = true;
+    if (v.trim() !== shown.trim()) {
+      // الرجوع للقيمة اللي في ERPNext = شيل التعديل ده - going back to the ERPNext value = drop this edit
+      const same = v.trim() === currentOf(r, k).trim();
+      if (!(await api.save(r.id, { [k]: same ? "" : v.trim() } as DraftFields))) {
+        done.current = false;
+        return;
+      }
     }
-    // الرجوع للقيمة اللي في ERPNext = شيل التعديل ده - going back to the ERPNext value = drop this edit
-    const same = value.trim() === currentOf(r, k).trim();
-    if (await api.save(r.id, { [k]: same ? "" : value.trim() } as DraftFields)) setEditing(false);
+    setEditing(false);
   };
   if (editing) {
     return (
-      <td className={`px-1 border-b border-cardBorder/60 ${className}`} onKeyDown={(e) => e.key === "Escape" && setEditing(false)}>
-        <div className="flex items-center gap-1">
-          <FieldInput k={k} value={value} areas={api.areas} onChange={(v) => (setValue(v), setErr(""))} onEnter={save} autoFocus />
-          <button type="button" onClick={save} className="shrink-0 px-1.5 rounded-md bg-statusGreen/20 text-statusGreen font-bold" aria-label="حفظ">✓</button>
-          <button type="button" onClick={() => setEditing(false)} className="shrink-0 px-1.5 rounded-md text-gray-400" aria-label="إلغاء">✕</button>
-        </div>
+      <td
+        className={`px-1 border-b border-cardBorder/60 ${className}`}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            done.current = true;
+            setEditing(false);
+          }
+        }}
+      >
+        <FieldInput k={k} value={value} areas={api.areas} onChange={(v) => (setValue(v), setErr(""))} onCommit={commit} autoFocus />
         {err && <p className="text-[11px] text-statusRed">{err}</p>}
       </td>
     );
@@ -232,7 +244,12 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
       <button
         type="button"
         disabled={!api.enabled}
-        onClick={() => (setValue(shown), setErr(""), setEditing(true))}
+        onClick={() => {
+          done.current = false;
+          setValue(shown);
+          setErr("");
+          setEditing(true);
+        }}
         title={drafted !== undefined ? `متعدل (مستني الرفع) — في ERPNext: ${currentOf(r, k) || "—"}` : "اضغط عشان تعدّل"}
         className={`max-w-[220px] truncate rounded-md px-1.5 py-0.5 border border-dashed text-[13px] ${
           drafted !== undefined ? "border-statusAmber bg-statusAmber/15 text-statusAmber font-bold" : shown ? "border-transparent text-gray-300 hover:border-gray-500" : "border-gray-600 text-statusRed hover:border-gray-400"
@@ -246,27 +263,22 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
   );
 }
 
-// "✏️ تعديل": فورم صغير بكل الحقول تحت الصف - "✏️ تعديل": a small form with every field under the row
+// "✏️ تعديل": فورم صغير بكل الحقول تحت الصف، وكل حقل بيتحفظ لوحده - every field under the row, each saving by itself
 function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; cols: number; onClose: () => void }) {
   const d = api.map.get(r.id)?.fields ?? {};
   const init = (k: FieldKey) => d[k] ?? currentOf(r, k);
   const [vals, setVals] = useState<Record<FieldKey, string>>({ mobile: init("mobile"), area: init("area"), address: init("address"), segment: init("segment") });
   const [err, setErr] = useState("");
-  const save = async () => {
-    if (!mobileOk(vals.mobile)) return setErr("الموبايل لازم 11 رقم ويبدأ بـ 01");
-    const out: DraftFields = {};
-    for (const k of ["mobile", "area", "address", "segment"] as FieldKey[]) {
-      const v = vals[k].trim();
-      if (v === init(k).trim()) continue;
-      (out as Record<string, string>)[k] = v === currentOf(r, k).trim() ? "" : v;
-    }
-    if (Object.keys(out).length === 0) return onClose();
-    if (await api.save(r.id, out)) onClose();
+  const commit = async (k: FieldKey, v: string) => {
+    if (k === "mobile" && !mobileOk(v)) return setErr("الموبايل لازم 11 رقم ويبدأ بـ 01");
+    const now = (api.map.get(r.id)?.fields[k] ?? currentOf(r, k)).trim();
+    if (v.trim() === now) return;
+    await api.save(r.id, { [k]: v.trim() === currentOf(r, k).trim() ? "" : v.trim() } as DraftFields);
   };
   const label = (t: string, k: FieldKey) => (
     <label className="flex flex-col gap-0.5 min-w-[150px] flex-1">
       <span className="text-[12px] text-gray-400 font-bold">{t}</span>
-      <FieldInput k={k} value={vals[k]} areas={api.areas} onChange={(v) => (setVals((s) => ({ ...s, [k]: v })), setErr(""))} onEnter={save} />
+      <FieldInput k={k} value={vals[k]} areas={api.areas} onChange={(v) => (setVals((s) => ({ ...s, [k]: v })), setErr(""))} onCommit={(v) => commit(k, v)} />
     </label>
   );
   return (
@@ -278,11 +290,8 @@ function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; col
           {label("📍 المنطقة", "area")}
           {label("🏠 العنوان", "address")}
           {label("النوع", "segment")}
-          <button type="button" onClick={save} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold">
-            حفظ كمسودة
-          </button>
           <button type="button" onClick={onClose} className="px-3 py-1 rounded-xl border border-cardBorder text-gray-300">
-            إلغاء
+            تم ✓
           </button>
           {err && <span className="text-[12px] text-statusRed font-bold">{err}</span>}
         </div>
@@ -291,49 +300,8 @@ function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; col
   );
 }
 
-// شريط التعديلات: العدد، ملف الرفع، "اتعمل الرفع"، والرفع المباشر (لو مسموح) - the edits bar
-export function DraftBar({ api }: { api: DraftApi }) {
-  const n = api.map.size;
-  const fields = Array.from(api.map.values()).reduce((t, d) => t + Object.keys(d.fields).length, 0);
-  const mism = Array.from(api.map.values()).filter((d) => d.mismatch && Object.keys(d.mismatch).length).length;
-  return (
-    <div className="shrink-0 flex flex-wrap items-center gap-2 rounded-2xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-1.5">
-      <span className="text-[15px] font-extrabold text-statusAmber">
-        ✏️ {formatNumber(fields)} تعديل مستني الرفع <span className="text-gray-400 font-bold text-[13px]">({formatNumber(n)} عميل)</span>
-      </span>
-      {mism > 0 && <span className="text-[12px] font-bold text-statusRed">⚠ {formatNumber(mism)} لسه مختلفين عن ERPNext</span>}
-      <span className="text-[12px] text-gray-400">اضغط على أي خانة (الموبايل / المنطقة / العنوان / النوع) عشان تعدّلها — بتتحفظ عندنا لحد ما ترفعها</span>
-      <span className="ms-auto flex flex-wrap items-center gap-2">
-        <a
-          href={n > 0 ? "/api/customers/drafts" : undefined}
-          download
-          aria-disabled={n === 0}
-          className={`px-3 py-1 rounded-xl text-[14px] font-extrabold ${n > 0 ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : "bg-card text-gray-500 pointer-events-none"}`}
-          title="zip فيه Territory / Customer / Address CSV + README-ar.txt بترتيب الرفع في ERPNext → Data Import"
-        >
-          ⬇️ ملف الرفع لـ ERPNext
-        </a>
-        <button
-          type="button"
-          disabled={n === 0 || api.busy}
-          onClick={api.verify}
-          className="px-3 py-1 rounded-xl border border-statusGreen/60 text-statusGreen text-[14px] font-extrabold disabled:opacity-40"
-          title="بعد ما ترفع الملفات: بيراجع ERPNext، اللي اتطابق بيتشال والباقي بيفضل مع الفرق"
-        >
-          {api.busy ? "جاري المراجعة..." : "✓ اتعمل الرفع"}
-        </button>
-        {api.directWrite && (
-          <button type="button" disabled={n === 0 || api.busy} onClick={api.push} className="px-3 py-1 rounded-xl border border-statusRed/60 text-statusRed text-[14px] font-extrabold disabled:opacity-40">
-            🚀 رفع مباشر
-          </button>
-        )}
-      </span>
-    </div>
-  );
-}
-
 // ===== 🛠️ مراجعة وتصحيح - the review list =====
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Map<string, ReviewEntry>;
   reps: Map<string, CustomersRep>;
@@ -346,6 +314,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   onUnreview: (ids: string[]) => void;
   routeOf?: (r: CustomerRow) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
   drafts: DraftApi; // التعديل جوه الجدول - inline editing
+  header?: ReactNode; // تقدم المراجعة وزرار ملف الرفع (صفحة الخط) - review progress and the download button (the route page)
 }) {
   const [showReviewed, setShowReviewed] = useState(false);
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
@@ -386,7 +355,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         </label>
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
-      <DraftBar api={drafts} />
+      {header}
       <div className="flex-1 min-h-0 overflow-y-auto rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
         {ISSUES.map((i) => {
           const rows = visible(i.key);

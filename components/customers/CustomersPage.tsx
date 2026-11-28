@@ -869,8 +869,9 @@ const vanNumber = (van: string) => /\d+/.exec(van)?.[0] ?? "";
 // شاشة واسعة (4 في صف): العنوان فوق والمندوب تحته. أقل من 1600 (2×2): العنوان والمندوب في سطر واحد عشان الكارت يكفي
 // A route card: the route is the big title ("خط 1" in its color), the rep with photo and van under it; then a 3×2
 // stats grid, the areas line and "افتح الخط". Wide (4 in a row): title above the rep. Under 1600 (2×2): one row
-function RouteCard({ name, rep, rows, onOpen, presence, arrived = false }: {
+function RouteCard({ name, rep, rows, onOpen, presence, arrived = false, reviewPct }: {
   name: string; rep: CustomersRep; rows: CustomerRow[]; onOpen: () => void; presence?: RepPresence; arrived?: boolean;
+  reviewPct?: number; // تقدم مراجعة الخط (customers.showReview) - the route's review progress
 }) {
   // بصم النهارده = العربية ماشية ومنورة (وأول ما يبصم والصفحة مفتوحة: فلاش الفوانيس الأول)، من غير أي كلام
   // Punched today = the van drives with its lights on (a headlight flash first if it arrives while open), no text
@@ -953,6 +954,14 @@ function RouteCard({ name, rep, rows, onOpen, presence, arrived = false }: {
       {/* المناطق في سطر واحد (بيتقطع بـ ...) - the areas on one line (ellipsis) */}
       <p className="shrink-0 text-[14px] max-[1599px]:text-[13px] text-gray-300 truncate leading-[1.6]" title={areasText}>
         📍 <span className="font-bold text-white">{formatNumber(areas.length)} منطقة</span>
+        {reviewPct !== undefined && (
+          <span
+            className={`ms-2 rounded-full px-2 text-[12px] font-extrabold ${reviewPct >= 100 ? "bg-statusGreen/20 text-statusGreen" : "bg-statusAmber/15 text-statusAmber"}`}
+            title="تقدم مراجعة وتصحيح الخط"
+          >
+            🛠️ {reviewPct}%
+          </span>
+        )}
       </p>
       <p className="shrink-0 text-center text-[14px] max-[1599px]:text-[13px] font-bold opacity-80 group-hover:opacity-100 leading-[1.4]" style={{ color: rep.color }}>
         افتح الخط ←
@@ -1062,6 +1071,7 @@ const SEG_DETAILS_KEY = "elsafwa:customers-seg-details";
 const SHOW_PRINT = dashboardConfig.customers.showPrintButton;
 // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (اقفله لما المراجعة تخلص) - the review button in each route header (hide when done)
 const SHOW_REVIEW = dashboardConfig.customers.showReview;
+const DOWNLOADED_KEY = "elsafwa:review-downloaded";
 
 const GLOBAL_TITLES: Record<GlobalView, string> = {
   all: "📋 كل العملاء",
@@ -1274,43 +1284,91 @@ export default function CustomersPage() {
   );
   // ===== التعديلات المستنية الرفع لـ ERPNext - the edits waiting for the ERPNext upload =====
   const [draftBusy, setDraftBusy] = useState(false);
+  // "✓ اتحفظ" صغيرة بعد كل تعديل - a tiny "✓ اتحفظ" after every edit
+  const [savedAt, setSavedAt] = useState(0);
+  useEffect(() => {
+    if (!savedAt) return;
+    const t = setTimeout(() => setSavedAt(0), 1600);
+    return () => clearTimeout(t);
+  }, [savedAt]);
+  // خط نزّل ملفه ولسه مأكدش إنه رفعه (محفوظ في المتصفح) - routes whose file was downloaded but not yet confirmed (localStorage)
+  const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    try {
+      setDownloaded(JSON.parse(window.localStorage.getItem(DOWNLOADED_KEY) ?? "{}"));
+    } catch {}
+  }, []);
+  const markDownloaded = useCallback((route: string, on: boolean) => {
+    setDownloaded((was) => {
+      const next = { ...was, [route]: on };
+      try {
+        window.localStorage.setItem(DOWNLOADED_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const draftApi: DraftApi = useMemo(() => {
     const areas = Array.from(new Set([...(data?.territories ?? []), ...(data?.customers ?? []).map((r) => r.area).filter((a): a is string => !!a)])).sort((a, b) =>
       a.localeCompare(b, "ar")
     );
-    const after = (verb: string, out: { result?: { cleared: number; remaining: number }; pushed?: { done: number; errors: string[] } }) => {
-      const r = out.result;
-      const errs = out.pushed?.errors ?? [];
-      const pushed = out.pushed ? `اترفع ${out.pushed.done} عميل${errs.length ? ` — ${errs.length} أخطاء:\n${errs.slice(0, 5).join("\n")}` : ""}\n` : "";
-      if (r) alert(`${verb}\n${pushed}✓ ${r.cleared} تعديل اتطابق مع ERPNext واتشال\n${r.remaining ? `⚠ ${r.remaining} لسه مختلف (الفرق ظاهر تحت الخانة)` : "مفيش حاجة فاضلة"}`);
-    };
-    const run = async (action: "verify" | "push") => {
-      setDraftBusy(true);
-      try {
-        const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
-        const out = await res.json().catch(() => ({}));
-        if (!res.ok) return alert(out.error ?? `حصلت مشكلة (${res.status})`);
-        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
-        mutate(); // بيانات العملاء الجديدة من ERPNext - the fresh customers data
-        after(action === "push" ? "🚀 الرفع المباشر خلص" : "✓ المراجعة على ERPNext خلصت", out);
-      } finally {
-        setDraftBusy(false);
-      }
-    };
     return {
       map: new Map((basketData?.drafts ?? []).map((d) => [d.id, d])),
       areas,
       enabled: !!basketData?.enabled,
       directWrite: !!basketData?.directWrite,
-      busy: draftBusy,
-      save: (id: string, fields: DraftFields) => postBasket({ action: "draft", id, fields, by: reviewerName() }),
-      undo: (id: string) => void postBasket({ action: "undraft", ids: [id] }),
-      verify: () => void run("verify"),
-      push: () => {
-        if (window.confirm("هترفع كل التعديلات المستنية على ERPNext مباشرة (Customer / Address / Territory).\nمتأكد؟")) void run("push");
+      save: async (id: string, fields: DraftFields) => {
+        const ok = await postBasket({ action: "draft", id, fields, by: reviewerName() });
+        if (ok) setSavedAt(Date.now());
+        return ok;
       },
+      undo: (id: string) => void postBasket({ action: "undraft", ids: [id] }),
     };
-  }, [data, basketData, draftBusy, postBasket, mutateBasket, mutate]);
+  }, [data, basketData, postBasket]);
+  // ملف الرفع لخط واحد (بعد ما مراجعته تخلص) - one route's import file (once its review is done)
+  const downloadRoute = useCallback(
+    async (route: string) => {
+      setDraftBusy(true);
+      try {
+        const res = await fetch(`/api/customers/drafts?route=${encodeURIComponent(route)}`);
+        if (!res.ok) {
+          const out = await res.json().catch(() => ({}));
+          return alert(out.error ?? `حصلت مشكلة (${res.status})`);
+        }
+        const blob = await res.blob();
+        const name = decodeURIComponent((res.headers.get("Content-Disposition") ?? "").match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? "erpnext-import.zip");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        markDownloaded(route, true);
+      } finally {
+        setDraftBusy(false);
+      }
+    },
+    [markDownloaded]
+  );
+  // "✓ رفعته على ERPNext": مراجعة تعديلات الخط على ERPNext - re-check the route's edits against ERPNext
+  // action "push" = الرفع المباشر (customers.directWrite)، وبعده نفس المراجعة - the direct write, then the same re-check
+  const verifyRoute = useCallback(
+    async (route: string, action: "verify" | "push" = "verify") => {
+      if (action === "push" && !window.confirm("هترفع تعديلات الخط ده على ERPNext مباشرة (Customer / Address / Territory).\nمتأكد؟")) return;
+      setDraftBusy(true);
+      try {
+        const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, route }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return alert(out.error ?? `حصلت مشكلة (${res.status})`);
+        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
+        mutate();
+        const r = out.result as { cleared: number; remaining: number } | undefined;
+        if (r && r.remaining === 0) markDownloaded(route, false);
+        if (r) alert(`✓ ${r.cleared} تعديل اتطابق مع ERPNext واتشال\n${r.remaining ? `⚠ ${r.remaining} لسه مختلف (الفرق ظاهر تحت الخانة)` : "مفيش حاجة فاضلة"}`);
+      } finally {
+        setDraftBusy(false);
+      }
+    },
+    [mutateBasket, mutate, markDownloaded]
+  );
 
   const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
   const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
@@ -1336,15 +1394,26 @@ export default function CustomersPage() {
   const onNoteSaved = useCallback((id: string, note: CustomerNote | null) => setLocalNotes((was) => ({ ...was, [id]: note })), []);
   const open = nav.customer ? rawById.get(nav.customer) : undefined;
   // مشاكل كل خط، والعدد اللي لسه متراجعش (للصندوق في الصفحة الرئيسية ولصفحة المراجعة) - every route's problems + unreviewed counts
+  // اتراجع = ✓ تمام أو متعدل أو في السلة. count = اللي لسه، total / done للتقدم
+  // Reviewed = ✓ تمام, edited or in the basket. count = what's left; total / done for the progress
+  const routeIdsOf = useCallback(
+    (route: string) => new Set(all.filter((r) => (r.repId === route && !r.isDistributor && !isMisfit(r)) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id)),
+    [all]
+  );
   const reviewAll = useMemo(() => {
+    const drafted = new Set((basketData?.drafts ?? []).map((d) => d.id));
     const perRoute = (data?.routes ?? []).map((rt) => {
       const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
-      const ids = new Set(Object.values(issues).flat().filter((r) => !reviewed.has(r.id)).map((r) => r.id));
-      return { ...rt, issues, count: ids.size, ids };
+      const issueIds = new Set(Object.values(issues).flat().map((r) => r.id));
+      const ids = new Set(Array.from(issueIds).filter((id) => !reviewed.has(id) && !drafted.has(id)));
+      const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
+      const total = issueIds.size + inBasket;
+      const done = total - ids.size;
+      return { ...rt, issues, count: ids.size, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
     });
     const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
     return { perRoute, count: allIds.size };
-  }, [data, byRoute, all, reviewed]);
+  }, [data, byRoute, all, reviewed, basketData]);
 
   // ===== تفصيل المؤشرات بالخط - the KPI breakdown by route =====
   const defs = useMemo(() => kpiDefs(), []);
@@ -1438,6 +1507,7 @@ export default function CustomersPage() {
                     onOpen={() => go({ route: route.repId })}
                     presence={presence[route.repId]}
                     arrived={arrived.has(route.repId)}
+                    reviewPct={SHOW_REVIEW ? reviewAll.perRoute.find((x) => x.repId === route.repId)?.pct : undefined}
                   />
                 );
               })}
@@ -1777,7 +1847,61 @@ export default function CustomersPage() {
                 onBasket={(ids) => setBasketAsk(ids)}
                 onReview={markReviewed}
                 onUnreview={unmarkReviewed}
-              drafts={draftApi}
+                drafts={draftApi}
+                header={(() => {
+                  const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
+                  const total = pr?.total ?? 0;
+                  const done = pr?.done ?? 0;
+                  const complete = total > 0 && done >= total;
+                  const edits = (basketData?.drafts ?? []).filter((d) => routeIdsOf(routeRep.id).has(d.id)).length;
+                  return (
+                    // تقدم المراجعة وزرار ملف الرفع (بيتفتح لما كل العملاء يتراجعوا) - progress and the download (enabled once all are reviewed)
+                    <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
+                      <div className="min-w-[220px] flex-1 max-w-[420px]">
+                        <p className="text-[14px] font-bold text-gray-300 leading-[1.6]">
+                          اتراجع <N value={done} className="text-white font-extrabold" /> من <N value={total} className="text-white font-extrabold" />
+                          <span className="text-gray-500 font-bold"> · {pr?.pct ?? 0}%</span>
+                        </p>
+                        <div className="h-1.5 rounded-full bg-background overflow-hidden">
+                          <div className="h-full rounded-full bg-statusGreen transition-[width]" style={{ width: `${pr?.pct ?? 0}%` }} />
+                        </div>
+                      </div>
+                      <span className="text-[12px] text-gray-500">اتراجع = ✓ تمام، أو اتعدّل، أو اتنقل للسلة · التعديلات بتتحفظ لوحدها</span>
+                      <span className="ms-auto flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!complete || draftBusy}
+                          onClick={() => downloadRoute(routeRep.id)}
+                          title={complete ? `${edits} عميل متعدل — zip فيه ملفات Data Import + README-ar` : "خلّص مراجعة كل العملاء الأول"}
+                          className="px-3 py-1.5 rounded-xl text-[14px] font-extrabold disabled:cursor-not-allowed enabled:bg-gradient-to-l enabled:from-brandOrange enabled:to-brandDeepOrange enabled:text-white disabled:bg-card disabled:text-gray-500 disabled:border disabled:border-cardBorder"
+                        >
+                          📦 خلصت مراجعة الخط — حمّل ملف الرفع
+                        </button>
+                        {downloaded[routeRep.id] && (
+                          <button
+                            type="button"
+                            disabled={draftBusy}
+                            onClick={() => verifyRoute(routeRep.id)}
+                            className="px-3 py-1.5 rounded-xl border border-statusGreen/60 text-statusGreen text-[14px] font-extrabold disabled:opacity-40"
+                            title="بعد ما ترفع الملفات على ERPNext: بيراجع، واللي اتطابق بيتشال"
+                          >
+                            {draftBusy ? "جاري المراجعة..." : "✓ رفعته على ERPNext"}
+                          </button>
+                        )}
+                        {basketData?.directWrite && (
+                          <button
+                            type="button"
+                            disabled={!complete || draftBusy}
+                            onClick={() => verifyRoute(routeRep.id, "push")}
+                            className="px-3 py-1.5 rounded-xl border border-statusRed/60 text-statusRed text-[14px] font-extrabold disabled:opacity-40"
+                          >
+                            🚀 رفع مباشر
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })()}
               />
             </div>
           ) : nav.view === "basket" ? (
@@ -2044,6 +2168,11 @@ export default function CustomersPage() {
         <main className="relative flex-1 min-h-0 flex flex-col gap-3 p-4 overflow-y-auto">{body}</main>
       )}
 
+      {savedAt > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] rounded-full border border-statusGreen/50 bg-card px-4 py-1.5 text-[14px] font-extrabold text-statusGreen shadow-2xl pointer-events-none">
+          ✓ اتحفظ
+        </div>
+      )}
       {basketAsk && <ReasonDialog count={basketAsk.length} onConfirm={toBasket} onClose={() => setBasketAsk(null)} />}
       {open && data && (
         <CustomerPanel
