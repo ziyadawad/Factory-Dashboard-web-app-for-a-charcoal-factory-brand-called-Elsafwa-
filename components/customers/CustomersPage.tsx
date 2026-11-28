@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
+import Link from "next/link";
 import { ArrowRight, Download, MapPin, Phone, RefreshCw, Search, Users } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "@/lib/arabic";
@@ -797,10 +798,8 @@ function RouteCard({ name, rep, rows, onOpen, presence, arrived = false }: {
     { label: "📦 باكت الشهر", value: month, cls: "text-brandYellow" },
     { label: "💰 المديونية", value: k.debt, cls: "text-brandOrange" },
   ];
-  const areasText = areas
-    .slice(0, 3)
-    .map((a) => `${a.label} ${formatNumber(a.count)}`)
-    .join(" · ");
+  // أسامي المناطق في التلميح بس (السطر فيه العدد بس) - area names only on hover (the line shows just the count)
+  const areasText = areas.map((a) => `${a.label} ${formatNumber(a.count)}`).join(" · ");
   return (
     <button
       type="button"
@@ -857,7 +856,6 @@ function RouteCard({ name, rep, rows, onOpen, presence, arrived = false }: {
       {/* المناطق في سطر واحد (بيتقطع بـ ...) - the areas on one line (ellipsis) */}
       <p className="shrink-0 text-[14px] max-[1599px]:text-[13px] text-gray-300 truncate leading-[1.6]" title={areasText}>
         📍 <span className="font-bold text-white">{formatNumber(areas.length)} منطقة</span>
-        {areasText && <span className="text-gray-400"> — {areasText}</span>}
       </p>
       <p className="shrink-0 text-center text-[14px] max-[1599px]:text-[13px] font-bold opacity-80 group-hover:opacity-100 leading-[1.4]" style={{ color: rep.color }}>
         افتح الخط ←
@@ -976,6 +974,35 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   basket: "🗑️ سلة العملاء — كل الخطوط",
   distributors: "🚛 الموزعين",
 };
+
+// هيكل خفيف مكان الصفحة لحد ما بيانات العملاء توصل أول مرة (بعد كده بتيجي من الكاش على طول)
+// A light skeleton until the customers data arrives the first time (afterwards it comes from the cache at once)
+function CustomersSkeleton() {
+  const bar = "rounded-2xl bg-white/[0.06] animate-pulse";
+  return (
+    <div className="absolute inset-0 p-4 flex flex-col gap-3" aria-label="جاري تحميل العملاء">
+      <div className={`${bar} h-8 w-64`} />
+      <div className="grid grid-cols-6 gap-3">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className={`${bar} h-[104px]`} />
+        ))}
+      </div>
+      <div className="flex-1 min-h-0 flex gap-4">
+        <div className="flex-1 grid grid-cols-4 max-[1599px]:grid-cols-2 gap-3">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className={`${bar} h-full rounded-3xl`} />
+          ))}
+        </div>
+        <div className="w-[300px] max-[1599px]:w-[250px] flex flex-col gap-3">
+          <div className={`${bar} flex-1`} />
+          <div className={`${bar} h-36`} />
+          <div className={`${bar} h-16`} />
+        </div>
+      </div>
+      <p className="sr-only">جاري تحميل العملاء...</p>
+    </div>
+  );
+}
 
 export default function CustomersPage() {
   const { data, error, isLoading, mutate } = useSWR<CustomersData>("/api/customers", fetcher, {
@@ -1198,13 +1225,15 @@ export default function CustomersPage() {
     body = (
       <>
         <div className="shrink-0 flex items-center gap-3">
-          <a
+          {/* رجوع جوه الأبلكيشن (من غير تحميل الصفحة من الأول، وملء الشاشة بيفضل) - in-app back (no reload, fullscreen stays) */}
+          <Link
             href="/?page=sales"
+            prefetch
             className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-xl border border-cardBorder bg-card text-gray-300 hover:text-white hover:bg-cardBorder text-[14px] font-bold"
             title="رجوع لصفحة مبيعات المناديب"
           >
             <ArrowRight size={16} /> رجوع
-          </a>
+          </Link>
           <h1 className="text-[24px] font-extrabold text-white flex items-center gap-2">
             <Users className="text-brandOrange" size={24} /> العملاء
           </h1>
@@ -1241,24 +1270,25 @@ export default function CustomersPage() {
             <button
               type="button"
               onClick={() => go({ view: "distributors" })}
-              className="rounded-2xl border-2 border-cyan-400/60 bg-cyan-400/10 hover:bg-cyan-400/20 p-4 max-[1599px]:p-3 flex flex-col gap-2 text-start transition-colors"
+              // بياخد الطول اللي فاضل في العمود (لحد آخر كروت الخطوط) - takes the column's remaining height (down to the route cards' bottom)
+              className="flex-1 min-h-0 rounded-2xl border-2 border-cyan-400/60 bg-cyan-400/10 hover:bg-cyan-400/20 px-5 py-6 max-[1599px]:p-3 flex flex-col justify-center gap-4 max-[1599px]:gap-2 text-start transition-colors overflow-hidden"
               style={{ boxShadow: "0 0 26px rgba(6,182,212,0.22)" }}
             >
               <span className="flex items-center gap-3">
-                <span className="text-[56px] max-[1599px]:text-[40px] leading-none">🚛</span>
-                <span className="text-[24px] max-[1599px]:text-[19px] font-extrabold text-white whitespace-nowrap">الموزعين</span>
+                <span className="text-[72px] max-[1599px]:text-[40px] leading-none">🚛</span>
+                <span className="text-[30px] max-[1599px]:text-[19px] font-extrabold text-white whitespace-nowrap">الموزعين</span>
               </span>
-              <span className="flex flex-col leading-[1.2]">
+              <span className="flex flex-col leading-[1.2] gap-1 max-[1599px]:gap-0">
                 <span className="whitespace-nowrap">
-                  <N value={distributors.length} className="text-[40px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
-                  <span className="text-[16px] max-[1599px]:text-[14px] text-gray-300 font-bold">موزع</span>
+                  <N value={distributors.length} className="text-[54px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
+                  <span className="text-[18px] max-[1599px]:text-[14px] text-gray-300 font-bold">موزع</span>
                 </span>
                 <span className="whitespace-nowrap">
-                  <N value={distributors.reduce((t, r) => t + r.month.packets, 0)} className="text-[40px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />{" "}
-                  <span className="text-[16px] max-[1599px]:text-[14px] text-gray-300 font-bold">باكت الشهر</span>
+                  <N value={distributors.reduce((t, r) => t + r.month.packets, 0)} className="text-[54px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />{" "}
+                  <span className="text-[18px] max-[1599px]:text-[14px] text-gray-300 font-bold">باكت الشهر</span>
                 </span>
               </span>
-              <span className="text-[13px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
+              <span className="text-[15px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
             </button>
             {/* "🛠️ مراجعة وتصحيح" لكل الخطوط: العدد اللي لسه متراجعش، ولكل خط - the review for every route: unreviewed count, per route */}
             <button
@@ -1675,7 +1705,7 @@ export default function CustomersPage() {
               </button>
             </>
           ) : (
-            <p>جاري تحميل العملاء...</p>
+            <CustomersSkeleton />
           )}
         </div>
       ) : (

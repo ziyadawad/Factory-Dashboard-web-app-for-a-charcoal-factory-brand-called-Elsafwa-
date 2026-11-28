@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import Link from "next/link";
 import { usePolling } from "@/lib/usePolling";
 import Header from "@/components/Header";
 import AttendanceSection from "@/components/AttendanceSection";
@@ -584,13 +585,15 @@ export default function Dashboard() {
             {pageId === "sales" && (
               <div className="flex flex-col items-stretch gap-1">
                 <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />
-                <a
+                {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
+                <Link
                   href="/customers"
+                  prefetch
                   className="px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
                   title="قاعدة بيانات العملاء بالمندوب والمنطقة"
                 >
                   👥 العملاء
-                </a>
+                </Link>
               </div>
             )}
             {pageId === "production" && (
