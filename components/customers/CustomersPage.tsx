@@ -672,8 +672,11 @@ function SegCard({ title, color, rows, selected, onClick, inactiveDays }: {
       <p className="text-[20px] font-extrabold leading-[1.5]" style={{ color }}>
         {title} <span className="text-[14px] text-gray-400 font-bold">({formatNumber(st.customers)} عميل)</span>
       </p>
-      <div className="grid grid-cols-6 max-[1599px]:grid-cols-3 gap-x-3 gap-y-1">
-        {cell("نشطين", <N value={st.active} className="text-[18px] font-extrabold text-statusGreen" />)}
+      {/* 8 أرقام في صفين: نشطين، مش نشطين، متوقفين، باكت، مبلغ، متوسط الفاتورة، المديونية، مناطق - 8 numbers in two rows */}
+      <div className="grid grid-cols-4 gap-x-3 gap-y-1">
+        {cell("🟢 نشطين", <N value={st.active} className="text-[18px] font-extrabold text-statusGreen" />)}
+        {cell("🟡 مش نشطين", <N value={rows.filter((r) => r.activity === "notActive").length} className="text-[18px] font-extrabold text-statusAmber" />)}
+        {cell("🔴 متوقفين", <N value={rows.filter((r) => r.activity === "stopped").length} className="text-[18px] font-extrabold text-statusRed" />)}
         {cell("باكت الشهر", <N value={st.month} className="text-[18px] font-extrabold text-brandYellow" />)}
         {cell("مبلغ الشهر", <N value={st.amount} className="text-[18px] font-extrabold text-white" />)}
         {cell("متوسط الفاتورة", <N value={avg} className="text-[18px] font-extrabold text-gray-200" />)}
