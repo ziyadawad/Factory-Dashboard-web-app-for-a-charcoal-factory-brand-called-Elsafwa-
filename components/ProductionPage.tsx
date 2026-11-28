@@ -24,7 +24,7 @@ import { OfflineBadge } from "./OfflineBadge";
 import { sameExit } from "@/lib/kiln-alert";
 import TrolleyIllustration from "./TrolleyIllustration";
 import ScaleScene from "./ScaleScene";
-import { GREEN_CHIP, TypeBadge } from "./TypeBadge";
+import { GREEN_CHIP, TypeBadge, TypeIcon } from "./TypeBadge";
 import { progressText } from "@/lib/batches";
 
 // صفحة الإنتاج والأفران: الأفران (يمين)، طرحات النهارده (الكارت الكبير في النص)، آخر وزنة والأرقام (شمال).
@@ -356,14 +356,14 @@ function KilnTile({ kiln, today, sizes, onOpen }: { kiln: KilnSummary; today: st
 }
 
 // طرحات النهارده (الكارت الكبير في النص): كارت لكل طرحة بيملا الارتفاع — طرحة واحدة = المساحة كلها، اتنين = النص لكل
-// واحدة، وهكذا (كل واحدة batchRowMin على الأقل، والزيادة "+N طرحة تانية"). في الكارت:
+// واحدة، وهكذا. كل الطرحات ظاهرة دايما: 5–8 عمودين، و9+ سطر لكل طرحة (production.batchLayout). في الكارت:
 // - سطر العنوان: "الطرحة الأولى" · الساعة · "فرن 4" · "غرفة 1" · النوع بنقطة لونه (الكلمة كاملة) · المجموع "1,715 كجم"
 // - رسمة لكل ترول (TrolleyIllustration) جنب بعض، وتحت كل واحدة "ترول 6" و"610 كجم". الترول اللي لسه مجاش = إطار
 //   متقطع "مستني". الرسومات بتكبر وتصغر مع ارتفاع الكارت، والكلام تحتها بيكبر معاه بين trolleyLabelMin و Max
-// Today's batches (the big middle card): one card per batch filling the height (1 = all of it, 2 = half each, ...;
-// each at least batchRowMin, the rest "+N"). Title line: ordinal · time · kiln · room · type · total; then one
+// Today's batches (the big middle card): one card per batch filling the height (1 = all of it, 2 = half each, ...).
+// Title line: ordinal · time · kiln · room · type · total; then one
 // trolley drawing per trolley with its number and weight (a missing one = a dashed "مستني"). Drawings scale with the
-// card height and the labels grow with it between trolleyLabelMin and trolleyLabelMax
+// card height and the labels grow with it between trolleyLabelMin and trolleyLabelMax. Every batch is always shown: 5–8 = two columns, 9+ = one line each (production.batchLayout)
 function BatchList({
   batches,
   allBatches,
@@ -397,7 +397,6 @@ function BatchList({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
-  const moreHeight = Math.round(sizes.batchMoreFontSize * 2);
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -410,22 +409,171 @@ function BatchList({
     return () => observer.disconnect();
   }, []);
 
-  // كام كارت ياخد مكانه، وكل واحد بيملا نصيبه من الارتفاع - how many fit; each fills its share of the height
+  // ===== الشكل حسب العدد (كل الطرحات ظاهرة دايما، من غير سكرول) - the layout by count (every batch always shown, no scroll) =====
+  // 1–4: كارت كبير لكل طرحة في سطر · 5–8: عمودين كروت أصغر · 9+: سطر لكل طرحة والأحدث أكبر فوق.
+  // ولو المساحة مش كفاية للشكل ده بينزل للي بعده - 1–4: a big card per row · 5–8: two columns of smaller cards ·
+  // 9+: one line per batch with the newest bigger on top; when the space is too small it steps down to the next layout
   const n = batches.length;
-  let shown = n;
-  let row = 0;
-  if (height > 0 && n > 0) {
-    if (n * sizes.batchRowMin + (n - 1) * gap <= height) {
-      row = Math.floor((height - (n - 1) * gap) / n);
-    } else {
-      shown = Math.max(1, Math.floor((height - moreHeight + gap) / (sizes.batchRowMin + gap)));
-      row = Math.floor((height - moreHeight - shown * gap) / shown);
-    }
-  }
-  const hidden = n - shown;
-  // كلام الترول بيكبر مع ارتفاع الكارت - the trolley labels grow with the card height
-  const label = Math.round(Math.min(sizes.trolleyLabelMax, Math.max(sizes.trolleyLabelMin, row * 0.06)));
+  const T = dashboardConfig.production.batchLayout;
+  let mode: "full" | "grid" | "lines" = n <= T.fullMax ? "full" : n <= T.gridMax ? "grid" : "lines";
+  const fullRow = n > 0 ? Math.floor((height - (n - 1) * gap) / n) : 0;
+  if (mode === "full" && fullRow < T.fullMinHeight) mode = "grid";
+  const gridRows = Math.ceil(n / 2);
+  const gridCell = gridRows > 0 ? Math.floor((height - (gridRows - 1) * gap) / gridRows) : 0;
+  if (mode === "grid" && gridCell < T.gridMinHeight) mode = "lines";
+
+  // السطور: الأحدث فوق أكبر، والباقي بيتقسموا على الارتفاع (عمودين لو السطر هيبقى أصغر من lineMinHeight)
+  // Lines: the newest on top, bigger; the rest share the height (two columns if a line would drop under lineMinHeight)
+  const lineGap = 4;
+  const topLine = Math.round(Math.min(T.topLineMax, Math.max(T.lineMinHeight * 1.6, height * 0.14)));
+  const rest = Math.max(0, n - 1);
+  const restHeight = height - topLine - gap;
+  const oneCol = rest > 0 ? (restHeight - (rest - 1) * lineGap) / rest : 0;
+  const lineCols = oneCol >= T.lineMinHeight ? 1 : 2;
+  const linesPerCol = Math.ceil(rest / lineCols);
+  const line = Math.floor(Math.min(T.lineMax, linesPerCol > 0 ? (restHeight - (linesPerCol - 1) * lineGap) / linesPerCol : 0));
+  const lineFont = Math.round(Math.min(T.lineFontMax, Math.max(T.lineFontMin, line * 0.42)));
+  const topFont = Math.round(Math.min(T.lineFontMax * 1.1, Math.max(T.lineFontMin + 2, topLine * 0.3)));
+
   const px = (v: number) => ({ fontSize: v });
+
+  // كارت طرحة كامل (الشكلين الأولين): العنوان ورسمة لكل ترول بتكبر وتصغر مع الكارت
+  // A full batch card (the first two layouts): the title line and a drawing per trolley scaling with the card
+  const card = (batch: ProductionBatch, index: number, h: number) => {
+    const key = batchKey(batch);
+    const alerting = !!alertExit && batch.trolleys.some((t) => sameExit(t, alertExit));
+    const missing = batch.size !== null ? Math.max(0, batch.size - batch.count) : 0;
+    const label = Math.round(Math.min(sizes.trolleyLabelMax, Math.max(sizes.trolleyLabelMin * (mode === "grid" ? 0.8 : 1), h * 0.06)));
+    return (
+      <div
+        key={key}
+        className={`cq-box flex flex-col gap-1.5 px-4 py-2.5 rounded-2xl border-2 min-w-0 min-h-0 overflow-hidden ${
+          index === 0 ? "border-brandOrange bg-brandOrange/10 shadow-[0_0_18px_2px_rgba(255,122,0,0.28)]" : "border-cardBorder bg-background/60"
+        } ${fresh.has(key) ? "animate-exit-in" : ""} ${alerting ? "exit-alert-row" : ""}`}
+        style={{ height: h }}
+      >
+        {/* سطر العنوان: الشرايح على اليمين (بتصغر مع عرض الكارت وبتنزل سطر لو لازم)، والمجموع على الشمال عمره ما يتقص
+            The title line: chips on the right (shrink with the card, wrap when needed); the total on the left never cut */}
+        <div className="shrink-0 flex items-center gap-3 min-w-0 font-bold leading-none">
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1.5 min-[1600px]:gap-x-3">
+            <span
+              className={`cq-fs whitespace-nowrap font-extrabold ${batch.complete ? "text-brandOrange" : "text-statusAmber"}`}
+              style={cqf(sizes.batchTitleFontSize, sizes.batchTitleRowWidth)}
+            >
+              {batchOrdinal(batch, allBatches)}
+              {!batch.complete && <span className="font-bold"> ({num(progressText(batch))})</span>}
+            </span>
+            <span className="cq-fs whitespace-nowrap text-white font-extrabold" style={cqf(sizes.batchTimeFontSize, sizes.batchTitleRowWidth)}>
+              {num(formatTime12(batch.time))}
+            </span>
+            <span className={`cq-fs shrink-0 px-2 py-1 ${GREEN_CHIP}`} style={cqf(sizes.batchKilnFontSize, sizes.batchTitleRowWidth)}>
+              {toEnglishDigits(batch.kiln || "—")}
+            </span>
+            {batch.room && (
+              <span className={`cq-fs shrink-0 px-2 py-1 ${GREEN_CHIP}`} style={cqf(sizes.batchKilnFontSize, sizes.batchTitleRowWidth)}>
+                غرفة {num(toEnglishDigits(batch.room))}
+              </span>
+            )}
+            <TypeBadge
+              label={batch.type}
+              iconSize={Math.round(sizes.batchTypeFontSize * 1.1)}
+              className="cq-fs shrink-0 font-extrabold"
+              style={cqf(sizes.batchTypeFontSize, sizes.batchTitleRowWidth)}
+            />
+          </div>
+          <span className="cq-fs shrink-0 whitespace-nowrap font-extrabold text-white" style={cqf(sizes.batchTotalFontSize, sizes.batchTitleRowWidth)}>
+            {batch.weighed > 0 ? (
+              <>
+                {num(formatKg(batch.kg))} <span className="text-gray-400 font-bold text-[0.55em]">كجم</span>
+              </>
+            ) : (
+              <span className="text-gray-500 text-[0.6em]">بدون وزن</span>
+            )}
+          </span>
+        </div>
+        {/* الترولات: رسمة لكل ترول وتحتها رقمه ووزنه - the trolleys: a drawing each, number and weight under it */}
+        <div className="flex-1 min-h-0 flex items-stretch justify-center gap-4 min-w-0">
+          {batch.trolleys.map((t, i) => {
+            const isNew = !!alertExit && sameExit(t, alertExit);
+            return (
+              <div key={exitKey(t)} className="flex-1 min-w-0 min-h-0 flex flex-col items-center">
+                <TrolleyIllustration highlight={isNew} className="flex-1 min-h-0 w-full" />
+                <p className="shrink-0 font-bold text-gray-200 whitespace-nowrap leading-tight" style={px(label)}>
+                  ترول {num(toEnglishDigits(t.trolley || String(i + 1)))}
+                </p>
+                <p className="shrink-0 font-extrabold text-white whitespace-nowrap leading-tight" style={px(label * 1.1)}>
+                  {num(t.kg !== null ? formatKg(t.kg) : "—")} <span className="text-gray-400 font-bold text-[0.7em]">كجم</span>
+                </p>
+              </div>
+            );
+          })}
+          {Array.from({ length: missing }, (_, i) => (
+            <div key={`wait-${i}`} className="flex-1 min-w-0 min-h-0 flex flex-col items-center">
+              <TrolleyIllustration waiting className="flex-1 min-h-0 w-full" />
+              <p className="shrink-0 font-bold text-statusAmber whitespace-nowrap leading-tight" style={px(label)}>
+                ترول {num(String(batch.count + i + 1))}
+              </p>
+              <p className="shrink-0 font-extrabold text-statusAmber/90 whitespace-nowrap leading-tight" style={px(label * 1.1)}>
+                مستني
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  // سطر طرحة (9+): العنوان · الساعة · الفرن · الغرفة · النوع · "3 ترول: 535 · 465 · 483" · المجموع
+  // A batch line (9+): title · time · kiln · room · type · "3 ترول: 535 · 465 · 483" · total
+  const lineRow = (batch: ProductionBatch, index: number, h: number, font: number) => {
+    const key = batchKey(batch);
+    const alerting = !!alertExit && batch.trolleys.some((t) => sameExit(t, alertExit));
+    const missing = batch.size !== null ? Math.max(0, batch.size - batch.count) : 0;
+    const weights = [
+      ...batch.trolleys.map((t) => (t.kg !== null ? formatKg(t.kg) : "—")),
+      ...Array.from({ length: missing }, () => "مستني"),
+    ].join(" · ");
+    const top = index === 0;
+    return (
+      <div
+        key={key}
+        className={`batch-line flex items-center gap-2 px-3 rounded-xl border min-w-0 overflow-hidden whitespace-nowrap ${
+          top ? "border-2 border-brandOrange bg-brandOrange/10 shadow-[0_0_14px_1px_rgba(255,122,0,0.28)]" : "border-cardBorder bg-background/60"
+        } ${fresh.has(key) ? "animate-exit-in" : ""} ${alerting ? "exit-alert-row" : ""}`}
+        style={{ height: h, fontSize: font }}
+      >
+        {/* كل حاجة قبل المجموع في سطر واحد بالظبط: اللي مش واخد مكانه بينزل لسطر مستخبي (بيختفي كامل، عمره ما يتقص نصه)،
+            والمجموع على الشمال عمره ما يتقص - everything before the total sits on exactly one line: whatever doesn't fit wraps
+            to a hidden second line (disappears whole, never half-cut); the total on the left is never cut */}
+        <span className="flex-1 min-w-0 h-[1.75em] leading-[1.75em] flex flex-wrap items-center content-start gap-x-2 overflow-hidden">
+          <span className={`shrink-0 font-extrabold ${batch.complete ? "text-brandOrange" : "text-statusAmber"}`}>
+            {batchOrdinal(batch, allBatches)}
+            {!batch.complete && <span className="font-bold"> ({num(progressText(batch))})</span>}
+          </span>
+          <span className="shrink-0 text-white font-extrabold">{num(formatTime12(batch.time))}</span>
+          <span className={`shrink-0 px-1.5 leading-[1.4] ${GREEN_CHIP}`}>{toEnglishDigits(batch.kiln || "—")}</span>
+          {batch.room && <span className={`bl-room shrink-0 px-1.5 leading-[1.4] ${GREEN_CHIP}`}>غرفة {num(toEnglishDigits(batch.room))}</span>}
+          {/* النوع بأيقونته بس (والاسم في التلميح) - the type as its icon only (the name on hover) */}
+          <span className="bl-type shrink-0 inline-flex" title={batch.type || "غير محدد"}>
+            <TypeIcon label={batch.type} size={Math.round(font * 1.05)} />
+          </span>
+          <span className="bl-weights flex-1 basis-[4.5em] min-w-0 truncate text-gray-300 font-bold" title={weights}>
+            {num(formatNumber(batch.count + missing))} ترول: <span className="text-gray-100">{num(weights)}</span>
+          </span>
+        </span>
+        <span className="shrink-0 font-extrabold text-white">
+          {batch.weighed > 0 ? (
+            <>
+              {num(formatKg(batch.kg))} <span className="text-gray-400 font-bold text-[0.7em]">كجم</span>
+            </>
+          ) : (
+            <span className="text-gray-500 text-[0.8em]">بدون وزن</span>
+          )}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div ref={ref} className="flex-1 min-h-0 overflow-hidden flex flex-col" style={{ gap }}>
       {n === 0 && (
@@ -435,96 +583,22 @@ function BatchList({
           </p>
         </div>
       )}
-      {height > 0 &&
-        batches.slice(0, shown).map((batch, index) => {
-          const key = batchKey(batch);
-          const alerting = !!alertExit && batch.trolleys.some((t) => sameExit(t, alertExit));
-          const missing = batch.size !== null ? Math.max(0, batch.size - batch.count) : 0;
-          return (
-            <div
-              key={key}
-              className={`cq-box shrink-0 flex flex-col gap-1.5 px-4 py-2.5 rounded-2xl border-2 min-w-0 overflow-hidden ${
-                index === 0 ? "border-brandOrange bg-brandOrange/10 shadow-[0_0_18px_2px_rgba(255,122,0,0.28)]" : "border-cardBorder bg-background/60"
-              } ${fresh.has(key) ? "animate-exit-in" : ""} ${alerting ? "exit-alert-row" : ""}`}
-              style={{ height: row }}
-            >
-              {/* سطر العنوان - the title line */}
-              {/* الشرايح على اليمين (بتصغر مع عرض الكارت، ولو مش واخدة بتنزل سطر تاني)، والمجموع في مكانه لوحده على الشمال
-                  (عمره ما يتقص) - chips on the right (shrink with the card, wrap when needed); the total in its own area on the
-                  left (never cut) */}
-              <div className="shrink-0 flex items-center gap-3 min-w-0 font-bold leading-none">
-                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1.5 min-[1600px]:gap-x-3">
-                  <span
-                    className={`cq-fs whitespace-nowrap font-extrabold ${batch.complete ? "text-brandOrange" : "text-statusAmber"}`}
-                    style={cqf(sizes.batchTitleFontSize, sizes.batchTitleRowWidth)}
-                  >
-                    {batchOrdinal(batch, allBatches)}
-                    {!batch.complete && <span className="font-bold"> ({num(progressText(batch))})</span>}
-                  </span>
-                  <span className="cq-fs whitespace-nowrap text-white font-extrabold" style={cqf(sizes.batchTimeFontSize, sizes.batchTitleRowWidth)}>
-                    {num(formatTime12(batch.time))}
-                  </span>
-                  {/* الفرن والغرفة: شرايح خضرا بنفس المقاس - kiln and room: green chips, same size */}
-                  <span className={`cq-fs shrink-0 px-2 py-1 ${GREEN_CHIP}`} style={cqf(sizes.batchKilnFontSize, sizes.batchTitleRowWidth)}>
-                    {toEnglishDigits(batch.kiln || "—")}
-                  </span>
-                  {batch.room && (
-                    <span className={`cq-fs shrink-0 px-2 py-1 ${GREEN_CHIP}`} style={cqf(sizes.batchKilnFontSize, sizes.batchTitleRowWidth)}>
-                      غرفة {num(toEnglishDigits(batch.room))}
-                    </span>
-                  )}
-                  <TypeBadge
-                    label={batch.type}
-                    iconSize={Math.round(sizes.batchTypeFontSize * 1.1)}
-                    className="cq-fs shrink-0 font-extrabold"
-                    style={cqf(sizes.batchTypeFontSize, sizes.batchTitleRowWidth)}
-                  />
-                </div>
-                <span className="cq-fs shrink-0 whitespace-nowrap font-extrabold text-white" style={cqf(sizes.batchTotalFontSize, sizes.batchTitleRowWidth)}>
-                  {batch.weighed > 0 ? (
-                    <>
-                      {num(formatKg(batch.kg))} <span className="text-gray-400 font-bold text-[0.55em]">كجم</span>
-                    </>
-                  ) : (
-                    <span className="text-gray-500 text-[0.6em]">بدون وزن</span>
-                  )}
-                </span>
-              </div>
-              {/* الترولات: رسمة لكل ترول وتحتها رقمه ووزنه - the trolleys: a drawing each, number and weight under it */}
-              <div className="flex-1 min-h-0 flex items-stretch justify-center gap-4 min-w-0">
-                {batch.trolleys.map((t, i) => {
-                  const isNew = !!alertExit && sameExit(t, alertExit);
-                  return (
-                    <div key={exitKey(t)} className="flex-1 min-w-0 min-h-0 flex flex-col items-center">
-                      <TrolleyIllustration highlight={isNew} className="flex-1 min-h-0 w-full" />
-                      <p className="shrink-0 font-bold text-gray-200 whitespace-nowrap leading-tight" style={px(label)}>
-                        ترول {num(toEnglishDigits(t.trolley || String(i + 1)))}
-                      </p>
-                      <p className="shrink-0 font-extrabold text-white whitespace-nowrap leading-tight" style={px(label * 1.1)}>
-                        {num(t.kg !== null ? formatKg(t.kg) : "—")} <span className="text-gray-400 font-bold text-[0.7em]">كجم</span>
-                      </p>
-                    </div>
-                  );
-                })}
-                {Array.from({ length: missing }, (_, i) => (
-                  <div key={`wait-${i}`} className="flex-1 min-w-0 min-h-0 flex flex-col items-center">
-                    <TrolleyIllustration waiting className="flex-1 min-h-0 w-full" />
-                    <p className="shrink-0 font-bold text-statusAmber whitespace-nowrap leading-tight" style={px(label)}>
-                      ترول {num(String(batch.count + i + 1))}
-                    </p>
-                    <p className="shrink-0 font-extrabold text-statusAmber/90 whitespace-nowrap leading-tight" style={px(label * 1.1)}>
-                      مستني
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      {height > 0 && hidden > 0 && (
-        <div className="shrink-0 flex items-center justify-center text-gray-300 font-bold" style={{ ...px(sizes.batchMoreFontSize), height: moreHeight }}>
-          {num(`+${formatNumber(hidden)}`)} طرحة تانية
+      {height > 0 && n > 0 && mode === "full" && batches.map((batch, index) => card(batch, index, fullRow))}
+      {height > 0 && n > 0 && mode === "grid" && (
+        <div className="flex-1 min-h-0 grid grid-cols-2" style={{ gap, gridAutoRows: gridCell }}>
+          {batches.map((batch, index) => card(batch, index, gridCell))}
         </div>
+      )}
+      {height > 0 && n > 0 && mode === "lines" && (
+        <>
+          {lineRow(batches[0], 0, topLine, topFont)}
+          <div
+            className="flex-1 min-h-0 grid content-start"
+            style={{ gap: lineGap, gridTemplateColumns: `repeat(${lineCols}, minmax(0, 1fr))`, gridAutoRows: line, gridAutoFlow: "column", gridTemplateRows: `repeat(${linesPerCol}, ${line}px)` }}
+          >
+            {batches.slice(1).map((batch, i) => lineRow(batch, i + 1, line, lineFont))}
+          </div>
+        </>
       )}
     </div>
   );

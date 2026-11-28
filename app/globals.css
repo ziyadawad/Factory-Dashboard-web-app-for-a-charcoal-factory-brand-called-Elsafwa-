@@ -877,3 +877,16 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .print-root thead { display: table-header-group; }
   .print-avoid { break-inside: avoid; }
 }
+
+/* ===== سطور "طرحات النهارده" (9 طرحات وأكتر): لما السطر يضيق بتستخبى حاجات كاملة (مش نص شريحة) =====
+   الأول أوزان الترولات، وبعدين الغرفة والنوع — الطرحة والساعة والفرن والمجموع دايما ظاهرين
+   Batch lines (9+ batches): as a line narrows whole parts hide (never half a chip): first the trolley weights, then
+   the room and the type; the batch, time, kiln and total always stay */
+.batch-line { container-type: inline-size; }
+@container (max-width: 400px) {
+  .bl-weights { display: none; }
+}
+@container (max-width: 330px) {
+  .bl-room,
+  .bl-type { display: none; }
+}

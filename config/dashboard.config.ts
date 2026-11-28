@@ -492,6 +492,23 @@ export const dashboardConfig = {
   production: {
     refreshSeconds: 30, // الشاشة بتسأل كل 30 ثانية (وصفحة الإنتاج ظاهرة بس) - every 30 s, only while the production page is shown
     cacheSeconds: 60, // السيرفر والـ CDN بيكلموا ERPNext مرة كل 60 ثانية بالكتير - ERPNext is asked at most once per 60 s
+    // ===== "طرحات النهارده": كل الطرحات ظاهرة دايما (من غير "+N")، والشكل بيتغير مع العدد =====
+    // لحد fullMax: كارت كبير لكل طرحة في سطر · لحد gridMax: عمودين كروت أصغر · أكتر: سطر لكل طرحة والأحدث أكبر فوق.
+    // لو الكارت هيبقى أقصر من fullMinHeight / gridMinHeight بينزل للشكل اللي بعده عشان الكلام ميتقطعش
+    // "Today's batches": every batch is always shown (no "+N"); the layout changes with the count: up to fullMax a big
+    // card per row, up to gridMax two columns of smaller cards, more = one line each with the newest bigger on top.
+    // A card shorter than fullMinHeight / gridMinHeight steps down to the next layout so nothing is cut
+    batchLayout: {
+      fullMax: 4,
+      gridMax: 8,
+      fullMinHeight: 160, // أقل ارتفاع لكارت كبير (أقل = عمودين) - the smallest big card (less = two columns)
+      gridMinHeight: 120, // أقل ارتفاع لكارت في العمودين - the smallest card in the two columns
+      lineMinHeight: 26, // سطر أقصر من كده = السطور بتتقسم على عمودين - a line shorter than this = lines in two columns
+      lineMax: 54, // أطول سطر - the tallest line
+      topLineMax: 84, // سطر الطرحة الأحدث (أكبر) - the newest batch line (bigger)
+      lineFontMin: 11,
+      lineFontMax: 20,
+    },
     // رسم الإنتاج بالساعة النهارده: من الساعة دي لحد الساعة دي (طرحة قبل/بعد كده بتدخل في أول/آخر عمود)
     // Today's hourly chart: from this hour to this hour (exits outside go into the first / last bar)
     hourFrom: 6,
@@ -1425,10 +1442,9 @@ export const dashboardConfig = {
       lastLineFontSize: 27, // السطور تحت الوزن - the lines under the weight
       // ===== طرحات النهارده: كارت لكل طرحة بيملا ارتفاعه (طرحة واحدة = المساحة كلها، اتنين = النص، ...)، وفيه:
       // سطر العنوان (الطرحة الأولى · الساعة · الفرن · الغرفة · النوع · المجموع) ورسمة لكل ترول وتحتها رقمه ووزنه.
-      // لو الطرحات أكتر من اللي ياخد مكانه (كل واحدة batchRowMin على الأقل): الأحدث وتحتهم "+N طرحة تانية"
+      // كل الطرحات ظاهرة دايما (من غير "+N"): الشكل بيتغير مع العدد - production.batchLayout تحت
       // Today's batches: one card per batch filling the height (1 batch = the whole area, 2 = half each, ...) with a
-      // title line and one drawing per trolley with its number and weight. More than fit (batchRowMin each): newest + "+N"
-      batchRowMin: 190, // أقل ارتفاع لكارت الطرحة - minimum batch card height
+      // title line and one drawing per trolley with its number and weight. Every batch is always shown (production.batchLayout)
       // عرض سطر العنوان اللي المقاسات دي معمولة عليه: لو الكارت أضيق (شاشة أصغر) الخط بيصغر بنفس النسبة، ولو لسه مش واخد
       // الشرايح بتنزل سطر تاني، والمجموع على الشمال عمره ما يتقص
       // The title row width these sizes are made for: a narrower card shrinks the fonts by the same ratio; if it still
@@ -1443,7 +1459,6 @@ export const dashboardConfig = {
       // card height between these two sizes
       trolleyLabelMin: 18,
       trolleyLabelMax: 30,
-      batchMoreFontSize: 20, // "+N طرحة تانية"
       // شاشة أضيق من 1600 (لابتوب 1366×768): نفس الحاجات أصغر - screens under 1600 wide (1366x768 laptop): smaller
       compact: {
         lastTitleFontSize: 20,
@@ -1451,7 +1466,6 @@ export const dashboardConfig = {
         lastWeightFontSize: 52,
         lastNoWeightFontSize: 26,
         lastLineFontSize: 17,
-        batchRowMin: 140,
         batchTitleRowWidth: 500,
         batchTitleFontSize: 16,
         batchTimeFontSize: 19,
@@ -1460,7 +1474,6 @@ export const dashboardConfig = {
         batchTotalFontSize: 22,
         trolleyLabelMin: 13,
         trolleyLabelMax: 22,
-        batchMoreFontSize: 15,
       },
     },
 
