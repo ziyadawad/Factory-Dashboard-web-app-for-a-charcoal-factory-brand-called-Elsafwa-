@@ -890,3 +890,14 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .bl-room,
   .bl-type { display: none; }
 }
+
+/* ===== كروت المؤشرات في صفحة العملاء (6 في صف): نفس مقاسات الصف القديم (رقم 30px)، وبتصغر شوية مع عرض الكارت لو ضيق
+   Customers page KPI cards (6 in a row): the old row's sizes (30px number), scaling down a little when a card is narrow */
+.kpi-card { container-type: inline-size; }
+.kpi-card .kpi-label { font-size: min(15px, 7cqi); }
+.kpi-card .kpi-num { font-size: min(30px, 13.5cqi); }
+.kpi-card .kpi-sub { font-size: min(14px, 5.6cqi); }
+.kpi-card .kpi-note { font-size: min(12px, 5.4cqi); }
+@container (max-width: 260px) {
+  .kpi-card .kpi-sub-optional { display: none; }
+}
