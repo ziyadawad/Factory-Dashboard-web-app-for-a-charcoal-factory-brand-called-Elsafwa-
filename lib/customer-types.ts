@@ -48,6 +48,11 @@ export type CustomersRep = { id: string; name: string; van: string; color: strin
 // خط = مندوب بعربيته، بالترتيب واسم الخط من customers.routes - a route = a rep with his van, order and name from customers.routes
 export type CustomersRoute = { repId: string; name: string };
 
+// السلة وعلامة "تمت المراجعة" (Postgres بتاعنا) - the basket and the "reviewed" flag (our Postgres)
+export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
+export type ReviewEntry = { id: string; by: string; at: string };
+export type BasketData = { enabled: boolean; basket: BasketEntry[]; reviewed: ReviewEntry[] };
+
 export type CustomersData = {
   today: string;
   month: string;
@@ -57,6 +62,7 @@ export type CustomersData = {
   tags: string[];
   products: string[]; // أسامي المنتجات (ربع / نص / كيلو...) - product labels
   segmentMinAvgPackets: number;
+  erpCustomerBase: string; // رابط العميل في ERPNext من غير الكود (لزرار ✏️ تعديل) - the ERPNext customer link prefix
   customers: CustomerRow[];
   notes: Record<string, CustomerNote>;
   notesEnabled: boolean;

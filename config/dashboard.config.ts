@@ -811,6 +811,10 @@ export const dashboardConfig = {
   customers: {
     cacheMinutes: 5, // السيرفر بيكلم ERPNext مرة كل 5 دقايق بالكتير - ERPNext is asked at most every 5 min
     inactiveDays: 14, // أكتر من كده من غير شرا = متوقف - more days than this without buying = inactive
+    // "🛠️ مراجعة وتصحيح" في كل خط: "مش نشط" = مشتراش من أكتر من كده (أو عمره ما اشترى) - "not active" in each route's review
+    reviewInactiveDays: 30,
+    // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)
+    basketReasons: ["مقفول", "مش بيتعامل", "نقل لمندوب تاني", "أخرى"] as string[],
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately
     repLookbackDays: 90,
     // لون كل مندوب (بالـ id بتاعه في sales.reps) - each rep's color (by his id in sales.reps)

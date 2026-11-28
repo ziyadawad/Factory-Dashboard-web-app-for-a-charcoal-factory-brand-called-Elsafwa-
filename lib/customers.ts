@@ -337,6 +337,7 @@ async function loadModel(): Promise<Model> {
       tags: cfg.tags,
       products: sales.products.map((p) => p.label),
       segmentMinAvgPackets: cfg.segmentRule.minAvgPackets,
+      erpCustomerBase: erpDocUrl("Customer", ""),
       customers: rows,
       updatedAt: new Date().toISOString(),
     },
