@@ -1770,8 +1770,8 @@ export default function CustomersPage() {
                   slices={areaSlices(wheelRows, smallKeys)}
                   center={
                     <>
-                      <RouteSign name={routeName} color={routeRep.color} small />
-                      <RepAvatar id={routeRep.id} name={routeRep.name} color={routeRep.color} size={40} />
+                      <RouteSign name={routeName} color={routeRep.color} />
+                      <RepAvatar id={routeRep.id} name={routeRep.name} color={routeRep.color} size={52} />
                     </>
                   }
                   onPick={(key) => go({ route: routeRep.id, seg: nav.seg, area: key, status: nav.status })}

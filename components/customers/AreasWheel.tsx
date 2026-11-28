@@ -8,7 +8,7 @@
 // ones inside the ring, thin ones outside with a thin leader line (spread so they never overlap). Beside it a list of
 // area cards in the same order. A slice or a card opens that area's page
 
-import { ReactNode, useMemo, useState } from "react";
+import { ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber } from "@/lib/format";
 import type { CustomerRow } from "@/lib/customer-types";
@@ -60,12 +60,14 @@ export function sliceColor(a: AreaSlice): string {
 }
 
 // الهندسة (وحدات الـ viewBox): مساحة برّه الحلقة للكلام الخارجي - geometry (viewBox units): room outside the ring for outer labels
-const SIZE = 580;
+// الحلقة واخدة أغلب المساحة، وحواليها هامش للكلام الخارجي (بيكبر ويصغر مع العجلة لأنه جوه الـ viewBox)
+// The ring takes most of the box, with a margin around it for the outer labels (scales with the wheel: it's in the viewBox)
+const SIZE = 560;
 const C = SIZE / 2;
-const R = 182; // نص قطر الحلقة من برّه - the ring's outer radius
-const RI = 106; // من جوه - the inner radius
-const LABEL_R = [214, 248]; // نصفين أقطار متبادلين للكلام الخارجي (عشان ميتركبش) - alternating radii for outer labels (no overlap)
-const MIN_GAP = 15; // أقل مسافة بالدرجات بين كلامين برّه (متبادلين بين نصفين قطرين) - the smallest gap between outer labels (alternating radii)
+const R = 196; // نص قطر الحلقة من برّه - the ring's outer radius
+const RI = 118; // من جوه - the inner radius
+const LABEL_R = [222, 250]; // نصفين أقطار متبادلين للكلام الخارجي (عشان ميتركبش) - alternating radii for outer labels (no overlap)
+const MIN_GAP = 19; // أقل مسافة بالدرجات بين كلامين برّه (متبادلين بين نصفين قطرين) - the smallest gap between outer labels (alternating radii)
 const pt = (rad: number, deg: number) => [C + rad * Math.sin((deg * Math.PI) / 180), C - rad * Math.cos((deg * Math.PI) / 180)];
 function arc(a0: number, a1: number): string {
   // شريحة واحدة بس = دايرة كاملة (نصين) - a single slice = a full ring (two halves)
@@ -183,10 +185,38 @@ export default function AreasWheel({ slices, center, onPick }: { slices: AreaSli
   };
   const textStyle = { paintOrder: "stroke" as const };
 
+  // مقاس العجلة بيتحسب من المساحة الفاضية فعلا (ResizeObserver): بيتعاد مع تغيير الحجم وملء الشاشة والزوم
+  // The wheel size comes from the real free space (ResizeObserver): recalculated on resize, fullscreen and zoom
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState(0);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect();
+      // العجلة مربعة: أصغر من الارتفاع، ومن 60% من العرض (الباقي لقايمة المناطق) - square: min(height, 60% of the width)
+      setSide(Math.max(0, Math.floor(Math.min(height, width * 0.6))));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    document.addEventListener("fullscreenchange", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+      document.removeEventListener("fullscreenchange", measure);
+    };
+  }, []);
+  // الفتحة اللي في النص بالبكسل، ومحتواها (مصمم على 240×240) بيكبر ويصغر معاها من غير ما يلمس الحلقة
+  // The center hole in px; its content (designed at 240×240) scales with it and never touches the ring
+  const hole = (side * 2 * RI) / SIZE;
+  const centerScale = (hole * 0.78) / 240;
+
   return (
-    <div className="flex-1 min-h-0 flex gap-4 items-stretch">
+    <div ref={rootRef} className="flex-1 min-h-0 flex gap-4 items-stretch">
       {/* العجلة - the wheel */}
-      <div className="relative shrink-0 h-full max-w-[58%] aspect-square" onPointerLeave={() => setHover(null)}>
+      <div className="relative shrink-0 self-center" style={{ width: side, height: side }} onPointerLeave={() => setHover(null)}>
         <svg
           viewBox={`0 0 ${SIZE} ${SIZE}`}
           className={`w-full h-full areas-wheel ${paused ? "areas-wheel-paused" : ""}`}
@@ -239,14 +269,23 @@ export default function AreasWheel({ slices, center, onPick }: { slices: AreaSli
               const p = geom.placed.get(s.key)!;
               // الخط: من طرف الشريحة لبرّه على طول، وبعدين يميل للكلام (عمره ما يعدي فوق الحلقة)
               // The leader: straight out from the slice edge, then bending to the label (never crossing the ring)
-              const [sx, sy] = pt(R + 3, mid);
-              const [bx, by] = pt(R + 14, mid);
+              // ...ولو الكلام اتزق بعيد عن الشريحة، الخط بيلف على قوس برّه الحلقة لحد زاويته - ...and if the label was pushed
+              // away from its slice, the line follows an arc just outside the ring to the label's angle
+              const ARC_R = R + 10;
+              const [sx, sy] = pt(R + 2, mid);
+              const [bx, by] = pt(ARC_R, mid);
+              const [ax, ay] = pt(ARC_R, p.ang);
               const [ex, ey] = pt(p.r - 14, p.ang);
+              const diff = p.ang - mid;
+              const leader =
+                Math.abs(diff) < 0.5
+                  ? `M${sx} ${sy} L${ex} ${ey}`
+                  : `M${sx} ${sy} L${bx} ${by} A${ARC_R} ${ARC_R} 0 ${Math.abs(diff) > 180 ? 1 : 0} ${diff > 0 ? 1 : 0} ${ax} ${ay} L${ex} ${ey}`;
               const [lx, ly] = pt(p.r, p.ang);
               const name = s.label.length > 10 ? `${s.label.slice(0, 9)}…` : s.label;
               return (
                 <g key={`t-${s.key}`} className="pointer-events-none" opacity={dim}>
-                  <polyline points={`${sx},${sy} ${bx},${by} ${ex},${ey}`} fill="none" stroke={sliceColor(s)} strokeWidth={1.4} strokeOpacity={0.9} />
+                  <path d={leader} fill="none" stroke={sliceColor(s)} strokeWidth={1.4} strokeOpacity={0.9} />
                   <circle cx={sx} cy={sy} r={2.2} fill={sliceColor(s)} />
                   <g transform={`translate(${lx} ${ly})`}>
                     <g className="wheel-counter">
@@ -265,12 +304,15 @@ export default function AreasWheel({ slices, center, onPick }: { slices: AreaSli
         </svg>
         {/* النص: لافتة الخط والمندوب والإجمالي (مش بيلف) - the center: route sign, rep and total (doesn't spin) */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="flex flex-col items-center gap-1 text-center" style={{ width: `${((RI * 2) / SIZE) * 82}%` }}>
+          <div
+            className="wheel-center shrink-0 flex flex-col items-center justify-center gap-1.5 text-center"
+            style={{ width: 240, height: 240, transform: `scale(${centerScale})` }}
+          >
             {center}
             <p className="leading-[1.1]">
-              <N value={total} className="text-[30px] max-[1599px]:text-[20px] font-extrabold text-white" />
+              <N value={total} className="text-[34px] font-extrabold text-white" />
             </p>
-            <p className="text-[12px] text-gray-400 font-bold whitespace-nowrap">عميل · {formatNumber(slices.length)} شريحة</p>
+            <p className="text-[14px] text-gray-400 font-bold whitespace-nowrap">عميل · {formatNumber(slices.length)} شريحة</p>
           </div>
         </div>
         {/* كارت المنطقة جنب الماوس (أو فوق لو من القايمة أو باللمس) - the area card by the pointer (or on top from the list / touch) */}
