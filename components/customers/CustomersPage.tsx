@@ -1060,6 +1060,8 @@ const SEG_DETAILS_KEY = "elsafwa:customers-seg-details";
 // زرار "🖨️ طباعة تقرير الخط" (الكود موجود، والزرار مستخبي لحد ما customers.showPrintButton = true)
 // The route report print button (the code stays; the button is hidden until customers.showPrintButton = true)
 const SHOW_PRINT = dashboardConfig.customers.showPrintButton;
+// زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (اقفله لما المراجعة تخلص) - the review button in each route header (hide when done)
+const SHOW_REVIEW = dashboardConfig.customers.showReview;
 
 const GLOBAL_TITLES: Record<GlobalView, string> = {
   all: "📋 كل العملاء",
@@ -1468,40 +1470,6 @@ export default function CustomersPage() {
               </span>
               <span className="text-[15px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
             </button>
-            {/* "🛠️ مراجعة وتصحيح" لكل الخطوط: العدد اللي لسه متراجعش، ولكل خط - the review for every route: unreviewed count, per route */}
-            <button
-              type="button"
-              onClick={() => go({ kpi: "review" })}
-              className="rounded-2xl border-2 border-statusAmber/60 bg-statusAmber/10 hover:bg-statusAmber/20 p-4 max-[1599px]:p-3 flex flex-col gap-1.5 text-start transition-colors"
-            >
-              <p className="text-[17px] max-[1599px]:text-[15px] font-extrabold text-statusAmber">🛠️ مراجعة وتصحيح</p>
-              <p className="leading-[1.3]">
-                <N value={reviewAll.count} className="text-[38px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
-                <span className="text-gray-400 text-[14px]">عميل محتاج مراجعة</span>
-              </p>
-              <span className="flex flex-wrap gap-1.5">
-                {reviewAll.perRoute.map((rt) => {
-                  const rep = reps.get(rt.repId);
-                  return (
-                    <span
-                      key={rt.repId}
-                      role="link"
-                      tabIndex={0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        go({ kpi: "review", box: rt.repId });
-                      }}
-                      onKeyDown={(e) => e.key === "Enter" && (e.stopPropagation(), go({ kpi: "review", box: rt.repId }))}
-                      className="rounded-full border px-2 py-0.5 text-[13px] font-bold text-gray-100 hover:brightness-125"
-                      style={{ borderColor: `${rep?.color ?? "#9CA3AF"}99`, background: `${rep?.color ?? "#9CA3AF"}26` }}
-                    >
-                      {rt.name} <span className="font-numbers">{formatNumber(rt.count)}</span>
-                    </span>
-                  );
-                })}
-              </span>
-              <span className="text-[12px] text-gray-500 max-[1599px]:hidden">من غير عنوان / موبايل / منطقة · مش نشط · أكتر من مندوب</span>
-            </button>
             {/* 🗑️ السلة لكل الخطوط - the basket for every route */}
             <button
               type="button"
@@ -1682,8 +1650,24 @@ export default function CustomersPage() {
               driving={!!presence[routeRep.id]?.present && !arrived.has(routeRep.id)}
               flash={arrived.has(routeRep.id)}
             />
-            {/* التحليل بس في هيدر الخط (المراجعة والسلة في الصفحة الرئيسية لكل الخطوط) - only the analysis here */}
+            {/* "🛠️ مراجعة وتصحيح" (customers.showReview) والتحليل في هيدر الخط - the route's review (customers.showReview) and analysis */}
             <div className="ms-auto flex flex-wrap items-center gap-2">
+              {SHOW_REVIEW && (
+                <button
+                  type="button"
+                  onClick={() => toggleView("review")}
+                  aria-pressed={nav.view === "review"}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
+                    nav.view === "review" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "border-statusAmber/60 bg-statusAmber/10 text-statusAmber hover:bg-statusAmber/20"
+                  }`}
+                  title="عملاء الخط ده اللي محتاجين مراجعة (من غير عنوان / موبايل / منطقة، مش نشط، أكتر من مندوب)"
+                >
+                  🛠️ مراجعة وتصحيح
+                  <span className="min-w-[28px] rounded-full bg-statusAmber px-1.5 text-[13px] font-black text-background font-numbers text-center">
+                    {formatNumber(reviewAll.perRoute.find((x) => x.repId === routeRep.id)?.count ?? 0)}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => toggleView("insights")}

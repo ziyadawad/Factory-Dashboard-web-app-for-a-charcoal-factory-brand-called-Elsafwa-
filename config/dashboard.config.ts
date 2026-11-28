@@ -852,6 +852,8 @@ export const dashboardConfig = {
     // "🛠️ مراجعة وتصحيح": التعديلات بتتحفظ مسودة عندنا وبتترفع بملفات Data Import. true = زرار "رفع مباشر" كمان (محتاج يوزر
     // المبيعات SALES_API_* يكون عنده Write على Customer و Address و Territory) - true = a "direct write" button as well
     directWrite: false,
+    // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (بعدده). false = يستخبى لما المراجعة تخلص - the review button in each route header
+    showReview: true,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)
     basketReasons: ["مقفول", "مش بيتعامل", "نقل لمندوب تاني", "أخرى"] as string[],
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately
