@@ -888,6 +888,49 @@ export const dashboardConfig = {
     // A customer with no rep, or who bought from 2+ vans in the last 90 days, is "not settled" and stays out of the
     // routes until pinned here
     repOverrides: {} as Record<string, string>,
+    // ===== المنطقة ← الخط: لعميل ملوش مندوب، أو عميل جديد من الشيت مندوبه مش بتاع منطقته. التثبيت بالإيد دايمًا بيغلب =====
+    // اتبنت من الداتا (2026-11-29): كل منطقة ← المندوب اللي عامل فيها أكتر فواتير (⚠ = أقل من 70% من فواتير المنطقة). عدّل براحتك
+    // Area → route: for a customer with no rep, or a new sheet customer whose sheet rep is not his area's. Manual pins always
+    // win. Built from the data: each area → the rep with most invoices there (⚠ = under 70% of the area's invoices). Edit freely
+    areaRoutes: {
+      // خط 1 — مصطفى اليمنى
+      "العبور": "mostafa", "السلام": "mostafa", "مدينة نصر": "mostafa", "بدر": "mostafa", "المؤسسة": "mostafa", "عرب جهينه": "mostafa",
+      "التجمع الاول": "mostafa", "الشروق": "mostafa", "كفر سندوه": "mostafa", "جسر السويس": "mostafa", "عزبة الزهار": "mostafa", "مساكن ابو زعبل": "mostafa",
+      "شارع السوق": "mostafa", "ش المؤسسة": "mostafa", "ش العشرين": "mostafa", "مدينة الامل": "mostafa", "النهضة": "mostafa", "ش اسكندرية": "mostafa",
+      "العزبة": "mostafa", "عرب الصوالحة": "mostafa", "عرب العليقات": "mostafa", "باسوس": "mostafa", "ميت كنانة": "mostafa", "مؤسسة الزكاة": "mostafa",
+      "حلوان": "mostafa", "ش الزهور": "mostafa", "القلزم": "mostafa", "المنشية": "mostafa", "الشوبك": "mostafa", "عرب التربة": "mostafa", // ⚠ المنشية 5/8
+      "كقر الشوبك": "mostafa", "عزبه الهجانه": "mostafa", "مول مصر": "mostafa", "الوايلي": "mostafa", "عزبة الرمل": "mostafa", "موقف الاتوبيس": "mostafa", // ⚠ عزبة الرمل 2/3
+      "ش احمد عرابي": "mostafa", "كفر الشوبك": "mostafa", "طوخ": "mostafa", "الفيروز حي 14": "mostafa", "العرب": "mostafa", "ش المجازر": "mostafa",
+      "بركة السبع": "mostafa",
+      // خط 2 — كريم عوض
+      "العاشر": "karim", "ابو حماد": "karim", "المقطم": "karim", "المعادي": "karim", "بلبيس": "karim", "ابو سمران": "karim",
+      "سنهوا": "karim", "ابو كير": "karim", "انشاص": "karim", "الصحافة": "karim", "ش ابو عوض": "karim", "مسجد زاد العماد": "karim",
+      "فاقوس": "karim", "منيا القمح": "karim", "مشتول": "karim", "ش المرور": "karim", "يجوار المحطة": "karim", "ش الرئيسي": "karim", // ⚠ ش المرور 9/14
+      "ش.الاندلس": "karim", "الزوامل": "karim", "صقر قريش": "karim", "طريق المرور": "karim", "الشيخ جبيل": "karim", "بجوار فرع اورانج": "karim",
+      "التفتيش": "karim", "مجمع المدارس": "karim", "كفر صقر": "karim", "حى الاسمرات": "karim", "كفر ابو حسين": "karim", "المجاورة15": "karim",
+      "المجاورة2": "karim", "حوض الندى": "karim", "العزازى": "karim", "كوبرى الساحة": "karim", "طريق الصالحية": "karim", "شارع الحمام": "karim",
+      "الزقاززيق": "karim", "ش المنشية": "karim", "صنيه 14": "karim", "ابو كبير": "karim", "الغردقة": "karim", "طريق بلبيس": "karim",
+      "ش السوق": "karim",
+      // خط 3 — اسلام عوض
+      "الوراق": "islam", "حدائق الاهرام": "islam", "اكتوبر": "islam", "الاهرام": "islam", "حدائق اكتوبر": "islam", "فيصل": "islam", // ⚠ حدائق اكتوبر 41/70
+      "الزاوية": "islam", "الهرم": "islam", "المهندسين": "islam", "الشرابية": "islam", "الكوم الاحمر": "islam", "الزاوية الحمرا": "islam",
+      "حدائق القبة": "islam", "الشيخ زايد": "islam", "الدقي": "islam", "السيدة زينب": "islam", "قليوب": "islam", "النزهه2": "islam", // ⚠ النزهه2 1/2
+      "ش60": "islam",
+      // خط 4 — ابراهيم وصفى
+      "المرج": "ibrahim", "ابو زعبل": "ibrahim", "القلج": "ibrahim", "الخصوص": "ibrahim", "عين شمس": "ibrahim", "الخانكة": "ibrahim",
+      "الجبل": "ibrahim", "شبرا الخيمة": "ibrahim", "مسطرد": "ibrahim", "الحلمية": "ibrahim", "المطرية": "ibrahim", "العكرشة": "ibrahim",
+      "بهتيم": "ibrahim", "23 يوليو": "ibrahim", "عرب العيايدة": "ibrahim", "عزبة الابيض": "ibrahim", "مصر الجديدة": "ibrahim", "سرياقوس": "ibrahim",
+      "مسطر": "ibrahim", "ش الجديد": "ibrahim", "ش الصرف": "ibrahim", "ش بطن الجبل": "ibrahim", "ش النبراوى": "ibrahim", "شبرا": "ibrahim",
+      "شبرة الخيمه": "ibrahim", "شبرا مصر": "ibrahim", "ش الرشاح": "ibrahim", "عزبة عويس": "ibrahim", "الزقازيق": "ibrahim", "النزهة": "ibrahim", // ⚠ الزقازيق 7/12
+      "شارع البترول": "ibrahim", "كمال الشافعى": "ibrahim", "ش.27": "ibrahim", "ش دغث": "ibrahim", "ش23": "ibrahim", "حلمية الزيتون": "ibrahim",
+      "ش الصبون": "ibrahim", "الجبل الاصفر": "ibrahim", "ش الشعراوى": "ibrahim", "ش الجزيرة": "ibrahim", "ش البحر": "ibrahim", "ش الفرن": "ibrahim", // ⚠ الجبل الاصفر 4/6
+      "ش الكبلات": "ibrahim", "نفق العزبا البيضا": "ibrahim", "الاميرية": "ibrahim", "النزهة الجديدة": "ibrahim", "المرج القديمة": "ibrahim", "ش شبرا": "ibrahim", // ⚠ ش شبرا 2/3
+      "ش المعهد الدينى": "ibrahim", "ش المستشفى": "ibrahim", "الامرية": "ibrahim", "العشرين": "ibrahim", "ش الاربعين": "ibrahim", "ش الشركات": "ibrahim",
+      "ش البترول": "ibrahim", "ش على الصعيدي": "ibrahim",
+    } as Record<string, string>,
+    // لو المنطقة مش في الخريطة: المحافظة ← الخط (بس المحافظات اللي أغلبها مندوب واحد؛ القاهرة متقسمة فمش هنا)
+    // When the area is not mapped: governorate → route (only governorates mostly served by one rep; Cairo is split, so it is not here)
+    governorateRoutes: { "الشرقية": "karim", "الجيزة": "islam", "القليوبية": "ibrahim" } as Record<string, string>,
     // ===== جملة / قطاعي (صفحة كل خط) =====
     // ERPNext مفيهوش علامة واضحة (قايمة أسعار واحدة "Standard Selling"، و820 عميل من غير مجموعة)، فالتقسيم بالترتيب ده:
     //   1) segmentOverrides تحت (بالإيد)  2) مجموعة العميل في groups  3) متوسط الباكت في الفاتورة (من الأول) ≥ minAvgPackets = جملة

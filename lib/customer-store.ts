@@ -84,6 +84,9 @@ export const SCHEMA = [
      key text PRIMARY KEY, route text NOT NULL DEFAULT '', customer_id text, how text NOT NULL DEFAULT '', name text NOT NULL DEFAULT '',
      mobiles jsonb NOT NULL DEFAULT '[]'::jsonb, area text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '', governorate text NOT NULL DEFAULT '',
      first_day text NOT NULL DEFAULT '', last_day text NOT NULL DEFAULT '', rows int NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now())`,
+  // 👥 أسماء متكررة اتأكد إنهم محلات مختلفة (المفتاح = الأكواد مترتبة؛ لو حد جديد انضم بيظهروا تاني)
+  // Repeated names confirmed as different shops (key = the sorted ids; a newcomer shows the group again)
+  `CREATE TABLE IF NOT EXISTS customer_dup_ok (group_key text PRIMARY KEY, ok_by text NOT NULL DEFAULT '', ok_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_basket_state (
      customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
 ];
@@ -123,14 +126,16 @@ export function makeStore(query: Query) {
     );
   }
   return {
-    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[] }> {
-      const [b, r, a, st] = await Promise.all([
+    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[]; dupOk: string[] }> {
+      const [b, r, a, st, dk] = await Promise.all([
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),
         q(`SELECT customer_id, reviewed_by, reviewed_at FROM customer_reviewed`),
         q(`SELECT customer_id, problem, ok_by, ok_at FROM customer_problem_ok`),
         q(`SELECT customer_id, state, set_by, set_at FROM customer_basket_state`),
+        q(`SELECT group_key FROM customer_dup_ok`),
       ]);
       return {
+        dupOk: dk.map((x) => text(x.group_key)),
         states: st
           .filter((x) => x.state === "keep" || x.state === "delete")
           .map((x) => ({ id: text(x.customer_id), state: x.state as BasketState["state"], by: text(x.set_by), at: iso(x.set_at) })),
@@ -188,6 +193,17 @@ export function makeStore(query: Query) {
         mobiles: (obj(x.mobiles) ?? []) as string[], area: text(x.area), address: text(x.address), governorate: text(x.governorate),
         first: text(x.first_day), last: text(x.last_day), rows: Number(x.rows ?? 0),
       }));
+    },
+    async dupOk(groupKey: string, by: string, on = true) {
+      if (on) await q(`INSERT INTO customer_dup_ok (group_key, ok_by) VALUES ($1, $2) ON CONFLICT (group_key) DO NOTHING`, [groupKey, by]);
+      else await q(`DELETE FROM customer_dup_ok WHERE group_key = $1`, [groupKey]);
+    },
+    // بعد الدمج: كل حاجة عندنا بتاعة المكرر بتروح للأساسي - after a merge: everything of ours for the duplicate goes to the kept one
+    async mergedInto(drop: string, keep: string) {
+      await q(`UPDATE customer_sheet_links SET customer_id = $2 WHERE customer_id = $1`, [drop, keep]);
+      await q(`UPDATE customer_sheet_records SET customer_id = $2 WHERE customer_id = $1`, [drop, keep]);
+      for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_problem_ok", "customer_basket", "customer_reviewed"])
+        await q(`DELETE FROM ${t} WHERE customer_id = $1`, [drop]);
     },
     // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says
     async setBasketState(ids: string[], state: BasketState["state"] | null, by: string) {

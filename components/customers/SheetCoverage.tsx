@@ -22,10 +22,13 @@ export default function SheetCoverage({ route, routeName, onOpen, save, by }: {
   by: () => string;
 }) {
   const { data, error, isLoading, mutate } = useSWR<Coverage>("/api/customers/sheet-coverage", fetcher, { revalidateOnFocus: false });
-  const [tab, setTab] = useState<"gaps" | "unlinked">("gaps");
+  const [tab, setTab] = useState<"gaps" | "diffs" | "unlinked">("gaps");
   const [busy, setBusy] = useState<string | null>(null);
   const routes = useMemo(() => (data?.routes ?? []).filter((r) => route === null || r.route === route), [data, route]);
   const gaps = routes.flatMap((r) => r.gaps.map((g) => ({ ...g, route: r.route })));
+  // مختلف: ERPNext فيه قيمة تانية (عمرها ما بتتكتب فوقها لوحدها) - different: ERPNext has another value (never overwritten by itself)
+  const diffs = routes.flatMap((r) => r.diffs.map((g) => ({ ...g, route: r.route })));
+  const shownGaps = tab === "diffs" ? diffs : gaps;
   const unlinked = routes.flatMap((r) => r.unlinked.map((u) => ({ ...u, route: r.route })));
   const sum = (f: (r: (typeof routes)[number]) => number) => routes.reduce((t, r) => t + f(r), 0);
   const take = async (g: CoverageGap) => {
@@ -81,6 +84,7 @@ export default function SheetCoverage({ route, routeName, onOpen, save, by }: {
       <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
         {([
           ["gaps", `⚠ ناقص في ERPNext`, gaps.length],
+          ["diffs", `↔ مختلف عن ERPNext`, diffs.length],
           ["unlinked", `🔗 مش مربوطين`, unlinked.length],
         ] as const).map(([k, label, n]) => (
           <button
@@ -100,9 +104,9 @@ export default function SheetCoverage({ route, routeName, onOpen, save, by }: {
         </p>
       </div>
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3">
-        {tab === "gaps" ? (
-          gaps.length === 0 ? (
-            <p className="text-center text-statusGreen font-bold py-12">✓ كل خانات الشيت للعملاء المربوطين موجودة في ERPNext</p>
+        {tab !== "unlinked" ? (
+          shownGaps.length === 0 ? (
+            <p className="text-center text-statusGreen font-bold py-12">{tab === "diffs" ? "✓ مفيش اختلافات مستنية قرار" : "✓ كل خانات الشيت للعملاء المربوطين موجودة في ERPNext"}</p>
           ) : (
             <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
               <thead>
@@ -116,7 +120,7 @@ export default function SheetCoverage({ route, routeName, onOpen, save, by }: {
                 </tr>
               </thead>
               <tbody>
-                {gaps.map((g) => {
+                {shownGaps.map((g) => {
                   const k = `${g.customerId}|${g.field}`;
                   const mono = g.field === "mobile" ? "font-numbers" : "";
                   return (

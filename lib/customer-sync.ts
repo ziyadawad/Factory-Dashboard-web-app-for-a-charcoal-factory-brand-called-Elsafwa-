@@ -525,32 +525,44 @@ async function createNew(ctx: Ctx, store: Store, item: SheetItem, by: string): P
     return res;
   }
   try {
-    const same = await list<{ name: string; creation: string }>("Customer", { filters: [["customer_name", "=", name]], fields: ["name", "creation"] });
+    const area0 = str(item.data.area) && !isGovernorate(str(item.data.area)) ? str(item.data.area) : "";
+    const suffix = area0 || str(item.data.governorate) || (item.route ? repLabel(item.route) : "");
+    const same = await list<{ name: string; creation: string; customer_name: string; territory: string | null }>("Customer", {
+      filters: [["customer_name", "in", [name, `${name} - ${suffix}`]]],
+      fields: ["name", "creation", "customer_name", "territory"],
+    });
     let id = "";
-    // نفس الاسم من صف شيت تاني لنفس الخط *وبنفس رقم موبايل* = نفس المحل. غير كده (رقم تاني / من غير رقم / خط تاني) = محتاج «هو ده»
-    // The same name from another sheet row of this route *with a shared mobile* = the same shop. Otherwise = needs «هو ده»
+    // العميل = الاسم + المنطقة: نفس الاسم ونفس المنطقة (أو "<الاسم> - <المنطقة>") = هو، أو نفس الرقم من صف تاني لنفس الخط.
+    // نفس الاسم في منطقة تانية = محل تاني، بيتعمل باسم "<الاسم> - <المنطقة>"
+    // A customer = name + area: the same name and area (or "<name> - <area>") = him, or the same number from another row of
+    // this route. The same name in another area = another shop, created as "<name> - <area>"
     const mine = routeMobiles(item);
-    const ours = same.find((c) => mine.some((k) => ctx.linkedRoutes.get(c.name)?.has(k)));
+    const ours =
+      same.find((c) => c.customer_name === `${name} - ${suffix}` || (c.customer_name === name && !!area0 && sameArea(c.territory ?? "", area0))) ??
+      same.find((c) => mine.some((k) => ctx.linkedRoutes.get(c.name)?.has(k)));
     const fresh = ours ? [ours] : [];
-    if (same.length && !ours) {
-      res.errors.push(`فيه عميل بالاسم ده في ERPNext من قبل كده (${same.map((c) => c.name).join("، ")}) — اربطه بـ «🔗 هو ده» (مش بنعمل نسخة تانية)`);
-      await log();
-      return res;
-    }
+    const finalName = same.some((c) => c.customer_name === name) ? `${name} - ${suffix}` : name;
     const raw: DraftFields = {
       mobile: (Array.isArray(item.data.mobiles) ? (item.data.mobiles as string[]) : []).map(digits).find((m) => /^01\d{9}$/.test(m)) ?? "",
       area: str(item.data.area),
       address: str(item.data.address),
       governorate: str(item.data.governorate),
-      rep: dashboardConfig.sales.reps.some((r) => r.id === item.route) ? item.route : "",
+      // الخط من المنطقة (customers.areaRoutes)، وإلا مندوب الشيت - the route from the area, else the sheet rep
+      rep: routeForArea(area0, str(item.data.governorate)) || (dashboardConfig.sales.reps.some((r) => r.id === item.route) ? item.route : ""),
     };
     if (fresh[0]) {
       id = fresh[0].name;
-      res.notes.push("نفس العميل في صف شيت تاني (اتربط بيه)");
+      res.notes.push("نفس العميل (نفس الاسم والمنطقة) — اتربط بيه");
     } else {
       const { fields } = cleanFields(raw);
       const territory = fields.area ? await ensureTerritory(ctx, fields.area, res.changes) : "";
-      const doc = await erpInsert<{ name: string }>("Customer", { customer_name: name, customer_type: "Company", ...(territory ? { territory } : {}) });
+      const group = groupFor()["قطاعي"];
+      const doc = await erpInsert<{ name: string }>("Customer", {
+        customer_name: finalName,
+        customer_type: "Company",
+        ...(group && ctx.groups.has(group) ? { customer_group: group } : {}),
+        ...(territory ? { territory } : {}),
+      });
       id = doc.name;
       res.changes.push({ field: "customer", from: "", to: id });
     }
@@ -653,4 +665,152 @@ export async function auditDecisions(): Promise<{ routes: RouteAudit[]; salesPer
     }
   }
   return { routes: Array.from(out.values()), salesPersons: await salesPersonsOf() };
+}
+
+// ===== المنطقة ← الخط (customers.areaRoutes، وإلا governorateRoutes) - area → route =====
+const AREA_ROUTES = new Map(Object.entries(cfg.areaRoutes).map(([k, v]) => [normalizeArabic(k), v]));
+const GOV_ROUTES = new Map(Object.entries(cfg.governorateRoutes).map(([k, v]) => [normalizeArabic(k).replace(/^ال/, ""), v]));
+const REP_IDS = new Set(dashboardConfig.sales.reps.map((r) => r.id));
+export function routeForArea(area: string, governorate: string): string {
+  const a = area && !isGovernorate(area) ? AREA_ROUTES.get(normalizeArabic(area)) : undefined;
+  if (a) return a;
+  const g = GOV_ROUTES.get(normalizeArabic(governorate || (isGovernorate(area) ? area : "")).replace(/^ال/, ""));
+  return g ?? "";
+}
+
+// ===== 📥 استيراد كل الشيتات: اللي مش مربوط يتعمل، والمربوط ياخد الخانات الناقصة بس =====
+// Importing every sheet customer: unlinked ones are created; linked ones get only the fields ERPNext is missing
+export type ImportAllResult = { route: string; name: string; id: string; kind: "created" | "updated" | "same" | "skipped" | "failed"; detail: string };
+const sameArea = (a: string, b: string) => {
+  const x = normalizeArabic(a);
+  const y = normalizeArabic(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+};
+export async function importAllFromSheets(opts: { by: string; onResult?: (r: ImportAllResult) => void; dry?: boolean }): Promise<ImportAllResult[]> {
+  const store = customerStore();
+  if (!store) throw new Error("DATABASE_URL مش متظبط");
+  const by = opts.by;
+  const [records, links, items, pins] = await Promise.all([store.sheetRecords(), store.sheetLinks(), store.sheetItems(), store.pins()]);
+  const { rows } = await customerRows();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const itemByKey = new Map(items.map((i) => [i.key, i]));
+  const ctx = await loadCtx();
+  const out: ImportAllResult[] = [];
+  const push = (r: ImportAllResult) => {
+    out.push(r);
+    opts.onResult?.(r);
+  };
+  const validMobile = (ms: string[]) => ms.map(digits).find((m) => /^01\d{9}$/.test(m)) ?? "";
+  const cleanArea = (a: string) => (a && !isGovernorate(a) ? a.trim() : "");
+
+  // ----- المربوطين: الخانات الناقصة بس (عمرها ما بتكتب فوق قيمة موجودة) - linked: missing fields only -----
+  const linkedRecs = new Map<string, typeof records>();
+  const unlinked: typeof records = [];
+  for (const rec of records) {
+    const id = (rec.customerId && byId.has(rec.customerId) ? rec.customerId : null) ?? links.get(`missing:${rec.key}`) ?? null;
+    if (id && byId.has(id)) linkedRecs.set(id, [...(linkedRecs.get(id) ?? []), rec]);
+    else unlinked.push(rec);
+  }
+  await pool(Array.from(linkedRecs.entries()), 4, async ([id, recs]) => {
+    const r = byId.get(id)!;
+    const latest = recs.slice().sort((a, b) => b.last.localeCompare(a.last));
+    const pick = (f: (x: (typeof records)[number]) => string) => latest.map(f).find((v) => v.trim())?.trim() ?? "";
+    const dismissed = (k: string) => itemByKey.get(`fill:${id}:${k}`)?.status === "dismissed";
+    const fields: DraftFields = {};
+    const mobile = validMobile(latest.flatMap((x) => x.mobiles));
+    if (!r.mobile && mobile && !dismissed("mobile")) fields.mobile = mobile;
+    const area = pick((x) => cleanArea(x.area));
+    if (!r.areaKey && area && !dismissed("area")) fields.area = area;
+    const address = pick((x) => x.address);
+    if (!r.addr?.line1 && !r.address && address && !dismissed("address")) fields.address = address;
+    const gov = pick((x) => x.governorate);
+    if (!r.addr?.state && gov && !dismissed("governorate")) fields.governorate = gov;
+    // من غير مندوب (ولا تثبيت بالإيد): الخط من المنطقة - no rep (and no manual pin): the route from the area
+    if (!r.repId && !r.isDistributor && !pins.has(id) && !cfg.repOverrides[id]) {
+      const route = routeForArea(r.area ?? area, r.addr?.state || gov) || (REP_IDS.has(recs[0].route) ? recs[0].route : "");
+      if (route) fields.rep = route;
+    }
+    const route = fields.rep ?? r.repId ?? recs[0].route;
+    if (Object.keys(fields).length === 0) return push({ route, name: r.name, id, kind: "same", detail: "" });
+    if (opts.dry) return push({ route, name: r.name, id, kind: "updated", detail: Object.keys(fields).join("، ") });
+    try {
+      const res = await withRetry(() => applyOne(ctx, id, fields, r.segment));
+      patchCustomer(id, res.patch);
+      if (res.pin) await store.pin(id, res.pin, by);
+      const detail = res.changes.map((c) => `${FIELD_AR[c.field] ?? c.field}: ${valueAr(c.field, c.to)}`).join(" · ");
+      if (res.changes.length) await store.log([{ route, customerId: id, action: "📥 من الشيت (ناقص)", detail, by }]).catch(() => {});
+      push({ route, name: r.name, id, kind: res.errors.length ? "failed" : "updated", detail: res.errors.join(" · ") || detail });
+    } catch (e) {
+      push({ route, name: r.name, id, kind: "failed", detail: errText(e) });
+    }
+  });
+
+  // ----- اللي مش مربوط: عميل جديد (نفس الاسم + نفس المنطقة = نفس المحل) - unlinked: a new customer -----
+  const groups = new Map<string, typeof records>();
+  for (const rec of unlinked) groups.set(normalizeArabic(rec.name), [...(groups.get(normalizeArabic(rec.name)) ?? []), rec]);
+  await pool(Array.from(groups.values()), 3, async (group) => {
+    for (const rec of group) {
+      const status = itemByKey.get(`missing:${rec.key}`)?.status;
+      const name = rec.name.trim();
+      const area = cleanArea(rec.area);
+      const gov = rec.governorate.trim();
+      const route = routeForArea(area, gov) || (REP_IDS.has(rec.route) ? rec.route : "");
+      if (status === "dismissed") {
+        push({ route, name, id: "", kind: "skipped", detail: "اخترت «✓ سيبه» (مش محتاجه)" });
+        continue;
+      }
+      try {
+        const suffix = area || gov || (route ? repLabel(route) : "") || validMobile(rec.mobiles).slice(-4);
+        const same = await list<{ name: string; customer_name: string; territory: string | null }>("Customer", {
+          filters: [["customer_name", "in", [name, `${name} - ${suffix}`]]],
+          fields: ["name", "customer_name", "territory"],
+        });
+        const hit = same.find((c) => c.customer_name === `${name} - ${suffix}` || (c.customer_name === name && area && sameArea(c.territory ?? "", area)));
+        let id = hit?.name ?? "";
+        let created = false;
+        if (!id) {
+          const finalName = same.some((c) => c.customer_name === name) ? `${name} - ${suffix}` : name;
+          if (opts.dry) {
+            push({ route, name: finalName, id: "", kind: "created", detail: [area, gov, route].filter(Boolean).join(" · ") });
+            continue;
+          }
+          const territory = area ? await ensureTerritory(ctx, area, []) : "";
+          const group = groupFor()["قطاعي"];
+          const doc = await erpInsert<{ name: string }>("Customer", {
+            customer_name: finalName,
+            customer_type: "Company",
+            ...(group && ctx.groups.has(group) ? { customer_group: group } : {}),
+            ...(territory ? { territory } : {}),
+          });
+          id = doc.name;
+          created = true;
+        }
+        if (opts.dry) {
+          push({ route, name, id, kind: "same", detail: "موجود (نفس الاسم والمنطقة)" });
+          continue;
+        }
+        await store.linkSheetCustomer(`missing:${rec.key}`, id, by);
+        const raw: DraftFields = { mobile: validMobile(rec.mobiles), area, address: rec.address.trim(), governorate: gov, rep: route };
+        const fields = Object.fromEntries(Object.entries(raw).filter(([, v]) => v)) as DraftFields;
+        // اللي اتلاقى موجود: الخانات الناقصة بس - an existing one: missing fields only
+        if (!created) {
+          const r = byId.get(id);
+          if (r?.mobile) delete fields.mobile;
+          if (r?.areaKey) delete fields.area;
+          if (r?.addr?.line1 || r?.address) delete fields.address;
+          if (r?.addr?.state) delete fields.governorate;
+          if (r?.repId || pins.has(id)) delete fields.rep;
+        }
+        const res = Object.keys(fields).length ? await withRetry(() => applyOne(ctx, id, fields, "قطاعي")) : null;
+        if (res?.pin) await store.pin(id, res.pin, by);
+        const detail = [created ? `اتعمل: ${id}` : `اتربط بـ ${id}`, ...(res?.changes ?? []).map((c) => `${FIELD_AR[c.field] ?? c.field}: ${valueAr(c.field, c.to)}`)].join(" · ");
+        await store.log([{ route, customerId: id, action: created ? "➕ اتعمل من الشيت" : "🔗 اتربط من الشيت", detail, by }]).catch(() => {});
+        push({ route, name: id, id, kind: res?.errors.length ? "failed" : created ? "created" : "updated", detail: res?.errors.join(" · ") || detail });
+      } catch (e) {
+        push({ route, name, id: "", kind: "failed", detail: errText(e) });
+      }
+    }
+  });
+  invalidateCustomers();
+  return out;
 }

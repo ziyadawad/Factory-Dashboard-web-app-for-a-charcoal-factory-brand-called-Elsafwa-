@@ -37,6 +37,13 @@ const TIMEOUT_MS = 60000;
 const DASHBOARD_URL = (process.env.DASHBOARD_URL || "https://elsafwadashboard.vercel.app").trim().replace(/\/+$/, "");
 const REMOTE_TIMEOUT_MS = 300000;
 const GENERIC_TERRITORY = new Set(["All Territories", "Egypt", "Rest Of The World", "مصر"]);
+// المحافظة مش منطقة (زي lib/customer-insights.ts: isGovernorate) - a governorate is not an area (as isGovernorate)
+const govKey = (v: string) => normalizeArabic(v).replace(/^محافظه/, "").replace(/^ال/, "");
+const GOVS = new Set(cfg_governorates().map(govKey));
+function cfg_governorates(): string[] {
+  return (dashboardConfig.customers as { governorates?: string[] }).governorates ?? [];
+}
+const isGovernorate = (v: string) => !!v && GOVS.has(govKey(v));
 
 // ===== أسامي المناديب في الشيت ← id في sales.reps (المصنع = من غير مندوب) - sheet rep names → sales.reps id =====
 const FACTORY = "factory";
@@ -297,8 +304,10 @@ async function loadErp(pins: Map<string, string>): Promise<{ customers: ErpCusto
   const out = customers.map((c): ErpCustomer => {
     const all = addrsOf.get(c.name) ?? [];
     const a = (c.customer_primary_address && addrByName.get(c.customer_primary_address)) || all[0];
-    const territory = c.territory && !GENERIC_TERRITORY.has(c.territory) ? c.territory.trim() : "";
-    const area = territory || (a?.city ?? "").trim();
+    // المنطقة زي الداشبورد: Territory مش محافظة، وإلا مدينة العنوان مش محافظة - the area as on the dashboard
+    const territory = c.territory && !GENERIC_TERRITORY.has(c.territory) && !isGovernorate(c.territory) ? c.territory.trim() : "";
+    const city = (a?.city ?? "").trim();
+    const area = territory || (city && !isGovernorate(city) && city !== "غير محدد" ? city : "");
     const mobiles = new Set<string>();
     for (const raw of [c.mobile_no ?? "", ...all.map((x) => x.phone ?? "")]) for (const m of mobilesOf(raw).ok) mobiles.add(m);
     const override = cfg.repOverrides[c.name] ?? pins.get(c.name);
@@ -324,10 +333,24 @@ async function loadErp(pins: Map<string, string>): Promise<{ customers: ErpCusto
 }
 
 // ===== المطابقة - matching =====
+// العميل = الاسم + المنطقة (والموبايل لو موجود). "ماركت المدينة — العبور" و"ماركت المدينة — الوراق" اتنين مختلفين.
+// 1) الموبايل بيغلب دايمًا (لو كذا عميل بنفس الرقم: اللي اسمه زيه، وإلا اللي منطقته زيه، وإلا الأول)
+// 2) نفس الاسم + نفس المنطقة (أو "<الاسم> - <المنطقة>" اللي اتعمل قبل كده)
+// 3) نفس الاسم وERPNext ملوش منطقة ومفيش غيره ومفيش تعارض في المندوب = هو (منطقته ناقصة بس)
+// غير كده = عميل جديد (نفس الاسم في منطقة تانية = محل تاني)
+// A customer = name + area (+ mobile when present). 1) the mobile always wins; 2) the same name + the same area (or an
+// earlier "<name> - <area>"); 3) the same name, ERPNext has no area, no other candidate and no rep clash = him.
+// Otherwise a new customer (the same name in another area = another shop)
 type Match =
-  | { kind: "matched"; id: string; how: "mobile" | "mobile+name" | "name+rep/area" | "name" }
+  | { kind: "matched"; id: string; how: "mobile" | "mobile+name" | "name+area" | "name" }
   | { kind: "ambiguous"; candidates: string[] }
   | { kind: "notFound"; candidates: string[] };
+
+const sameArea = (a: string, b: string) => {
+  const x = normalizeArabic(a);
+  const y = normalizeArabic(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+};
 
 function matcher(customers: ErpCustomer[]) {
   const byMobile = new Map<string, Set<string>>();
@@ -336,36 +359,44 @@ function matcher(customers: ErpCustomer[]) {
   for (const c of customers) {
     for (const m of Array.from(c.mobiles)) byMobile.set(m, (byMobile.get(m) ?? new Set()).add(c.id));
     if (c.nameKey) byName.set(c.nameKey, [...(byName.get(c.nameKey) ?? []), c.id]);
+    // "<الاسم> - <المنطقة>": بيتعد كمان على الاسم الأصلي - also indexed under the base name
+    const m = /^(.*\S)\s+-\s+(\S.*)$/.exec(c.name);
+    if (m && !/^\d+$/.test(m[2])) {
+      const base = normalizeArabic(m[1]);
+      if (base && base !== c.nameKey) byName.set(base, [...(byName.get(base) ?? []), c.id]);
+    }
   }
+  const areaOf = (c: ErpCustomer) => {
+    const m = /^(.*\S)\s+-\s+(\S.*)$/.exec(c.name);
+    return c.area || (m && !/^\d+$/.test(m[2]) ? m[2] : "");
+  };
   return (rec: SheetRecord): Match => {
     const sheetRep = top(new Map(Array.from(rec.reps.entries()).filter(([k]) => k && k !== FACTORY && !k.startsWith("?"))));
-    const sheetArea = normalizeArabic(top(rec.areas));
+    const sheetArea = top(rec.areas);
     const nameHits = byName.get(rec.nameKey) ?? [];
-    // 1) الموبايل: أقوى حاجة - the mobile: the strongest match
+    // 1) الموبايل - the mobile
     const mobileHits = new Set<string>();
     for (const m of Array.from(rec.mobiles.keys())) for (const id of Array.from(byMobile.get(m) ?? [])) mobileHits.add(id);
     if (mobileHits.size === 1) return { kind: "matched", id: Array.from(mobileHits)[0], how: "mobile" };
     if (mobileHits.size > 1) {
-      const both = nameHits.filter((id) => mobileHits.has(id));
-      if (both.length === 1) return { kind: "matched", id: both[0], how: "mobile+name" };
-      return { kind: "ambiguous", candidates: Array.from(mobileHits) };
+      const hits = Array.from(mobileHits);
+      const named = hits.filter((id) => nameHits.includes(id));
+      const placed = (named.length ? named : hits).filter((id) => sameArea(areaOf(byId.get(id)!), sheetArea));
+      return { kind: "matched", id: placed[0] ?? named[0] ?? hits[0], how: "mobile+name" };
     }
-    // 2) نفس الاسم + نفس المندوب أو المنطقة - the same name + the same rep or area
     if (nameHits.length === 0) return { kind: "notFound", candidates: [] };
-    const agree = nameHits.filter((id) => {
-      const c = byId.get(id)!;
-      return (!!sheetRep && c.repId === sheetRep) || (!!sheetArea && c.areaKey === sheetArea);
-    });
-    if (agree.length === 1) return { kind: "matched", id: agree[0], how: "name+rep/area" };
-    if (agree.length > 1) return { kind: "ambiguous", candidates: agree };
-    // اسم واحد بس ومفيش حاجة تتقارن (ERPNext ملوش مندوب ولا منطقة) = هو - one name and nothing to compare = it's him
+    // 2) نفس الاسم + نفس المنطقة - the same name + the same area
+    const sameAreaHits = nameHits.filter((id) => sameArea(areaOf(byId.get(id)!), sheetArea));
+    if (sameAreaHits.length >= 1) return { kind: "matched", id: sameAreaHits[0], how: "name+area" };
+    // 3) نفس الاسم وERPNext ملوش منطقة (أو الشيت ملوش) ومفيش غيره - the same name with no area to compare, and no one else
     if (nameHits.length === 1) {
       const c = byId.get(nameHits[0])!;
+      const noArea = !areaOf(c) || !sheetArea;
       const repClash = !!sheetRep && !!c.repId && c.repId !== sheetRep;
-      const areaClash = !!sheetArea && !!c.areaKey && c.areaKey !== sheetArea;
-      if (!repClash && !areaClash) return { kind: "matched", id: c.id, how: "name" };
+      if (noArea && !repClash) return { kind: "matched", id: c.id, how: "name" };
     }
-    return { kind: "ambiguous", candidates: nameHits };
+    // نفس الاسم في منطقة تانية = محل تاني - the same name in another area = another shop
+    return { kind: "notFound", candidates: nameHits };
   };
 }
 

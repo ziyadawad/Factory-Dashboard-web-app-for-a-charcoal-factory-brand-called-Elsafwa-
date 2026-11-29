@@ -24,6 +24,7 @@ import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import SheetCoverage from "./SheetCoverage";
+import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
@@ -1208,6 +1209,9 @@ export default function CustomersPage() {
     return out;
   }, [data, localNotes]);
   // السلة و"تمت المراجعة" (Postgres بتاعنا) - the basket and "reviewed" (our Postgres)
+  // 📊 مطابقة الشيت: الزرار بيظهر بس لو فيه عميل شيت مش مربوط أو خانة ناقصة في ERPNext - the button shows only when something is unlinked / missing
+  const { data: coverage } = useSWR<Coverage>("/api/customers/sheet-coverage", fetcher, { revalidateOnFocus: false, refreshInterval: 30 * 60_000 });
+  const showCoverage = !!coverage && !coverage.complete;
   const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
   // 🗑️ السلة بتتحسب من الداتا (lib/customer-basket.ts) + «↩ استرجاع» / «❌ للحذف» بالإيد - the basket is computed + manual marks
   const marks = useMemo(() => new Map<string, BasketMark>((basketData?.states ?? []).map((x) => [x.id, x.state])), [basketData]);
@@ -1253,6 +1257,19 @@ export default function CustomersPage() {
   const basketRows = useMemo(() => rawAll.filter((r) => basketTabs.has(r.id)), [rawAll, basketTabs]);
   // الخط بتاع عميل السلة ("" = مش في خط: موزع / عملاء المصنع اللي اتعلّم عليهم «❌ للحذف») - a basket customer's route
   const basketRouteOf = useCallback((r: CustomerRow) => (!r.isDistributor && !isMisfit(r) && r.repId ? r.repId : ""), []);
+  // 👥 أسماء متكررة: نفس الاسم (من غير " - <المنطقة>") لأكتر من عميل، إلا اللي اتأكد إنهم محلات مختلفة
+  // Repeated names: the same name (without " - <area>") on several customers, except groups confirmed as different shops
+  const dupGroups = useMemo(() => {
+    const m = new Map<string, CustomerRow[]>();
+    for (const r of rawAll) {
+      if (r.isDistributor) continue;
+      const k = normalizeArabic(r.name.replace(/\s+-\s+\S.*$/, ""));
+      if (k) m.set(k, [...(m.get(k) ?? []), r]);
+    }
+    const ok = new Set(basketData?.dupOk ?? []);
+    return Array.from(m.values()).filter((g) => g.length > 1 && !ok.has(g.map((r) => r.id).sort().join("|")));
+  }, [rawAll, basketData]);
+  const dupsOf = useCallback((route: string | null) => dupGroups.filter((g) => route === null || g.some((r) => r.repId === route)), [dupGroups]);
   // اللي في السلة مستخبيين من الخطوط والمؤشرات والتحليل - customers in the basket are hidden from routes, KPIs and analysis
   const all = useMemo(() => rawAll.filter((r) => !basketIds.has(r.id)), [rawAll, basketIds]);
   const inactiveDays = data?.inactiveDays ?? 14;
@@ -1436,6 +1453,19 @@ export default function CustomersPage() {
     [setMark]
   );
   const keepInRoute = useCallback((ids: string[]) => void setMark(ids, "keep", "keep"), [setMark]);
+  // 👥 «✓ محلات مختلفة» / «🔀 دمج» (بعد تأكيد) - different shops / merge (after a confirm)
+  const dupOk = useCallback((groupKey: string) => void postBasket({ action: "dupOk", groupKey, on: true, by: reviewerName() }), [postBasket]);
+  const mergeDup = useCallback(
+    async (keep: CustomerRow, drop: CustomerRow) => {
+      const msg = `🔀 «${drop.name}» (${drop.area ?? "من غير منطقة"}) هيتدمج في «${keep.name}» (${keep.area ?? "من غير منطقة"}):\n• الخانات الناقصة عند الأساسي بتتاخد منه\n• فواتيره ودفعاته بتتنقل للأساسي\n• وهو بيتشال من ERPNext نهائي\nمتأكد؟`;
+      if (!window.confirm(msg)) return;
+      if (await postBasket({ action: "merge", keep: keep.id, drop: drop.id, by: reviewerName() })) {
+        setSyncToast({ tone: "ok", text: `✓ «${drop.name}» اتدمج في «${keep.name}»`, at: Date.now() });
+        void mutate();
+      }
+    },
+    [postBasket, mutate]
+  );
   // ===== التعديلات: بتتكتب في ERPNext على طول، واللي فشل بيفضل مستني - edits: written at once; a failure stays pending =====
   const [draftBusy, setDraftBusy] = useState(false);
   const draftApi: DraftApi = useMemo(() => {
@@ -1789,7 +1819,8 @@ export default function CustomersPage() {
               </span>
               <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
             </button>
-            {/* 📊 مطابقة الشيت: كل حاجة في شيتات المناديب موجودة في ERPNext؟ - is everything in the reps' sheets in ERPNext? */}
+            {/* 📊 مطابقة الشيت: كل حاجة في شيتات المناديب موجودة في ERPNext؟ (بيستخبى لما المطابقة 100%) - hidden at 100% */}
+            {showCoverage && (
             <button
               type="button"
               onClick={() => go({ view: "coverage" })}
@@ -1801,6 +1832,7 @@ export default function CustomersPage() {
                 <span className="block text-[12px] text-gray-400">شيتات المناديب كلها موجودة في ERPNext؟</span>
               </span>
             </button>
+            )}
             <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
               🏭 عملاء المصنع {formatNumber(noRep)} ←
             </button>
@@ -1918,7 +1950,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-<RouteBasket rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} />
+<RouteBasket rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(box === "factory" ? null : box)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} />
           </div>
         )}
       </>
@@ -1983,6 +2015,7 @@ export default function CustomersPage() {
                 🛠️ المراجعة
                 <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length)}</span>
               </button>
+              {(showCoverage || nav.view === "coverage") && (
               <button
                 type="button"
                 onClick={() => toggleView("coverage")}
@@ -1994,6 +2027,7 @@ export default function CustomersPage() {
               >
                 📊 مطابقة الشيت
               </button>
+              )}
               <button
                 type="button"
                 onClick={() => toggleView("insights")}
@@ -2144,7 +2178,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-<RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} />
+<RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(routeRep.id)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2155,7 +2189,6 @@ export default function CustomersPage() {
               {nav.area === null && !query.trim() ? (
                 // ===== عجلة المناطق - the areas wheel =====
                 <AreasWheel
-                  color={routeRep.color}
                   slices={areaSlices(wheelRows, smallKeys)}
                   center={
                     <>
@@ -2375,7 +2408,7 @@ export default function CustomersPage() {
             />
           )}
           {view === "basket" && (
-            <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} />
+            <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} dups={dupsOf(rf)} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} />
           )}
           {view === "coverage" && <SheetCoverage route={null} routeName={(id) => (id ? routeNames.get(id) ?? id : "من غير خط")} onOpen={openCustomer} save={draftApi.save} by={reviewerName} />}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}

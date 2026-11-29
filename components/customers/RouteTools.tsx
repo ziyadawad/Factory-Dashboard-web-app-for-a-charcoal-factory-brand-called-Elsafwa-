@@ -1545,7 +1545,7 @@ const TAB_HINT: Record<BasketTab, string> = {
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
   delete: "«🗑️ حذف» = بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد. «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
-export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName }: {
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
   tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
@@ -1557,14 +1557,20 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   onUnstate: (ids: string[]) => void; // ↩ رجّعه من "هيتحذفوا" - back from "to delete"
   onDisable: (id: string, name: string) => void; // 🗑️ حذف = قفله في ERPNext (بعد تأكيد) - disable in ERPNext (after a confirm)
   routeName?: (r: CustomerRow) => string; // عمود "الخط" (كل الخطوط) - a "route" column (all routes)
+  // 👥 أسماء متكررة: مجموعات نفس الاسم (مناطق مختلفة) - repeated names: groups of the same name (different areas)
+  dups?: CustomerRow[][];
+  onDupOk?: (groupKey: string) => void; // ✓ محلات مختلفة
+  onMerge?: (keep: CustomerRow, drop: CustomerRow) => void; // 🔀 دمج (بعد تأكيد) - merge (after a confirm)
 }) {
   const counts = BASKET_TABS.map((t) => ({ ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length }));
-  const [picked, setPicked] = useState<BasketTab | null>(null);
-  const tab: BasketTab = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
+  const [picked, setPicked] = useState<BasketTab | "dups" | null>(null);
+  const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
+  // الأساسي في كل مجموعة (أول مرة: اللي عليه فواتير أكتر) - the kept one per group (by default: most invoices)
+  const [keepOf, setKeepOf] = useState<Record<string, string>>({});
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
-    .filter((r) => tabsOf.get(r.id)?.includes(tab))
+    .filter((r) => tab !== "dups" && tabsOf.get(r.id)?.includes(tab))
     .sort((a, b) => (a.daysSince ?? 1e9) - (b.daysSince ?? 1e9) || a.name.localeCompare(b.name, "ar"));
   const list = filterRows(tabRows, filters);
   const sel = useRowSelection(list.map((r) => r.id));
@@ -1602,14 +1608,109 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             </button>
           );
         })}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "dups"}
+          onClick={() => {
+            setPicked("dups");
+            sel.clear();
+          }}
+          className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+            tab === "dups" ? "border-sky-300 bg-sky-500/40 text-white" : "border-sky-400/40 bg-card text-gray-200 hover:bg-white/5"
+          }`}
+        >
+          👥 أسماء متكررة <span className={`font-numbers ${tab === "dups" ? "text-white" : "text-sky-300"}`}>{formatNumber(dups.length)}</span>
+        </button>
         <p className="ms-auto text-[13px] text-gray-400">
-          {TAB_HINT[tab]}
+          {tab === "dups" ? "نفس الاسم في مناطق مختلفة: «✓ محلات مختلفة» لو كل واحد محل، أو اختار الأساسي ★ و«🔀 ادمجه» للمكرر" : TAB_HINT[tab]}
           {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
         </p>
       </div>
       {tabRows.length > 0 && <FilterBar rows={tabRows} value={filters} onChange={setFilters} shown={list.length} />}
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 outline-none" tabIndex={0} onKeyDown={sel.onTableKey}>
-        {list.length === 0 ? (
+        {tab === "dups" ? (
+          dups.length === 0 ? (
+            <p className="text-center text-statusGreen font-bold py-12">✓ مفيش أسماء متكررة محتاجة قرار</p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {dups.map((g) => {
+                const gk = g.map((r) => r.id).sort().join("|");
+                const keepId = keepOf[gk] ?? g.slice().sort((a, b) => b.all.invoices - a.all.invoices)[0].id;
+                const keep = g.find((r) => r.id === keepId)!;
+                return (
+                  <section key={gk} className="rounded-xl border border-cardBorder bg-background/40 p-2">
+                    <h4 className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold text-white mb-1">
+                      👥 {g[0].name.replace(/\s+-\s+\S.*$/, "")} <span className="text-gray-400 font-bold text-[13px]">({formatNumber(g.length)})</span>
+                      <button
+                        type="button"
+                        disabled={!enabled}
+                        onClick={() => onDupOk?.(gk)}
+                        className={`ms-auto ${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+                        title="كل واحد فيهم محل لوحده — المجموعة بتختفي (وبترجع لو انضم لها حد جديد)"
+                      >
+                        ✓ محلات مختلفة
+                      </button>
+                    </h4>
+                    <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+                      <thead>
+                        <tr>
+                          <th className={th} style={{ width: 70 }}>الأساسي</th>
+                          <th className={`${th} text-start`}>الاسم في ERPNext</th>
+                          {routeName && <th className={th} style={{ width: 70 }}>الخط</th>}
+                          <th className={th} style={{ width: 130 }}>📍 المنطقة</th>
+                          <th className={th} style={{ width: 120 }}>☎️ الموبايل</th>
+                          <th className={th} style={{ width: "20%" }}>🏠 العنوان</th>
+                          <th className={th} style={{ width: 104 }}>آخر شراء</th>
+                          <th className={th} style={{ width: 70 }}>فواتير</th>
+                          <th className={th} style={{ width: 150 }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.map((r) => {
+                          const isKeep = r.id === keepId;
+                          return (
+                            <tr key={r.id} className={isKeep ? "bg-statusGreen/10" : "hover:bg-white/5"}>
+                              <td className={td}>
+                                <button type="button" onClick={() => setKeepOf((was) => ({ ...was, [gk]: r.id }))} className={`text-[18px] leading-none ${isKeep ? "text-brandYellow" : "text-gray-600 hover:text-gray-300"}`} title="خليه الأساسي">
+                                  ★
+                                </button>
+                              </td>
+                              <td className="px-1.5 py-1 border-b border-cardBorder/60">
+                                <button type="button" onClick={() => onOpen(r.id)} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
+                                  {r.name}
+                                </button>
+                              </td>
+                              {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(r) || "—"}</td>}
+                              <td className={`${td} text-gray-300`}>{r.area ?? "—"}</td>
+                              <td className={`${td} text-gray-300 font-numbers`} dir="ltr">{r.mobile ?? "—"}</td>
+                              <td className={`${td} text-gray-300`} title={r.address ?? ""}>{r.addr?.line1 || r.address || "—"}</td>
+                              <td className={`${td} text-gray-300`}>{r.lastDate ? fmtDate(r.lastDate) : <span className="text-statusRed">مشتراش</span>}</td>
+                              <td className={`${td} text-gray-300 font-numbers`}>{formatNumber(r.all.invoices)}</td>
+                              <td className={td}>
+                                {!isKeep && (
+                                  <button
+                                    type="button"
+                                    disabled={!enabled}
+                                    onClick={() => onMerge?.(keep, r)}
+                                    className={`${act} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`}
+                                    title={`ادمجه في «${keep.name}»: بياناته الناقصة وفواتيره بتروح للأساسي، وهو بيتشال من ERPNext`}
+                                  >
+                                    🔀 ادمجه في ★
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </section>
+                );
+              })}
+            </div>
+          )
+        ) : list.length === 0 ? (
           <p className="text-center text-gray-500 py-12">{tabRows.length ? "مفيش حد بالفلاتر دي" : del ? "مفيش حد هنا — «❌ للحذف» من أي تاب بينقله هنا" : "مفيش حد هنا ✓"}</p>
         ) : (
           <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
@@ -1685,7 +1786,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
           </table>
         )}
       </div>
-      <BulkBar count={ids.length} onClear={sel.clear}>
+      <BulkBar count={tab === "dups" ? 0 : ids.length} onClear={sel.clear}>
         {del ? (
           <button
             type="button"

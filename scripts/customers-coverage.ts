@@ -21,5 +21,7 @@ export async function main() {
   }
   console.log(`${"الإجمالي".padEnd(10)} ${pad(t.s, 11)} ${pad(t.l, 9)} ${pad(t.c, 7)} ${pad(t.u, 10)} ${pad(t.g, 11)}`);
   const st = cov.routes.flatMap((r) => r.unlinked).reduce((a, u) => ((a[u.status] = (a[u.status] ?? 0) + 1), a), {} as Record<string, number>);
+  console.log(`\n${cov.complete ? "✓ المطابقة 100%: كل عملاء الشيت مربوطين ومفيش خانة ناقصة (زرار «📊 مطابقة الشيت» مستخبي)" : "⚠ لسه فيه حاجة — زرار «📊 مطابقة الشيت» ظاهر"}`);
+  console.log(`مختلف عن ERPNext (ERPNext فيه قيمة تانية، مش بيتكتب فوقها): ${cov.routes.reduce((t, r) => t + r.diffs.length, 0)}`);
   console.log(`\nمش مربوطين: ➕ عميل جديد (متعملش) ${st.new ?? 0} · ✓ سيبه ${st.dismissed ?? 0} · لسه محتاجين قرار ${st.open ?? 0}`);
 }

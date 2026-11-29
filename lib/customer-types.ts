@@ -105,6 +105,7 @@ export type BasketData = {
   enabled: boolean;
   basket: BasketEntry[]; // السلة القديمة بالإيد (مبقتش بتحدد مين في السلة) - the old manual basket (no longer decides membership)
   states?: BasketState[]; // «↩ استرجاع» / «❌ للحذف» - the manual basket marks
+  dupOk?: string[]; // 👥 مجموعات أسماء متكررة اتأكد إنها محلات مختلفة - repeated-name groups confirmed as different shops
   reviewed: ReviewEntry[];
   acks?: AckEntry[];
   drafts?: DraftEntry[];

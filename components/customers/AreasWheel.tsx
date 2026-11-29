@@ -1,14 +1,14 @@
 "use client";
 
-// عجلة مناطق الخط: دونت كبير (SVG) شريحة لكل منطقة بحجم عدد عملاؤها، كلها بلون الخط وبينها فواصل رفيعة غامقة. بيلف ببطء
-// (60 ثانية) ويقف لما تقف عليه، والكلام فاضل معدول. كل منطقة اسمها كامل وعددها برّه الحلقة بخط رفيع (متوزعين على لحد 3
-// صفوف عشان محدش يركب على التاني، والخط أصغر للشرايح الصغيرة). ألوان النشاط في القايمة جنبها بس. الضغط بيفتح المنطقة
-// The route's areas wheel: a big SVG donut, a slice per area sized by its customers, all in the route color with thin dark
-// separators. It spins slowly (60 s), pauses on hover / touch and keeps its labels upright. Every area shows its full name
-// and count outside the ring on a leader line (spread over up to 3 rows so none overlap; smaller type for small slices).
-// Activity colors live in the list beside it only. A slice or a card opens that area's page
+// عجلة مناطق الخط: دونت كبير (SVG) شريحة لكل منطقة بحجم عدد عملاؤها، ولكل منطقة لونها (ثابت لنفس الاسم) وبينهم فواصل رفيعة
+// غامقة. بيلف ببطء (60 ثانية) ويقف لما تقف عليه، والكلام فاضل معدول. الاسم والعدد جوه الشريحة لو قدّها، وإلا برّه بخط ونقطة
+// بلونها (مفيش كلام بيركب على التاني). تحتها مفتاح الألوان، وجنبها قايمة المناطق بنفس الألوان (بتتقفل عشان العجلة تكبر)
+// The route's areas wheel: a big SVG donut, a slice per area sized by its customers, each area its own color (stable per
+// name) with thin dark separators. It spins slowly, pauses on hover / touch and keeps its labels upright. Name and count sit
+// inside the slice when they fit, else outside with a leader line and dot in its color (never overlapping). A color legend
+// below, and the area list beside it in the same colors (collapsible so the wheel can grow)
 
-import { ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber } from "@/lib/format";
 import type { CustomerRow } from "@/lib/customer-types";
@@ -59,21 +59,56 @@ export function sliceColor(a: AreaSlice): string {
   return "#DC2626";
 }
 
-// الهندسة (وحدات الـ viewBox): الحلقة في النص، وحواليها 3 صفوف للكلام (بيكبر ويصغر مع العجلة لأنه جوه الـ viewBox)
-// Geometry (viewBox units): the ring in the middle, 3 label rows around it (scales with the wheel: it's in the viewBox)
-const SIZE = 600;
+
+// ===== لون كل منطقة: من باليتة، ثابت لنفس اسم المنطقة (hash)، ولو اتنين في نفس الخط وقعوا على نفس اللون التاني بياخد اللي بعده
+// Each area's color: from a palette, stable per area name (hash); two areas of one route on the same color = the next free one
+// 18 درجة لون متباعدة (الدرجة hue + التشبع والإضاءة) - 18 well-spaced hues (hue + saturation / lightness)
+const HUES = [24, 210, 130, 48, 275, 330, 175, 0, 90, 195, 38, 255, 155, 345, 225, 300, 110, 15];
+const PALETTE = HUES.map((h, i) => `hsl(${h} ${i % 2 ? 72 : 82}% ${i % 3 === 2 ? 58 : 50}%)`);
+const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+const hash = (s: string) => Array.from(s).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+export function areaColors(slices: AreaSlice[]): Map<string, string> {
+  const used: number[] = [];
+  const out = new Map<string, string>();
+  let prev: number | null = null;
+  const firstHue = { v: null as number | null };
+  slices.forEach((s, n) => {
+    if (s.key === SMALL_AREAS) {
+      out.set(s.key, "#6B7280");
+      return;
+    }
+    // اللون المفضل للمنطقة (ثابت لنفس الاسم)، ولو قريب من اللي جنبه أو مستخدم: اللي بعده
+    // The area's preferred color (stable per name); if close to its neighbour or already used: the next one
+    const start = hash(s.key) % PALETTE.length;
+    let pick = start;
+    for (let k = 0; k < PALETTE.length; k++) {
+      const i = (start + k) % PALETTE.length;
+      const h = HUES[i];
+      const nearPrev = prev !== null && hueGap(h, prev) < 40;
+      const nearFirst = n === slices.length - 1 && firstHue.v !== null && hueGap(h, firstHue.v) < 40;
+      if (!used.includes(i) && !nearPrev && !nearFirst) {
+        pick = i;
+        break;
+      }
+    }
+    used.push(pick);
+    prev = HUES[pick];
+    if (firstHue.v === null) firstHue.v = HUES[pick];
+    out.set(s.key, PALETTE[pick]);
+  });
+  return out;
+}
+
+// الهندسة (وحدات الـ viewBox): حلقة تخينة عشان الكلام يتكتب جوه الشرايح الكبيرة - geometry: a thick ring so labels fit inside
+const SIZE = 640;
 const C = SIZE / 2;
-const R = 200; // نص قطر الحلقة من برّه - the ring's outer radius
-const RI = 126; // من جوه - the inner radius
-const LABEL_ROW = [0, 26, 52]; // زيادة نص القطر لكل صف كلام (لما يزحموا) - the extra radius per label row (when crowded)
-// مقاس الخط حسب حجم الشريحة - the type size by slice size
-const fontOf = (span: number) => (span >= 40 ? 20 : span >= 18 ? 17.5 : span >= 9 ? 15.5 : 13.5);
-// الكلام بيلف مع العجلة وبيفضل معدول، فبيتحط بعيد عن الحلقة بنص قطره هو (عمره ما يلمسها في أي زاوية)
-// Labels turn with the wheel and stay upright, so each sits its own half-diagonal away from the ring (never touching it)
-const halfDiag = (text: string, fs: number) => Math.hypot((text.length * fs * 0.52) / 2, fs); // صفوف الكلام برّه (بالتبادل لما يزحموا) - the outer label rows (alternating when crowded)
-const ONE_ROW_GAP = 24; // درجات بين كلامين في صف واحد - degrees between two labels on one row
-const MIN_GAP = 9;
-const SIDE_ROOM = 0.13; // هامش على كل جنب للكلام اللي برّه الحلقة (نسبة من العجلة) - room on each side for outside labels // أقل مسافة بالدرجات بين كلامين جنب بعض (في صفوف مختلفة) - the smallest gap between neighbours (on different rows)
+const R = 232; // نص قطر الحلقة من برّه - the ring's outer radius
+const RI = 118; // من جوه - the inner radius
+const RM = (R + RI) / 2;
+const SIDE_ROOM = 0.14; // هامش على كل جنب للكلام اللي برّه (نسبة من العجلة) - room on each side for outside labels
+// الكلام بيلف مع العجلة وبيفضل معدول، فمقاسه = دايرة بنص قطره (عمره ما يخرج منها في أي زاوية)
+// Labels turn with the wheel and stay upright, so their size is a circle of their half-diagonal (never leaving it at any angle)
+const halfDiag = (text: string, fs: number) => Math.hypot((text.length * fs * 0.52) / 2, fs * 1.05);
 const pt = (rad: number, deg: number) => [C + rad * Math.sin((deg * Math.PI) / 180), C - rad * Math.cos((deg * Math.PI) / 180)];
 function arc(a0: number, a1: number): string {
   // شريحة واحدة بس = دايرة كاملة (نصين) - a single slice = a full ring (two halves)
@@ -85,20 +120,42 @@ function arc(a0: number, a1: number): string {
   const [x3, y3] = pt(RI, a0);
   return `M${x0} ${y0} A${R} ${R} 0 ${large} 1 ${x1} ${y1} L${x2} ${y2} A${RI} ${RI} 0 ${large} 0 ${x3} ${y3} Z`;
 }
+const labelText = (s: AreaSlice) => `${s.label}${s.areas ? ` (${s.areas})` : ""}`;
 
-// زوايا الكلام الخارجي: بالترتيب، وكل واحد بعد اللي قبله بـ MIN_GAP على الأقل (ولو لفت الدايرة بترجع لورا)
-// Outer label angles: in order, each at least MIN_GAP after the previous (pushed back if they wrap the circle)
-function spreadAngles(desired: number[], gapDeg: number): number[] {
-  const n = desired.length;
-  if (n === 0) return [];
-  const gap = Math.min(gapDeg, 360 / n);
-  const out = desired.slice();
-  for (let i = 1; i < n; i++) out[i] = Math.max(out[i], out[i - 1] + gap);
-  const limit = out[0] + 360 - gap;
-  if (out[n - 1] > limit) {
-    out[n - 1] = limit;
-    for (let i = n - 2; i >= 0; i--) out[i] = Math.min(out[i], out[i + 1] - gap);
-  }
+// الكلام جوه الشريحة لو قدّه (أكبر خط يدخل)، وإلا برّه - the label inside the slice when it fits (the biggest type that does), else outside
+function insideFont(s: AreaSlice, span: number): number | null {
+  const room = Math.min((R - RI) / 2, span >= 180 ? RM : RM * Math.sin(((span / 2) * Math.PI) / 180)) - 3;
+  for (const fs of [26, 22, 19, 16.5, 14.5]) if (halfDiag(labelText(s), fs) <= room) return fs;
+  return null;
+}
+
+// الكلام برّه: بالترتيب حوالين الدايرة، وكل اتنين جنب بعض في نفس الصف بينهم مسافة قد مقاسهم (مفيش تداخل)؛ مفيش مكان = 2 أو 3 صفوف
+// Outside labels: in order around the circle, neighbours on a row spaced by their own size (no overlap); no room = 2 or 3 rows
+type Outer = { key: string; mid: number; hd: number };
+function placeOuter(list: Outer[]): Map<string, { ang: number; r: number }> {
+  const out = new Map<string, { ang: number; r: number }>();
+  if (list.length === 0) return out;
+  const tryRows = (rows: number) => {
+    const rOf = (i: number) => R + 10 + list[i].hd + (i % rows) * 34;
+    const ang = list.map((x) => x.mid);
+    // الزاوية اللازمة بين كلامين في نفس الصف - the angle needed between two labels on one row
+    const need = (i: number, j: number) => {
+      const r = Math.min(rOf(i), rOf(j));
+      return (2 * Math.asin(Math.min(1, (list[i].hd + list[j].hd + 4) / (2 * r))) * 180) / Math.PI;
+    };
+    for (let i = rows; i < list.length; i++) ang[i] = Math.max(ang[i], ang[i - rows] + need(i - rows, i));
+    // ولا يركب على أول الصف بعد لفة كاملة - nor wrap onto the start of its row after a full turn
+    let fits = true;
+    for (let i = Math.max(0, list.length - rows); i < list.length; i++) {
+      const first = i % rows;
+      if (first !== i && ang[i] + need(i, first) > ang[first] + 360) fits = false;
+    }
+    return { fits, ang, rOf };
+  };
+  let best = tryRows(1);
+  if (!best.fits) best = tryRows(2);
+  if (!best.fits) best = tryRows(3);
+  list.forEach((x, i) => out.set(x.key, { ang: best.ang[i], r: best.rOf(i) }));
   return out;
 }
 
@@ -125,8 +182,9 @@ function SliceCard({ a }: { a: AreaSlice }) {
   );
 }
 
-// كارت منطقة في القايمة: الاسم والعدد، وتحته شرايح النشاط والباكت والمديونية - an area card: name and count, then chips
-function AreaRow({ s, rank, on, onPick, onHover }: { s: AreaSlice; rank: string; on: boolean; onPick: () => void; onHover: (on: boolean) => void }) {
+// كارت منطقة في القايمة: لون المنطقة (زي العجلة)، الاسم والعدد، وتحته شرايح النشاط والباكت والمديونية
+// An area card: the area color (as on the wheel), name and count, then activity / packets / debt chips
+function AreaRow({ s, color, rank, on, onPick, onHover }: { s: AreaSlice; color: string; rank: string; on: boolean; onPick: () => void; onHover: (on: boolean) => void }) {
   const chipCls = "inline-flex items-center gap-1 rounded-full px-2 text-[12px] font-bold leading-[1.7] whitespace-nowrap";
   return (
     <button
@@ -139,7 +197,7 @@ function AreaRow({ s, rank, on, onPick, onHover }: { s: AreaSlice; rank: string;
       }`}
     >
       <span className="shrink-0 w-6 pt-0.5 text-center text-[13px] font-extrabold text-gray-500 font-numbers">{rank}</span>
-      <span className="shrink-0 mt-1.5 w-3.5 h-3.5 rounded-full" style={{ background: sliceColor(s), boxShadow: on ? `0 0 0 3px ${sliceColor(s)}55` : undefined }} />
+      <span className="shrink-0 mt-1.5 w-3.5 h-3.5 rounded-full" style={{ background: color, boxShadow: on ? `0 0 0 3px ${color}55` : undefined }} />
       <span className="flex-1 min-w-0">
         <span className="block text-[16px] max-[1599px]:text-[15px] font-extrabold text-white leading-[1.5] truncate">
           {s.label}
@@ -159,32 +217,45 @@ function AreaRow({ s, rank, on, onPick, onHover }: { s: AreaSlice; rank: string;
   );
 }
 
-export default function AreasWheel({ slices, center, onPick, color = "#EE7000" }: { slices: AreaSlice[]; center: ReactNode; onPick: (key: string) => void; color?: string }) {
-  // hover = شريحة أو كارت عليه الماوس (x < 0 = جاي من القايمة) - the slice / card under the pointer (x < 0 = from the list)
+const LIST_KEY = "elsafwa:areas-list-open";
+export default function AreasWheel({ slices, center, onPick }: { slices: AreaSlice[]; center: ReactNode; onPick: (key: string) => void }) {
+  // hover = شريحة أو كارت عليه الماوس (x < 0 = جاي من القايمة / المفتاح) - the slice / card under the pointer (x < 0 = from the list / legend)
   const [hover, setHover] = useState<{ key: string; x: number; y: number } | null>(null);
   const [touched, setTouched] = useState<string | null>(null); // أول لمسة بتعرض الكارت، التانية بتفتح - first tap shows, second opens
+  // قايمة المناطق تتقفل عشان العجلة تاخد مكانها (محفوظة في المتصفح) - the list can collapse so the wheel takes its room (remembered)
+  const [listOpen, setListOpen] = useState(true);
+  useEffect(() => {
+    try {
+      setListOpen(window.localStorage.getItem(LIST_KEY) !== "0");
+    } catch {}
+  }, []);
+  const toggleList = () =>
+    setListOpen((was) => {
+      try {
+        window.localStorage.setItem(LIST_KEY, was ? "0" : "1");
+      } catch {}
+      return !was;
+    });
   const total = slices.reduce((t, s) => t + s.count, 0);
+  const colors = useMemo(() => areaColors(slices), [slices]);
   const geom = useMemo(() => {
     let at = 0;
     const g = slices.map((s) => {
       const span = total > 0 ? (s.count / total) * 360 : 0;
-      const item = { s, a0: at, a1: at + span, mid: at + span / 2, span };
+      const item = { s, a0: at, a1: at + span, mid: at + span / 2, span, fs: insideFont(s, span) };
       at += span;
       return item;
     });
-    // كل الكلام برّه: صف واحد لو فيه مكان، وإلا 2 أو 3 صفوف بالتبادل - every label outside: one row when there is room, else 2 or 3
-    const n = g.length;
-    const rows = n * ONE_ROW_GAP <= 360 ? 1 : n * (ONE_ROW_GAP / 2) <= 360 ? 2 : 3;
-    const angles = spreadAngles(g.map((x) => x.mid), rows === 1 ? ONE_ROW_GAP : Math.max(MIN_GAP, ONE_ROW_GAP / rows));
-    const placed = new Map(
-      g.map((x, i) => {
-        const fs = fontOf(x.span);
-        const text = `${x.s.label}${x.s.areas ? ` (${x.s.areas})` : ""}`;
-        const hd = halfDiag(text, fs);
-        return [x.s.key, { ang: angles[i], r: R + 8 + hd + LABEL_ROW[i % rows], hd, fs }];
-      })
-    );
-    return { g, placed };
+    // اللي مش قد الشريحة برّه، بخط أصغر للشرايح الصغيرة - the ones that don't fit go outside, smaller type for small slices
+    const outer = g
+      .filter((x) => x.fs === null)
+      .map((x) => {
+        const fs = x.span >= 18 ? 17 : x.span >= 8 ? 15 : 13.5;
+        return { key: x.s.key, mid: x.mid, hd: halfDiag(labelText(x.s), fs), fs };
+      });
+    const placed = placeOuter(outer);
+    const outerFs = new Map(outer.map((o) => [o.key, { fs: o.fs, hd: o.hd }]));
+    return { g, placed, outerFs };
   }, [slices, total]);
   const activeKey = hover?.key ?? touched;
   const shown = activeKey ? slices.find((s) => s.key === activeKey) : undefined;
@@ -199,17 +270,16 @@ export default function AreasWheel({ slices, center, onPick, color = "#EE7000" }
   };
   const textStyle = { paintOrder: "stroke" as const };
 
-  // مقاس العجلة بيتحسب من المساحة الفاضية فعلا (ResizeObserver): بيتعاد مع تغيير الحجم وملء الشاشة والزوم
-  // The wheel size comes from the real free space (ResizeObserver): recalculated on resize, fullscreen and zoom
+  // مقاس العجلة من المساحة الفاضية فعلا (ResizeObserver)، والمفتاح تحتها - the wheel size from the real free space, the legend below it
   const rootRef = useRef<HTMLDivElement>(null);
-  const [side, setSide] = useState(0);
+  const legendRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     const measure = () => {
       const { width, height } = el.getBoundingClientRect();
-      // العجلة مربعة: أصغر من الارتفاع، ومن 68% من العرض (مع هامش على الجنبين للكلام اللي برّه) - square: min(height, 68% of the width incl. side room)
-      setSide(Math.max(0, Math.floor(Math.min(height * 0.97, (width * 0.68) / (1 + 2 * SIDE_ROOM)))));
+      setBox({ w: width, h: height });
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -222,123 +292,158 @@ export default function AreasWheel({ slices, center, onPick, color = "#EE7000" }
       document.removeEventListener("fullscreenchange", measure);
     };
   }, []);
-  // الفتحة اللي في النص بالبكسل، ومحتواها (مصمم على 240×240) بيكبر ويصغر معاها من غير ما يلمس الحلقة
-  // The center hole in px; its content (designed at 240×240) scales with it and never touches the ring
+  const legendH = legendRef.current?.getBoundingClientRect().height ?? 60;
+  // القايمة مفتوحة: العجلة لحد 64% من العرض؛ مقفولة: كل العرض - list open: up to 64% of the width; closed: the whole width
+  const share = listOpen ? 0.64 : 1;
+  const side = Math.max(0, Math.floor(Math.min(box.h - legendH - 8, (box.w * share - 40) / (1 + 2 * SIDE_ROOM))));
+  // الفتحة اللي في النص بالبكسل، ومحتواها (مصمم على 240×240) بيكبر ويصغر معاها - the center hole in px; its content scales with it
   const hole = (side * 2 * RI) / SIZE;
-  const centerScale = (hole * 0.78) / 240;
+  const centerScale = (hole * 0.8) / 240;
 
   return (
-    <div ref={rootRef} className="flex-1 min-h-0 flex gap-4 items-stretch">
-      {/* العجلة - the wheel */}
-      <div className="relative shrink-0 self-center" style={{ width: side, height: side, marginInline: side * SIDE_ROOM }} onPointerLeave={() => setHover(null)}>
-        <svg
-          viewBox={`0 0 ${SIZE} ${SIZE}`}
-          className={`w-full h-full overflow-visible areas-wheel ${paused ? "areas-wheel-paused" : ""}`}
-          style={{ ["--wheel-spin" as string]: `${W.spinSeconds}s` }}
-          role="img"
-          aria-label="عجلة مناطق الخط"
+    <div ref={rootRef} className="flex-1 min-h-0 flex gap-3 items-stretch">
+      {/* العجلة + المفتاح تحتها - the wheel + the legend below it */}
+      <div className="relative min-w-0 flex flex-col items-center justify-start" style={{ flex: listOpen ? `0 0 ${share * 100}%` : "1 1 auto" }}>
+        <button
+          type="button"
+          onClick={toggleList}
+          className="absolute top-0 end-0 z-[2] rounded-lg border border-cardBorder bg-card/90 px-2 py-0.5 text-[12px] font-bold text-gray-300 hover:text-white hover:bg-white/5"
+          title={listOpen ? "اقفل قايمة المناطق عشان العجلة تكبر" : "افتح قايمة المناطق"}
         >
-          <g className="wheel-spin">
-            {geom.g.map(({ s, a0, a1 }) => (
-              <path
-                key={s.key}
-                d={arc(a0, a1)}
-                fill={color}
-                fillOpacity={activeKey === s.key ? 1 : activeKey ? 0.5 : 0.85}
-                stroke={activeKey === s.key ? "#FFFFFF" : "#0B0F1A"}
-                strokeWidth={activeKey === s.key ? 3 : geom.g.length > 1 ? 1.6 : 0}
-                className="cursor-pointer transition-[fill-opacity]"
-                onPointerMove={(e) => {
-                  const box = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement).getBoundingClientRect();
-                  setHover({ key: s.key, x: e.clientX - box.left, y: e.clientY - box.top });
-                }}
-                onPointerDown={(e) => {
-                  if (e.pointerType === "touch") e.preventDefault();
-                }}
-                onClick={(e) => select(s.key, (e.nativeEvent as PointerEvent).pointerType ?? "mouse")}
-              >
-                <title>{`${s.label}: ${s.count} عميل`}</title>
-              </path>
-            ))}
-            {/* الكلام: كل منطقة برّه الحلقة بخط رفيع، اسمها كامل وعددها (معدول دايما وهي بتلف)
-                Labels: every area outside the ring on a leader line, full name and count (always upright while spinning) */}
-            {geom.g.map(({ s, mid }) => {
-              const dim = activeKey && activeKey !== s.key ? 0.4 : 1;
-              const p = geom.placed.get(s.key)!;
-              // الخط أصغر للشرايح الصغيرة - smaller type for small slices
-              const fs = p.fs;
-              // الخط: من طرف الشريحة لبرّه على طول، وبعدين يميل للكلام (عمره ما يعدي فوق الحلقة)؛ لو الكلام اتزق بعيد،
-              // بيلف على قوس برّه الحلقة لحد زاويته - The leader: straight out from the slice, then to the label (never crossing
-              // the ring); a label pushed away is reached by an arc just outside the ring
-              const ARC_R = R + 10;
-              const [sx, sy] = pt(R + 2, mid);
-              const [bx, by] = pt(ARC_R, mid);
-              const [ax, ay] = pt(ARC_R, p.ang);
-              const [ex, ey] = pt(p.r - p.hd + 2, p.ang);
-              const diff = p.ang - mid;
-              const leader =
-                Math.abs(diff) < 0.5
-                  ? `M${sx} ${sy} L${ex} ${ey}`
-                  : `M${sx} ${sy} L${bx} ${by} A${ARC_R} ${ARC_R} 0 ${Math.abs(diff) > 180 ? 1 : 0} ${diff > 0 ? 1 : 0} ${ax} ${ay} L${ex} ${ey}`;
-              const [lx, ly] = pt(p.r, p.ang);
-              return (
-                <g key={`t-${s.key}`} className="pointer-events-none" opacity={dim}>
-                  <path d={leader} fill="none" stroke={color} strokeWidth={1.3} strokeOpacity={0.85} />
-                  <circle cx={sx} cy={sy} r={2.2} fill={color} />
-                  <g transform={`translate(${lx} ${ly})`}>
-                    <g className="wheel-counter">
-                      <text textAnchor="middle" y={-1} fontSize={fs} fontWeight={800} fill="#F3F4F6" fontFamily="Cairo, sans-serif" style={textStyle} stroke="#0B0F1A" strokeWidth={3.2}>
-                        {s.label}
-                        {s.areas ? ` (${formatNumber(s.areas)})` : ""}
-                      </text>
-                      <text textAnchor="middle" y={fs} fontSize={fs} fontWeight={800} fill="#FDE68A" fontFamily="Cairo, sans-serif" style={textStyle} stroke="#0B0F1A" strokeWidth={3.2}>
-                        {formatNumber(s.count)}
-                      </text>
+          {listOpen ? "◀ اقفل القايمة" : "▶ قايمة المناطق"}
+        </button>
+        <div className="relative shrink-0" style={{ width: side, height: side, marginInline: side * SIDE_ROOM }} onPointerLeave={() => setHover(null)}>
+          <svg
+            viewBox={`0 0 ${SIZE} ${SIZE}`}
+            className={`w-full h-full overflow-visible areas-wheel ${paused ? "areas-wheel-paused" : ""}`}
+            style={{ ["--wheel-spin" as string]: `${W.spinSeconds}s` }}
+            role="img"
+            aria-label="عجلة مناطق الخط"
+          >
+            <g className="wheel-spin">
+              {geom.g.map(({ s, a0, a1 }) => (
+                <path
+                  key={s.key}
+                  d={arc(a0, a1)}
+                  fill={colors.get(s.key)}
+                  fillOpacity={activeKey === s.key ? 1 : activeKey ? 0.45 : 0.9}
+                  stroke={activeKey === s.key ? "#FFFFFF" : "#0B0F1A"}
+                  strokeWidth={activeKey === s.key ? 3 : geom.g.length > 1 ? 1.6 : 0}
+                  className="cursor-pointer transition-[fill-opacity]"
+                  onPointerMove={(e) => {
+                    const b = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement).getBoundingClientRect();
+                    setHover({ key: s.key, x: e.clientX - b.left, y: e.clientY - b.top });
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === "touch") e.preventDefault();
+                  }}
+                  onClick={(e) => select(s.key, (e.nativeEvent as PointerEvent).pointerType ?? "mouse")}
+                >
+                  <title>{`${s.label}: ${s.count} عميل`}</title>
+                </path>
+              ))}
+              {/* الكلام: جوه الشريحة لو قدّه، وإلا برّه بخط بلون الشريحة ونقطة بلونها (معدول دايما وهي بتلف)
+                  Labels: inside the slice when they fit, else outside with a leader line and a dot in the slice color (always upright) */}
+              {geom.g.map(({ s, mid, fs }) => {
+                const dim = activeKey && activeKey !== s.key ? 0.4 : 1;
+                const col = colors.get(s.key) ?? "#9CA3AF";
+                const lines = (size: number, fill: string) => (
+                  <>
+                    <text textAnchor="middle" y={-size * 0.15} fontSize={size} fontWeight={800} fill={fill} fontFamily="Cairo, sans-serif" style={textStyle} stroke="#0B0F1A" strokeWidth={size * 0.2}>
+                      {labelText(s)}
+                    </text>
+                    <text textAnchor="middle" y={size * 0.95} fontSize={size} fontWeight={800} fill="#FDE68A" fontFamily="Cairo, sans-serif" style={textStyle} stroke="#0B0F1A" strokeWidth={size * 0.2}>
+                      {formatNumber(s.count)}
+                    </text>
+                  </>
+                );
+                if (fs !== null) {
+                  const [x, y] = pt(RM, mid);
+                  return (
+                    <g key={`t-${s.key}`} transform={`translate(${x} ${y})`} className="pointer-events-none" opacity={dim}>
+                      <g className="wheel-counter">{lines(fs, "#FFFFFF")}</g>
+                    </g>
+                  );
+                }
+                const p = geom.placed.get(s.key)!;
+                const o = geom.outerFs.get(s.key)!;
+                // الخط: من طرف الشريحة لبرّه، ولو الكلام اتزق بعيد بيلف على قوس برّه الحلقة لحد زاويته
+                // The leader: straight out from the slice, and along an arc just outside the ring when the label was pushed away
+                const ARC_R = R + 8;
+                const [sx, sy] = pt(R + 1, mid);
+                const [bx, by] = pt(ARC_R, mid);
+                const [ax, ay] = pt(ARC_R, p.ang);
+                const [ex, ey] = pt(p.r - o.hd + 2, p.ang);
+                const diff = p.ang - mid;
+                const leader =
+                  Math.abs(diff) < 0.5
+                    ? `M${sx} ${sy} L${ex} ${ey}`
+                    : `M${sx} ${sy} L${bx} ${by} A${ARC_R} ${ARC_R} 0 ${Math.abs(diff) > 180 ? 1 : 0} ${diff > 0 ? 1 : 0} ${ax} ${ay} L${ex} ${ey}`;
+                const [lx, ly] = pt(p.r, p.ang);
+                return (
+                  <g key={`t-${s.key}`} className="pointer-events-none" opacity={dim}>
+                    <path d={leader} fill="none" stroke={col} strokeWidth={1.8} />
+                    <circle cx={sx} cy={sy} r={2.6} fill={col} />
+                    <circle cx={ex} cy={ey} r={4} fill={col} stroke="#0B0F1A" strokeWidth={1.5} />
+                    <g transform={`translate(${lx} ${ly})`}>
+                      <g className="wheel-counter">{lines(o.fs, "#F3F4F6")}</g>
                     </g>
                   </g>
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-        {/* النص: لافتة الخط والمندوب والإجمالي (مش بيلف) - the center: route sign, rep and total (doesn't spin) */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div
-            className="wheel-center shrink-0 flex flex-col items-center justify-center gap-1.5 text-center"
-            style={{ width: 240, height: 240, transform: `scale(${centerScale})` }}
-          >
-            {center}
-            <p className="leading-[1.1]">
-              <N value={total} className="text-[34px] font-extrabold text-white" />
-            </p>
-            <p className="text-[14px] text-gray-400 font-bold whitespace-nowrap">عميل · {formatNumber(slices.length)} شريحة</p>
+                );
+              })}
+            </g>
+          </svg>
+          {/* النص: لافتة الخط والمندوب والإجمالي (مش بيلف) - the center: route sign, rep and total (doesn't spin) */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="wheel-center shrink-0 flex flex-col items-center justify-center gap-1.5 text-center" style={{ width: 240, height: 240, transform: `scale(${centerScale})` }}>
+              {center}
+              <p className="leading-[1.1]">
+                <N value={total} className="text-[34px] font-extrabold text-white" />
+              </p>
+              <p className="text-[14px] text-gray-400 font-bold whitespace-nowrap">عميل · {formatNumber(slices.length)} منطقة</p>
+            </div>
           </div>
+          {shown && (
+            <div className="absolute z-10 pointer-events-none" style={hover && hover.x >= 0 ? { left: hover.x + 14, top: hover.y + 14 } : { left: "50%", top: 4, transform: "translateX(-50%)" }}>
+              <SliceCard a={shown} />
+              {touched && !hover && <p className="mt-1 text-center text-[12px] text-gray-300">المس تاني عشان تفتح المنطقة</p>}
+            </div>
+          )}
         </div>
-        {/* كارت المنطقة جنب الماوس (أو فوق لو من القايمة أو باللمس) - the area card by the pointer (or on top from the list / touch) */}
-        {shown && (
-          <div
-            className="absolute z-10 pointer-events-none"
-            style={hover && hover.x >= 0 ? { left: hover.x + 14, top: hover.y + 14 } : { left: "50%", top: 4, transform: "translateX(-50%)" }}
-          >
-            <SliceCard a={shown} />
-            {touched && !hover && <p className="mt-1 text-center text-[12px] text-gray-300">المس تاني عشان تفتح المنطقة</p>}
-          </div>
-        )}
+        {/* مفتاح الألوان: نفس ألوان العجلة والقايمة - the color legend: the same colors as the wheel and the list */}
+        <div ref={legendRef} className="mt-2 w-full max-h-[76px] overflow-y-auto flex flex-wrap justify-center gap-x-3 gap-y-1 px-2">
+          {slices.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => onPick(s.key)}
+              onPointerEnter={() => setHover({ key: s.key, x: -1, y: -1 })}
+              onPointerLeave={() => setHover(null)}
+              className={`inline-flex items-center gap-1.5 text-[13px] font-bold whitespace-nowrap ${activeKey === s.key ? "text-white" : "text-gray-300 hover:text-white"}`}
+            >
+              <span className="w-3 h-3 rounded-full shrink-0" style={{ background: colors.get(s.key) }} />
+              {s.label} <span className="text-gray-500 font-numbers">{formatNumber(s.count)}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* كروت المناطق بنفس ترتيب العجلة (بتتزحلق جوه لو كتير) - the area cards in the wheel's order (scroll inside when long) */}
-      <div className="flex-1 min-w-0 min-h-0 overflow-y-auto rounded-2xl border border-cardBorder bg-card/90 p-2 flex flex-col gap-1.5">
-        {slices.map((s, i) => (
-          <AreaRow
-            key={s.key}
-            s={s}
-            rank={s.key === SMALL_AREAS ? "…" : String(i + 1)}
-            on={activeKey === s.key}
-            onPick={() => onPick(s.key)}
-            onHover={(on) => setHover(on ? { key: s.key, x: -1, y: -1 } : null)}
-          />
-        ))}
-      </div>
+      {/* كروت المناطق بنفس ترتيب العجلة وألوانها (بتتقفل) - the area cards in the wheel's order and colors (collapsible) */}
+      {listOpen && (
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto rounded-2xl border border-cardBorder bg-card/90 p-2 flex flex-col gap-1.5">
+          {slices.map((s, i) => (
+            <AreaRow
+              key={s.key}
+              s={s}
+              color={colors.get(s.key) ?? "#9CA3AF"}
+              rank={s.key === SMALL_AREAS ? "…" : String(i + 1)}
+              on={activeKey === s.key}
+              onPick={() => onPick(s.key)}
+              onHover={(on) => setHover(on ? { key: s.key, x: -1, y: -1 } : null)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

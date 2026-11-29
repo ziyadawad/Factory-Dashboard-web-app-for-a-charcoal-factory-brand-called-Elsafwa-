@@ -14,6 +14,7 @@ import { isGovernorate } from "./customer-insights";
 import type { CustomerRow } from "./customer-types";
 
 export type CoverageField = "mobile" | "area" | "address" | "governorate";
+// erp فاضي = ناقص في ERPNext، غير كده = مختلف (عمره ما بيتكتب فوقه لوحده) - empty erp = missing, else different (never overwritten by itself)
 export type CoverageGap = { customerId: string; name: string; field: CoverageField; sheet: string; erp: string; pending: boolean };
 export type CoverageUnlinked = { key: string; name: string; mobiles: string[]; area: string; governorate: string; last: string; status: "new" | "dismissed" | "open" };
 export type RouteCoverage = {
@@ -23,9 +24,11 @@ export type RouteCoverage = {
   complete: number; // مربوطين ومفيش ولا خانة ناقصة - linked with nothing missing
   decided: number; // خانات اخترت فيها «سيب السيستم» / شلتها - fields you decided to keep / removed
   unlinked: CoverageUnlinked[];
-  gaps: CoverageGap[];
+  gaps: CoverageGap[]; // ناقص: ERPNext فاضي - missing: ERPNext is empty
+  diffs: CoverageGap[]; // مختلف: ERPNext فيه قيمة تانية - different: ERPNext has another value
 };
-export type Coverage = { at: string; records: number; routes: RouteCoverage[] };
+// complete = كل عملاء الشيت مربوطين ومفيش خانة ناقصة (زرار «📊 مطابقة الشيت» بيستخبى) - everything linked, nothing missing (the button hides)
+export type Coverage = { at: string; records: number; routes: RouteCoverage[]; complete: boolean };
 
 const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
 const same = (a: string, b: string) => {
@@ -47,7 +50,7 @@ export async function sheetCoverage(): Promise<Coverage> {
   const at = (route: string) => {
     const k = routeIds.has(route) ? route : "";
     let c = routes.get(k);
-    if (!c) routes.set(k, (c = { route: k, sheetCustomers: 0, linked: 0, complete: 0, decided: 0, unlinked: [], gaps: [] }));
+    if (!c) routes.set(k, (c = { route: k, sheetCustomers: 0, linked: 0, complete: 0, decided: 0, unlinked: [], gaps: [], diffs: [] }));
     return c;
   };
   for (const id of [...Array.from(routeIds), ""]) at(id);
@@ -97,8 +100,10 @@ export async function sheetCoverage(): Promise<Coverage> {
     const gov = pick((x) => x.governorate);
     check("governorate", gov, r.addr?.state ?? "", normalizeArabic(r.addr?.state ?? "") === normalizeArabic(gov));
     if (gaps.length === 0) c.complete += 1;
-    c.gaps.push(...gaps);
+    c.gaps.push(...gaps.filter((g) => !g.erp.trim()));
+    c.diffs.push(...gaps.filter((g) => g.erp.trim()));
   }
   const order = [...dashboardConfig.customers.routes.map((r) => r.repId), ""];
-  return { at: new Date().toISOString(), records: records.length, routes: order.map((k) => routes.get(k)!).filter(Boolean) };
+  const list = order.map((k) => routes.get(k)!).filter(Boolean);
+  return { at: new Date().toISOString(), records: records.length, routes: list, complete: list.every((r) => r.unlinked.length === 0 && r.gaps.length === 0) };
 }

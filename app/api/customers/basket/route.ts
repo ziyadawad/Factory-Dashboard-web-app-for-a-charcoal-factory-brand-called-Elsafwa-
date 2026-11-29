@@ -26,6 +26,8 @@ const SYNC_LIMIT = 12;
 //                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1)
 //                            { action: "erpDelete", id, by }  🗑️ حذف نهائي من ERPNext (+ الـ Contact / Address اللي عليه بس)
 //                              عليه فواتير / دفعات = { cannotDelete, invoices, payments } (والصفحة بتعرض «اقفله بدل كده»)
+//                            { action: "dupOk", groupKey, on, by }  👥 «✓ محلات مختلفة» (أو رجّعها)
+//                            { action: "merge", keep, drop, by }  👥 دمج: الخانات الناقصة + الفواتير بتروح لـ keep، وdrop بيتشال من ERPNext
 //                            { action: "keep" | "toDelete" | "unstate", ids, by }  🗑️ السلة: «↩ استرجاع» للخط / «❌ للحذف» / شيل العلامة
 //                            { action: "push", ids? | route? }  🔁 جرّب تاني / كمّل: اكتب اللي لسه مستني في ERPNext - retry / continue
 // كل حركة بتتكتب في ERPNext على طول (lib/customer-sync.ts) والرد فيه sync = النتيجة - every action is written at once; sync = the result
@@ -141,6 +143,53 @@ export async function POST(request: NextRequest) {
       const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
       return NextResponse.json(
         { error: noPermission ? "يوزر الداشبورد في ERPNext ملوش صلاحية Delete على Customer (وAddress / Contact)" : "ERPNext رفض — جرّب تاني", noPermission },
+        { status: noPermission ? 403 : 502, headers: NO_STORE }
+      );
+    }
+  }
+
+  // 👥 «✓ محلات مختلفة» - repeated names confirmed as different shops
+  if (action === "dupOk") {
+    const groupKey = clean(body.groupKey, 2000);
+    const okStore = customerStore();
+    if (!groupKey || !okStore) return NextResponse.json({ error: "bad request" }, { status: 400, headers: NO_STORE });
+    await okStore.dupOk(groupKey, by, body.on !== false);
+    await okStore.log([{ route: "", customerId: "", action: body.on !== false ? "👥 محلات مختلفة" : "↩ أسماء متكررة", detail: groupKey.split("|").join("، "), by }]).catch(() => {});
+    return NextResponse.json({ ok: true, enabled: true, ...(await okStore.list()), drafts: await okStore.drafts(), sheet: sheetView(await okStore.sheetItems()) }, { headers: NO_STORE });
+  }
+  // 👥 دمج (بعد تأكيد في الشاشة): الخانات الناقصة من drop لـ keep، وبعدين ERPNext "Rename + Merge" بينقل الفواتير والدفعات
+  // والعناوين لـ keep ويشيل drop - A merge (after a confirm): drop's missing fields go to keep, then ERPNext rename-with-merge
+  // moves invoices, payments and addresses to keep and removes drop
+  if (action === "merge") {
+    const keep = clean(body.keep, 200);
+    const drop = clean(body.drop, 200);
+    const mStore = customerStore();
+    if (!mStore || !keep || !drop || keep === drop) return NextResponse.json({ error: "bad request" }, { status: 400, headers: NO_STORE });
+    const { rows } = await customerRows();
+    const k = rows.find((r) => r.id === keep);
+    const d = rows.find((r) => r.id === drop);
+    if (!k || !d) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
+    try {
+      const fields: DraftFields = {};
+      if (!k.mobile && d.mobile) fields.mobile = d.mobile;
+      if (!k.areaKey && d.area) fields.area = d.area;
+      if (!k.addr?.line1 && !k.address && d.addr?.line1) fields.address = d.addr.line1;
+      if (!k.addr?.state && d.addr?.state) fields.governorate = d.addr.state;
+      if (Object.keys(fields).length) {
+        await mStore.setDraft(keep, fields, by);
+        await syncCustomers({ ids: [keep], newKeys: [], by, limit: 1 });
+      }
+      await erpPost("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: drop, new_name: keep, merge: 1 });
+      await mStore.mergedInto(drop, keep);
+      invalidateCustomers();
+      await logAction(mStore, [keep], "👥 دمج", `«${d.name}» (${d.area ?? "—"}) اتدمج في «${k.name}»${Object.keys(fields).length ? ` · خد منه: ${fieldsText(fields)}` : ""}`, by);
+      return NextResponse.json({ ok: true, enabled: true, ...(await mStore.list()), drafts: await mStore.drafts(), sheet: sheetView(await mStore.sheetItems()) }, { headers: NO_STORE });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[customers] merge failed:", message);
+      const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
+      return NextResponse.json(
+        { error: noPermission ? "يوزر الداشبورد في ERPNext ملوش صلاحية الدمج (Rename + Delete على Customer)" : `ERPNext رفض الدمج: ${message.replace(/^ERPNext [^:]+: /, "").slice(0, 200)}` },
         { status: noPermission ? 403 : 502, headers: NO_STORE }
       );
     }
