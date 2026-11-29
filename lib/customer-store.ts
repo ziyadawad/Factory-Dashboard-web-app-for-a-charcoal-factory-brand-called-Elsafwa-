@@ -63,6 +63,11 @@ export const SCHEMA = [
   // مندوب اتثبت من الشيت (بعد الرفع): زي customers.repOverrides بالظبط - a rep pinned from the sheet (after the upload)
   `CREATE TABLE IF NOT EXISTS customer_rep_pins (
      customer_id text PRIMARY KEY, rep_id text NOT NULL, pinned_by text NOT NULL DEFAULT '', pinned_at timestamptz NOT NULL DEFAULT now())`,
+  // ربط عميل من الشيت بعميل موجود في ERPNext (للمراجعة: "مش لاقيهم" → "هو ده")
+  // Linking a sheet customer to an existing ERPNext customer (for review: "not found" → "this is him")
+  `CREATE TABLE IF NOT EXISTS customer_sheet_links (
+     sheet_key text PRIMARY KEY, customer_id text NOT NULL, linked_by text NOT NULL DEFAULT '', linked_at timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS customer_sheet_links_customer ON customer_sheet_links (customer_id)`,
 ];
 const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
 
@@ -304,6 +309,21 @@ export function makeStore(query: Query) {
     async unreview(ids: string[]) {
       if (ids.length === 0) return;
       await q(`DELETE FROM customer_reviewed WHERE customer_id = ANY($1::text[])`, [ids]);
+    },
+    // ===== ربط عميل من الشيت بعميل موجود - linking a sheet customer to an existing customer =====
+    async sheetLinks(): Promise<Map<string, string>> {
+      const rows = await q(`SELECT sheet_key, customer_id FROM customer_sheet_links`);
+      return new Map(rows.map((x) => [text(x.sheet_key), text(x.customer_id)]));
+    },
+    async linkSheetCustomer(sheetKey: string, customerId: string, by: string) {
+      await q(
+        `INSERT INTO customer_sheet_links (sheet_key, customer_id, linked_by, linked_at) VALUES ($1, $2, $3, now())
+         ON CONFLICT (sheet_key) DO UPDATE SET customer_id = EXCLUDED.customer_id, linked_by = EXCLUDED.linked_by, linked_at = now()`,
+        [sheetKey, customerId, by]
+      );
+    },
+    async unlinkSheetCustomer(sheetKey: string) {
+      await q(`DELETE FROM customer_sheet_links WHERE sheet_key = $1`, [sheetKey]);
     },
   };
 }

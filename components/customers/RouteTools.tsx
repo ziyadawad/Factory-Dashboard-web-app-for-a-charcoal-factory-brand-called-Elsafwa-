@@ -5,7 +5,7 @@
 
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Printer } from "lucide-react";
+import { ArrowRight, Printer, Search, Check, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
@@ -624,9 +624,196 @@ export type SheetApi = {
   byId: Map<string, CustomerRow>;
   onConflict: (keys: string[], choice: "sheet" | "erp" | "") => void;
   onMissing: (key: string, status: SheetMissing["status"]) => void; // "" رجّعه، new = عميل جديد، dismissed = سيبه - back / new / skip
+  onLink?: (sheetKey: string, customerId: string, sheetData: SheetMissing, linkOthers?: boolean) => Promise<void>; // ربط عميل الشيت بعميل موجود - link sheet customer to existing customer
+  onUnlink?: (sheetKey: string) => Promise<void>; // إلغاء الرابط - unlink
 };
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
+
+// ===== مقارنة عميل الشيت بعميل ERPNext - comparing sheet customer to ERPNext customer =====
+function ComparePopup({ sheetData, customer, onClose, onConfirm, onUndo }: {
+  sheetData: { name: string; mobiles: string[]; area: string; address: string; governorate: string; rep: string };
+  customer: { id: string; name: string; mobile: string | null; area: string | null; address: string | null; addr: { state: string | null } | null; repId: string | null };
+  onClose: () => void;
+  onConfirm: (linkOthers: boolean) => void;
+  onUndo?: () => void;
+}) {
+  const diff = (sheet: string, erp: string | null | undefined) => {
+    if (!erp) return { type: "added" as const, value: sheet };
+    if (sheet === erp) return { type: "same" as const, value: sheet };
+    return { type: "diff" as const, sheet, erp };
+  };
+
+  const mobileDiff = diff(sheetData.mobiles[0] || "", customer.mobile);
+  const areaDiff = diff(sheetData.area, customer.area);
+  const addressDiff = diff(sheetData.address, customer.address);
+  const governorateDiff = diff(sheetData.governorate, customer.addr?.state);
+
+  const hasAdditions = [mobileDiff, areaDiff, addressDiff, governorateDiff].some((d) => d.type === "added");
+  const hasDifferences = [mobileDiff, areaDiff, addressDiff, governorateDiff].some((d) => d.type === "diff");
+
+  const diffRow = (label: string, d: ReturnType<typeof diff>) => (
+    <div className="flex items-center gap-2 py-1">
+      <span className="text-gray-400 font-bold shrink-0 w-24">{label}:</span>
+      <span className={d.type === "added" ? "text-sky-300" : d.type === "diff" ? "text-statusAmber" : "text-gray-200"}>
+        {d.type === "added" ? `+ ${d.value}` : d.type === "diff" ? `📄 ${d.sheet} vs 🖥️ ${d.erp}` : d.value}
+      </span>
+    </div>
+  );
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 bg-card/95 backdrop-blur px-4 py-3 border-b border-cardBorder flex items-center justify-between">
+          <h3 className="text-[18px] font-extrabold text-white">🔗 مقارنة العميلين</h3>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-white">
+            <X size={20} />
+          </button>
+        </div>
+        <div className="p-4 space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-white/[0.03] rounded-xl p-3 border border-cardBorder">
+              <p className="text-[12px] text-gray-400 font-bold mb-2">📄 في الشيت</p>
+              <p className="text-white font-semibold">{sheetData.name}</p>
+              <p className="text-gray-300 text-[13px] mt-1">{sheetData.mobiles.join(" / ") || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{sheetData.area || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{sheetData.address || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{sheetData.governorate || "—"}</p>
+              <p className="text-gray-300 text-[13px]">المندوب: {sheetData.rep || "—"}</p>
+            </div>
+            <div className="bg-white/[0.03] rounded-xl p-3 border border-cardBorder">
+              <p className="text-[12px] text-gray-400 font-bold mb-2">🖥️ في السيستم</p>
+              <p className="text-white font-semibold">{customer.name}</p>
+              <p className="text-gray-300 text-[13px] mt-1">{customer.mobile || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{customer.area || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{customer.address || "—"}</p>
+              <p className="text-gray-300 text-[13px]">{customer.addr?.state || "—"}</p>
+              <p className="text-gray-300 text-[13px]">المندوب: {customer.repId || "—"}</p>
+            </div>
+          </div>
+          <div className="bg-white/[0.03] rounded-xl p-3 border border-cardBorder">
+            <p className="text-[12px] text-gray-400 font-bold mb-2">الفرق</p>
+            {diffRow("الموبايل", mobileDiff)}
+            {diffRow("المنطقة", areaDiff)}
+            {diffRow("العنوان", addressDiff)}
+            {diffRow("المحافظة", governorateDiff)}
+          </div>
+          <div className="flex items-center gap-2 text-[13px]">
+            {hasAdditions && <span className="text-sky-300">✓ الحقول المضافة هيتحط كمسودات &quot;من الشيت&quot;</span>}
+            {hasDifferences && <span className="text-statusAmber">⚠ الفروق هيتسجلوا كـ &quot;مختلف عن الشيت&quot;</span>}
+          </div>
+          <div className="flex items-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => onConfirm(false)}
+              className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-bold"
+            >
+              <Check size={18} /> ✓ هو ده
+            </button>
+            {onUndo && (
+              <button
+                type="button"
+                onClick={onUndo}
+                className="px-4 py-2 rounded-xl border border-statusAmber/50 text-statusAmber font-bold hover:bg-statusAmber/10"
+              >
+                ↶
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-cardBorder text-gray-300 font-bold hover:bg-white/5"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// ===== اختيار عميل للربط - customer picker for linking =====
+function CustomerPicker({ routeId, onSelect, onClose }: {
+  routeId: string;
+  onSelect: (customer: { id: string; name: string; mobile: string | null; area: string | null }) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<{ id: string; name: string; mobile: string | null; area: string | null }[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const search = async (q: string) => {
+    if (!q.trim()) {
+      setResults([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const url = new URL("/api/customers/search", window.location.origin);
+      url.searchParams.set("q", q);
+      if (routeId) url.searchParams.set("route", routeId);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setResults(data.customers || []);
+    } catch (error) {
+      console.error("Search failed:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const debounce = setTimeout(() => search(query), 300);
+    return () => clearTimeout(debounce);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, routeId]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="shrink-0 px-4 py-3 border-b border-cardBorder flex items-center gap-2">
+          <Search size={18} className="text-gray-400" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="ابحث بالاسم أو الموبايل أو المنطقة..."
+            className="flex-1 bg-transparent text-white placeholder-gray-500 outline-none"
+            autoFocus
+          />
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-white">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto p-2">
+          {loading ? (
+            <p className="text-center text-gray-400 py-4">جاري البحث...</p>
+          ) : results.length === 0 ? (
+            <p className="text-center text-gray-500 py-4">{query.trim() ? "مفيش نتائج" : "اكتب عشان تبدأ البحث"}</p>
+          ) : (
+            <div className="space-y-1">
+              {results.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onSelect(c)}
+                  className="w-full text-start px-3 py-2 rounded-lg hover:bg-white/5 transition-colors"
+                >
+                  <p className="text-white font-semibold">{c.name}</p>
+                  <p className="text-gray-400 text-[13px]">{c.mobile || "—"} · {c.area || "—"}</p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket, moved = [], log }: {
   issues: Record<IssueKey, CustomerRow[]>;
@@ -655,6 +842,10 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
   const [filters, setFilters] = useState<Filters>(NO_FILTERS); // فلاتر الجدول الظاهر - the shown table's filters
+  // 🔗 ربط عميل الشيت - linking sheet customer
+  const [compareFor, setCompareFor] = useState<{ sheet: SheetMissing; customer: CustomerRow } | null>(null);
+  const [pickerFor, setPickerFor] = useState<SheetMissing | null>(null);
+  const [linking, setLinking] = useState(false);
   // الأقسام: المشاكل + "📄 اتملا من الشيت" - the sections: the problems + "filled from the sheet"
   type Section = { key: IssueKey | "sheet"; icon: string; label: string; rows: CustomerRow[] };
   const sections: Section[] = [
@@ -1342,7 +1533,15 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                             <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">
                               <span className="text-statusAmber font-bold">أكتر من احتمال:</span>
                               {m.candidates.map((c) => (
-                                <button key={c.id} type="button" onClick={() => sheet.byId.has(c.id) && onOpen(c.id)} className="text-gray-200 underline decoration-dotted underline-offset-4 hover:text-white">
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const customer = sheet.byId.get(c.id);
+                                    if (customer) setCompareFor({ sheet: m, customer });
+                                  }}
+                                  className="text-gray-200 underline decoration-dotted underline-offset-4 hover:text-white"
+                                >
                                   {c.name}
                                 </button>
                               ))}
@@ -1353,6 +1552,15 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                         </td>
                         <td className={td}>
                           <div className="flex items-center gap-1 justify-end">
+                            <button
+                              type="button"
+                              disabled={!enabled || linking}
+                              onClick={() => setPickerFor(m)}
+                              className={`${act} border-sky-400/50 text-sky-200 hover:bg-sky-400/10`}
+                              title="ربط بعميل موجود في السيستم"
+                            >
+                              🔗 ربط
+                            </button>
                             <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, "new")} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
                               ➕ عميل جديد
                             </button>
@@ -1371,6 +1579,56 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         )}
       </div>
       </>
+      )}
+      {/* 🔗 Popup للمقارنة - compare popup */}
+      {compareFor && (
+        <ComparePopup
+          sheetData={{
+            name: compareFor.sheet.name,
+            mobiles: compareFor.sheet.mobiles,
+            area: compareFor.sheet.area,
+            address: compareFor.sheet.address,
+            governorate: compareFor.sheet.governorate,
+            rep: compareFor.sheet.rep,
+          }}
+          customer={{
+            id: compareFor.customer.id,
+            name: compareFor.customer.name,
+            mobile: compareFor.customer.mobile,
+            area: compareFor.customer.area,
+            address: compareFor.customer.address,
+            addr: compareFor.customer.addr,
+            repId: compareFor.customer.repId,
+          }}
+          onClose={() => setCompareFor(null)}
+          onConfirm={async (linkOthers) => {
+            if (!sheet?.onLink) return;
+            setLinking(true);
+            try {
+              await sheet.onLink(compareFor.sheet.key, compareFor.customer.id, compareFor.sheet, linkOthers);
+              setCompareFor(null);
+            } finally {
+              setLinking(false);
+            }
+          }}
+        />
+      )}
+      {/* 🔗 Popup لاختيار عميل - customer picker popup */}
+      {pickerFor && (
+        <CustomerPicker
+          routeId={repId}
+          onSelect={async (c) => {
+            if (!sheet?.onLink) return;
+            setLinking(true);
+            try {
+              await sheet.onLink(pickerFor.key, c.id, pickerFor);
+              setPickerFor(null);
+            } finally {
+              setLinking(false);
+            }
+          }}
+          onClose={() => setPickerFor(null)}
+        />
       )}
       {/* شريط التحديد الجماعي - the bulk selection bar */}
       {tab !== "basket" && (

@@ -1556,9 +1556,31 @@ export default function CustomersPage() {
         byId: liveById, // من غير السلة - without the basket
         onConflict: (keys, choice) => void postBasket({ action: "sheetConflict", keys, choice, by: reviewerName() }),
         onMissing: (key, status) => void postBasket({ action: "sheetMissing", key, status, by: reviewerName() }),
+        onLink: async (sheetKey, customerId, sheetData, linkOthers) => {
+          const res = await fetch("/api/customers/link-sheet", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-reviewer": reviewerName() },
+            body: JSON.stringify({ sheetKey, customerId, sheetData, linkOthers }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (data.success) {
+            await mutateBasket();
+            // Remove the missing item from the list
+            await postBasket({ action: "sheetMissing", key: sheetKey, status: "dismissed", by: reviewerName() });
+          }
+        },
+        onUnlink: async (sheetKey) => {
+          const res = await fetch(`/api/customers/link-sheet?sheetKey=${encodeURIComponent(sheetKey)}`, {
+            method: "DELETE",
+            headers: { "x-reviewer": reviewerName() },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await mutateBasket();
+        },
       };
     },
-    [basketData, all, liveById, routeIdsOf, postBasket]
+    [basketData, all, liveById, routeIdsOf, postBasket, mutateBasket]
   );
   const reviewAll = useMemo(() => {
     // اتراجع = مفيش ولا مشكلة مفتوحة (كل مشكلة بتتحل لوحدها: تعديل / نقل / ✓ تمام جوه مجموعتها) - reviewed = zero open problems
