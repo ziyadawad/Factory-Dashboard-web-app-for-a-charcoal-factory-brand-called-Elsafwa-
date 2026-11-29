@@ -10,6 +10,8 @@ export type BasketEntry = { id: string; route: string; reason: string; by: strin
 export type ReviewEntry = { id: string; by: string; at: string };
 // ✓ تمام لكل مشكلة لوحدها (العميل + المشكلة) - ✓ تمام per problem (customer + problem)
 export type AckEntry = { id: string; problem: string; by: string; at: string };
+// 📜 السجل: كل حاجة اتعملت في المراجعة - the log: every review action
+export type LogEntry = { at: string; route: string; customerId: string; action: string; detail: string; by: string };
 // governorate = المحافظة (Address → State)، rep = المندوب (في الداشبورد بس: بيتثبت بعد الرفع) - rep is dashboard-only (pinned after the upload)
 export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب (npm run customers:import-sheets) - the fields that came from the reps' sheets
@@ -53,6 +55,11 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_problem_ok (
      customer_id text NOT NULL, problem text NOT NULL, ok_by text NOT NULL DEFAULT '', ok_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (customer_id, problem))`,
+  // 📜 سجل المراجعة لكل خط - the review log per route
+  `CREATE TABLE IF NOT EXISTS customer_review_log (
+     id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), route text NOT NULL DEFAULT '', customer_id text NOT NULL DEFAULT '',
+     action text NOT NULL, detail text NOT NULL DEFAULT '', by text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS customer_review_log_route ON customer_review_log (route, at DESC)`,
   // مندوب اتثبت من الشيت (بعد الرفع): زي customers.repOverrides بالظبط - a rep pinned from the sheet (after the upload)
   `CREATE TABLE IF NOT EXISTS customer_rep_pins (
      customer_id text PRIMARY KEY, rep_id text NOT NULL, pinned_by text NOT NULL DEFAULT '', pinned_at timestamptz NOT NULL DEFAULT now())`,
@@ -259,6 +266,34 @@ export function makeStore(query: Query) {
          ON CONFLICT (customer_id, problem) DO UPDATE SET ok_by = EXCLUDED.ok_by, ok_at = now()`,
         [ids, problem, by]
       );
+    },
+    // ✓ تمام بوقته الأصلي (نقل العلامات القديمة) - ✓ تمام at its original time (migrating the old marks)
+    async ackAt(id: string, problem: string, by: string, at: string) {
+      await q(
+        `INSERT INTO customer_problem_ok (customer_id, problem, ok_by, ok_at) VALUES ($1, $2, $3, $4::timestamptz)
+         ON CONFLICT (customer_id, problem) DO NOTHING`,
+        [id, problem, by, at || new Date().toISOString()]
+      );
+    },
+    async log(entries: (Omit<LogEntry, "at"> & { at?: string })[]) {
+      if (entries.length === 0) return;
+      await q(
+        `INSERT INTO customer_review_log (at, route, customer_id, action, detail, by)
+         SELECT coalesce(x.at, now()), x.route, x.customer_id, x.action, x.detail, x.by
+         FROM jsonb_to_recordset($1::jsonb) AS x(at timestamptz, route text, customer_id text, action text, detail text, by text)`,
+        [JSON.stringify(entries.map((e) => ({ at: e.at ?? null, route: e.route, customer_id: e.customerId, action: e.action, detail: e.detail, by: e.by })))]
+      );
+    },
+    // route "" = كله - "" = all routes
+    async logList(route: string, limit = 1000): Promise<LogEntry[]> {
+      const rows = route
+        ? await q(`SELECT at, route, customer_id, action, detail, by FROM customer_review_log WHERE route = $1 ORDER BY at DESC, id DESC LIMIT $2`, [route, limit])
+        : await q(`SELECT at, route, customer_id, action, detail, by FROM customer_review_log ORDER BY at DESC, id DESC LIMIT $1`, [limit]);
+      return rows.map((x) => ({ at: iso(x.at), route: text(x.route), customerId: text(x.customer_id), action: text(x.action), detail: text(x.detail), by: text(x.by) }));
+    },
+    async logCount(): Promise<number> {
+      const [r] = await q(`SELECT count(*)::int AS n FROM customer_review_log`);
+      return Number(r?.n ?? 0);
     },
     // من غير problem = كل ✓ تمام بتاعته - without a problem = all his ✓ تمام
     async unack(ids: string[], problem = "") {

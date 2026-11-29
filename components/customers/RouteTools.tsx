@@ -10,7 +10,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
 import type { BasketEntry, CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
-import { fmtDate, N, RepChip } from "./common";
+import useSWR from "swr";
+import { fetcher, fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
 import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
 
@@ -636,7 +637,7 @@ export type SheetApi = {
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
 
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket, moved = [] }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket, moved = [], log }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Acks; // ✓ تمام لكل مشكلة - ✓ تمام per problem
   reps: Map<string, CustomersRep>;
@@ -656,9 +657,10 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   // 🗑️ سلة الخط جوه المراجعة (نفس التابين) - the route's basket inside the review (the same two tabs)
   basket?: Omit<Parameters<typeof BasketView>[0], "enabled" | "onOpen">;
   moved?: CustomerRow[]; // اللي اتنقلوا للخط ده (في "✅ اتراجعوا" لو مفيش مشاكل) - moved into this route
+  log?: { route: string; nameOf: (id: string) => string; routeName?: (route: string) => string }; // 📜 السجل ("" = كل الخطوط) - the log
 }) {
   // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
-  const [tab, setTab] = useState<"open" | "done" | "basket">("open");
+  const [tab, setTab] = useState<"open" | "done" | "basket" | "log">("open");
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
   const [filters, setFilters] = useState<Filters>(NO_FILTERS); // فلاتر الجدول الظاهر - the shown table's filters
@@ -797,7 +799,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       else n.add(id);
       return n;
     });
-  const switchTab = (t: "open" | "done" | "basket") => {
+  const switchTab = (t: "open" | "done" | "basket" | "log") => {
     setTab(t);
     sel.clear();
     setFormFor(null);
@@ -948,10 +950,25 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
             🗑️ السلة <span className="font-numbers text-brandOrange">{formatNumber(basket.entries.length)}</span>
           </button>
         )}
+        {log && (
+          <button
+            type="button"
+            onClick={() => switchTab(tab === "log" ? "open" : "log")}
+            aria-pressed={tab === "log"}
+            className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
+              tab === "log" ? "border-sky-400 bg-sky-400/20 text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
+            }`}
+            title="كل حاجة اتعملت في المراجعة: تمام / تعديل / نقل / سلة / رجّعه، بالوقت والعميل"
+          >
+            📜 السجل
+          </button>
+        )}
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
       {header}
-      {tab === "basket" && basket ? (
+      {tab === "log" && log ? (
+        <LogView log={log} onOpen={onOpen} />
+      ) : tab === "basket" && basket ? (
         <div className="flex-1 min-h-0">
           <BasketView {...basket} enabled={enabled} onOpen={onOpen} moves={moves} drafts={drafts} />
         </div>
@@ -1447,6 +1464,85 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           />
         </BulkBar>
       )}
+    </div>
+  );
+}
+
+// ===== 📜 السجل - the log =====
+type LogLine = { at: string; route: string; customerId: string; action: string; detail: string; by: string };
+function LogView({ log, onOpen }: { log: NonNullable<Parameters<typeof ReviewView>[0]["log"]>; onOpen: (id: string) => void }) {
+  const { data, isLoading, mutate } = useSWR<{ entries: LogLine[] }>(`/api/customers/log?route=${encodeURIComponent(log.route)}`, fetcher, { revalidateOnFocus: false });
+  const [q, setQ] = useState("");
+  const entries = data?.entries ?? [];
+  const needle = q.trim();
+  const shown = needle
+    ? entries.filter((e) => `${log.nameOf(e.customerId)} ${e.action} ${e.detail} ${e.by}`.includes(needle))
+    : entries;
+  const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
+  const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
+  const day = (at: string) => fmtDate(new Date(at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-2">
+      <div className="shrink-0 flex flex-wrap items-center gap-2">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="🔎 عميل / عملية / مين"
+          className="min-w-[200px] rounded-lg border border-cardBorder bg-background px-2 py-1 text-[13px] text-white outline-none focus:border-brandOrange"
+        />
+        <button type="button" onClick={() => mutate()} className="rounded-lg border border-cardBorder px-2 py-1 text-[13px] font-bold text-gray-300 hover:bg-white/5">
+          ↻ تحديث
+        </button>
+        <p className="ms-auto text-[12px] text-gray-400">
+          {isLoading ? "جاري التحميل..." : `${formatNumber(shown.length)} عملية`} · الأحدث الأول (آخر 1000)
+        </p>
+      </div>
+      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3">
+        {shown.length === 0 ? (
+          <p className="text-center text-gray-500 py-12">{isLoading ? "…" : "لسه مفيش حاجة في السجل"}</p>
+        ) : (
+          <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+            <thead>
+              <tr>
+                <th className={th} style={{ width: 130 }}>إمتى</th>
+                {log.routeName && <th className={th} style={{ width: 80 }}>الخط</th>}
+                <th className={`${th} text-start`}>العميل</th>
+                <th className={th} style={{ width: 170 }}>العملية</th>
+                <th className={th} style={{ width: "30%" }}>التفاصيل</th>
+                <th className={th} style={{ width: 120 }}>مين</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((e, i) => {
+                const name = e.customerId ? log.nameOf(e.customerId) : "";
+                return (
+                  <tr key={`${e.at}-${i}`} className="hover:bg-white/5">
+                    <td className={`${td} text-gray-300 leading-tight`}>
+                      <span className="block">{day(e.at)}</span>
+                      <span className="block text-[11px] text-gray-500">{formatTime12(e.at)}</span>
+                    </td>
+                    {log.routeName && <td className={`${td} text-gray-200 font-bold`}>{e.route ? log.routeName(e.route) : "—"}</td>}
+                    <td className="px-1.5 py-1 border-b border-cardBorder/60">
+                      {e.customerId ? (
+                        <button type="button" onClick={() => onOpen(e.customerId)} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words" title={name}>
+                          {name}
+                        </button>
+                      ) : (
+                        <span className="text-gray-400">{e.detail || "—"}</span>
+                      )}
+                    </td>
+                    <td className={`${td} font-bold text-gray-100`}>{e.action}</td>
+                    <td className={`${td} text-gray-300`} title={e.detail}>
+                      {e.customerId ? e.detail || "—" : ""}
+                    </td>
+                    <td className={`${td} text-gray-400`}>{e.by || "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

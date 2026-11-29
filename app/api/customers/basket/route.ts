@@ -8,6 +8,7 @@ import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing } from "@/lib/customer-types";
 import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
+import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -82,6 +83,8 @@ export async function POST(request: NextRequest) {
     try {
       await erpPostAs(salesErpAuth(), "/api/method/frappe.client.set_value", { doctype: "Customer", name: id, fieldname: "disabled", value: 1 });
       console.log(`[customers] disabled in ERPNext: ${id}${by ? ` (by ${by})` : ""}`);
+      const logStore = customerStore();
+      if (logStore) await logAction(logStore, [id], "🔒 اتقفل في ERPNext", "", by);
       return NextResponse.json({ ok: true }, { headers: NO_STORE });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -129,6 +132,16 @@ export async function POST(request: NextRequest) {
           await store.setSheetStatus(item.key, choice === "erp" ? "kept" : "", by);
         }
       }
+      const FIELD: Record<string, string> = { mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة" };
+      for (const item of items)
+        await logAction(
+          store,
+          [item.customerId!],
+          choice === "sheet" ? "📄 خد الشيت" : choice === "erp" ? "🖥️ سيب السيستم" : "↩ رجّعه (مختلف عن الشيت)",
+          `${FIELD[item.field ?? ""] ?? item.field}: ${choice === "sheet" ? item.sheetValue : item.erpValue || "—"}`,
+          by,
+          item.route
+        );
       return NextResponse.json(await full(), { headers: NO_STORE });
     } catch (error) {
       console.error("[customers] sheet conflict failed:", error instanceof Error ? error.message : error);
@@ -143,6 +156,7 @@ export async function POST(request: NextRequest) {
     // status: "" رجّعه، new = عميل جديد، dismissed = سيبه (isNew القديمة لسه شغالة) - back / new / skip (the old isNew still works)
     const status = body.status === "new" || body.status === "dismissed" || body.status === "" ? body.status : body.isNew ? "new" : "";
     await store.setSheetStatus(key, status, by);
+    await store.log([{ route: item.route, customerId: "", action: status === "new" ? "➕ عميل جديد" : status === "dismissed" ? "✓ سيبه (مش لاقيينه)" : "↩ رجّعه (مش لاقيينه)", detail: String(item.data.name ?? ""), by }]).catch(() => {});
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
 
@@ -163,6 +177,7 @@ export async function POST(request: NextRequest) {
     if (typeof raw.governorate === "string") fields.governorate = clean(raw.governorate, 60);
     if (raw.segment === "جملة" || raw.segment === "قطاعي" || raw.segment === "") fields.segment = (raw.segment || "") as DraftFields["segment"];
     await store.setDraft(id, fields, by);
+    await logAction(store, [id], "✏️ تعديل", fieldsText(fields), by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
   // 🔀 نقل لخط تاني (مسودة rep لحد الرفع): { action: "move", ids, to: repId | "__factory__" | "__dist__" | "" (= رجّعه), by }
@@ -174,6 +189,9 @@ export async function POST(request: NextRequest) {
     if (!valid) return NextResponse.json({ error: "unknown route" }, { status: 400, headers: NO_STORE });
     if (ids.length === 0) return NextResponse.json({ error: "no customers" }, { status: 400, headers: NO_STORE });
     for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
+    // السجل على الخط القديم والجديد - logged on both the old and the new route
+    if (to && to !== MOVE_FACTORY && to !== MOVE_DIST) await logAction(store, ids, "🔀 نقل", `لـ ${repLabelAr(to)}`, by, to);
+    await logAction(store, ids, to ? "🔀 نقل" : "↶ رجوع النقل", to ? `لـ ${repLabelAr(to)}` : "رجع لخطه", by);
     for (const id of ids) await store.setDraft(id, { rep: to }, by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
@@ -188,6 +206,7 @@ export async function POST(request: NextRequest) {
     if (ids.length === 0 || Object.keys(fields).length === 0) return NextResponse.json({ error: "nothing to save" }, { status: 400, headers: NO_STORE });
     for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
     for (const id of ids) await store.setDraft(id, fields, by);
+    await logAction(store, ids, "✏️ تعديل جماعي", fieldsText(fields), by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
   // بعد الرفع على ERPNext: مراجعة كل التعديلات (اللي اتطابق بيتشال) - after the ERPNext import: re-check every draft
@@ -198,6 +217,7 @@ export async function POST(request: NextRequest) {
     const ids = route ? await routeCustomerIds(route, all) : null;
     const drafts = all.filter((d) => !ids || ids.has(d.id));
     const result = await settleDrafts(drafts, (id, f, m) => store.settleDraft(id, f, m), (id, rep) => store.pin(id, rep, by));
+    await store.log([{ route, customerId: "", action: "⬆️ اترفع على ERPNext", detail: `${result.cleared} اتطابق · ${result.remaining} لسه مختلف`, by }]).catch(() => {});
     return NextResponse.json({ ...(await full()), result }, { headers: NO_STORE });
   }
   // الرفع المباشر (customers.directWrite بس)، وبعده مراجعة - the direct write (customers.directWrite only), then a re-check
@@ -230,8 +250,14 @@ export async function POST(request: NextRequest) {
       const route = clean(body.route, 60);
       for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
       await store.add(ids, route, reason, by);
-    } else if (action === "reason") for (const id of ids) await store.setReason(id, clean(body.reason, 200));
-    else if (action === "restore") await store.restore(ids);
+      await logAction(store, ids, "📦 سلة", reason, by, route || undefined);
+    } else if (action === "reason") {
+      for (const id of ids) await store.setReason(id, clean(body.reason, 200));
+      await logAction(store, ids, "📦 سبب السلة", clean(body.reason, 200) || "اتشال", by);
+    } else if (action === "restore") {
+      await logAction(store, ids, "↩ رجّعه من السلة", "", by);
+      await store.restore(ids);
+    }
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);
     // ✓ تمام لمشكلة واحدة / شيله - ✓ تمام for one problem / remove it
@@ -239,8 +265,14 @@ export async function POST(request: NextRequest) {
       const problem = clean(body.problem, 20);
       if (!PROBLEMS.has(problem)) return NextResponse.json({ error: "unknown problem" }, { status: 400, headers: NO_STORE });
       await store.ack(ids, problem, by);
-    } else if (action === "unack") await store.unack(ids, clean(body.problem, 20));
-    else if (action === "undraft") await store.undraft(ids, by);
+      await logAction(store, ids, "✓ تمام", PROBLEM_AR[problem] ?? problem, by);
+    } else if (action === "unack") {
+      await store.unack(ids, clean(body.problem, 20));
+      await logAction(store, ids, "↩ رجّعه للمراجعة", clean(body.problem, 20) ? PROBLEM_AR[clean(body.problem, 20)] ?? "" : "كل ✓ تمام بتاعته", by);
+    } else if (action === "undraft") {
+      await store.undraft(ids, by);
+      await logAction(store, ids, "↶ شيل التعديلات", "", by);
+    }
     else return NextResponse.json({ error: "unknown action" }, { status: 400, headers: NO_STORE });
     return NextResponse.json(await full(), { headers: NO_STORE });
   } catch (error) {

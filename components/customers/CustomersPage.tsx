@@ -1446,7 +1446,8 @@ export default function CustomersPage() {
     async (route: string) => {
       setDraftBusy(true);
       try {
-        const res = await fetch(`/api/customers/drafts?route=${encodeURIComponent(route)}`);
+        // route "" = كل التعديلات - "" = every edit
+        const res = await fetch(route ? `/api/customers/drafts?route=${encodeURIComponent(route)}` : "/api/customers/drafts");
         if (!res.ok) {
           const out = await res.json().catch(() => ({}));
           return alert(out.error ?? `حصلت مشكلة (${res.status})`);
@@ -1838,6 +1839,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              log={{ route: box, nameOf: (id) => rawById.get(id)?.name ?? id }}
               moved={(byRoute.get(box) ?? []).filter((r) => r.movedFrom !== undefined)}
               basket={{ entries: basketOf(box), byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName: routeNames.get(box) ?? box, repName: reps.get(box)?.name, today: data.today }}
@@ -2024,6 +2026,7 @@ export default function CustomersPage() {
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
               moves={moveApi}
+              log={{ route: routeRep.id, nameOf: (id) => rawById.get(id)?.name ?? id }}
               moved={routeRows.filter((r) => r.movedFrom !== undefined)}
               basket={{ entries: routeBasket, byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName, repName: routeRep.name, badge, today: data.today }}
@@ -2290,10 +2293,28 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              log={{ route: rf ?? "", nameOf: (id) => rawById.get(id)?.name ?? id, routeName: rf ? undefined : (id) => routeNames.get(id) ?? id }}
               moved={all.filter((r) => r.movedFrom !== undefined && (rf === null || r.repId === rf))}
               printHead={{ routeName: rf ? routeNames.get(rf) ?? rf : "كل الخطوط", repName: rf ? reps.get(rf)?.name : undefined, today: data.today }}
               sheet={sheetFor(rf)}
               routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : sheetRepOf.has(r.id) ? `📄 ${routeNames.get(sheetRepOf.get(r.id)!) ?? ""}` : "")}
+              header={
+                // ملف رفع فيه كل التعديلات والنقل من الأول (كل الخطوط + عملاء المصنع + العملاء الجداد) - every edit / move since the start
+                <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
+                  <span className="text-[13px] text-gray-400">
+                    كل التعديلات والنقل المستنية الرفع: <N value={(basketData?.drafts ?? []).length} className="text-white font-bold" /> عميل
+                  </span>
+                  <button
+                    type="button"
+                    disabled={draftBusy || !(basketData?.drafts ?? []).length}
+                    onClick={() => downloadRoute("")}
+                    className="ms-auto px-3 py-1.5 rounded-xl border border-brandOrange/60 text-brandOrange text-[14px] font-extrabold hover:bg-brandOrange/10 disabled:opacity-40"
+                    title="zip فيه كل التعديلات من الأول (كل الخطوط وعملاء المصنع) + العملاء الجداد"
+                  >
+                    ⬇️ ملف رفع كل التعديلات
+                  </button>
+                </div>
+              }
             />
           )}
           {view === "basket" && (
