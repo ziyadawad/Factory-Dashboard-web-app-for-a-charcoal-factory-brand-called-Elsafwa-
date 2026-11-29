@@ -28,7 +28,7 @@ import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
-import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
+import AreasSunburst from "./AreasSunburst";
 import { MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteBasket, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/lib/customer-basket";
 
@@ -1290,10 +1290,9 @@ export default function CustomersPage() {
   const routeRows = useMemo(() => (nav.route ? byRoute.get(nav.route) ?? [] : []), [byRoute, nav.route]);
   // التاب المختار (جملة / قطاعي / الكل) - the chosen tab (wholesale / retail / all)
   const segRows = useMemo(() => (nav.seg ? routeRows.filter((r) => r.segment === SEG_OF[nav.seg!]) : routeRows), [routeRows, nav.seg]);
-  // صفحة المنطقة: منطقة واحدة، أو "مناطق صغيرة" (كل اللي أقل من wheel.minCustomers) - the area page: one area or "small areas"
-  const smallKeys = useMemo(() => smallAreaKeys(segRows), [segRows]);
-  const areaBase = useMemo(() => (nav.area === SMALL_AREAS ? segRows.filter((r) => smallKeys.has(r.areaKey)) : segRows), [segRows, smallKeys, nav.area]);
-  const routeFiltered = useFiltered(areaBase, nav.area === SMALL_AREAS ? null : nav.area, nav.status, query, sort, inactiveDays);
+  // صفحة المنطقة: منطقة واحدة - the area page: one area
+  const areaBase = useMemo(() => segRows, [segRows]);
+  const routeFiltered = useFiltered(areaBase, nav.area, nav.status, query, sort, inactiveDays);
   // العجلة: عملاء الخط بفلتر الحالة (كروت المؤشرات) بس - the wheel: the route's customers with the status filter (KPI cards) only
   const wheelRows = useFiltered(segRows, null, nav.status, "", "top", inactiveDays);
   const globalBase = nav.view === "misfits" ? misfits : all;
@@ -2187,24 +2186,31 @@ export default function CustomersPage() {
           ) : (
             <>
               {nav.area === null && !query.trim() ? (
-                // ===== عجلة المناطق - the areas wheel =====
-                <AreasWheel
-                  slices={areaSlices(wheelRows, smallKeys)}
+                // ===== عجلة المناطق الجديدة (محافظة + منطقة) - the new areas wheel (governorate + area) =====
+                <AreasSunburst
+                  rows={wheelRows}
                   center={
                     <>
                       <RouteSign name={routeName} color={routeRep.color} />
                       <RepAvatar id={routeRep.id} name={routeRep.name} color={routeRep.color} size={52} />
                     </>
                   }
-                  onPick={(key) => go({ route: routeRep.id, seg: nav.seg, area: key, status: nav.status })}
+                  onPick={(key) => {
+                    // المفتاح الجديد: "gov-xxx" أو "area-xxx" - new key: "gov-xxx" or "area-xxx"
+                    if (key.startsWith("area-")) {
+                      const areaKey = key.replace("area-", "");
+                      go({ route: routeRep.id, seg: nav.seg, area: areaKey, status: nav.status });
+                    }
+                    // لو ضغط على محافظة، مش بنفتح حاجة (المحافظة مش منطقة) - clicking governorate does nothing (not an area)
+                  }}
                 />
               ) : (
                 <>
                   {/* صفحة المنطقة (أو نتايج البحث في الخط كله) - the area page (or the search results over the whole route) */}
                   {nav.area !== null && (() => {
-                    const k = kpisOf(areaBase.filter((r) => nav.area === SMALL_AREAS || r.areaKey === nav.area));
+                    const k = kpisOf(areaBase.filter((r) => r.areaKey === nav.area));
                     const areaName =
-                      nav.area === SMALL_AREAS ? `مناطق صغيرة (أقل من ${dashboardConfig.customers.wheel.minCustomers} عملاء)` : nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
+                      nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
                     const setStatus = (st: Status | null) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: nav.status === st ? null : st }, { replace: true });
                     return (
                       <>
