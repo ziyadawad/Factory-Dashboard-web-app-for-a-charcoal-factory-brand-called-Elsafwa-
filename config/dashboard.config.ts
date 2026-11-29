@@ -842,9 +842,9 @@ export const dashboardConfig = {
     // ===== عجلة المناطق في صفحة الخط - the areas wheel on a route page =====
     wheel: {
       minCustomers: 3, // منطقة فيها أقل من كده = بتدخل شريحة "مناطق صغيرة" - fewer customers = grouped into "مناطق صغيرة"
+      // ألوان النشاط دي للقايمة جنب العجلة بس (العجلة بلون الخط) - these activity colors are for the list beside the wheel only
       greenActiveShare: 0.4, // نسبة النشطين من كده وفوق = أخضر - an active share from this up = green
       amberLiveShare: 0.4, // (نشط + مش نشط) من كده وفوق = كهرماني، وأقل = أحمر - (active + not active) from this up = amber, else red
-      labelMinDegrees: 16, // الشريحة الأصغر من كده من غير كلام (اسمها في القايمة والتلميح) - smaller slices have no label
       spinSeconds: 60, // لفة كاملة - one full turn
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)

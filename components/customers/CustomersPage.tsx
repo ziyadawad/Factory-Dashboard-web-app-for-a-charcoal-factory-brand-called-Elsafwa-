@@ -23,6 +23,7 @@ import Header from "../Header";
 import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
+import SheetCoverage from "./SheetCoverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
@@ -420,9 +421,9 @@ function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<st
 // Navigation inside the page (the URL is updated so a refresh returns to the same place):
 //   (لا حاجة) = الخطوط · ?route=karim = صفحة خط · ?route=karim&view=areas|insights · ?view=all|areas|quality|insights|misfits
 //   &area=<key> &status=<status> &customer=<id>
-type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket";
+type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "coverage";
 // review = مراجعة وتصحيح، basket = السلة، print = تقرير الخط للطباعة - review, basket, print
-type RouteView = "areas" | "insights" | "review" | "basket" | "print";
+type RouteView = "areas" | "insights" | "review" | "basket" | "print" | "coverage";
 // seg = جملة / قطاعي جوه صفحة الخط (null = الكل) - wholesale / retail inside a route page (null = both)
 // rf = فلتر الخط في صفحات المراجعة والسلة اللي لكل الخطوط - the route filter on the all-routes review / basket pages
 // kpi / box = تفصيل مؤشر بالخط (?kpi=new) والخط اللي اتختار (&box=karim | factory | dist | multi)
@@ -432,8 +433,8 @@ type Nav = {
   seg: SegKey | null; rf: string | null; kpi: KpiId | null; box: string | null;
 };
 const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null };
-const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket"]);
-const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
+const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "coverage"]);
+const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print", "coverage"]);
 const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
 
 function readNav(): Nav {
@@ -1118,6 +1119,7 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   misfits: "⚠ عملاء مش متظبطين",
   review: "🛠️ مراجعة وتصحيح — كل الخطوط",
   basket: "🛠️ المراجعة — كل الخطوط",
+  coverage: "📊 مطابقة الشيت — كل الخطوط",
   distributors: "🚛 الموزعين",
 };
 
@@ -1501,13 +1503,40 @@ export default function CustomersPage() {
   const restore = useCallback((ids: string[]) => setMark(ids, null, "unstate"), [setMark]);
   const disableInErp = useCallback(
     async (id: string, name: string) => {
-      if (!window.confirm(`🗑️ هتحذف "${name}": بيتقفل في ERPNext (Customer → Disabled).\nمش هيظهر للبيع تاني ولا في الداشبورد لحد ما حد يفتحه من ERPNext.\nمتأكد؟`)) return;
-      if (await postBasket({ action: "disable", id, by: reviewerName() })) {
-        alert(`اتحذف "${name}" (اتقفل في ERPNext) ✓`);
-        void mutate();
+      if (!window.confirm(`🗑️ "${name}" هيتمسح نهائي من السيستم (ERPNext) — ومعاه الـ Contact والعنوان اللي عليه هو بس.\nمفيش رجوع.\nمتأكد؟`)) return;
+      const by = reviewerName();
+      // «اقفله بدل كده»: Customer.disabled = 1 (بيختفي، والفواتير بتفضل) - disable instead (he disappears, invoices stay)
+      const disable = async () => {
+        if (await postBasket({ action: "disable", id, by })) {
+          setSyncToast({ tone: "ok", text: `🔒 اتقفل "${name}" في ERPNext`, at: Date.now() });
+          void mutate();
+        }
+      };
+      try {
+        const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "erpDelete", id, by }) });
+        const out = (await res.json().catch(() => ({}))) as { error?: string; cannotDelete?: boolean; invoices?: number; payments?: number; detail?: string; noPermission?: boolean; leftover?: string[] };
+        if (res.ok) {
+          setSyncToast({ tone: "ok", text: `🗑️ اتمسح "${name}" من السيستم${out.leftover?.length ? ` (فاضل: ${out.leftover.join("، ")})` : ""}`, at: Date.now() });
+          mutateBasket();
+          void mutate();
+          return;
+        }
+        if (out.cannotDelete) {
+          const parts = [out.invoices ? `${formatNumber(out.invoices)} فاتورة` : "", out.payments ? `${formatNumber(out.payments)} دفعة` : ""].filter(Boolean);
+          const why = parts.length ? parts.join(" و") : out.detail || "مستندات مربوطة بيه";
+          if (window.confirm(`مينفعش يتمسح — عليه ${why}.\n\nاقفله بدل كده؟ (Disabled: بيختفي من البيع والداشبورد، والفواتير بتفضل)`)) await disable();
+          return;
+        }
+        if (out.noPermission) {
+          if (window.confirm(`${out.error}\n\nاقفله بدل كده؟ (Disabled)`)) await disable();
+          return;
+        }
+        alert(out.error ?? `حصلت مشكلة (${res.status})`);
+      } catch {
+        alert("مفيش اتصال — جرّب تاني");
       }
     },
-    [postBasket, mutate]
+    [postBasket, mutate, mutateBasket]
   );
   const togglePick = useCallback(
     (id: string) =>
@@ -1760,6 +1789,18 @@ export default function CustomersPage() {
               </span>
               <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
             </button>
+            {/* 📊 مطابقة الشيت: كل حاجة في شيتات المناديب موجودة في ERPNext؟ - is everything in the reps' sheets in ERPNext? */}
+            <button
+              type="button"
+              onClick={() => go({ view: "coverage" })}
+              className="rounded-2xl border border-sky-400/40 bg-sky-400/10 hover:bg-sky-400/20 px-4 py-2 max-[1599px]:px-3 flex items-center gap-3 text-start transition-colors"
+            >
+              <span className="text-[24px] max-[1599px]:text-[20px] leading-none">📊</span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[15px] max-[1599px]:text-[14px] font-extrabold text-white">مطابقة الشيت</span>
+                <span className="block text-[12px] text-gray-400">شيتات المناديب كلها موجودة في ERPNext؟</span>
+              </span>
+            </button>
             <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
               🏭 عملاء المصنع {formatNumber(noRep)} ←
             </button>
@@ -1944,6 +1985,17 @@ export default function CustomersPage() {
               </button>
               <button
                 type="button"
+                onClick={() => toggleView("coverage")}
+                aria-pressed={nav.view === "coverage"}
+                className={`px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
+                  nav.view === "coverage" ? "bg-sky-500/40 text-white border-sky-300" : "border-sky-400/40 bg-card text-sky-200 hover:bg-sky-400/10"
+                }`}
+                title="شيتات المناديب: مين مربوط بـ ERPNext، ومين لأ، وإيه اللي في الشيت ومش في ERPNext"
+              >
+                📊 مطابقة الشيت
+              </button>
+              <button
+                type="button"
                 onClick={() => toggleView("insights")}
                 aria-pressed={nav.view === "insights"}
                 className={`px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
@@ -2017,7 +2069,7 @@ export default function CustomersPage() {
                 onClick={() => go({ route: routeRep.id, seg: "retail" }, { replace: true })} />
             </div>
           )}
-          {nav.view !== "review" && nav.view !== "basket" && nav.area === null && (
+          {nav.view !== "review" && nav.view !== "basket" && nav.view !== "coverage" && nav.area === null && (
             <KpiRow rows={segRows} inactiveDays={inactiveDays} status={nav.status} onStatus={(s) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: s }, { replace: true })} />
           )}
           {nav.view === "print" && (
@@ -2086,6 +2138,10 @@ export default function CustomersPage() {
                 })()}
               />
             </div>
+          ) : nav.view === "coverage" ? (
+            <div className="flex-1 min-h-0">
+              <SheetCoverage route={routeRep.id} routeName={(id) => (id ? routeNames.get(id) ?? id : "من غير خط")} onOpen={openCustomer} save={draftApi.save} by={reviewerName} />
+            </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
 <RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} />
@@ -2099,6 +2155,7 @@ export default function CustomersPage() {
               {nav.area === null && !query.trim() ? (
                 // ===== عجلة المناطق - the areas wheel =====
                 <AreasWheel
+                  color={routeRep.color}
                   slices={areaSlices(wheelRows, smallKeys)}
                   center={
                     <>
@@ -2320,6 +2377,7 @@ export default function CustomersPage() {
           {view === "basket" && (
             <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} />
           )}
+          {view === "coverage" && <SheetCoverage route={null} routeName={(id) => (id ? routeNames.get(id) ?? id : "من غير خط")} onOpen={openCustomer} save={draftApi.save} by={reviewerName} />}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}
           {view === "areas" && <AreasView rows={all} reps={reps} onPick={(key) => go({ view: "all", area: key })} />}
           {view === "quality" && <QualityView rows={all} reps={reps} onOpen={openCustomer} />}

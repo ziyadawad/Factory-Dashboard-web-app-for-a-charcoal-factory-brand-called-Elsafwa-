@@ -8,7 +8,7 @@ import { isGovernorate } from "@/lib/customer-insights";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type SyncSummary } from "@/lib/customer-types";
-import { erpPost, ErpError } from "@/lib/erp";
+import { erpDelete, erpPost, ErpError } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 
@@ -24,6 +24,8 @@ const SYNC_LIMIT = 12;
 //                            { action: "reason", ids, reason }  سبب بعدين ("" = شيله) - a reason later ("" removes it)
 //                            { action: "restore" | "review" | "unreview", ids, by? }
 //                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1)
+//                            { action: "erpDelete", id, by }  🗑️ حذف نهائي من ERPNext (+ الـ Contact / Address اللي عليه بس)
+//                              عليه فواتير / دفعات = { cannotDelete, invoices, payments } (والصفحة بتعرض «اقفله بدل كده»)
 //                            { action: "keep" | "toDelete" | "unstate", ids, by }  🗑️ السلة: «↩ استرجاع» للخط / «❌ للحذف» / شيل العلامة
 //                            { action: "push", ids? | route? }  🔁 جرّب تاني / كمّل: اكتب اللي لسه مستني في ERPNext - retry / continue
 // كل حركة بتتكتب في ERPNext على طول (lib/customer-sync.ts) والرد فيه sync = النتيجة - every action is written at once; sync = the result
@@ -84,6 +86,66 @@ export async function POST(request: NextRequest) {
 
   // اقفل في ERPNext: بعد تأكيد في الشاشة، Customer.disabled = 1 بيوزر المبيعات (محتاج Write على Customer)
   // Lock in ERPNext: after an on-screen confirm, Customer.disabled = 1 as the sales user (needs Write on Customer)
+  // 🗑️ حذف نهائي (بعد تأكيد في الشاشة): ERPNext بيرفض يمسح عميل عليه مستندات، فبنعد الفواتير والدفعات الأول
+  // A permanent delete (after an on-screen confirm): ERPNext refuses a customer with linked documents, so invoices and
+  // payments are counted first
+  if (action === "erpDelete") {
+    const id = clean(body.id, 200);
+    if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
+    const count = async (doctype: string, filters: unknown[]) =>
+      Number((await erpPost<{ message: { n: number }[] }>("/api/method/frappe.client.get_list", { doctype, filters, fields: ["count(name) as n"], limit_page_length: 0 })).message?.[0]?.n ?? 0);
+    const linked = async (doctype: string) =>
+      (
+        await erpPost<{ message: { name: string }[] }>("/api/method/frappe.client.get_list", {
+          doctype,
+          fields: ["name"],
+          filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["Dynamic Link", "link_name", "=", id]],
+          limit_page_length: 0,
+        })
+      ).message ?? [];
+    try {
+      const [invoices, payments] = await Promise.all([
+        count("Sales Invoice", [["customer", "=", id]]),
+        count("Payment Entry", [["party_type", "=", "Customer"], ["party", "=", id]]),
+      ]);
+      if (invoices + payments > 0) return NextResponse.json({ cannotDelete: true, invoices, payments }, { status: 409, headers: NO_STORE });
+      // الـ Contact / Address اللي مربوطين بيه هو بس (اللي مربوط بحد تاني بيفضل) - those linked to him only (others stay)
+      const own: { doctype: string; name: string }[] = [];
+      for (const doctype of ["Contact", "Address"]) {
+        for (const d of await linked(doctype)) {
+          const doc = (await erpPost<{ message: { links?: { link_doctype: string; link_name: string }[] } }>("/api/method/frappe.client.get", { doctype, name: d.name })).message;
+          if ((doc.links ?? []).every((l) => l.link_doctype === "Customer" && l.link_name === id)) own.push({ doctype, name: d.name });
+        }
+      }
+      await erpDelete("Customer", id);
+      const leftover: string[] = [];
+      for (const d of own) {
+        // ERPNext ممكن يكون مسحهم مع العميل - ERPNext may already have deleted them with the customer
+        await erpDelete(d.doctype, d.name).catch((e) => {
+          if (!/HTTP 404|DoesNotExist|not found/i.test(e instanceof Error ? e.message : String(e))) leftover.push(`${d.doctype} ${d.name}`);
+        });
+      }
+      invalidateCustomers();
+      const logStore = customerStore();
+      if (logStore) {
+        await logStore.setBasketState([id], null, by).catch(() => {});
+        const extra = own.length ? `+ ${own.map((d) => d.doctype).join("، ")}` : "";
+        await logAction(logStore, [id], "🗑️ اتمسح من ERPNext", `${extra}${leftover.length ? ` · فاضل: ${leftover.join("، ")}` : ""}`, by);
+      }
+      return NextResponse.json({ ok: true, deleted: own.length, leftover }, { headers: NO_STORE });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[customers] delete failed:", message);
+      if (/LinkExistsError|is linked with|Cannot delete or cancel/i.test(message))
+        return NextResponse.json({ cannotDelete: true, invoices: 0, payments: 0, detail: message.replace(/^ERPNext [^:]+: /, "").slice(0, 200) }, { status: 409, headers: NO_STORE });
+      const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
+      return NextResponse.json(
+        { error: noPermission ? "يوزر الداشبورد في ERPNext ملوش صلاحية Delete على Customer (وAddress / Contact)" : "ERPNext رفض — جرّب تاني", noPermission },
+        { status: noPermission ? 403 : 502, headers: NO_STORE }
+      );
+    }
+  }
+
   if (action === "disable") {
     const id = clean(body.id, 200);
     if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });

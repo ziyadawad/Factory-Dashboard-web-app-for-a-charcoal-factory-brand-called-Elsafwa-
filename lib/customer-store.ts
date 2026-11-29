@@ -36,6 +36,13 @@ export type SheetItem = {
   at: string;
 };
 
+// 📊 مطابقة الشيت: كل عميل في شيتات المناديب (مش بس الفرق) وهو مين في ERPNext وقت آخر قراية
+// Sheet coverage: every customer in the reps' sheets (not only the differences) and who he is in ERPNext at the last read
+export type SheetRecordRow = {
+  key: string; route: string; customerId: string | null; how: string; name: string; mobiles: string[];
+  area: string; address: string; governorate: string; first: string; last: string; rows: number;
+};
+
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_basket (
      customer_id text PRIMARY KEY, route text NOT NULL DEFAULT '', reason text NOT NULL DEFAULT '',
@@ -73,6 +80,10 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS customer_sheet_links_customer ON customer_sheet_links (customer_id)`,
   // 🗑️ السلة بتتحسب من الداتا؛ هنا الحاجات اللي بالإيد بس: keep = «↩ استرجاع» للخط، delete = «❌ للحذف»
   // The basket is computed from the data; only the manual marks live here: keep = forced back, delete = to be deleted
+  `CREATE TABLE IF NOT EXISTS customer_sheet_records (
+     key text PRIMARY KEY, route text NOT NULL DEFAULT '', customer_id text, how text NOT NULL DEFAULT '', name text NOT NULL DEFAULT '',
+     mobiles jsonb NOT NULL DEFAULT '[]'::jsonb, area text NOT NULL DEFAULT '', address text NOT NULL DEFAULT '', governorate text NOT NULL DEFAULT '',
+     first_day text NOT NULL DEFAULT '', last_day text NOT NULL DEFAULT '', rows int NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_basket_state (
      customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
 ];
@@ -142,6 +153,41 @@ export function makeStore(query: Query) {
     // سبب اختياري بعد النقل ("" = شيله) - an optional reason after the move ("" removes it)
     async setReason(id: string, reason: string) {
       await q(`UPDATE customer_basket SET reason = $2 WHERE customer_id = $1`, [id, reason]);
+    },
+    // 📊 سجلات الشيت: كل قراية جديدة بتبدّلهم كلهم - sheet records: every new read replaces them all
+    async replaceSheetRecords(records: SheetRecordRow[]) {
+      await q(`DELETE FROM customer_sheet_records`);
+      for (let i = 0; i < records.length; i += 300) {
+        const chunk = records.slice(i, i + 300).map((r) => ({
+          key: r.key, route: r.route, customer_id: r.customerId, how: r.how, name: r.name, mobiles: r.mobiles, area: r.area, address: r.address,
+          governorate: r.governorate, first_day: r.first, last_day: r.last, rows: r.rows,
+        }));
+        await q(
+          `INSERT INTO customer_sheet_records (key, route, customer_id, how, name, mobiles, area, address, governorate, first_day, last_day, rows)
+           SELECT x.key, x.route, x.customer_id, x.how, x.name, coalesce(x.mobiles, '[]'::jsonb), x.area, x.address, x.governorate, x.first_day, x.last_day, x.rows
+           FROM jsonb_to_recordset($1::jsonb) AS x(key text, route text, customer_id text, how text, name text, mobiles jsonb, area text, address text,
+             governorate text, first_day text, last_day text, rows int)
+           ON CONFLICT (key) DO NOTHING`,
+          [JSON.stringify(chunk)]
+        );
+      }
+    },
+    // «✓ سيب السيستم» من "📊 مطابقة الشيت": قرار على خانة (بيتسجل زي "مختلف عن الشيت" اتحسم) - a decision on one field
+    async keepSystemValue(customerId: string, field: string, sheetValue: string, erpValue: string, route: string, by: string) {
+      await q(
+        `INSERT INTO customer_sheet_items (key, kind, route, customer_id, field, sheet_value, erp_value, data, status, decided_by, updated_at)
+         VALUES ($1, 'conflict', $2, $3, $4, $5, $6, '{}'::jsonb, 'kept', $7, now())
+         ON CONFLICT (key) DO UPDATE SET status = 'kept', decided_by = EXCLUDED.decided_by, updated_at = now()`,
+        [`conflict:${customerId}:${field}`, route, customerId, field, sheetValue, erpValue, by]
+      );
+    },
+    async sheetRecords(): Promise<SheetRecordRow[]> {
+      const rows = await q(`SELECT key, route, customer_id, how, name, mobiles, area, address, governorate, first_day, last_day, rows FROM customer_sheet_records`);
+      return rows.map((x) => ({
+        key: text(x.key), route: text(x.route), customerId: x.customer_id === null ? null : text(x.customer_id), how: text(x.how), name: text(x.name),
+        mobiles: (obj(x.mobiles) ?? []) as string[], area: text(x.area), address: text(x.address), governorate: text(x.governorate),
+        first: text(x.first_day), last: text(x.last_day), rows: Number(x.rows ?? 0),
+      }));
     },
     // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says
     async setBasketState(ids: string[], state: BasketState["state"] | null, by: string) {

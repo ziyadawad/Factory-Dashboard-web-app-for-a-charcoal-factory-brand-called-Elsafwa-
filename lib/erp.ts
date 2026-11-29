@@ -68,6 +68,17 @@ export async function erpInsert<T = Record<string, unknown>>(doctype: string, do
   }
 }
 
+// مسح مستند من ERPNext (DELETE /api/resource/<doctype>/<name>) - محاولة واحدة - delete a document (one attempt)
+export async function erpDelete(doctype: string, name: string): Promise<void> {
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
+  try {
+    await erpAttempt(path, new URL(baseUrl + path), { method: "DELETE" });
+  } catch (error) {
+    throw error instanceof ErpError ? error : new ErpError(String(error));
+  }
+}
+
 // الأخطاء اللي تستاهل إعادة: مفيش رد / timeout / 429 / 5xx. الـ 401 و403 مش بيتعادوا (المفتاح أو الصلاحية غلط)
 // Worth a retry: no answer / timeout / 429 / 5xx. 401 and 403 are never retried (bad key or missing permission)
 const RETRY_DELAYS_MS = [400, 1200];

@@ -3,6 +3,8 @@
 //
 // التشغيل - run:  npm run customers:import-sheets [-- --dry-run] [-- --dir reports/input/customers-sheets]
 //   --dry-run: بيطبع الملخص بس، من غير ما يكتب في قاعدة البيانات - prints the summary only, writes nothing
+//   --records-only: بيحدّث "📊 مطابقة الشيت" بس (كل عميل في الشيت ومين هو في ERPNext دلوقتي) من غير ما يلمس المسودات والقرارات
+//     refreshes the "📊 مطابقة الشيت" records only (every sheet customer and who he is in ERPNext now), drafts / decisions untouched
 //
 // - ERPNext قراية بس (Customer / Address / Sales Invoice). مفيش أي كتابة في ERPNext خالص - ERPNext is read-only
 // - بيكتب في Postgres بتاعنا (DATABASE_URL في .env.local، زي vercel env pull): مسودات "من الشيت" + "مختلف عن الشيت"
@@ -55,7 +57,7 @@ function args() {
     const i = a.indexOf(flag);
     return i >= 0 ? a[i + 1] : undefined;
   };
-  return { dryRun: a.includes("--dry-run"), dir: value("--dir") ?? "reports/input/customers-sheets" };
+  return { dryRun: a.includes("--dry-run"), recordsOnly: a.includes("--records-only"), dir: value("--dir") ?? "reports/input/customers-sheets" };
 }
 const latin = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -403,7 +405,7 @@ function remote() {
 }
 
 async function main() {
-  const { dryRun, dir } = args();
+  const { dryRun, recordsOnly, dir } = args();
   const dbUrl = basketDatabaseUrl();
   const store = dbUrl ? customerStore() : null;
   const via = store ? null : remote();
@@ -448,6 +450,34 @@ async function main() {
       was.rows += rec.rows;
     }
   }
+  // ===== 📊 سجلات المطابقة: كل سجل شيت ومين هو في ERPNext (بتتكتب في كل تشغيل) - the coverage records (every run) =====
+  const recordRows = records.map((rec) => {
+    const m = match(rec);
+    const repKey = top(new Map(Array.from(rec.reps.entries()).filter(([k]) => k && k !== FACTORY && !k.startsWith("?"))));
+    return {
+      key: rec.key,
+      route: repKey ?? "",
+      customerId: m.kind === "matched" ? m.id : null,
+      how: m.kind === "matched" ? m.how : m.kind,
+      name: top(rec.names),
+      mobiles: Array.from(rec.mobiles.entries()).sort((a, b) => b[1] - a[1]).map(([x]) => x),
+      area: top(rec.areas),
+      address: top(rec.addresses),
+      governorate: top(rec.governorates),
+      first: rec.first,
+      last: rec.last,
+      rows: rec.rows,
+    };
+  });
+  if (store && !dryRun) {
+    await store.replaceSheetRecords(recordRows);
+    console.log(`📊 مطابقة الشيت: ${recordRows.length} سجل اتحدّث (${recordRows.filter((r) => r.customerId).length} متطابق مع ERPNext)`);
+  }
+  if (recordsOnly) {
+    if (!store) console.log("⚠ --records-only محتاج DATABASE_URL");
+    return;
+  }
+
   const ambiguous = unmatched.filter((u) => u.m.kind === "ambiguous").length;
   console.log(
     `\nالمطابقة: ✓ ${merged.size} عميل اتلاقوا (${records.length - unmatched.length} سجل: ${Array.from(how.entries()).map(([k, n]) => `${k} ${n}`).join("، ")}) · ` +
