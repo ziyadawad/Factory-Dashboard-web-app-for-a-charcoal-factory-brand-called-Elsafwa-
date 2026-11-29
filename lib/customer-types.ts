@@ -25,6 +25,8 @@ export type CustomerRow = {
   type: string | null; // نوع العميل - customer type (from the rep app details, else the group)
   repId: string | null; // المندوب اللي بيخدمه - the rep who serves him
   repFromOverride: boolean;
+  // 🔀 اتنقل لخط تاني (مسودة لحد الرفع): الخط اللي كان فيه (id المندوب أو MOVE_*) - moved (a draft until the upload): where he was
+  movedFrom?: string;
   reps: string[]; // كل المناديب اللي باعوله آخر repLookbackDays يوم - every rep who sold to him lately
   // كل مندوب باعله (من الأول): فواتير آخر 90 يوم، كل الفواتير، وآخر شرا منه - every rep who ever sold to him
   repHistory: { id: string; invoices90: number; invoicesAll: number; last: string }[];
@@ -47,6 +49,12 @@ export type CustomerRow = {
   activity: "active" | "notActive" | "stopped";
   inactive: boolean; // متوقف (activity === "stopped") - stopped
 };
+
+// نقل عميل (خانة rep في المسودة / customer_rep_pins): id المندوب، أو عملاء المصنع، أو موزع
+// Moving a customer (the draft's rep / customer_rep_pins): a rep id, or the factory customers, or a distributor
+export const MOVE_FACTORY = "__factory__";
+export const MOVE_DIST = "__dist__";
+export const MOVE_MULTI = "__multi__"; // "أكتر من مندوب" (مكان، مش هدف نقل) - "several reps" (a place, never a target)
 
 export type CustomersRep = { id: string; name: string; van: string; color: string };
 // خط = مندوب بعربيته، بالترتيب واسم الخط من customers.routes - a route = a rep with his van, order and name from customers.routes

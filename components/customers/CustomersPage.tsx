@@ -17,17 +17,17 @@ import { formatNumber, formatTime12 } from "@/lib/format";
 import { useRepAttendance } from "@/lib/useRepAttendance";
 import type { RepPresence } from "@/lib/types";
 import {
-  buildInsights, DISTRIBUTORS, isLost, isMisfit, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
+  buildInsights, DISTRIBUTORS, isLost, isMisfit, moveRow, routeKeyOf, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
 } from "@/lib/customer-insights";
 import Header from "../Header";
-import type { BasketData, CustomerNote, CustomerRow, CustomersData, CustomersRep, DraftFields, ReviewEntry, Segment } from "@/lib/customer-types";
+import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type CustomersRep, type DraftFields, type ReviewEntry, type Segment } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type SheetApi } from "./RouteTools";
+import { BasketView, MoveButton, MoveCell, MovedBadge, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -124,7 +124,10 @@ function SegChip({ segment }: { segment: Segment }) {
 
 // كارت عميل صغير (تاب حسب المندوب) - a compact customer card (the by-rep tab)
 // selected !== undefined = وضع التحديد (الضغط بيحدد بدل ما يفتح) - selection mode (a click selects instead of opening)
-function CustomerCard({ row, note, inactiveDays, onOpen, selected }: { row: CustomerRow; note?: CustomerNote; inactiveDays: number; onOpen: () => void; selected?: boolean }) {
+function CustomerCard({ row, note, inactiveDays, onOpen, selected, moveLabel }: {
+  row: CustomerRow; note?: CustomerNote; inactiveDays: number; onOpen: () => void; selected?: boolean;
+  moveLabel?: (key: string) => string; // "🔀 منقول من خط 3" - moved from
+}) {
   const r = recency(row.daysSince, inactiveDays);
   return (
     <button
@@ -143,6 +146,11 @@ function CustomerCard({ row, note, inactiveDays, onOpen, selected }: { row: Cust
         )}
         <p className="flex-1 min-w-0 truncate text-[16px] font-extrabold text-white leading-[1.6]">{row.name}</p>
         {row.isNew && <span className="shrink-0 text-[11px] font-bold text-sky-300 border border-sky-400/40 bg-sky-400/10 rounded-full px-1.5">جديد</span>}
+        {row.movedFrom !== undefined && moveLabel && (
+          <span className="shrink-0 text-[11px] font-bold text-statusAmber" title="اتنقل (مسودة لحد الرفع على ERPNext)">
+            🔀 منقول من {moveLabel(row.movedFrom)}
+          </span>
+        )}
         <SegChip segment={row.segment} />
         <span className={`shrink-0 text-[12px] font-bold border rounded-full px-2 leading-[1.7] ${r.cls}`}>{r.text}</span>
       </div>
@@ -173,7 +181,10 @@ function CustomerCard({ row, note, inactiveDays, onOpen, selected }: { row: Cust
   );
 }
 
-function TableView({ rows, reps, inactiveDays, onOpen }: { rows: CustomerRow[]; reps: Map<string, CustomersRep>; inactiveDays: number; onOpen: (id: string) => void }) {
+function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
+  rows: CustomerRow[]; reps: Map<string, CustomersRep>; inactiveDays: number; onOpen: (id: string) => void;
+  moves?: MoveApi; // خانة المندوب بتنقل العميل - the rep cell moves the customer
+}) {
   const [key, setKey] = useState<TableKey | null>(null);
   const [desc, setDesc] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -276,11 +287,14 @@ function TableView({ rows, reps, inactiveDays, onOpen }: { rows: CustomerRow[]; 
               const rc = recency(r.daysSince, inactiveDays);
               return (
                 <tr key={r.id} onClick={() => onOpen(r.id)} className="cursor-pointer hover:bg-white/5">
-                  <td className="ps-3 pe-2 border-b border-cardBorder/60 text-white font-semibold max-w-[260px] truncate">{r.name}</td>
+                  <td className="ps-3 pe-2 border-b border-cardBorder/60 text-white font-semibold max-w-[260px] truncate">
+                    {r.name}
+                    <MovedBadge r={r} api={moves} />
+                  </td>
                   <td className={`${td} font-numbers text-gray-300`} dir="ltr">{r.mobile ?? "—"}</td>
                   <td className={`${td} text-gray-300`}>{r.area ?? "—"}</td>
                   <td className={`${td} text-gray-400`}>{r.type ?? "—"}</td>
-                  <td className={td}><RepChip rep={r.repId ? reps.get(r.repId) : undefined} small /></td>
+                  <td className={td}>{moves ? <MoveCell r={r} api={moves} reps={reps} /> : <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />}</td>
                   <td className={td}>
                     <span className="font-numbers text-gray-300">{fmtDate(r.lastDate)}</span>{" "}
                     <span className={`text-[12px] font-bold border rounded-full px-1.5 ${rc.cls}`}>{rc.text}</span>
@@ -805,9 +819,10 @@ function SearchSort({ query, setQuery, sort, setSort }: { query: string; setQuer
 }
 
 // العملاء متجمعين بالمنطقة، 3–4 كروت في الصف - customers grouped by area, 3–4 cards per row
-function AreaGroups({ rows, notes, inactiveDays, color, onOpen, selected }: {
+function AreaGroups({ rows, notes, inactiveDays, color, onOpen, selected, moveLabel }: {
   rows: CustomerRow[]; notes: Record<string, CustomerNote>; inactiveDays: number; color: string; onOpen: (id: string) => void;
   selected?: Set<string>; // وضع التحديد - selection mode
+  moveLabel?: (key: string) => string;
 }) {
   const groups = useMemo(() => {
     const map = new Map<string, { label: string; rows: CustomerRow[] }>();
@@ -832,7 +847,7 @@ function AreaGroups({ rows, notes, inactiveDays, color, onOpen, selected }: {
           </p>
           <div className="grid gap-1.5 grid-cols-[repeat(auto-fill,minmax(330px,1fr))]">
             {g.rows.map((row) => (
-              <CustomerCard key={row.id} row={row} note={notes[row.id]} inactiveDays={inactiveDays} onOpen={() => onOpen(row.id)} selected={selected ? selected.has(row.id) : undefined} />
+              <CustomerCard key={row.id} row={row} note={notes[row.id]} inactiveDays={inactiveDays} onOpen={() => onOpen(row.id)} selected={selected ? selected.has(row.id) : undefined} moveLabel={moveLabel} />
             ))}
           </div>
         </div>
@@ -972,7 +987,9 @@ function RouteCard({ name, rep, rows, onOpen, presence, arrived = false, reviewP
 
 // "⚠ عملاء مش متظبطين": من اشترى منهم وآخر شرا من كل مندوب، واقتراح الخط - the "not settled" customers: who they bought from,
 // the last purchase per rep, and the suggested route (the rep with most purchases)
-function MisfitsView({ rows, reps, routes, onOpen }: { rows: CustomerRow[]; reps: Map<string, CustomersRep>; routes: Map<string, string>; onOpen: (id: string) => void }) {
+function MisfitsView({ rows, reps, routes, onOpen, moves }: {
+  rows: CustomerRow[]; reps: Map<string, CustomersRep>; routes: Map<string, string>; onOpen: (id: string) => void; moves?: MoveApi;
+}) {
   const sorted = useMemo(
     () => rows.slice().sort((a, b) => b.reps.length - a.reps.length || b.three.packets - a.three.packets || b.all.packets - a.all.packets || byText(a.name, b.name)),
     [rows]
@@ -986,8 +1003,14 @@ function MisfitsView({ rows, reps, routes, onOpen }: { rows: CustomerRow[]; reps
   return (
     <div className="h-full min-h-0 flex flex-col rounded-2xl border border-statusAmber/40 bg-card/90 overflow-hidden">
       <p className="shrink-0 px-4 py-2 border-b border-cardBorder text-[14px] text-gray-400">
-        العملاء دول مش ظاهرين جوه الخطوط لحد ما يبقى ليهم مندوب واحد. لتثبيت عميل على خط: انسخ السطر وحطه في{" "}
-        <span dir="ltr" className="font-numbers text-gray-200">customers.repOverrides</span> في الكونفج.
+        العملاء دول مش ظاهرين جوه الخطوط لحد ما يبقى ليهم مندوب واحد.{" "}
+        {moves?.enabled ? (
+          <>«خليه عند خط X» بتنقله على طول (مسودة لحد ملف الرفع، وبتتثبت بعد «✓ رفعته على ERPNext»).</>
+        ) : (
+          <>
+            لتثبيت عميل على خط: انسخ السطر وحطه في <span dir="ltr" className="font-numbers text-gray-200">customers.repOverrides</span> في الكونفج.
+          </>
+        )}
       </p>
       <div className="flex-1 min-h-0 overflow-auto">
         <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
@@ -1042,7 +1065,23 @@ function MisfitsView({ rows, reps, routes, onOpen }: { rows: CustomerRow[]; reps
                     <N value={r.three.packets} className={r.three.packets ? "text-brandYellow font-bold" : "text-gray-600"} />
                   </td>
                   <td className={`${td} whitespace-nowrap`}>
-                    {best ? (
+                    {moves?.enabled && r.repHistory.some((h) => reps.has(h.id)) ? (
+                      // "خليه عند خط X" بضغطة (مسودة لحد الرفع) - one click (a draft until the upload)
+                      <div className="flex flex-wrap justify-center gap-1 py-1">
+                        {r.repHistory.filter((h) => reps.has(h.id)).map((h) => (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() => void moves.move([r.id], h.id)}
+                            className="inline-flex items-center gap-1 rounded-full border px-2 text-[13px] font-bold text-gray-100 hover:bg-white/5 leading-[1.8]"
+                            style={{ borderColor: `${reps.get(h.id)?.color ?? "#9CA3AF"}99` }}
+                          >
+                            <span className="inline-block w-2 h-2 rounded-full" style={{ background: reps.get(h.id)?.color }} />
+                            خليه عند {routes.get(h.id) ?? reps.get(h.id)?.name}
+                          </button>
+                        ))}
+                      </div>
+                    ) : best ? (
                       <button
                         type="button"
                         onClick={() => copy(line, r.id)}
@@ -1172,7 +1211,22 @@ export default function CustomersPage() {
   const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
   const basketIds = useMemo(() => new Set((basketData?.basket ?? []).map((b) => b.id)), [basketData]);
   const reviewed = useMemo(() => new Map<string, ReviewEntry>((basketData?.reviewed ?? []).map((r) => [r.id, r])), [basketData]);
-  const rawAll = useMemo(() => data?.customers ?? [], [data]);
+  // 🔀 النقل (مسودة rep مش من الشيت): بيتطبق على كل حاجة على طول، زي customers.repOverrides
+  // Moves (a rep draft not from the sheet): applied everywhere at once, like customers.repOverrides
+  const moveTo = useMemo(
+    () => new Map((basketData?.drafts ?? []).filter((d) => d.fields.rep && !d.sheet?.includes("rep")).map((d) => [d.id, d.fields.rep!])),
+    [basketData]
+  );
+  const baseById = useMemo(() => new Map((data?.customers ?? []).map((r) => [r.id, r])), [data]);
+  const rawAll = useMemo(
+    () =>
+      (data?.customers ?? []).map((r) => {
+        const to = moveTo.get(r.id);
+        const from = to ? routeKeyOf(r) : "";
+        return to && to !== from ? { ...moveRow(r, to), movedFrom: from } : r;
+      }),
+    [data, moveTo]
+  );
   const rawById = useMemo(() => new Map(rawAll.map((r) => [r.id, r])), [rawAll]);
   // اللي في السلة مستخبيين من الخطوط والمؤشرات والتحليل - customers in the basket are hidden from routes, KPIs and analysis
   const all = useMemo(() => rawAll.filter((r) => !basketIds.has(r.id)), [rawAll, basketIds]);
@@ -1324,6 +1378,34 @@ export default function CustomersPage() {
       undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
   }, [data, basketData, postBasket]);
+  // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
+  const moveApi: MoveApi = useMemo(() => {
+    const label = (k: string) =>
+      k === MOVE_FACTORY ? FACTORY_LABEL : k === MOVE_DIST ? "🚛 موزع" : k === MOVE_MULTI ? "🔀 أكتر من مندوب" : routeNames.get(k) ?? reps.get(k)?.name ?? k;
+    return {
+      enabled: !!basketData?.enabled,
+      options: [
+        ...(data?.routes ?? []).filter((rt) => reps.has(rt.repId)).map((rt) => ({ key: rt.repId, label: rt.name, color: reps.get(rt.repId)!.color, rep: reps.get(rt.repId) })),
+        { key: MOVE_FACTORY, label: FACTORY_LABEL, color: "#9CA3AF" },
+        { key: MOVE_DIST, label: "🚛 موزع", color: dashboardConfig.customers.distributorColor },
+      ],
+      label,
+      keyOf: routeKeyOf,
+      move: async (ids, to) => {
+        // الرجوع لمكانه الأصلي = شيل النقل - going back to where he was = drop the move
+        const groups = new Map<string, string[]>();
+        for (const id of ids) {
+          const base = baseById.get(id);
+          const t = to && base && routeKeyOf(base) === to ? "" : to;
+          groups.set(t, [...(groups.get(t) ?? []), id]);
+        }
+        let ok = true;
+        for (const [t, group] of Array.from(groups.entries())) ok = (await postBasket({ action: "move", ids: group, to: t, by: reviewerName() })) && ok;
+        if (ok) setSavedAt(Date.now());
+        return ok;
+      },
+    };
+  }, [data, basketData, reps, routeNames, baseById, postBasket]);
   // ملف الرفع لخط واحد (بعد ما مراجعته تخلص) - one route's import file (once its review is done)
   const downloadRoute = useCallback(
     async (route: string) => {
@@ -1397,7 +1479,7 @@ export default function CustomersPage() {
   // اتراجع = ✓ تمام أو متعدل أو في السلة. count = اللي لسه، total / done للتقدم
   // Reviewed = ✓ تمام, edited or in the basket. count = what's left; total / done for the progress
   // + اللي ملهمش مندوب ومندوبهم من الشيت هو ده - + those with no rep whose sheet rep is this one
-  const sheetRepOf = useMemo(() => new Map((basketData?.drafts ?? []).filter((d) => d.fields.rep).map((d) => [d.id, d.fields.rep!])), [basketData]);
+  const sheetRepOf = useMemo(() => new Map((basketData?.drafts ?? []).filter((d) => d.fields.rep && d.sheet?.includes("rep")).map((d) => [d.id, d.fields.rep!])), [basketData]);
   const routeIdsOf = useCallback(
     (route: string) =>
       new Set(
@@ -1454,7 +1536,8 @@ export default function CustomersPage() {
   // ===== تفصيل المؤشرات بالخط - the KPI breakdown by route =====
   const defs = useMemo(() => kpiDefs(), []);
   // عملاء المصنع = من غير مندوب، و"أكتر من مندوب" = اشتروا من كذا عربية (مش جوه الخطوط) - factory = no rep; multi = several vans
-  const factoryRows = useMemo(() => all.filter((r) => isMisfit(r) && r.repId === null), [all]);
+  // + اللي اتنقلوا لعملاء المصنع - + those moved to the factory customers
+  const factoryRows = useMemo(() => all.filter((r) => !r.isDistributor && r.repId === null), [all]);
   const multiRows = useMemo(() => all.filter((r) => isMisfit(r) && r.repId !== null), [all]);
   const boxRows = useCallback(
     (id: string): CustomerRow[] => (id === "factory" ? factoryRows : id === "dist" ? distributors : id === "multi" ? multiRows : byRoute.get(id) ?? []),
@@ -1686,7 +1769,7 @@ export default function CustomersPage() {
           </div>
         ) : numeric ? (
           <div className="flex-1 min-h-0">
-            <TableView rows={kpiFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} />
+            <TableView rows={kpiFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} moves={moveApi} />
           </div>
         ) : kpi === "review" ? (
           <div className="flex-1 min-h-0">
@@ -1702,6 +1785,7 @@ export default function CustomersPage() {
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
               drafts={draftApi}
+              moves={moveApi}
             />
           </div>
         ) : (
@@ -1884,6 +1968,7 @@ export default function CustomersPage() {
                 onReview={markReviewed}
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
+              moves={moveApi}
                 sheet={sheetFor(routeRep.id)}
                 header={(() => {
                   const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
@@ -2031,6 +2116,16 @@ export default function CustomersPage() {
                       >
                         📦 نقل للسلة
                       </button>
+                      <MoveButton
+                        ids={Array.from(picked)}
+                        api={moveApi}
+                        current={routeRep.id}
+                        onDone={() => { setPicked(new Set()); setSelectMode(false); }}
+                        className="px-3 py-0.5 rounded-xl border border-statusAmber/60 text-statusAmber font-extrabold disabled:opacity-40"
+                        title="انقل العملاء المحددين لخط تاني"
+                      >
+                        🔀 نقل المحددين لـ…
+                      </MoveButton>
                       {!basketData?.enabled && <span className="text-[12px] text-statusRed">DATABASE_URL مش متظبط</span>}
                       <button type="button" onClick={() => { setSelectMode(false); setPicked(new Set()); }} className="ms-auto px-3 py-0.5 rounded-xl border border-cardBorder text-gray-300 text-[13px]">
                         إلغاء
@@ -2045,6 +2140,7 @@ export default function CustomersPage() {
                       color={routeRep.color}
                       onOpen={selectMode ? togglePick : openCustomer}
                       selected={selectMode ? picked : undefined}
+                      moveLabel={moveApi.label}
                     />
                   </div>
                 </>
@@ -2119,7 +2215,7 @@ export default function CustomersPage() {
         </div>
         {view === "all" && <KpiRow rows={all} inactiveDays={inactiveDays} status={nav.status} onStatus={(s) => go({ view: "all", area: nav.area, status: s }, { replace: true })} split />}
         <div className="flex-1 min-h-0">
-          {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} />}
+          {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} moves={moveApi} />}
           {view === "distributors" && <DistributorsView rows={distributors} products={data.products} inactiveDays={inactiveDays} onOpen={openCustomer} />}
           {view === "review" && (
             <ReviewView
@@ -2134,6 +2230,7 @@ export default function CustomersPage() {
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
               drafts={draftApi}
+              moves={moveApi}
               sheet={sheetFor(rf)}
               routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : sheetRepOf.has(r.id) ? `📄 ${routeNames.get(sheetRepOf.get(r.id)!) ?? ""}` : "")}
             />
@@ -2149,7 +2246,7 @@ export default function CustomersPage() {
               routeName={rf ? undefined : (id) => routeNames.get(id) ?? ""}
             />
           )}
-          {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} />}
+          {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}
           {view === "areas" && <AreasView rows={all} reps={reps} onPick={(key) => go({ view: "all", area: key })} />}
           {view === "quality" && <QualityView rows={all} reps={reps} onOpen={openCustomer} />}
           {view === "insights" && insights && (

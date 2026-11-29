@@ -7,7 +7,8 @@ import { normalizeArabic } from "./arabic";
 import { buildImportFiles, type ImportRow, type NewCustomer } from "./customer-import";
 import type { DraftEntry, DraftFields, SheetItem } from "./customer-store";
 import { customerRows, reloadCustomers } from "./customers";
-import { inRoute, isMisfit } from "./customer-insights";
+import { inRoute, isMisfit, routeKeyOf } from "./customer-insights";
+import { MOVE_DIST, MOVE_FACTORY } from "./customer-types";
 import { erpPostAs, salesErpAuth } from "./erp";
 
 const cfg = dashboardConfig.customers;
@@ -20,14 +21,32 @@ function groupFor(): Partial<Record<"جملة" | "قطاعي", string>> {
 }
 
 // عملاء خط (زي صفحة المراجعة: عملاء الخط + اللي اشتروا من مندوبه ومن مندوب تاني + اللي مندوبهم من الشيت هو ده)
+// + 🔀 اللي اتنقلوا للخط ده، واللي اتنقلوا منه لعملاء المصنع / موزع (ملهمش خط تاني يترفعوا معاه)
 // A route's customers (as on its review page: the route + multi-rep ones + those whose sheet rep is this one)
+// + those moved into this route, and those moved out of it to the factory / a distributor (no other route uploads them)
 export async function routeCustomerIds(route: string, drafts: DraftEntry[] = []): Promise<Set<string>> {
   const { rows } = await customerRows();
-  const ids = new Set(rows.filter((r) => inRoute(r, route) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id));
-  const noRep = new Set(rows.filter((r) => !r.repId).map((r) => r.id));
-  for (const d of drafts) if (d.fields.rep === route && noRep.has(d.id)) ids.add(d.id);
+  const moved = new Map(drafts.filter((d) => d.fields.rep && !d.sheet?.includes("rep")).map((d) => [d.id, d.fields.rep!]));
+  const ids = new Set(
+    rows.filter((r) => !moved.has(r.id) && (inRoute(r, route) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route)))).map((r) => r.id)
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const d of drafts) {
+    const r = byId.get(d.id);
+    const rep = d.fields.rep;
+    if (!r || !rep) continue;
+    if (rep === route && (moved.has(d.id) || !r.repId)) ids.add(d.id);
+    else if ((rep === MOVE_FACTORY || rep === MOVE_DIST) && moved.has(d.id) && (r.repId === route || r.reps.includes(route)) && routeKeyOf(r) !== rep) ids.add(d.id);
+  }
   return ids;
 }
+
+// Sales Person في ERPNext لكل مندوب (sales.reps[].salesPerson، فاضي = مفيش) - each rep's ERPNext Sales Person (empty = none)
+export function salesPersonOf(rep: string): string {
+  return dashboardConfig.sales.reps.find((r) => r.id === rep)?.salesPerson?.trim() ?? "";
+}
+export const repLabel = (rep: string) =>
+  rep === MOVE_FACTORY ? "عملاء المصنع" : rep === MOVE_DIST ? "موزع" : `${cfg.routes.find((r) => r.repId === rep)?.name ?? rep} (${dashboardConfig.sales.reps.find((r) => r.id === rep)?.name ?? rep})`;
 
 // "عميل جديد" من "مش لاقيهم في السيستم" (لخط واحد أو كله) - the "new customer" ones (one route or all)
 export function newCustomersOf(items: SheetItem[], route?: string): NewCustomer[] {
@@ -54,6 +73,9 @@ export async function importZip(drafts: DraftEntry[], newCustomers: NewCustomer[
     groupFor: groupFor(),
     today: data.today,
     newCustomers,
+    salesPersonOf,
+    repLabel,
+    distributorGroup: cfg.distributorGroups[0] ?? "",
   });
   const zip = new JSZip();
   for (const f of files) zip.file(f.name, f.content);
@@ -140,6 +162,14 @@ export async function pushDrafts(drafts: DraftEntry[]): Promise<{ done: number; 
         values.territory = t;
       }
       if (f.segment && groups[f.segment]) values.customer_group = groups[f.segment];
+      // 🔀 النقل: Sales Team = Sales Person بتاع المندوب الجديد (100%)، موزع = مجموعة الموزعين، عملاء المصنع = من غير Sales Team
+      // A move: Sales Team = the new rep's Sales Person (100%), distributor = the distributors group, factory = no Sales Team
+      if (f.rep) {
+        if (f.rep === MOVE_DIST) {
+          if (cfg.distributorGroups[0]) values.customer_group = cfg.distributorGroups[0];
+        } else if (f.rep === MOVE_FACTORY) values.sales_team = [];
+        else if (salesPersonOf(f.rep)) values.sales_team = [{ sales_person: salesPersonOf(f.rep), allocated_percentage: 100 }];
+      }
       if (Object.keys(values).length) await call("frappe.client.set_value", { doctype: "Customer", name: r.id, fieldname: values });
       if (f.address?.trim() || f.area?.trim() || f.mobile?.trim() || f.governorate?.trim()) {
         const a: Record<string, unknown> = {};

@@ -5,7 +5,7 @@ import { customerExists } from "@/lib/customers";
 import { pushDrafts, routeCustomerIds, settleDrafts } from "@/lib/customer-drafts";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
-import type { SheetConflict, SheetMissing } from "@/lib/customer-types";
+import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing } from "@/lib/customer-types";
 import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
 
 export const dynamic = "force-dynamic";
@@ -157,6 +157,18 @@ export async function POST(request: NextRequest) {
     if (typeof raw.governorate === "string") fields.governorate = clean(raw.governorate, 60);
     if (raw.segment === "جملة" || raw.segment === "قطاعي" || raw.segment === "") fields.segment = (raw.segment || "") as DraftFields["segment"];
     await store.setDraft(id, fields, by);
+    return NextResponse.json(await full(), { headers: NO_STORE });
+  }
+  // 🔀 نقل لخط تاني (مسودة rep لحد الرفع): { action: "move", ids, to: repId | "__factory__" | "__dist__" | "" (= رجّعه), by }
+  // Move to another route (a rep draft until the upload); to "" = undo
+  if (action === "move") {
+    const to = clean(body.to, 60);
+    const ids = Array.isArray(body.ids) ? Array.from(new Set(body.ids.map((x) => clean(x, 200)).filter(Boolean))).slice(0, MAX_IDS) : [];
+    const valid = to === "" || to === MOVE_FACTORY || to === MOVE_DIST || dashboardConfig.sales.reps.some((r) => r.id === to);
+    if (!valid) return NextResponse.json({ error: "unknown route" }, { status: 400, headers: NO_STORE });
+    if (ids.length === 0) return NextResponse.json({ error: "no customers" }, { status: 400, headers: NO_STORE });
+    for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
+    for (const id of ids) await store.setDraft(id, { rep: to }, by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
   // بعد الرفع على ERPNext: مراجعة كل التعديلات (اللي اتطابق بيتشال) - after the ERPNext import: re-check every draft

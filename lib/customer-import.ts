@@ -39,7 +39,12 @@ export const H = {
   phone: "Phone",
   linkDoctype: "Link Document Type (Links)",
   linkName: "Link Name (Links)",
+  salesPerson: "Sales Person (Sales Team)",
+  contribution: "Contribution (%) (Sales Team)",
 };
+// نقل لعملاء المصنع / موزع (زي MOVE_* في customer-types) - moved to the factory / a distributor (as MOVE_* in customer-types)
+const MOVE_FACTORY = "__factory__";
+const MOVE_DIST = "__dist__";
 
 // CSV بـ UTF-8 BOM (عشان العربي يتقري صح) وكل خانة بين علامتين - CSV with a UTF-8 BOM (Arabic reads right), every cell quoted
 export function csv(header: string[], rows: string[][]): string {
@@ -56,8 +61,11 @@ export function buildImportFiles(opts: {
   today: string;
   newCustomers?: NewCustomer[];
   newGroup?: string; // Customer Group للعملاء الجداد - the new customers' group
+  salesPersonOf?: (rep: string) => string; // Sales Person في ERPNext لكل مندوب ("" = مفيش) - each rep's ERPNext Sales Person
+  repLabel?: (rep: string) => string; // "خط 3 (اسلام عوض)" للـ README - for the README
+  distributorGroup?: string; // Customer Group للموزعين - the distributors' group
 }): { files: ImportFile[]; skipped: string[] } {
-  const { drafts, rows, territories, country, groupFor, today, newCustomers = [], newGroup = "" } = opts;
+  const { drafts, rows, territories, country, groupFor, today, newCustomers = [], newGroup = "", salesPersonOf = () => "", repLabel = (r: string) => r, distributorGroup = "" } = opts;
   const skipped: string[] = [];
   const known = new Map(territories.map((t) => [normalizeArabic(t), t]));
   const newTerritories = new Map<string, string>();
@@ -74,6 +82,9 @@ export function buildImportFiles(opts: {
   type AddrUpd = { id: string; line1?: string; city?: string; state?: string; phone?: string };
   type AddrNew = { title: string; line1: string; city: string; state: string; phone: string; customer: string };
   const custUpd: CustUpd[] = [];
+  // 🔀 النقل لمندوب تاني: Sales Team (ملف لوحده) - moving to another rep: the Sales Team (a file of its own)
+  const team: { id: string; person: string }[] = [];
+  const moveNotes: string[] = [];
   const addrUpd: AddrUpd[] = [];
   const addrNew: AddrNew[] = [];
 
@@ -90,6 +101,15 @@ export function buildImportFiles(opts: {
       const g = groupFor[f.segment];
       if (g) cu.group = g;
       else skipped.push(`${r.name}: مفيش Customer Group مربوطة بـ "${f.segment}" في customers.segmentRule.groups`);
+    }
+    if (f.rep) {
+      if (f.rep === MOVE_DIST) {
+        if (distributorGroup) cu.group = distributorGroup;
+        moveNotes.push(`${r.name} ← موزع${distributorGroup ? ` (Customer Group = ${distributorGroup} في 3-Customer-update.csv — لازم المجموعة تكون موجودة في ERPNext قبل الرفع)` : ""}`);
+      } else if (f.rep === MOVE_FACTORY) {
+        moveNotes.push(`${r.name} ← عملاء المصنع: امسح صفوف Sales Team بتاعته في ERPNext بالإيد (لو فيه)`);
+      } else if (salesPersonOf(f.rep)) team.push({ id: r.id, person: salesPersonOf(f.rep) });
+      else moveNotes.push(`${r.name} ← ${repLabel(f.rep)}: المندوب ملوش Sales Person في الكونفج (sales.reps[].salesPerson)، فبيتثبت في الداشبورد بس`);
     }
     if (cu.territory || cu.group) custUpd.push(cu);
 
@@ -145,6 +165,10 @@ export function buildImportFiles(opts: {
     });
     files.push({ name: "3-Customer-update.csv", rows: body.length, content: csv(header, body) });
   }
+  if (team.length > 0) {
+    const body = team.map((t) => [t.id, t.person, "100"]);
+    files.push({ name: "3b-Customer-sales-team.csv", rows: body.length, content: csv([H.id, H.salesPerson, H.contribution], body) });
+  }
   if (addrUpd.length > 0) {
     const cur = new Map(Array.from(rows.values()).filter((r) => r.addr).map((r) => [r.addr!.id, r.addr!]));
     const hasL = addrUpd.some((a) => a.line1);
@@ -170,6 +194,7 @@ export function buildImportFiles(opts: {
     ["1-Territory.csv", "Insert New Records", "Territory"],
     ["2-Customer-new.csv", "Insert New Records", "Customer"],
     ["3-Customer-update.csv", "Update Existing Records", "Customer"],
+    ["3b-Customer-sales-team.csv", "Update Existing Records", "Customer"],
     ["4-Address-update.csv", "Update Existing Records", "Address"],
     ["5-Address-new.csv", "Insert New Records", "Address"],
   ];
@@ -193,8 +218,13 @@ export function buildImportFiles(opts: {
         `  عشان عناوينهم في 5-Address-new.csv تتربط بيه. لو الاسم موجود قبل كده ERPNext هيزوّد " - 1" والعنوان مش هيتربط: اتأكد قبل الرفع.\n`
       : "") +
     (drafts.some((d) => d.fields.rep)
-      ? `- المندوب (من الشيت) مش في الملفات: ERPNext ملوش خانة مندوب للعميل، فبيتثبت في الداشبورد لما تدوس «✓ رفعته على ERPNext».\n`
+      ? `- 🔀 المندوب: الداشبورد بيحسب مندوب العميل من فواتيره، فالنقل بيتثبت في الداشبورد لما تدوس «✓ رفعته على ERPNext».\n`
       : "") +
+    (team.length
+      ? `- 3b-Customer-sales-team.csv: Sales Team = المندوب الجديد (100%). Update Existing Records بيبدّل جدول Sales Team كله\n` +
+        `  بالصف ده. لو ERPNext اشتكى إن المجموع مش 100%، امسح الصف القديم من العميل بالإيد وارفع تاني.\n`
+      : "") +
+    (moveNotes.length ? `- النقل:\n${moveNotes.map((x) => `  • ${x}`).join("\n")}\n` : "") +
     `- جملة / قطاعي = Customer Group (${Object.entries(groupFor).map(([k, v]) => `${k} ← ${v}`).join("، ")}).\n` +
     `- في ملفات التحديث، الخانات اللي متغيرتش متكتوبة بقيمتها الحالية، فمفيش حاجة بتتمسح.\n` +
     `- بعد الرفع: ارجع للداشبورد واضغط «✓ اتعمل الرفع» عشان التعديلات اللي اترفعت تتشال.\n` +

@@ -11,6 +11,7 @@ import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
 import type { BasketEntry, CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
 import { fmtDate, N, RepChip } from "./common";
+import RepAvatar from "../RepAvatar";
 
 const cfg = dashboardConfig.customers;
 const REVIEWER_KEY = "elsafwa:reviewer";
@@ -345,6 +346,167 @@ function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; col
   );
 }
 
+// ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
+// مسودة rep (مشتركة) لحد الرفع: العميل بيختفي من خطه ويظهر في الخط الجديد على طول، و↶ بترجّعه
+// A shared rep draft until the upload: the customer leaves his route and shows in the new one at once; ↶ undoes it
+export type MoveOption = { key: string; label: string; color: string; rep?: CustomersRep };
+export type MoveApi = {
+  enabled: boolean;
+  options: MoveOption[]; // الخطوط الأربعة + 🏭 عملاء المصنع + 🚛 موزع - the 4 routes + factory + distributor
+  label: (key: string) => string; // "خط 3" / "🏭 عملاء المصنع" / "🚛 موزع" / "🔀 أكتر من مندوب"
+  keyOf: (r: CustomerRow) => string; // العميل فين دلوقتي - where the customer is now
+  move: (ids: string[], to: string) => Promise<boolean>; // to "" = رجّعه - undo
+};
+
+// القايمة نفسها (فوق كل حاجة، جنب الزرار) - the menu itself (above everything, next to its button)
+export function MoveMenu({ anchor, api, current, title, onPick, onClose }: {
+  anchor: DOMRect; api: MoveApi; current?: string; title?: string; onPick: (key: string) => void; onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  const width = 250;
+  const height = 40 + api.options.length * 40;
+  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8);
+  const below = anchor.bottom + 4 + height < window.innerHeight;
+  const top = below ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
+  return createPortal(
+    <div ref={ref} dir="rtl" role="menu" className="fixed z-[80] rounded-2xl border border-cardBorder bg-card shadow-2xl p-1.5 flex flex-col gap-0.5" style={{ left, top, width }}>
+      <p className="px-2 pt-0.5 pb-1 text-[12px] font-bold text-gray-400">{title ?? "🔀 انقله لـ"}</p>
+      {api.options.map((o) => {
+        const here = o.key === current;
+        const n = /\d+/.exec(o.label)?.[0];
+        return (
+          <button
+            key={o.key}
+            type="button"
+            role="menuitem"
+            disabled={here}
+            onClick={() => onPick(o.key)}
+            className="flex items-center gap-2 rounded-xl px-2 py-1 text-start hover:bg-white/5 disabled:opacity-50 disabled:cursor-default"
+          >
+            {o.rep ? (
+              <>
+                <span
+                  className="shrink-0 w-7 h-7 rounded-lg border-2 flex items-center justify-center text-[14px] font-black text-white font-numbers"
+                  style={{ borderColor: o.color, background: `${o.color}40`, boxShadow: `0 0 8px ${o.color}66` }}
+                >
+                  {n ?? "•"}
+                </span>
+                <RepAvatar id={o.rep.id} name={o.rep.name} color={o.color} size={26} />
+                <span className="min-w-0 flex-1 truncate text-[14px] font-bold text-white">{o.rep.name}</span>
+                <span className="shrink-0 text-[12px] text-gray-400">{o.label}</span>
+              </>
+            ) : (
+              <span className="flex-1 text-[14px] font-bold text-gray-200 leading-[1.9]">{o.label}</span>
+            )}
+            {here && <span className="shrink-0 text-[11px] text-gray-400">هنا</span>}
+          </button>
+        );
+      })}
+    </div>,
+    document.body
+  );
+}
+
+// زرار بيفتح القايمة (الشريحة نفسها، أو "🔀 نقل") - a button that opens the menu (the chip itself, or "🔀 نقل")
+export function MoveButton({ ids, api, current, className = "", title, onDone, children }: {
+  ids: string[]; api: MoveApi; current?: string; className?: string; title?: string; onDone?: () => void; children: ReactNode;
+}) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!api.enabled || ids.length === 0}
+        onClick={(e) => {
+          e.stopPropagation();
+          setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
+        }}
+        aria-haspopup="menu"
+        aria-expanded={!!anchor}
+        title={title ?? "انقله لخط تاني"}
+        className={className}
+      >
+        {children}
+      </button>
+      {anchor && (
+        <MoveMenu
+          anchor={anchor}
+          api={api}
+          current={current}
+          title={ids.length > 1 ? `🔀 نقل ${formatNumber(ids.length)} عميل لـ` : undefined}
+          onClose={() => setAnchor(null)}
+          onPick={(key) => {
+            setAnchor(null);
+            void api.move(ids, key).then((ok) => ok && onDone?.());
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// شريحة المكان الحالي (خط بلونه / عملاء المصنع / موزع) - the current place chip
+export function PlaceChip({ r, api, reps }: { r: CustomerRow; api: MoveApi; reps: Map<string, CustomersRep> }) {
+  const key = api.keyOf(r);
+  const rep = reps.get(key);
+  if (rep) return <RepChip rep={rep} small />;
+  return <span className="text-[12px] text-gray-400 font-bold whitespace-nowrap">{api.label(key)}</span>;
+}
+
+// خانة "المندوب": الضغط بيفتح القايمة، و↶ لو اتنقل - the rep cell: a click opens the menu; ↶ when moved
+export function MoveCell({ r, api, reps, sheetRep }: { r: CustomerRow; api: MoveApi; reps: Map<string, CustomersRep>; sheetRep?: string }) {
+  const key = api.keyOf(r);
+  return (
+    <span className="inline-flex items-center justify-center gap-1 max-w-full min-w-0" onClick={(e) => e.stopPropagation()}>
+      <MoveButton ids={[r.id]} api={api} current={key} className="min-w-0 max-w-full truncate hover:opacity-80" title="اضغط عشان تنقله لخط تاني">
+        {sheetRep && r.movedFrom === undefined ? (
+          <span className="inline-flex items-center gap-1 text-sky-300" title="من الشيت: العميل ملوش مندوب في ERPNext — اختار خط عشان تأكده">
+            <span className="text-[11px] opacity-80">📄</span>
+            <RepChip rep={reps.get(sheetRep)} small />
+          </span>
+        ) : (
+          <PlaceChip r={r} api={api} reps={reps} />
+        )}
+      </MoveButton>
+      {r.movedFrom !== undefined && (
+        <button
+          type="button"
+          onClick={() => void api.move([r.id], "")}
+          className="shrink-0 text-[12px] text-statusAmber/80 hover:text-statusAmber leading-none"
+          title={`رجّعه لـ ${api.label(r.movedFrom)}`}
+          aria-label="رجّعه لخطه"
+        >
+          ↶
+        </button>
+      )}
+    </span>
+  );
+}
+
+// "🔀 منقول من خط 3" جنب الاسم (لحد الرفع) - next to the name (until the upload)
+export function MovedBadge({ r, api }: { r: CustomerRow; api?: MoveApi }) {
+  if (r.movedFrom === undefined || !api) return null;
+  return (
+    <span className="ms-1.5 inline-block text-[11px] font-bold text-statusAmber whitespace-nowrap align-middle" title="اتنقل (مسودة لحد الرفع على ERPNext)">
+      🔀 منقول من {api.label(r.movedFrom)}
+    </span>
+  );
+}
+
 // ===== 🛠️ مراجعة وتصحيح - the review list =====
 // شيتات المناديب جوه المراجعة: اللي اتملا (مستني تأكيد)، المختلف، واللي مش لاقيينه - the reps' sheets inside the review
 export type SheetApi = {
@@ -358,7 +520,7 @@ export type SheetApi = {
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
 
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Map<string, ReviewEntry>;
   reps: Map<string, CustomersRep>;
@@ -373,6 +535,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   drafts: DraftApi; // التعديل جوه الجدول - inline editing
   header?: ReactNode; // تقدم المراجعة وزرار ملف الرفع (صفحة الخط) - review progress and the download button (the route page)
   sheet?: SheetApi; // من شيتات المناديب - from the reps' sheets
+  moves?: MoveApi; // 🔀 نقل لخط تاني - moving to another route
 }) {
   // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
   const [tab, setTab] = useState<"open" | "done">("open");
@@ -386,6 +549,11 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
   ];
   const openRows = (s: Section) => s.rows.filter((r) => !reviewed.has(r.id));
+  // مندوب من الشيت (لعميل ملوش مندوب) - a sheet rep (for a customer with no rep)
+  const sheetRepOf = (r: CustomerRow) => {
+    const d = drafts.map.get(r.id);
+    return d?.sheet?.includes("rep") ? d.fields.rep : undefined;
+  };
   // اللي اتراجعوا (من غير تكرار، الأحدث الأول) - the reviewed ones (deduped, newest first)
   const doneRows = (() => {
     const m = new Map<string, CustomerRow>();
@@ -427,9 +595,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     <td className="px-1.5 py-1 border-b border-cardBorder/60">
       <div className="flex items-start gap-1 min-w-0">
         {extra}
-        <button type="button" onClick={() => onOpen(r.id)} title={r.name} className="min-w-0 text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
-          {r.name}
-        </button>
+        <div className="min-w-0">
+          <button type="button" onClick={() => onOpen(r.id)} title={r.name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
+            {r.name}
+          </button>
+          <MovedBadge r={r} api={moves} />
+        </div>
       </div>
     </td>
   );
@@ -623,14 +794,14 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                           {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
                           <th className={th} style={{ width: 125 }}>المنطقة ✎</th>
                           <th className={th} style={{ width: 118 }}>الموبايل ✎</th>
-                          <th className={th} style={{ width: isConflict ? "15%" : "17%" }}>العنوان ✎</th>
+                          <th className={th} style={{ width: isConflict ? "12%" : "17%" }}>العنوان ✎</th>
                           <th className={th} style={{ width: 78 }}>النوع ✎</th>
                           {isSheet && <th className={`${th} rv-opt`} style={{ width: 110 }}>المحافظة ✎</th>}
                           {isSheet && <th className={th} style={{ width: 120 }}>المندوب</th>}
                           <th className={th} style={{ width: 112 }}>آخر شراء</th>
                           <th className={`${th} rv-opt`} style={{ width: 78 }}>باكت 3 شهور</th>
                           <th className={th} style={{ width: 82 }}>المديونية</th>
-                          {isConflict && <th className={th} style={{ width: "12%" }}>المناديب التانيين</th>}
+                          {isConflict && <th className={th} style={{ width: "19%" }}>{moves ? "خليه عند" : "المناديب التانيين"}</th>}
                           <th className={`${th} rv-act`}>
                             <span className="sr-only">إجراءات</span>
                           </th>
@@ -660,7 +831,11 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                     {open ? "▾" : "◂"}
                                   </button>,
                                 )}
-                                {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{routeOf(r) || "—"}</td>}
+                                {routeOf && (
+                                  <td className={`${td} text-gray-200 font-bold truncate`}>
+                                    {moves ? <MoveCell r={r} api={moves} reps={reps} sheetRep={sheetRepOf(r)} /> : routeOf(r) || "—"}
+                                  </td>
+                                )}
                                 <EditCell r={r} k="area" api={drafts} />
                                 <EditCell r={r} k="mobile" api={drafts} />
                                 <EditCell r={r} k="address" api={drafts} clamp />
@@ -668,7 +843,9 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                 {isSheet && <EditCell r={r} k="governorate" api={drafts} className="rv-opt" />}
                                 {isSheet && (
                                   <td className={`${td} truncate`}>
-                                    {sheetRep ? (
+                                    {moves ? (
+                                      <MoveCell r={r} api={moves} reps={reps} sheetRep={sheetRep} />
+                                    ) : sheetRep ? (
                                       <span className="inline-flex items-center gap-1 text-sky-300" title="من الشيت: العميل ملوش مندوب في ERPNext — بيتثبت في الداشبورد بعد الرفع">
                                         <span className="text-[11px] opacity-80">📄</span>
                                         <RepChip rep={reps.get(sheetRep)} small />
@@ -697,11 +874,27 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                 {isConflict && (
                                   <td className="px-1.5 py-1 border-b border-cardBorder/60">
                                     <div className="flex flex-wrap gap-1">
-                                      {r.repHistory.filter((h) => h.id !== repId).map((h) => (
+                                      {/* "خليه عند خط X" بضغطة لكل خط اشترى منه (الأكتر فواتير الأول) - one click per route he bought from */}
+                                      {moves
+                                        ? r.repHistory.filter((h) => reps.has(h.id)).map((h) => (
+                                            <button
+                                              key={h.id}
+                                              type="button"
+                                              disabled={!moves.enabled}
+                                              onClick={() => void moves.move([r.id], h.id)}
+                                              title={`${reps.get(h.id)?.name ?? h.id}: ${h.invoices90} فاتورة آخر 90 يوم · آخر شرا ${fmtDate(h.last)}`}
+                                              className="inline-flex items-center gap-1 rounded-lg border px-1.5 text-[12px] font-bold text-gray-100 whitespace-nowrap hover:bg-white/5 disabled:opacity-40 leading-[1.7]"
+                                              style={{ borderColor: `${reps.get(h.id)?.color ?? "#9CA3AF"}99` }}
+                                            >
+                                              <span className="inline-block w-2 h-2 rounded-full" style={{ background: reps.get(h.id)?.color }} />
+                                              خليه عند {moves.label(h.id)}
+                                            </button>
+                                          ))
+                                        : r.repHistory.filter((h) => h.id !== repId).map((h) => (
                                         <span key={h.id} className="inline-flex items-center whitespace-nowrap" title={`آخر شراء: ${fmtDate(h.last)}`}>
                                           <RepChip rep={reps.get(h.id)} small />
                                         </span>
-                                      ))}
+                                          ))}
                                     </div>
                                   </td>
                                 )}
@@ -719,6 +912,11 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                     >
                                       ✏️<span className="rv-label"> تعديل</span>
                                     </button>
+                                    {moves && (
+                                      <MoveButton ids={[r.id]} api={moves} current={moves.keyOf(r)} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}>
+                                        🔀<span className="rv-label"> نقل</span>
+                                      </MoveButton>
+                                    )}
                                     <a href={`${erpBase}${encodeURIComponent(r.id)}`} target="_blank" rel="noreferrer" className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="افتح في ERPNext">
                                       ↗
                                     </a>
@@ -855,6 +1053,11 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           <button type="button" disabled={!enabled} onClick={() => { onReview(ids); setSelected(new Set()); }} className="px-3 py-1 rounded-xl border border-statusGreen/50 text-statusGreen font-bold disabled:opacity-40">
             ✓ تمام
           </button>
+          {moves && (
+            <MoveButton ids={ids} api={moves} onDone={() => setSelected(new Set())} className="px-3 py-1 rounded-xl border border-statusAmber/60 text-statusAmber font-bold disabled:opacity-40" title="انقل العملاء المحددين لخط تاني">
+              🔀 نقل المحددين لـ…
+            </MoveButton>
+          )}
           <button type="button" onClick={() => setSelected(new Set())} className="ms-auto px-3 py-1 rounded-xl border border-cardBorder text-gray-300">
             إلغاء التحديد
           </button>

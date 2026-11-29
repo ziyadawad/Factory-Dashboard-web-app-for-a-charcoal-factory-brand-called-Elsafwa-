@@ -8,7 +8,8 @@ import { redis, redisSettings } from "./redis";
 import { loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
-import type { Segment } from "./customer-types";
+import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
+import { moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
 
 const cfg = dashboardConfig.customers;
@@ -419,8 +420,11 @@ async function withPins(rows: CustomerRow[]): Promise<CustomerRow[]> {
   const repIds = new Set(sales.reps.map((r) => r.id));
   return rows.map((r) => {
     const pin = pins.get(r.id);
-    if (!pin || !repIds.has(pin) || cfg.repOverrides[r.id]) return r;
-    return { ...r, repId: pin, repFromOverride: true };
+    if (!pin || cfg.repOverrides[r.id]) return r;
+    // 🔀 نقل لعملاء المصنع / موزع - moved to the factory customers / a distributor
+    if (pin === MOVE_FACTORY || pin === MOVE_DIST) return moveRow(r, pin);
+    if (!repIds.has(pin)) return r;
+    return { ...r, repId: pin, repFromOverride: true, isDistributor: false };
   });
 }
 

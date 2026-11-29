@@ -1,7 +1,7 @@
 // "🧠 تحليل واقتراحات" في صفحة العملاء: قواعد ثابتة من الداتا (من غير AI)، والحدود في customers.insights
 // The customers page "🧠 تحليل واقتراحات": fixed rules over the data (no AI), thresholds in customers.insights
 import { dashboardConfig } from "@/config/dashboard.config";
-import type { CustomerRow, CustomersRep, Segment } from "./customer-types";
+import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type CustomerRow, type CustomersRep, type Segment } from "./customer-types";
 
 const T = dashboardConfig.customers.insights;
 export const NO_REP = "__none__";
@@ -12,6 +12,16 @@ export const DISTRIBUTORS = "__dist__"; // رابط لصفحة الموزعين 
 export const isMisfit = (r: CustomerRow) => !r.isDistributor && !r.repFromOverride && (r.repId === null || r.reps.length > 1);
 // عميل جوه خط المندوب ده - a customer inside this rep's route
 export const inRoute = (r: CustomerRow, repId: string) => !r.isDistributor && !isMisfit(r) && r.repId === repId;
+// العميل فين دلوقتي: id المندوب، أو MOVE_FACTORY / MOVE_DIST / MOVE_MULTI - where the customer is now
+export const routeKeyOf = (r: CustomerRow): string =>
+  r.isDistributor ? MOVE_DIST : isMisfit(r) ? (r.repId === null ? MOVE_FACTORY : MOVE_MULTI) : r.repId ?? MOVE_FACTORY;
+// تطبيق النقل (زي customers.repOverrides): المندوب الجديد متثبت، أو عملاء المصنع، أو موزع
+// Applying a move (like customers.repOverrides): pinned to the new rep, or the factory customers, or a distributor
+export function moveRow<T extends CustomerRow>(r: T, to: string): T {
+  if (to === MOVE_DIST) return { ...r, isDistributor: true };
+  if (to === MOVE_FACTORY) return { ...r, repId: null, repFromOverride: true, isDistributor: false };
+  return { ...r, repId: to, repFromOverride: true, isDistributor: false };
+}
 export type SegKey = "wholesale" | "retail";
 export const SEG_OF: Record<SegKey, Segment> = { wholesale: "جملة", retail: "قطاعي" };
 
