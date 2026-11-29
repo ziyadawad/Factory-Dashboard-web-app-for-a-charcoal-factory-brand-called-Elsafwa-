@@ -8,6 +8,8 @@ export type Query = (text: string, params?: unknown[]) => Promise<Record<string,
 
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
+// ✓ تمام لكل مشكلة لوحدها (العميل + المشكلة) - ✓ تمام per problem (customer + problem)
+export type AckEntry = { id: string; problem: string; by: string; at: string };
 // governorate = المحافظة (Address → State)، rep = المندوب (في الداشبورد بس: بيتثبت بعد الرفع) - rep is dashboard-only (pinned after the upload)
 export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب (npm run customers:import-sheets) - the fields that came from the reps' sheets
@@ -46,6 +48,11 @@ export const SCHEMA = [
      key text PRIMARY KEY, kind text NOT NULL, route text NOT NULL DEFAULT '', customer_id text, field text,
      sheet_value text NOT NULL DEFAULT '', erp_value text NOT NULL DEFAULT '', data jsonb NOT NULL DEFAULT '{}'::jsonb,
      status text NOT NULL DEFAULT '', decided_by text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now())`,
+  // ✓ تمام جوه مجموعة: بيحل المشكلة دي بس للعميل ده (sheet / address / mobile / area / inactive / conflict)
+  // ✓ تمام inside a group: solves only that problem for that customer
+  `CREATE TABLE IF NOT EXISTS customer_problem_ok (
+     customer_id text NOT NULL, problem text NOT NULL, ok_by text NOT NULL DEFAULT '', ok_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (customer_id, problem))`,
   // مندوب اتثبت من الشيت (بعد الرفع): زي customers.repOverrides بالظبط - a rep pinned from the sheet (after the upload)
   `CREATE TABLE IF NOT EXISTS customer_rep_pins (
      customer_id text PRIMARY KEY, rep_id text NOT NULL, pinned_by text NOT NULL DEFAULT '', pinned_at timestamptz NOT NULL DEFAULT now())`,
@@ -86,12 +93,14 @@ export function makeStore(query: Query) {
     );
   }
   return {
-    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[] }> {
-      const [b, r] = await Promise.all([
+    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[] }> {
+      const [b, r, a] = await Promise.all([
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),
         q(`SELECT customer_id, reviewed_by, reviewed_at FROM customer_reviewed`),
+        q(`SELECT customer_id, problem, ok_by, ok_at FROM customer_problem_ok`),
       ]);
       return {
+        acks: a.map((x) => ({ id: text(x.customer_id), problem: text(x.problem), by: text(x.ok_by), at: iso(x.ok_at) })),
         basket: b.map((x) => ({ id: text(x.customer_id), route: text(x.route), reason: text(x.reason), by: text(x.moved_by), at: iso(x.moved_at) })),
         reviewed: r.map((x) => ({ id: text(x.customer_id), by: text(x.reviewed_by), at: iso(x.reviewed_at) })),
       };
@@ -242,6 +251,20 @@ export function makeStore(query: Query) {
          ON CONFLICT (customer_id) DO UPDATE SET rep_id = EXCLUDED.rep_id, pinned_by = EXCLUDED.pinned_by, pinned_at = now()`,
         [id, rep, by]
       );
+    },
+    async ack(ids: string[], problem: string, by: string) {
+      if (ids.length === 0) return;
+      await q(
+        `INSERT INTO customer_problem_ok (customer_id, problem, ok_by, ok_at) SELECT unnest($1::text[]), $2, $3, now()
+         ON CONFLICT (customer_id, problem) DO UPDATE SET ok_by = EXCLUDED.ok_by, ok_at = now()`,
+        [ids, problem, by]
+      );
+    },
+    // من غير problem = كل ✓ تمام بتاعته - without a problem = all his ✓ تمام
+    async unack(ids: string[], problem = "") {
+      if (ids.length === 0) return;
+      if (problem) await q(`DELETE FROM customer_problem_ok WHERE customer_id = ANY($1::text[]) AND problem = $2`, [ids, problem]);
+      else await q(`DELETE FROM customer_problem_ok WHERE customer_id = ANY($1::text[])`, [ids]);
     },
     async unreview(ids: string[]) {
       if (ids.length === 0) return;

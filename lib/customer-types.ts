@@ -63,6 +63,8 @@ export type CustomersRoute = { repId: string; name: string };
 // السلة وعلامة "تمت المراجعة" (Postgres بتاعنا) - the basket and the "reviewed" flag (our Postgres)
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
+// ✓ تمام لكل مشكلة (sheet / address / mobile / area / inactive / conflict) - ✓ تمام per problem
+export type AckEntry = { id: string; problem: string; by: string; at: string };
 // تعديل مستني الرفع لـ ERPNext (مسودة في Postgres بتاعنا) - an edit waiting for the ERPNext upload (a draft in our Postgres)
 // governorate = المحافظة (Address → State)، rep = المندوب (الداشبورد بس) - rep is dashboard-only
 export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
@@ -98,6 +100,7 @@ export type BasketData = {
   enabled: boolean;
   basket: BasketEntry[];
   reviewed: ReviewEntry[];
+  acks?: AckEntry[];
   drafts?: DraftEntry[];
   directWrite?: boolean;
   sheet?: { conflicts: SheetConflict[]; missing: SheetMissing[] };

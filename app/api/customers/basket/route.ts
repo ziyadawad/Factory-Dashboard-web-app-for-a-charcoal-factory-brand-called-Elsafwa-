@@ -44,11 +44,13 @@ function sheetView(items: SheetItem[]): { conflicts: SheetConflict[]; missing: S
   };
 }
 
+const PROBLEMS = new Set(["sheet", "address", "mobile", "area", "inactive", "conflict"]);
+
 export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const store = customerStore();
-  if (!store) return NextResponse.json({ enabled: false, basket: [], reviewed: [] }, { headers: NO_STORE });
+  if (!store) return NextResponse.json({ enabled: false, basket: [], reviewed: [], acks: [] }, { headers: NO_STORE });
   try {
     return NextResponse.json(
       { enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite, sheet: sheetView(await store.sheetItems()) },
@@ -219,6 +221,12 @@ export async function POST(request: NextRequest) {
     else if (action === "restore") await store.restore(ids);
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);
+    // ✓ تمام لمشكلة واحدة / شيله - ✓ تمام for one problem / remove it
+    else if (action === "ack") {
+      const problem = clean(body.problem, 20);
+      if (!PROBLEMS.has(problem)) return NextResponse.json({ error: "unknown problem" }, { status: 400, headers: NO_STORE });
+      await store.ack(ids, problem, by);
+    } else if (action === "unack") await store.unack(ids, clean(body.problem, 20));
     else if (action === "undraft") await store.undraft(ids, by);
     else return NextResponse.json({ error: "unknown action" }, { status: 400, headers: NO_STORE });
     return NextResponse.json(await full(), { headers: NO_STORE });

@@ -445,20 +445,46 @@ export const PROBLEM_CHIP: Record<ProblemKey, string> = {
   inactive: "⏸ مش نشط",
   conflict: "🔀 أكتر من مندوب",
 };
+// اتحلت إزاي (في "✅ اتراجعوا") - how it was solved (in "✅ اتراجعوا")
+const SOLVED_CHIP: Record<ProblemKey, { ok: string; edit: string }> = {
+  sheet: { ok: "📄 الشيت اتأكد", edit: "📄 الشيت اتعدّل" },
+  address: { ok: "❌ مفيش عنوان، اتساب", edit: "❌ العنوان اتملا" },
+  mobile: { ok: "☎️ مفيش موبايل، اتساب", edit: "☎️ الموبايل اتملا" },
+  area: { ok: "📍 مفيش منطقة، اتسابت", edit: "📍 المنطقة اتملت" },
+  inactive: { ok: "⏸ لسه عميل", edit: "⏸ لسه عميل" },
+  conflict: { ok: "🔀 فضل على أكتر من مندوب", edit: "🔀 اتنقل لخط" },
+};
+// ✓ تمام جوه كل مجموعة معناه إيه - what ✓ تمام means in each group
+const OK_TITLE: Record<ProblemKey, string> = {
+  sheet: "أكّد بيانات الشيت",
+  address: "مفيش عنوان — سيبه (بيحل العنوان بس)",
+  mobile: "مفيش موبايل — سيبه (بيحل الموبايل بس)",
+  area: "مفيش منطقة — سيبه (بيحل المنطقة بس)",
+  inactive: "اتأكدت إنه لسه عميل (بيحل «مش نشط» بس)",
+  conflict: "سيبه على أكتر من مندوب (بيحل دي بس)",
+};
 const SOLVED_BY: Partial<Record<IssueKey, FieldKey>> = { address: "address", mobile: "mobile", area: "area" };
-// id ← المشاكل اللي لسه مفتوحة (فاضية = اتحلت كلها) لكل عميل في أي مجموعة - id → still-open problems (empty = all solved)
-export function openProblems(issues: Record<IssueKey, CustomerRow[]>, sheetFilled: CustomerRow[], drafts: Map<string, DraftEntry>): Map<string, ProblemKey[]> {
+// ✓ تمام لكل مشكلة: id ← (المشكلة ← مين / إمتى) - ✓ تمام per problem: id → (problem → who / when)
+export type Acks = Map<string, Map<string, ReviewEntry>>;
+// id ← المشاكل اللي لسه مفتوحة (فاضية = اتحلت كلها) لكل عميل في أي مجموعة. acks = ✓ تمام جوه المجموعة دي بس
+// id → still-open problems (empty = all solved). acks = ✓ تمام inside that very group only
+export function openProblems(issues: Record<IssueKey, CustomerRow[]>, sheetFilled: CustomerRow[], drafts: Map<string, DraftEntry>, acks?: Acks): Map<string, ProblemKey[]> {
   const out = new Map<string, ProblemKey[]>();
   const list = (id: string) => {
     let l = out.get(id);
     if (!l) out.set(id, (l = []));
     return l;
   };
-  for (const r of sheetFilled) list(r.id).push("sheet");
+  const ok = (id: string, k: ProblemKey) => !!acks?.get(id)?.has(k);
+  for (const r of sheetFilled) {
+    const l = list(r.id);
+    if (!ok(r.id, "sheet")) l.push("sheet");
+  }
   for (const i of ISSUES) {
     const field = SOLVED_BY[i.key];
     for (const r of issues[i.key]) {
       const l = list(r.id);
+      if (ok(r.id, i.key)) continue;
       if (field && drafts.get(r.id)?.fields[field]?.trim()) continue;
       if (!l.includes(i.key)) l.push(i.key);
     }
@@ -580,15 +606,15 @@ const hintOf = (c: SheetConflict) => c.hint;
 
 export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket }: {
   issues: Record<IssueKey, CustomerRow[]>;
-  reviewed: Map<string, ReviewEntry>;
+  reviewed: Acks; // ✓ تمام لكل مشكلة - ✓ تمام per problem
   reps: Map<string, CustomersRep>;
   repId: string;
   erpBase: string;
   enabled: boolean; // قاعدة البيانات متظبطة - the database is configured
   onOpen: (id: string) => void;
   onBasket: (ids: string[]) => void;
-  onReview: (ids: string[]) => void;
-  onUnreview: (ids: string[]) => void;
+  onReview: (ids: string[], problem: ProblemKey) => void; // ✓ تمام للمشكلة دي بس - ✓ تمام for this problem only
+  onUnreview: (ids: string[]) => void; // شيل كل ✓ تمام بتاعته - remove all his ✓ تمام
   routeOf?: (r: CustomerRow) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
   drafts: DraftApi; // التعديل جوه الجدول - inline editing
   header?: ReactNode; // تقدم المراجعة وزرار ملف الرفع (صفحة الخط) - review progress and the download button (the route page)
@@ -610,10 +636,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
   ];
   // المشاكل اللي لسه مفتوحة لكل عميل - every customer's still-open problems
-  const problems = openProblems(issues, sheet?.filled ?? [], drafts.map);
+  const problems = openProblems(issues, sheet?.filled ?? [], drafts.map, reviewed);
+  // كل مشاكله من الأول (قبل أي حل) - all his problems from the start (before any fix)
+  const allProblems = openProblems(issues, sheet?.filled ?? [], new Map());
   // في المجموعة لحد ما مشكلتها هي تتحل أو ✓ تمام (السلة والنقل بيطلّعوه من الخط أصلًا). اللي فورم التعديل بتاعه مفتوح بيفضل لحد ما تقفله
   // In a group until that very problem is solved or ✓ تمام (basket / move take him out of the route). The edit-form row stays until closed
-  const openRows = (s: Section) => s.rows.filter((r) => r.id === formFor || (!reviewed.has(r.id) && !!problems.get(r.id)?.includes(s.key)));
+  const openRows = (s: Section) => s.rows.filter((r) => r.id === formFor || !!problems.get(r.id)?.includes(s.key));
   // مندوب من الشيت (لعميل ملوش مندوب) - a sheet rep (for a customer with no rep)
   const sheetRepOf = (r: CustomerRow) => {
     const d = drafts.map.get(r.id);
@@ -621,13 +649,17 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   };
   // اتراجعوا = ✓ تمام، أو مفيش ولا مشكلة مفتوحة (التعديل أو النقل لوحده مش كفاية) (الأحدث الأول)
   // Reviewed = ✓ تمام, or no open problem left (an edit or a move alone isn't enough) (newest first)
-  const doneAt = (id: string) => reviewed.get(id)?.at ?? drafts.map.get(id)?.at ?? "";
+  // آخر حاجة اتعملت (✓ تمام أو تعديل) - the latest action (✓ تمام or an edit)
+  const lastOk = (id: string) => Array.from(reviewed.get(id)?.values() ?? []).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const doneAt = (id: string) => [lastOk(id)?.at ?? "", drafts.map.get(id)?.at ?? ""].sort().pop() ?? "";
   const doneRows = (() => {
     const m = new Map<string, CustomerRow>();
-    for (const s of sections) for (const r of s.rows) if (reviewed.has(r.id) || (problems.get(r.id)?.length ?? 1) === 0) m.set(r.id, r);
+    // صفر مشاكل مفتوحة بس - zero open problems only
+    for (const s of sections) for (const r of s.rows) if ((problems.get(r.id)?.length ?? 1) === 0) m.set(r.id, r);
     return Array.from(m.values()).sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)));
   })();
-  const chips = (id: string) => (problems.get(id) ?? []).map((k) => PROBLEM_CHIP[k]);
+  // اتحلت إزاي - how each problem was solved
+  const solved = (id: string) => (allProblems.get(id) ?? []).map((k) => (reviewed.get(id)?.has(k) ? SOLVED_CHIP[k].ok : SOLVED_CHIP[k].edit));
 
   // ===== 🖨️ الطباعة - printing =====
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
@@ -680,6 +712,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...(sheet ? [{ key: "missing" as const, icon: "🔎", label: "مش لاقيهم في السيستم", count: missing.length, tone: "border-sky-400/50" }] : []),
   ];
   const live = groups.filter((g) => g.count > 0);
+  const isProblem = (k: GroupKey | null): k is ProblemKey => !!k && k !== "conflicts" && k !== "missing";
   const [active, setActive] = useState<GroupKey | null>(null);
   const current = live.find((g) => g.key === active)?.key ?? live[0]?.key ?? null;
   const pick = (k: GroupKey) => {
@@ -797,7 +830,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                         📄 خد الشيت
                       </button>
                       <button type="button" disabled={!enabled} onClick={() => sheet?.onConflict([c.key], "erp")} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`}>
-                        🖥️ سيب السيستم
+                        ✓ تمام (سيب السيستم)
                       </button>
                     </>
                   ) : (
@@ -865,7 +898,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           }`}
           title="اللي اتعمله ✓ تمام أو اتعدّل أو اتحسم — بيطلعوا من المشاكل، وتقدر ترجّعهم للمراجعة"
         >
-          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length + doneConflicts.length + doneMissing.length)}</span>
+          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length)}</span>
         </button>
         {basket && (
           <button
@@ -895,13 +928,13 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
             <section>
               <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
                 ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
-                <span className="text-[12px] text-gray-400 font-bold">اتعملهم ✓ تمام، أو مفيش ولا مشكلة فاضلة — «↩ رجّعه للمراجعة» بيرجّعه للمشاكل</span>
+                <span className="text-[12px] text-gray-400 font-bold">اللي مفيش ولا مشكلة مفتوحة ليهم بس — «↩ رجّعه للمراجعة» بيشيل ✓ تمام بتاعته</span>
                 {doneRows.length > 0 &&
                   printBtn(() => ({
                     title: "✅ اتراجعوا",
                     file: FILE_OF.done,
-                    columns: [...custCols, { label: "الباقي", width: 80 }],
-                    rows: doneRows.map((r) => [...custRow(r), chips(r.id).join(" · ") || "—"]),
+                    columns: [...custCols, { label: "اتحل", width: 90 }],
+                    rows: doneRows.map((r) => [...custRow(r), solved(r.id).join(" · ") || "—"]),
                   }))}
               </h3>
               {doneRows.length === 0 ? (
@@ -912,7 +945,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                     <tr>
                       <th className={`${th} text-start`}>الاسم</th>
                       {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
-                      <th className={th} style={{ width: "18%" }}>المشاكل الباقية</th>
+                      <th className={th} style={{ width: "18%" }}>اتحلت إزاي</th>
                       <th className={th} style={{ width: 130 }}>المنطقة</th>
                       <th className={th} style={{ width: 120 }}>الموبايل</th>
                       <th className={th} style={{ width: "16%" }}>العنوان</th>
@@ -923,24 +956,22 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                   </thead>
                   <tbody>
                     {doneRows.map((r) => {
-                      const e = reviewed.get(r.id) ?? (drafts.map.get(r.id) ? { by: drafts.map.get(r.id)!.by, at: drafts.map.get(r.id)!.at } : undefined);
-                      const ok = reviewed.has(r.id);
+                      const last = lastOk(r.id);
+                      const d = drafts.map.get(r.id);
+                      const e = last && (!d || last.at >= d.at) ? last : d ? { by: d.by, at: d.at } : last;
+                      const ok = (reviewed.get(r.id)?.size ?? 0) > 0;
                       return (
                         <tr key={r.id} className="hover:bg-white/5">
                           {nameCell(r)}
                           {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{routeOf(r) || "—"}</td>}
                           <td className="px-1.5 py-1 border-b border-cardBorder/60">
-                            {chips(r.id).length ? (
-                              <div className="flex flex-wrap justify-center gap-1">
-                                {chips(r.id).map((c) => (
-                                  <span key={c} className="rounded-full border border-statusAmber/40 bg-statusAmber/10 px-1.5 text-[11px] font-bold text-statusAmber whitespace-nowrap leading-[1.7]">
-                                    {c}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <span className="block text-center text-[12px] font-bold text-statusGreen">✓ مفيش</span>
-                            )}
+                            <div className="flex flex-wrap justify-center gap-1">
+                              {solved(r.id).map((c) => (
+                                <span key={c} className="rounded-full border border-statusGreen/40 bg-statusGreen/10 px-1.5 text-[11px] font-bold text-statusGreen whitespace-nowrap leading-[1.7]">
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
                           </td>
                           <EditCell r={r} k="area" api={drafts} />
                           <EditCell r={r} k="mobile" api={drafts} />
@@ -954,7 +985,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                               </button>
                             ) : (
                               <span className="text-[12px] font-bold text-statusGreen" title="كل مشاكله اتحلت بالتعديلات">
-                                ✓ اتحلت مشاكله
+                                ✓ اتحلت بالتعديل
                               </span>
                             )}
                           </td>
@@ -1171,7 +1202,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                     <a href={`${erpBase}${encodeURIComponent(r.id)}`} target="_blank" rel="noreferrer" className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="افتح في ERPNext">
                                       ↗
                                     </a>
-                                    <button type="button" disabled={!enabled} onClick={() => onReview([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
+                                    <button type="button" disabled={!enabled} onClick={() => onReview([r.id], i.key)} title={OK_TITLE[i.key]} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
                                       ✓ تمام
                                     </button>
                                   </div>
@@ -1341,7 +1372,13 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           <button type="button" disabled={!enabled} onClick={() => { onBasket(ids); setSelected(new Set()); }} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40">
             📦 نقل للسلة
           </button>
-          <button type="button" disabled={!enabled} onClick={() => { onReview(ids); setSelected(new Set()); }} className="px-3 py-1 rounded-xl border border-statusGreen/50 text-statusGreen font-bold disabled:opacity-40">
+          <button
+            type="button"
+            disabled={!enabled || !isProblem(current)}
+            onClick={() => { if (isProblem(current)) onReview(ids, current); setSelected(new Set()); }}
+            title={isProblem(current) ? OK_TITLE[current] : undefined}
+            className="px-3 py-1 rounded-xl border border-statusGreen/50 text-statusGreen font-bold disabled:opacity-40"
+          >
             ✓ تمام
           </button>
           {moves && (

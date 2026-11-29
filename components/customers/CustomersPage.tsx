@@ -27,7 +27,7 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReviewView, type Acks, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1210,7 +1210,16 @@ export default function CustomersPage() {
   // السلة و"تمت المراجعة" (Postgres بتاعنا) - the basket and "reviewed" (our Postgres)
   const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
   const basketIds = useMemo(() => new Set((basketData?.basket ?? []).map((b) => b.id)), [basketData]);
-  const reviewed = useMemo(() => new Map<string, ReviewEntry>((basketData?.reviewed ?? []).map((r) => [r.id, r])), [basketData]);
+  // ✓ تمام لكل مشكلة (الـ ✓ القديم على العميل كله مبقاش بيحل حاجة) - ✓ تمام per problem (the old whole-customer ✓ solves nothing now)
+  const reviewed = useMemo(() => {
+    const m: Acks = new Map();
+    for (const a of basketData?.acks ?? []) {
+      const was = m.get(a.id) ?? new Map<string, ReviewEntry>();
+      was.set(a.problem, { id: a.id, by: a.by, at: a.at });
+      m.set(a.id, was);
+    }
+    return m;
+  }, [basketData]);
   // 🔀 النقل (مسودة rep مش من الشيت): بيتطبق على كل حاجة على طول، زي customers.repOverrides
   // Moves (a rep draft not from the sheet): applied everywhere at once, like customers.repOverrides
   const moveTo = useMemo(
@@ -1313,7 +1322,7 @@ export default function CustomersPage() {
           alert(out.error ?? `حصلت مشكلة (${res.status})`);
           return false;
         }
-        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
+        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, acks: out.acks, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
         else mutateBasket();
         return true;
       } catch {
@@ -1460,7 +1469,7 @@ export default function CustomersPage() {
         const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, route }) });
         const out = await res.json().catch(() => ({}));
         if (!res.ok) return alert(out.error ?? `حصلت مشكلة (${res.status})`);
-        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
+        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, acks: out.acks, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
         mutate();
         const r = out.result as { cleared: number; remaining: number } | undefined;
         if (r && r.remaining === 0) markDownloaded(route, false);
@@ -1472,8 +1481,9 @@ export default function CustomersPage() {
     [mutateBasket, mutate, markDownloaded]
   );
 
-  const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
-  const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
+  // ✓ تمام جوه مجموعة = المشكلة دي بس - ✓ تمام inside a group = that problem only
+  const markReviewed = useCallback((ids: string[], problem: string) => void postBasket({ action: "ack", ids, problem, by: reviewerName() }), [postBasket]);
+  const unmarkReviewed = useCallback((ids: string[]) => void postBasket({ action: "unack", ids }), [postBasket]);
   // ↩ رجّعه على طول (قبل رد السيرفر) - restore at once (before the server answers)
   const restore = useCallback(
     async (ids: string[]) => {
@@ -1544,23 +1554,25 @@ export default function CustomersPage() {
     [basketData, all, rawById, routeIdsOf, postBasket]
   );
   const reviewAll = useMemo(() => {
-    // اتراجع = ✓ تمام أو مفيش ولا مشكلة مفتوحة (التعديل أو النقل لوحده مش كفاية) - reviewed = ✓ تمام or no open problem left
+    // اتراجع = مفيش ولا مشكلة مفتوحة (كل مشكلة بتتحل لوحدها: تعديل / نقل / ✓ تمام جوه مجموعتها) - reviewed = zero open problems
     const draftMap = new Map((basketData?.drafts ?? []).map((d) => [d.id, d]));
     const perRoute = (data?.routes ?? []).map((rt) => {
       const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
       const sh = sheetFor(rt.repId);
-      const problems = openProblems(issues, sh?.filled ?? [], draftMap);
+      const problems = openProblems(issues, sh?.filled ?? [], draftMap, reviewed);
       const issueIds = new Set(problems.keys());
-      const ids = new Set(Array.from(problems.entries()).filter(([id, open]) => open.length > 0 && !reviewed.has(id)).map(([id]) => id));
+      const ids = new Set(Array.from(problems.entries()).filter(([, open]) => open.length > 0).map(([id]) => id));
       const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
       // "⚠ مختلف عن الشيت" لازم يتحسم (خد الشيت / سيب السيستم) - every conflict must be decided
       const conflicts = sh?.conflicts ?? [];
       // "🔎 مش لاقيهم في السيستم" كمان لازم يتحسم (➕ عميل جديد / ✓ سيبه) - every missing one must be decided too
       const missing = sh?.missing ?? [];
       const open = conflicts.filter((c) => c.status === "").length + missing.filter((m) => m.status === "").length;
-      const total = issueIds.size + inBasket + conflicts.length + missing.length;
-      const done = total - ids.size - open;
-      return { ...rt, issues, count: ids.size + open, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
+      // التقدم = العملاء اللي مفيش ليهم ولا مشكلة مفتوحة (السلة = خلص). قرارات الشيت (مختلف / مش لاقيهم) في count بس
+      // Progress = customers with zero open problems (basket = done). Sheet decisions (conflicts / not found) are in count only
+      const total = issueIds.size + inBasket;
+      const done = total - ids.size;
+      return { ...rt, issues, problems, count: ids.size + open, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
     });
     const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
     return { perRoute, count: allIds.size };
@@ -1740,7 +1752,7 @@ export default function CustomersPage() {
     } else if (kpi === "review") {
       boxes = data.routes.map((rt) => {
         const r = reviewOf(rt.repId);
-        const n = (k: keyof NonNullable<typeof r>["issues"]) => (r?.issues[k] ?? []).filter((x) => !reviewed.has(x.id)).length;
+        const n = (k: keyof NonNullable<typeof r>["issues"]) => (r?.issues[k] ?? []).filter((x) => r?.problems.get(x.id)?.includes(k)).length;
         return {
           id: rt.repId,
           value: r?.count ?? 0,
@@ -2011,7 +2023,8 @@ export default function CustomersPage() {
                   const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
                   const total = pr?.total ?? 0;
                   const done = pr?.done ?? 0;
-                  const complete = total > 0 && done >= total;
+                  // ملف الرفع: لما مفيش ولا عميل ولا قرار شيت مفتوح - the upload: once no customer and no sheet decision is open
+                  const complete = total > 0 && (pr?.count ?? 1) === 0;
                   const edits =
                     (basketData?.drafts ?? []).filter((d) => routeIdsOf(routeRep.id).has(d.id)).length +
                     (basketData?.sheet?.missing ?? []).filter((m) => m.route === routeRep.id && m.status === "new").length;
