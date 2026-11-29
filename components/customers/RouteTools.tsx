@@ -5,7 +5,7 @@
 
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Printer, X } from "lucide-react";
+import { ArrowRight, Printer } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
@@ -48,83 +48,6 @@ export function routeIssues(routeRows: CustomerRow[], all: CustomerRow[], repId:
 const statusText = (r: CustomerRow, _inactiveDays: number) =>
   r.daysSince === null ? "مشتراش" : r.isNew ? "جديد" : r.activity === "active" ? "نشط" : r.activity === "notActive" ? "مش نشط" : "متوقف";
 const lastText = (r: CustomerRow) => (r.lastDate ? `${fmtDate(r.lastDate)} (${r.daysSince} يوم)` : "—");
-
-// ===== نافذة السبب (للسلة) - the reason dialog (to the basket) =====
-export function ReasonDialog({ count, onConfirm, onClose }: { count: number; onConfirm: (reason: string, by: string) => void; onClose: () => void }) {
-  const [reason, setReason] = useState(cfg.basketReasons[0] ?? "");
-  const [other, setOther] = useState("");
-  const [by, setBy] = useState(reviewerName);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  const isOther = reason === "أخرى";
-  const final = isOther ? (other.trim() ? `أخرى: ${other.trim()}` : "") : reason;
-  const confirm = () => {
-    if (!final) return;
-    try {
-      window.localStorage.setItem(REVIEWER_KEY, by.trim());
-    } catch {}
-    onConfirm(final, by.trim());
-  };
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label="نقل للسلة">
-      <div className="w-[min(460px,95vw)] rounded-2xl border border-cardBorder bg-card p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2">
-          <h2 className="text-[20px] font-extrabold text-white">🗑️ نقل {formatNumber(count)} عميل للسلة</h2>
-          <button type="button" onClick={onClose} aria-label="إغلاق" className="ms-auto p-1.5 rounded-lg border border-cardBorder text-gray-300 hover:text-white">
-            <X size={18} />
-          </button>
-        </div>
-        <p className="text-[13px] text-gray-400">بيستخبوا من الخط والمؤشرات والتحليل بس — ERPNext مش بيتغير، وتقدر ترجّعهم من السلة.</p>
-        <div className="flex flex-wrap gap-2">
-          {cfg.basketReasons.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setReason(r)}
-              className={`px-3 py-1 rounded-full border text-[14px] font-bold ${reason === r ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder text-gray-300 hover:bg-white/5"}`}
-            >
-              {r}
-            </button>
-          ))}
-        </div>
-        {isOther && (
-          <input
-            autoFocus
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            placeholder="اكتب السبب"
-            className="px-3 py-1.5 rounded-xl border border-cardBorder bg-background text-white outline-none focus:border-brandOrange"
-          />
-        )}
-        <label className="flex items-center gap-2 text-[14px] text-gray-300">
-          اسمك:
-          <input
-            value={by}
-            onChange={(e) => setBy(e.target.value)}
-            placeholder="مين اللي نقل"
-            className="flex-1 px-3 py-1 rounded-xl border border-cardBorder bg-background text-white outline-none focus:border-brandOrange"
-          />
-        </label>
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            type="button"
-            onClick={confirm}
-            disabled={!final}
-            className="px-4 py-1.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40"
-          >
-            نقل للسلة
-          </button>
-          <button type="button" onClick={onClose} className="px-4 py-1.5 rounded-xl border border-cardBorder text-gray-300 hover:bg-white/5">
-            إلغاء
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ===== التعديل جوه الجدول (مسودة عندنا لحد الرفع لـ ERPNext) - inline editing (a draft on our side until the ERPNext upload) =====
 export type DraftApi = {
@@ -1415,65 +1338,147 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 }
 
 // ===== 🗑️ السلة - the basket =====
-export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, routeName }: {
+// تابين: "⏳ تحت الانتظار" (اتنقل قريب، أقل من customers.basketWaitDays يوم: اتأكد مع المندوب) و"🕰️ من فترة كبيرة"
+// (في السلة basketWaitDays يوم وأكتر، أو مشتراش من basketNoBuyDays يوم وأكتر: مرشحين يتقفلوا في ERPNext)
+// Two tabs: "waiting" (moved recently, under basketWaitDays: check with the rep) and "long ago" (basketWaitDays+ in the
+// basket, or no purchase for basketNoBuyDays+: candidates to close in ERPNext)
+const DAY_MS = 86_400_000;
+export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, onReason, routeName }: {
   entries: BasketEntry[];
   byId: Map<string, CustomerRow>;
   enabled: boolean;
   onOpen: (id: string) => void;
   onRestore: (ids: string[]) => void;
   onDisable: (id: string, name: string) => void;
+  onReason?: (id: string, reason: string) => void; // سبب اختياري بعدين - an optional reason, later
   routeName?: (repId: string) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
 }) {
-  const th = "px-2 py-1.5 text-center font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
-  const td = "px-2 border-b border-cardBorder/60 text-center whitespace-nowrap";
+  const [tab, setTab] = useState<"wait" | "old">("wait");
+  const [reasonFor, setReasonFor] = useState<{ id: string; anchor: DOMRect } | null>(null);
+  // أيام بالتقويم (توقيت القاهرة): امبارح = 1 حتى لو عدّى أقل من 24 ساعة - calendar days (Cairo): yesterday = 1
+  const cairoDay = (d: Date) => Date.parse(d.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
+  const today = cairoDay(new Date());
+  const daysIn = (e: BasketEntry) => (e.at ? Math.max(0, Math.round((today - cairoDay(new Date(e.at))) / DAY_MS)) : 0);
+  const isOld = (e: BasketEntry) => {
+    const r = byId.get(e.id);
+    const noBuy = !r || r.daysSince === null || r.daysSince >= cfg.basketNoBuyDays;
+    return daysIn(e) >= cfg.basketWaitDays || noBuy;
+  };
+  const sorted = entries.slice().sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  const wait = sorted.filter((e) => !isOld(e));
+  const old = sorted.filter(isOld);
+  const list = tab === "wait" ? wait : old;
+  const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
+  const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
+  const tabBtn = (k: "wait" | "old", label: string, n: number, hint: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === k}
+      onClick={() => setTab(k)}
+      title={hint}
+      className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
+        tab === k ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
+      }`}
+    >
+      {label} <span className={`font-numbers ${tab === k ? "text-white" : "text-brandOrange"}`}>{formatNumber(n)}</span>
+    </button>
+  );
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
-      <p className="shrink-0 text-[13px] text-gray-400">
-        العملاء دول مستخبيين من الخط والمؤشرات والتحليل في الداشبورد بس — ERPNext زي ما هو. «🔒 اقفله في ERPNext» بيقفل العميل هناك فعلًا (بعد تأكيد).
-        {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
-      </p>
-      <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-cardBorder bg-card/90">
-        {entries.length === 0 ? (
-          <p className="text-center text-gray-500 py-12">السلة فاضية</p>
+      <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
+        {tabBtn("wait", "⏳ تحت الانتظار", wait.length, `اتنقلوا للسلة من أقل من ${cfg.basketWaitDays} يوم — اتأكد مع المندوب`)}
+        {tabBtn("old", "🕰️ من فترة كبيرة", old.length, `في السلة من ${cfg.basketWaitDays} يوم وأكتر، أو مشتروش من ${cfg.basketNoBuyDays} يوم وأكتر — مرشحين يتقفلوا`)}
+        <p className="ms-auto text-[13px] text-gray-400">
+          {tab === "wait"
+            ? `اتنقلوا من أقل من ${cfg.basketWaitDays} يوم — اتأكد مع المندوب. مستخبيين من الداشبورد بس، ERPNext زي ما هو.`
+            : `في السلة من ${cfg.basketWaitDays} يوم وأكتر، أو مشتروش من ${cfg.basketNoBuyDays} يوم وأكتر — «🔒 اقفله في ERPNext» بيقفله هناك فعلًا (بعد تأكيد).`}
+          {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
+        </p>
+      </div>
+      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3">
+        {list.length === 0 ? (
+          <p className="text-center text-gray-500 py-12">{entries.length === 0 ? "السلة فاضية" : "مفيش حد هنا"}</p>
         ) : (
-          <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.3]">
-            <thead className="sticky top-0 bg-card z-[1]">
+          <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+            <thead>
               <tr>
-                <th className={`${th} text-start ps-4`}>الاسم</th>
-                {routeName && <th className={th}>الخط</th>}
-                <th className={th}>المنطقة</th>
-                <th className={th}>السبب</th>
-                <th className={th}>مين نقله</th>
-                <th className={th}>إمتى</th>
-                <th className={th}></th>
+                <th className={`${th} text-start`}>الاسم</th>
+                {routeName && <th className={th} style={{ width: 80 }}>الخط</th>}
+                <th className={th} style={{ width: 120 }}>المنطقة</th>
+                <th className={th} style={{ width: 118 }}>الموبايل</th>
+                <th className={th} style={{ width: 112 }}>آخر شراء</th>
+                <th className={th} style={{ width: 82 }}>المديونية</th>
+                <th className={th} style={{ width: 128 }}>اتنقل</th>
+                <th className={th} style={{ width: 130 }}>السبب</th>
+                <th className={th} style={{ width: tab === "old" ? 250 : 110 }}></th>
               </tr>
             </thead>
             <tbody>
-              {entries.map((e) => {
+              {list.map((e) => {
                 const r = byId.get(e.id);
                 const name = r?.name ?? e.id;
+                const d = daysIn(e);
                 return (
                   <tr key={e.id} className="hover:bg-white/5">
-                    <td className="ps-4 pe-2 border-b border-cardBorder/60">
+                    <td className="px-1.5 py-1 border-b border-cardBorder/60">
                       {r ? (
-                        <button type="button" onClick={() => onOpen(e.id)} className="text-white font-semibold hover:underline text-start">{name}</button>
+                        <button type="button" onClick={() => onOpen(e.id)} title={name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
+                          {name}
+                        </button>
                       ) : (
-                        <span className="text-gray-400">{name} <span className="text-[12px]">(مقفول أو اتمسح في ERPNext)</span></span>
+                        <span className="text-gray-400 leading-snug line-clamp-2">
+                          {name} <span className="text-[12px]">(مقفول أو اتمسح في ERPNext)</span>
+                        </span>
                       )}
                     </td>
                     {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(e.route) || "—"}</td>}
-                    <td className={`${td} text-gray-300`}>{r?.area ?? "—"}</td>
-                    <td className={`${td} text-gray-200`}>{e.reason}</td>
-                    <td className={`${td} text-gray-300`}>{e.by || "—"}</td>
-                    <td className={`${td} text-gray-300`}>
-                      {e.at ? <>{fmtDate(new Date(e.at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))} {formatTime12(e.at)}</> : "—"}
+                    <td className={`${td} text-gray-300`} title={r?.area ?? ""}>{r?.area ?? "—"}</td>
+                    <td className={`${td} text-gray-300 font-numbers`} dir="ltr">{r?.mobile ?? "—"}</td>
+                    <td className={`${td} text-gray-300 leading-tight`}>
+                      {r?.lastDate ? (
+                        <>
+                          <span className="block truncate">{fmtDate(r.lastDate)}</span>
+                          <span className={`block text-[11px] ${(r.daysSince ?? 0) >= cfg.basketNoBuyDays ? "text-statusRed" : "text-gray-500"}`}>({r.daysSince} يوم)</span>
+                        </>
+                      ) : (
+                        <span className="text-statusRed">مشتراش</span>
+                      )}
+                    </td>
+                    <td className={td}>{r ? <N value={r.debt} className={r.debt > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} /> : "—"}</td>
+                    <td className={`${td} text-gray-300 leading-tight`} title={e.by ? `نقله: ${e.by}` : undefined}>
+                      {e.at ? (
+                        <>
+                          <span className="block truncate">{fmtDate(new Date(e.at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))}</span>
+                          <span className="block text-[11px] text-gray-500 truncate">
+                            {d === 0 ? "النهارده" : d === 1 ? "امبارح" : `من ${d} يوم`}
+                            {e.by ? ` · ${e.by}` : ""}
+                          </span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className={td}>
+                      {/* سبب اختياري: الضغط بيفتح القايمة - an optional reason: a click opens the list */}
+                      <button
+                        type="button"
+                        disabled={!enabled || !onReason}
+                        onClick={(ev) => setReasonFor({ id: e.id, anchor: ev.currentTarget.getBoundingClientRect() })}
+                        className={`max-w-full truncate rounded-full px-2 text-[12px] font-bold leading-[1.8] ${
+                          e.reason ? "border border-cardBorder text-gray-200 hover:bg-white/5" : "text-gray-500 hover:text-gray-300"
+                        }`}
+                        title={e.reason || "ضيف سبب (اختياري)"}
+                      >
+                        {e.reason || "+ سبب"}
+                      </button>
                     </td>
                     <td className={td}>
                       <div className="flex items-center gap-1 justify-end">
                         <button type="button" disabled={!enabled} onClick={() => onRestore([e.id])} className="px-2 py-0.5 rounded-lg border border-statusGreen/50 text-statusGreen text-[13px] font-bold hover:bg-statusGreen/10 disabled:opacity-40">
-                          ↩ رجّع
+                          ↩ رجّعه
                         </button>
-                        {r && (
+                        {tab === "old" && r && (
                           <button type="button" onClick={() => onDisable(e.id, name)} className="px-2 py-0.5 rounded-lg border border-statusRed/50 text-statusRed text-[13px] font-bold hover:bg-statusRed/10">
                             🔒 اقفله في ERPNext
                           </button>
@@ -1487,7 +1492,77 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
           </table>
         )}
       </div>
+      {reasonFor && onReason && (
+        <ReasonMenu
+          anchor={reasonFor.anchor}
+          current={entries.find((x) => x.id === reasonFor.id)?.reason ?? ""}
+          onClose={() => setReasonFor(null)}
+          onPick={(reason) => {
+            onReason(reasonFor.id, reason);
+            setReasonFor(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+// قايمة السبب (customers.basketReasons + أخرى + شيل السبب) - the reason menu
+function ReasonMenu({ anchor, current, onPick, onClose }: { anchor: DOMRect; current: string; onPick: (reason: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [other, setOther] = useState(current.startsWith("أخرى: ") ? current.slice(6) : "");
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [onClose]);
+  const width = 220;
+  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8);
+  const height = 60 + cfg.basketReasons.length * 34;
+  const top = anchor.bottom + 4 + height < window.innerHeight ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
+  return createPortal(
+    <div ref={ref} dir="rtl" role="menu" className="fixed z-[80] rounded-2xl border border-cardBorder bg-card shadow-2xl p-1.5 flex flex-col gap-0.5" style={{ left, top, width }}>
+      <p className="px-2 pb-1 text-[12px] font-bold text-gray-400">السبب (اختياري)</p>
+      {cfg.basketReasons.map((r) =>
+        r === "أخرى" ? (
+          typing ? (
+            <form
+              key={r}
+              className="flex gap-1 px-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (other.trim()) onPick(`أخرى: ${other.trim()}`);
+              }}
+            >
+              <input autoFocus value={other} onChange={(e) => setOther(e.target.value)} placeholder="اكتب السبب" className="min-w-0 flex-1 px-2 py-0.5 rounded-lg border border-cardBorder bg-background text-white text-[13px] outline-none focus:border-brandOrange" />
+              <button type="submit" className="px-2 rounded-lg bg-brandOrange text-white text-[13px] font-bold">✓</button>
+            </form>
+          ) : (
+            <button key={r} type="button" role="menuitem" onClick={() => setTyping(true)} className="rounded-xl px-2 py-1 text-start text-[14px] font-bold text-gray-200 hover:bg-white/5">
+              {r}…
+            </button>
+          )
+        ) : (
+          <button key={r} type="button" role="menuitem" onClick={() => onPick(r)} className={`rounded-xl px-2 py-1 text-start text-[14px] font-bold hover:bg-white/5 ${current === r ? "text-brandOrange" : "text-gray-200"}`}>
+            {r}
+          </button>
+        )
+      )}
+      {current && (
+        <button type="button" role="menuitem" onClick={() => onPick("")} className="rounded-xl px-2 py-1 text-start text-[13px] text-gray-400 hover:bg-white/5">
+          ✕ شيل السبب
+        </button>
+      )}
+    </div>,
+    document.body
   );
 }
 

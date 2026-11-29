@@ -14,7 +14,8 @@ export const maxDuration = 30;
 // سلة العملاء و"تمت المراجعة" لكل خط (Postgres بتاعنا، مش ERPNext) - محمي بكوكي الدخول
 // The customers basket and the "reviewed" flag (our Postgres, not ERPNext) - behind the login cookie
 // GET  /api/customers/basket                       → { enabled, basket, reviewed }
-// POST /api/customers/basket { action: "add", ids, route, reason, by }   للسلة - to the basket
+// POST /api/customers/basket { action: "add", ids, route, reason?, by }   للسلة - to the basket
+//                            { action: "reason", ids, reason }  سبب بعدين ("" = شيله) - a reason later ("" removes it)
 //                            { action: "restore" | "review" | "unreview", ids, by? }
 //                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1) بيوزر المبيعات
 const MAX_IDS = 500;
@@ -208,12 +209,13 @@ export async function POST(request: NextRequest) {
   if (ids.length === 0) return NextResponse.json({ error: "no customers" }, { status: 400, headers: NO_STORE });
   try {
     if (action === "add") {
+      // السبب اختياري (بيتضاف بعدين من السلة) - the reason is optional (added later from the basket)
       const reason = clean(body.reason, 200);
       const route = clean(body.route, 60);
-      if (!reason) return NextResponse.json({ error: "reason required" }, { status: 400, headers: NO_STORE });
       for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
       await store.add(ids, route, reason, by);
-    } else if (action === "restore") await store.restore(ids);
+    } else if (action === "reason") for (const id of ids) await store.setReason(id, clean(body.reason, 200));
+    else if (action === "restore") await store.restore(ids);
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);
     else if (action === "undraft") await store.undraft(ids, by);

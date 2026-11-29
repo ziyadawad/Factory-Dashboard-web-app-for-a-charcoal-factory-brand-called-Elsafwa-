@@ -856,6 +856,12 @@ export const dashboardConfig = {
     showReview: true,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)
     basketReasons: ["مقفول", "مش بيتعامل", "نقل لمندوب تاني", "أخرى"] as string[],
+    // تابات السلة: "⏳ تحت الانتظار" = اتنقل من أقل من basketWaitDays يوم. "🕰️ من فترة كبيرة" = في السلة basketWaitDays يوم
+    // وأكتر، أو مشتراش من basketNoBuyDays يوم وأكتر (مرشحين يتقفلوا في ERPNext)
+    // The basket tabs: "waiting" = moved under basketWaitDays ago; "long ago" = basketWaitDays+ in the basket, or no
+    // purchase for basketNoBuyDays+ (candidates to close in ERPNext)
+    basketWaitDays: 30,
+    basketNoBuyDays: 180,
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately
     repLookbackDays: 90,
     // لون كل مندوب (بالـ id بتاعه في sales.reps) - each rep's color (by his id in sales.reps)

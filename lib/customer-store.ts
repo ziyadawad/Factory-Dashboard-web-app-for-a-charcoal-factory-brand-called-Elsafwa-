@@ -107,6 +107,10 @@ export function makeStore(query: Query) {
         [ids, route, reason, by]
       );
     },
+    // سبب اختياري بعد النقل ("" = شيله) - an optional reason after the move ("" removes it)
+    async setReason(id: string, reason: string) {
+      await q(`UPDATE customer_basket SET reason = $2 WHERE customer_id = $1`, [id, reason]);
+    },
     async restore(ids: string[]) {
       if (ids.length === 0) return;
       await q(`DELETE FROM customer_basket WHERE customer_id = ANY($1::text[])`, [ids]);

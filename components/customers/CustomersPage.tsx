@@ -27,7 +27,7 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1274,7 +1274,13 @@ export default function CustomersPage() {
     [go]
   );
   // ===== السلة / المراجعة / القفل في ERPNext - basket / review / lock in ERPNext =====
-  const [basketAsk, setBasketAsk] = useState<string[] | null>(null);
+  // "📦 اتنقل للسلة · ↶ تراجع" (5 ثواني) - the undo toast (5 seconds)
+  const [basketToast, setBasketToast] = useState<{ ids: string[]; at: number } | null>(null);
+  useEffect(() => {
+    if (!basketToast) return;
+    const t = setTimeout(() => setBasketToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [basketToast]);
   const [selectMode, setSelectMode] = useState(false);
   // "▾ التفاصيل" بتاعة الجملة / القطاعي (محفوظة في المتصفح، مقفولة أول مرة) - the segment details toggle (remembered, closed by default)
   const [segDetails, setSegDetails] = useState(false);
@@ -1317,10 +1323,12 @@ export default function CustomersPage() {
     },
     [mutateBasket]
   );
+  // للسلة على طول (من غير سؤال): مين = اسم اللي فاتح (من المتصفح) وإمتى = دلوقتي، والسبب اختياري بعدين من السلة
+  // Straight to the basket (no dialog): who = this viewer's name (browser), when = now; the reason is optional, later
   const toBasket = useCallback(
-    async (reason: string, by: string) => {
-      const ids = basketAsk ?? [];
-      setBasketAsk(null);
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      const by = reviewerName();
       // كل عميل بيتسجل في السلة على خطه (في صفحة كل الخطوط ممكن يبقوا من كذا خط) - each customer is filed under his route
       const byRoute = new Map<string, string[]>();
       for (const id of ids) {
@@ -1328,13 +1336,14 @@ export default function CustomersPage() {
         byRoute.set(route, [...(byRoute.get(route) ?? []), id]);
       }
       let ok = true;
-      for (const [route, group] of Array.from(byRoute.entries())) ok = (await postBasket({ action: "add", ids: group, route, reason, by })) && ok;
+      for (const [route, group] of Array.from(byRoute.entries())) ok = (await postBasket({ action: "add", ids: group, route, reason: "", by })) && ok;
       if (ok) {
         setPicked(new Set());
         setSelectMode(false);
+        setBasketToast({ ids, at: Date.now() });
       }
     },
-    [basketAsk, postBasket, nav.route, rawById]
+    [postBasket, nav.route, rawById]
   );
   // ===== التعديلات المستنية الرفع لـ ERPNext - the edits waiting for the ERPNext upload =====
   const [draftBusy, setDraftBusy] = useState(false);
@@ -1455,6 +1464,7 @@ export default function CustomersPage() {
   const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
   const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
   const restore = useCallback((ids: string[]) => postBasket({ action: "restore", ids }), [postBasket]);
+  const setBasketReason = useCallback((id: string, reason: string) => void postBasket({ action: "reason", ids: [id], reason }), [postBasket]);
   const disableInErp = useCallback(
     async (id: string, name: string) => {
       if (!window.confirm(`هتقفل "${name}" في ERPNext (Customer → Disabled).\nمش هيظهر في ERPNext للبيع تاني لحد ما حد يفتحه من هناك.\nمتأكد؟`)) return;
@@ -1784,7 +1794,7 @@ export default function CustomersPage() {
               erpBase={data.erpCustomerBase}
               enabled={!!basketData?.enabled}
               onOpen={openCustomer}
-              onBasket={(ids) => setBasketAsk(ids)}
+              onBasket={toBasket}
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
               drafts={draftApi}
@@ -1794,7 +1804,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-            <BasketView entries={basketOf(box)} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} />
+            <BasketView entries={basketOf(box)} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} />
           </div>
         )}
       </>
@@ -1968,7 +1978,7 @@ export default function CustomersPage() {
                 erpBase={data.erpCustomerBase}
                 enabled={!!basketData?.enabled}
                 onOpen={openCustomer}
-                onBasket={(ids) => setBasketAsk(ids)}
+                onBasket={toBasket}
                 onReview={markReviewed}
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
@@ -2035,7 +2045,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-              <BasketView entries={routeBasket} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} />
+              <BasketView entries={routeBasket} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2116,7 +2126,7 @@ export default function CustomersPage() {
                       <button
                         type="button"
                         disabled={picked.size === 0 || !basketData?.enabled}
-                        onClick={() => setBasketAsk(Array.from(picked))}
+                        onClick={() => void toBasket(Array.from(picked))}
                         className="px-3 py-0.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40"
                       >
                         📦 نقل للسلة
@@ -2231,7 +2241,7 @@ export default function CustomersPage() {
               erpBase={data.erpCustomerBase}
               enabled={!!basketData?.enabled}
               onOpen={openCustomer}
-              onBasket={(ids) => setBasketAsk(ids)}
+              onBasket={toBasket}
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
               drafts={draftApi}
@@ -2249,6 +2259,7 @@ export default function CustomersPage() {
               onOpen={openCustomer}
               onRestore={restore}
               onDisable={disableInErp}
+              onReason={setBasketReason}
               routeName={rf ? undefined : (id) => routeNames.get(id) ?? ""}
             />
           )}
@@ -2316,7 +2327,24 @@ export default function CustomersPage() {
           ✓ اتحفظ
         </div>
       )}
-      {basketAsk && <ReasonDialog count={basketAsk.length} onConfirm={toBasket} onClose={() => setBasketAsk(null)} />}
+      {basketToast && (
+        <div role="status" className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[85] flex items-center gap-3 rounded-2xl border border-brandOrange/60 bg-card px-4 py-2 shadow-2xl">
+          <span className="text-[15px] font-extrabold text-white">
+            📦 اتنقل للسلة{basketToast.ids.length > 1 ? ` (${formatNumber(basketToast.ids.length)})` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const ids = basketToast.ids;
+              setBasketToast(null);
+              void restore(ids);
+            }}
+            className="px-2.5 py-0.5 rounded-xl border border-statusAmber/60 text-statusAmber text-[14px] font-extrabold hover:bg-statusAmber/10"
+          >
+            ↶ تراجع
+          </button>
+        </div>
+      )}
       {open && data && (
         <CustomerPanel
           key={open.id}
