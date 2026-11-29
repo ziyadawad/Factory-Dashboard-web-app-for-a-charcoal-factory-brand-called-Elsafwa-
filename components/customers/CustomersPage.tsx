@@ -1329,6 +1329,17 @@ export default function CustomersPage() {
     async (ids: string[]) => {
       if (ids.length === 0) return;
       const by = reviewerName();
+      // على طول (قبل رد السيرفر): بيختفي من المشاكل والمؤشرات، وعداد السلة بيزيد - at once (before the server answers)
+      const now = new Date().toISOString();
+      const routeOfId = (id: string) => nav.route ?? rawById.get(id)?.repId ?? "";
+      mutateBasket(
+        (was) =>
+          was && {
+            ...was,
+            basket: [...ids.map((id) => ({ id, route: routeOfId(id), reason: "", by, at: now })), ...was.basket.filter((b) => !ids.includes(b.id))],
+          },
+        { revalidate: false }
+      );
       // كل عميل بيتسجل في السلة على خطه (في صفحة كل الخطوط ممكن يبقوا من كذا خط) - each customer is filed under his route
       const byRoute = new Map<string, string[]>();
       for (const id of ids) {
@@ -1341,9 +1352,9 @@ export default function CustomersPage() {
         setPicked(new Set());
         setSelectMode(false);
         setBasketToast({ ids, at: Date.now() });
-      }
+      } else mutateBasket(); // رجّع الحقيقة - back to the truth
     },
-    [postBasket, nav.route, rawById]
+    [postBasket, nav.route, rawById, mutateBasket]
   );
   // ===== التعديلات المستنية الرفع لـ ERPNext - the edits waiting for the ERPNext upload =====
   const [draftBusy, setDraftBusy] = useState(false);
@@ -1463,7 +1474,16 @@ export default function CustomersPage() {
 
   const markReviewed = useCallback((ids: string[]) => postBasket({ action: "review", ids, by: reviewerName() }), [postBasket]);
   const unmarkReviewed = useCallback((ids: string[]) => postBasket({ action: "unreview", ids }), [postBasket]);
-  const restore = useCallback((ids: string[]) => postBasket({ action: "restore", ids }), [postBasket]);
+  // ↩ رجّعه على طول (قبل رد السيرفر) - restore at once (before the server answers)
+  const restore = useCallback(
+    async (ids: string[]) => {
+      mutateBasket((was) => was && { ...was, basket: was.basket.filter((b) => !ids.includes(b.id)) }, { revalidate: false });
+      const ok = await postBasket({ action: "restore", ids });
+      if (!ok) mutateBasket();
+      return ok;
+    },
+    [postBasket, mutateBasket]
+  );
   const setBasketReason = useCallback((id: string, reason: string) => void postBasket({ action: "reason", ids: [id], reason }), [postBasket]);
   const disableInErp = useCallback(
     async (id: string, name: string) => {
@@ -1799,6 +1819,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              basket={{ entries: basketOf(box), byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName: routeNames.get(box) ?? box, repName: reps.get(box)?.name, today: data.today }}
             />
           </div>
@@ -1983,6 +2004,7 @@ export default function CustomersPage() {
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
               moves={moveApi}
+              basket={{ entries: routeBasket, byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName, repName: routeRep.name, badge, today: data.today }}
                 sheet={sheetFor(routeRep.id)}
                 header={(() => {

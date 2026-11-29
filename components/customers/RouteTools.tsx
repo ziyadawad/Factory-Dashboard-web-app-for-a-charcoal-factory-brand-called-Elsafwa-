@@ -578,7 +578,7 @@ export type SheetApi = {
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
 
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Map<string, ReviewEntry>;
   reps: Map<string, CustomersRep>;
@@ -595,9 +595,11 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   sheet?: SheetApi; // من شيتات المناديب - from the reps' sheets
   moves?: MoveApi; // 🔀 نقل لخط تاني - moving to another route
   printHead?: PrintHead; // 🖨️ طباعة كل مجموعة - printing each group
+  // 🗑️ سلة الخط جوه المراجعة (نفس التابين) - the route's basket inside the review (the same two tabs)
+  basket?: Omit<Parameters<typeof BasketView>[0], "enabled" | "onOpen">;
 }) {
   // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
-  const [tab, setTab] = useState<"open" | "done">("open");
+  const [tab, setTab] = useState<"open" | "done" | "basket">("open");
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -730,7 +732,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       }
       return n;
     });
-  const switchTab = (t: "open" | "done") => {
+  const switchTab = (t: "open" | "done" | "basket") => {
     setTab(t);
     setSelected(new Set());
     setFormFor(null);
@@ -865,9 +867,27 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         >
           ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length + doneConflicts.length + doneMissing.length)}</span>
         </button>
+        {basket && (
+          <button
+            type="button"
+            onClick={() => switchTab(tab === "basket" ? "open" : "basket")}
+            aria-pressed={tab === "basket"}
+            className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
+              tab === "basket" ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
+            }`}
+            title="عملاء الخط اللي في السلة — مستخبيين من المشاكل والمؤشرات، و«↩ رجّعه» بيرجّعه"
+          >
+            🗑️ السلة <span className="font-numbers text-brandOrange">{formatNumber(basket.entries.length)}</span>
+          </button>
+        )}
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
       {header}
+      {tab === "basket" && basket ? (
+        <div className="flex-1 min-h-0">
+          <BasketView {...basket} enabled={enabled} onOpen={onOpen} />
+        </div>
+      ) : (
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
         {tab === "done" ? (
           <>
@@ -1313,6 +1333,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           </>
         )}
       </div>
+      )}
       {/* شريط التحديد الجماعي - the bulk selection bar */}
       {ids.length > 0 && (
         <div className="shrink-0 flex items-center gap-2 rounded-2xl border border-brandOrange/50 bg-brandOrange/10 px-3 py-2">
@@ -1353,7 +1374,8 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
   onReason?: (id: string, reason: string) => void; // سبب اختياري بعدين - an optional reason, later
   routeName?: (repId: string) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
 }) {
-  const [tab, setTab] = useState<"wait" | "old">("wait");
+  // أول مرة: "تحت الانتظار"، ولو فاضي "من فترة كبيرة" - at first "waiting", or "long ago" when that's empty
+  const [picked, setTab] = useState<"wait" | "old" | null>(null);
   const [reasonFor, setReasonFor] = useState<{ id: string; anchor: DOMRect } | null>(null);
   // أيام بالتقويم (توقيت القاهرة): امبارح = 1 حتى لو عدّى أقل من 24 ساعة - calendar days (Cairo): yesterday = 1
   const cairoDay = (d: Date) => Date.parse(d.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
@@ -1367,6 +1389,7 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
   const sorted = entries.slice().sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   const wait = sorted.filter((e) => !isOld(e));
   const old = sorted.filter(isOld);
+  const tab = picked ?? (wait.length === 0 && old.length > 0 ? "old" : "wait");
   const list = tab === "wait" ? wait : old;
   const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
   const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
