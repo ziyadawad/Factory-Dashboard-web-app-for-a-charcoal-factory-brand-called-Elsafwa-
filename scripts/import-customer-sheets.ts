@@ -9,6 +9,10 @@
 //   + "مش لاقيهم في السيستم". التعديلات اللي انت عملتها بالإيد عمرها ما بتتمسح، واللي شلته مش بيرجع
 //   Writes to our Postgres (DATABASE_URL): "from the sheet" drafts + conflicts + not-found. Your own edits are never
 //   replaced, and what you removed doesn't come back
+// - من غير DATABASE_URL: بيبعت النتيجة لـ POST {DASHBOARD_URL}/api/customers/import-drafts (x-it-secret = IT_AGENT_SECRET
+//   في .env.local) والسيرفر بيكتبها. DASHBOARD_URL الافتراضي https://elsafwadashboard.vercel.app
+//   Without DATABASE_URL: posts the result to {DASHBOARD_URL}/api/customers/import-drafts (x-it-secret = IT_AGENT_SECRET
+//   from .env.local) and the server writes it. DASHBOARD_URL defaults to https://elsafwadashboard.vercel.app
 // - بيحط الحاجة الناقصة بس (عمره ما بيغيّر قيمة موجودة في ERPNext): الموبايل، المنطقة، العنوان، المحافظة، والمندوب للي ملوش
 //   Fills only what is missing (never changes an ERPNext value): mobile, area, address, governorate, and the rep if none
 // - تقرير محلي: reports/customer-sheets-import.json (reports/ مش في git) - a local report (reports/ is not committed)
@@ -21,12 +25,14 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { dashboardConfig } from "../config/dashboard.config.ts";
 import { normalizeArabic } from "../lib/arabic.ts";
-import { basketDatabaseUrl, customerStore, type SheetItem } from "../lib/customer-store.ts";
+import { applySheetImport, basketDatabaseUrl, customerStore, type SheetItem } from "../lib/customer-store.ts";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
 const SOURCE = "من الشيت"; // edited_by للمسودات اللي جاية من هنا - edited_by of the drafts made here
 const TIMEOUT_MS = 60000;
+const DASHBOARD_URL = (process.env.DASHBOARD_URL || "https://elsafwadashboard.vercel.app").trim().replace(/\/+$/, "");
+const REMOTE_TIMEOUT_MS = 300000;
 const GENERIC_TERRITORY = new Set(["All Territories", "Egypt", "Rest Of The World", "مصر"]);
 
 // ===== أسامي المناديب في الشيت ← id في sales.reps (المصنع = من غير مندوب) - sheet rep names → sales.reps id =====
@@ -370,11 +376,38 @@ const sameText = (a: string, b: string) => {
   return x === y || (!!x && !!y && (x.includes(y) || y.includes(x)));
 };
 
+// ===== من غير DATABASE_URL: عن طريق الداشبورد - without DATABASE_URL: through the dashboard =====
+function remote() {
+  const secret = (process.env.IT_AGENT_SECRET ?? "").trim();
+  if (!secret) return null;
+  const call = async (method: "GET" | "POST", body?: unknown) => {
+    const res = await fetch(`${DASHBOARD_URL}/api/customers/import-drafts`, {
+      method,
+      headers: { "x-it-secret": secret, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+    });
+    const text = await res.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    if (!res.ok) throw new Error(`${method} ${DASHBOARD_URL}/api/customers/import-drafts → ${res.status}: ${String(json.error ?? text.slice(0, 200))}`);
+    return json;
+  };
+  return {
+    pins: async () => new Map(((await call("GET")).pins ?? []) as [string, string][]),
+    apply: async (items: unknown[], fills: unknown[], by: string) => ((await call("POST", { items, fills, by })).written ?? []) as { id: string; keys: string[] }[],
+  };
+}
+
 async function main() {
   const { dryRun, dir } = args();
   const dbUrl = basketDatabaseUrl();
   const store = dbUrl ? customerStore() : null;
-  const write = !!store && !dryRun;
+  const via = store ? null : remote();
+  const write = (!!store || !!via) && !dryRun;
+  console.log(store ? "قاعدة البيانات: DATABASE_URL" : via ? `قاعدة البيانات: عن طريق ${DASHBOARD_URL}/api/customers/import-drafts` : "قاعدة البيانات: مفيش (DATABASE_URL / IT_AGENT_SECRET)");
   console.log(`شيتات المناديب: ${dir}`);
   const { records, stats } = await readSheets(dir);
   console.log(
@@ -383,7 +416,11 @@ async function main() {
   );
   if (stats.unknownReps.size) console.log(`  مناديب مش في sales.reps (من غير خط): ${Array.from(stats.unknownReps.entries()).map(([n, c]) => `${n} (${c})`).join("، ")}`);
 
-  const pins = store ? await store.pins().catch(() => new Map<string, string>()) : new Map<string, string>();
+  const pins = store
+    ? await store.pins().catch(() => new Map<string, string>())
+    : via
+      ? await via.pins() // لو فشل يقف هنا (السر غلط مثلا) قبل ERPNext - fails here (e.g. a bad secret) before ERPNext
+      : new Map<string, string>();
   console.log("ERPNext (قراية بس)...");
   const { customers, namedByName } = await loadErp(pins);
   const byId = new Map(customers.map((c) => [c.id, c]));
@@ -504,15 +541,13 @@ async function main() {
   // ===== الكتابة في Postgres بتاعنا (مش ERPNext) - writing to our Postgres (not ERPNext) =====
   let written = 0;
   if (write) {
-    const before = await store!.sheetItems();
-    const dismissed = new Set(before.filter((i) => i.kind === "fill" && i.status === "dismissed").map((i) => i.key));
-    await store!.replaceSheetItems(items);
-    for (const f of fills) {
-      const want = Object.fromEntries(Object.entries(f.fields).filter(([k]) => !dismissed.has(`fill:${f.id}:${k}`)));
-      const keys = await store!.sheetDraft(f.id, want, SOURCE);
+    const payload = fills.map((f) => ({ id: f.id, fields: f.fields }));
+    const done = store ? await applySheetImport(store, items, payload, SOURCE) : await via!.apply(items, payload, SOURCE);
+    const routeOf = new Map(fills.map((f) => [f.id, f.route]));
+    for (const { id, keys } of done) {
       written += keys.length;
       for (const k of keys) {
-        const s = routeStats(f.route);
+        const s = routeStats(routeOf.get(id) ?? "");
         s.fill[k as Field] += 1;
         if (k === "rep") s.newRep += 1;
       }
@@ -522,7 +557,7 @@ async function main() {
   }
 
   // ===== الملخص لكل خط - the summary per route =====
-  console.log(`\n${write ? "اتكتب" : "هيتكتب (من غير كتابة"}${write ? "" : dryRun ? ": --dry-run)" : ": DATABASE_URL مش موجود في .env.local — vercel env pull .env.local)"}`);
+  console.log(`\n${write ? "اتكتب" : "هيتكتب (من غير كتابة"}${write ? "" : dryRun ? ": --dry-run)" : ": DATABASE_URL أو IT_AGENT_SECRET مش موجودين في .env.local)"}`);
   const order = [...cfg.routes.map((r) => r.repId), ""].filter((r) => perRoute.has(r));
   for (const r of order) {
     const s = perRoute.get(r)!;

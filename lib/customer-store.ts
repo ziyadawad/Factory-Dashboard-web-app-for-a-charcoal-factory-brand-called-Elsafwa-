@@ -246,6 +246,34 @@ export function makeStore(query: Query) {
   };
 }
 
+// ===== كتابة نتيجة شيتات المناديب (السكريبت مباشرة، أو POST /api/customers/import-drafts) =====
+// ===== Writing a reps'-sheets run (by the script directly, or via POST /api/customers/import-drafts) =====
+// الحقول اللي اتشالت بالإيد (fill + dismissed) مش بترجع، وتعديلاتك عمرها ما بتتمسح (sheetDraft)
+// Fields removed by hand (fill + dismissed) don't come back; your own edits are never replaced (sheetDraft)
+export type SheetFill = { id: string; fields: DraftFields };
+export async function applySheetImport(
+  store: ReturnType<typeof makeStore>,
+  items: Omit<SheetItem, "status" | "by" | "at">[],
+  fills: SheetFill[],
+  by: string
+): Promise<{ id: string; keys: string[] }[]> {
+  const before = await store.sheetItems();
+  const dismissed = new Set(before.filter((i) => i.kind === "fill" && i.status === "dismissed").map((i) => i.key));
+  await store.replaceSheetItems(items);
+  const out: { id: string; keys: string[] }[] = [];
+  // 8 عملاء في نفس الوقت (كل واحد صف لوحده) - 8 customers at a time (each is its own row)
+  for (let i = 0; i < fills.length; i += 8) {
+    const done = await Promise.all(
+      fills.slice(i, i + 8).map(async (f) => {
+        const want = Object.fromEntries(Object.entries(f.fields).filter(([k]) => !dismissed.has(`fill:${f.id}:${k}`))) as DraftFields;
+        return { id: f.id, keys: await store.sheetDraft(f.id, want, by) };
+      })
+    );
+    out.push(...done);
+  }
+  return out;
+}
+
 // ===== الاتصال الحقيقي (Neon) - the real connection (Neon) =====
 function envEndingWith(suffix: string): string | undefined {
   const key = Object.keys(process.env).find((k) => k.endsWith(suffix) && process.env[k]);
