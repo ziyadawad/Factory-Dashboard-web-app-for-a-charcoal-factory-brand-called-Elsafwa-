@@ -46,9 +46,15 @@ export const H = {
 const MOVE_FACTORY = "__factory__";
 const MOVE_DIST = "__dist__";
 
-// CSV بـ UTF-8 BOM (عشان العربي يتقري صح) وكل خانة بين علامتين - CSV with a UTF-8 BOM (Arabic reads right), every cell quoted
+// CSV بـ UTF-8 BOM (عشان العربي يتقري صح)، والعلامتين بس للخانة اللي محتاجاهم (فاصلة / علامة / سطر جديد / مسافة على الطرف).
+// ERPNext بيقرا الـ BOM كحرف، فلو أول خانة متقفلة بعلامتين بيشوف "Territory Name" بالعلامتين ومش بيطابقها.
+// CSV with a UTF-8 BOM (Arabic reads right), quoting only the cells that need it (comma / quote / newline / edge space).
+// ERPNext keeps the BOM as a character, so a quoted first header became the literal `"Territory Name"` and never matched.
 export function csv(header: string[], rows: string[][]): string {
-  const cell = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const cell = (v: string) => {
+    const s = String(v ?? "");
+    return /[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
   return "﻿" + [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
