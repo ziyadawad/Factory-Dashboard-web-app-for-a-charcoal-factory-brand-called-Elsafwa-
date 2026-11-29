@@ -515,7 +515,7 @@ export type SheetApi = {
   missing: SheetMissing[];
   byId: Map<string, CustomerRow>;
   onConflict: (keys: string[], choice: "sheet" | "erp" | "") => void;
-  onMissing: (key: string, isNew: boolean) => void;
+  onMissing: (key: string, status: SheetMissing["status"]) => void; // "" رجّعه، new = عميل جديد، dismissed = سيبه - back / new / skip
 };
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
@@ -548,22 +548,75 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...(sheet && sheet.filled.length ? [{ key: "sheet" as const, icon: "📄", label: "اتملا من الشيت (أكّد بـ ✓ تمام أو عدّل)", rows: sheet.filled }] : []),
     ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
   ];
-  const openRows = (s: Section) => s.rows.filter((r) => !reviewed.has(r.id));
+  // اتعدّل = فيه حقل انت عدّلته (مش بس "من الشيت")، زي تقدم المراجعة - edited = a field you edited (as the review progress)
+  const isEdited = (id: string) => {
+    const d = drafts.map.get(id);
+    return !!d && Object.keys(d.fields).some((k) => !d.sheet?.includes(k));
+  };
+  // لسه محتاج مراجعة: مش ✓ تمام ومش متعدّل (السلة والنقل بيطلّعوه من الخط أصلًا). اللي فورم التعديل بتاعه مفتوح بيفضل لحد ما تقفله
+  // Still open: not ✓ تمام and not edited (basket / move take him out of the route). One with the edit form open stays until closed
+  const openRows = (s: Section) => s.rows.filter((r) => r.id === formFor || (!reviewed.has(r.id) && !isEdited(r.id)));
   // مندوب من الشيت (لعميل ملوش مندوب) - a sheet rep (for a customer with no rep)
   const sheetRepOf = (r: CustomerRow) => {
     const d = drafts.map.get(r.id);
     return d?.sheet?.includes("rep") ? d.fields.rep : undefined;
   };
-  // اللي اتراجعوا (من غير تكرار، الأحدث الأول) - the reviewed ones (deduped, newest first)
+  // اللي اتراجعوا: ✓ تمام أو اتعدّلوا (من غير تكرار، الأحدث الأول) - reviewed: ✓ تمام or edited (deduped, newest first)
+  const doneAt = (id: string) => reviewed.get(id)?.at ?? drafts.map.get(id)?.at ?? "";
   const doneRows = (() => {
     const m = new Map<string, CustomerRow>();
-    for (const s of sections) for (const r of s.rows) if (reviewed.has(r.id)) m.set(r.id, r);
-    return Array.from(m.values()).sort((a, b) => (reviewed.get(b.id)?.at ?? "").localeCompare(reviewed.get(a.id)?.at ?? ""));
+    for (const s of sections) for (const r of s.rows) if (reviewed.has(r.id) || isEdited(r.id)) m.set(r.id, r);
+    return Array.from(m.values()).sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)));
   })();
   const openConflicts = (sheet?.conflicts ?? []).filter((c) => c.status === "");
   const doneConflicts = (sheet?.conflicts ?? []).filter((c) => c.status !== "");
-  const missing = sheet?.missing ?? [];
+  const missing = (sheet?.missing ?? []).filter((m) => m.status === "");
+  const doneMissing = (sheet?.missing ?? []).filter((m) => m.status !== "");
   const hinted = openConflicts.filter((c) => hintOf(c));
+
+  // ===== التابات: تاب لكل مجموعة لسه فيها حاجة - the tabs: one per group that still has items =====
+  type GroupKey = Section["key"] | "conflicts" | "missing";
+  const groups: { key: GroupKey; icon: string; label: string; count: number; tone?: string }[] = [
+    ...sections.map((i) => ({ key: i.key, icon: i.icon, label: i.key === "sheet" ? "اتملا من الشيت" : i.label, count: openRows(i).length })),
+    ...(sheet ? [{ key: "conflicts" as const, icon: "⚠", label: "مختلف عن الشيت", count: openConflicts.length, tone: "border-statusAmber/50" }] : []),
+    ...(sheet ? [{ key: "missing" as const, icon: "🔎", label: "مش لاقيهم في السيستم", count: missing.length, tone: "border-sky-400/50" }] : []),
+  ];
+  const live = groups.filter((g) => g.count > 0);
+  const [active, setActive] = useState<GroupKey | null>(null);
+  const current = live.find((g) => g.key === active)?.key ?? live[0]?.key ?? null;
+  const pick = (k: GroupKey) => {
+    setActive(k);
+    setSelected(new Set());
+    setFormFor(null);
+  };
+  // "✓ خلصت: …" لما مجموعة توصل لصفر بعد حاجة عملتها، والتاب بينط للي بعدها
+  // "✓ خلصت: …" when a group reaches zero after an action of yours; the tab jumps to the next one
+  const [toast, setToast] = useState<string | null>(null);
+  const lastAct = useRef(0);
+  const prevCounts = useRef<Map<GroupKey, number> | null>(null);
+  const countsKey = groups.map((g) => `${g.key}:${g.count}`).join("|");
+  useEffect(() => {
+    const prev = prevCounts.current;
+    prevCounts.current = new Map(groups.map((g) => [g.key, g.count]));
+    if (!prev) return;
+    const finished = groups.filter((g) => g.count === 0 && (prev.get(g.key) ?? 0) > 0);
+    if (finished.length === 0) return;
+    // من حاجة انت عملتها (مش أول تحميل للداتا) - from your own action (not the first data load)
+    if (Date.now() - lastAct.current < 20_000) setToast(`✓ خلصت: ${finished.map((g) => g.label).join("، ")}`);
+    const was = active ?? groups.find((g) => (prev.get(g.key) ?? 0) > 0)?.key;
+    if (was && finished.some((g) => g.key === was)) {
+      const at = groups.findIndex((g) => g.key === was);
+      const next = [...groups.slice(at + 1), ...groups.slice(0, at)].find((g) => g.count > 0);
+      setActive(next?.key ?? null);
+      setSelected(new Set());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countsKey]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
   const toggleIn = (set: (f: (s: Set<string>) => Set<string>) => void, id: string) =>
     set((s) => {
       const n = new Set(s);
@@ -669,27 +722,36 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   );
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2">
-      {/* العدد لكل نوع (الضغط بينزل للقسم) + "✅ اتراجعوا" - the count per type + the reviewed tab */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2">
+    <div
+      className="h-full min-h-0 flex flex-col gap-2"
+      onPointerDownCapture={() => (lastAct.current = Date.now())}
+      onKeyDownCapture={() => (lastAct.current = Date.now())}
+    >
+      {toast && (
+        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[90] rounded-2xl border border-statusGreen/60 bg-card px-5 py-2.5 text-[16px] font-extrabold text-statusGreen shadow-2xl">
+          {toast}
+        </div>
+      )}
+      {/* تاب لكل مجموعة لسه فيها حاجة (اللي خلصت بتختفي) + "✅ اتراجعوا" - a tab per non-empty group + the reviewed tab */}
+      <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
         {tab === "open" ? (
-          <>
-            {sections.map((i) => (
-              <a key={i.key} href={`#issue-${i.key}`} className="rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-                {i.icon} {i.label} <span className="font-numbers text-brandOrange">{formatNumber(openRows(i).length)}</span>
-              </a>
-            ))}
-            {sheet && sheet.conflicts.length > 0 && (
-              <a href="#issue-sheet-conflicts" className="rounded-full border border-statusAmber/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-                ⚠ مختلف عن الشيت <span className="font-numbers text-brandOrange">{formatNumber(openConflicts.length)}</span>
-              </a>
-            )}
-            {missing.length > 0 && (
-              <a href="#issue-sheet-missing" className="rounded-full border border-sky-400/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-                🔎 مش لاقيهم في السيستم <span className="font-numbers text-brandOrange">{formatNumber(missing.length)}</span>
-              </a>
-            )}
-          </>
+          live.map((g) => {
+            const on = g.key === current;
+            return (
+              <button
+                key={g.key}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => pick(g.key)}
+                className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+                  on ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : `${g.tone ?? "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
+                }`}
+              >
+                {g.icon} {g.label} <span className={`font-numbers ${on ? "text-white" : "text-brandOrange"}`}>{formatNumber(g.count)}</span>
+              </button>
+            );
+          })
         ) : (
           <button type="button" onClick={() => switchTab("open")} className="flex items-center gap-1 rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
             <ArrowRight size={15} /> رجوع للمشاكل
@@ -702,9 +764,9 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           className={`ms-auto rounded-full border px-3 py-1 text-[14px] font-bold ${
             tab === "done" ? "border-statusGreen bg-statusGreen/20 text-white" : "border-statusGreen/50 bg-card text-gray-200 hover:bg-statusGreen/10"
           }`}
-          title="اللي اتعمله ✓ تمام — بيطلعوا من المشاكل، وتقدر ترجّعهم للمراجعة"
+          title="اللي اتعمله ✓ تمام أو اتعدّل أو اتحسم — بيطلعوا من المشاكل، وتقدر ترجّعهم للمراجعة"
         >
-          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length)}</span>
+          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length + doneConflicts.length + doneMissing.length)}</span>
         </button>
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
@@ -716,7 +778,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
             <section>
               <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
                 ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
-                <span className="ms-2 text-[12px] text-gray-400 font-bold">اتعملهم ✓ تمام — «↩ رجّعه للمراجعة» بيرجّعه لقايمة المشاكل</span>
+                <span className="ms-2 text-[12px] text-gray-400 font-bold">اتعملهم ✓ تمام أو اتعدّلوا — «↩ رجّعه للمراجعة» بيرجّعه لقايمة المشاكل</span>
               </h3>
               {doneRows.length === 0 ? (
                 <p className="text-center text-gray-500 py-10">لسه مفيش حد اتراجع</p>
@@ -736,7 +798,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                   </thead>
                   <tbody>
                     {doneRows.map((r) => {
-                      const e = reviewed.get(r.id);
+                      const e = reviewed.get(r.id) ?? (drafts.map.get(r.id) ? { by: drafts.map.get(r.id)!.by, at: drafts.map.get(r.id)!.at } : undefined);
+                      const ok = reviewed.has(r.id);
                       return (
                         <tr key={r.id} className="hover:bg-white/5">
                           {nameCell(r)}
@@ -747,9 +810,21 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                           <td className={`${td} rv-opt text-gray-300 truncate`}>{e?.by || "—"}</td>
                           <td className={`${td} text-gray-300 truncate`} title={e?.by ? `راجعه: ${e.by}` : undefined}>{atText(e?.at ?? "")}</td>
                           <td className={td}>
-                            <button type="button" disabled={!enabled} onClick={() => onUnreview([r.id])} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}>
-                              ↩ رجّعه للمراجعة
-                            </button>
+                            {ok ? (
+                              <button type="button" disabled={!enabled} onClick={() => onUnreview([r.id])} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}>
+                                ↩ رجّعه للمراجعة
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!drafts.enabled}
+                                onClick={() => window.confirm(`شيل كل تعديلات "${r.name}" ويرجع للمراجعة؟`) && drafts.undo(r.id)}
+                                className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
+                                title="اتعدّل — شيل تعديلاته ويرجع لقايمة المشاكل"
+                              >
+                                ✏️ اتعدّل · ↶ شيله
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -766,10 +841,44 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                 {conflictTable(doneConflicts)}
               </section>
             )}
+            {sheet && doneMissing.length > 0 && (
+              <section>
+                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
+                  🔎 اتحسم من «مش لاقيهم في السيستم» <span className="text-gray-400 font-numbers">({formatNumber(doneMissing.length)})</span>
+                </h3>
+                <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+                  <tbody>
+                    {doneMissing.map((m) => (
+                      <tr key={m.key} className="hover:bg-white/5">
+                        <td className="px-1.5 py-1 border-b border-cardBorder/60 text-white font-semibold">
+                          <span className="line-clamp-2 break-words leading-snug" title={m.name}>{m.name}</span>
+                        </td>
+                        <td className={`${td} font-numbers text-gray-300 truncate`} dir="ltr" style={{ width: 140 }}>{m.mobiles[0] ?? "—"}</td>
+                        <td className={`${td} text-[13px] font-bold truncate ${m.status === "new" ? "text-statusGreen" : "text-gray-400"}`} style={{ width: 220 }}>
+                          {m.status === "new" ? "✓ عميل جديد (في ملف الرفع)" : "✓ اتساب"}
+                        </td>
+                        <td className={td} style={{ width: 130 }}>
+                          <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, "")} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`} title="رجّعه للمراجعة">
+                            ↩ رجّعه
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
           </>
+        ) : current === null ? (
+          // كله اتراجع - everything is reviewed
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
+            <p className="text-[40px] leading-none">🎉</p>
+            <p className="text-[24px] font-extrabold text-white">{routeOf ? "كل الخطوط اتراجعت" : "الخط ده اتراجع كله"}</p>
+            <p className="text-[14px] text-gray-400">{routeOf ? "" : "زرار «📦 خلصت مراجعة الخط — حمّل ملف الرفع» فوق اتفتح"}</p>
+          </div>
         ) : (
           <>
-            {sections.map((i) => {
+            {sections.filter((i) => i.key === current).map((i) => {
               const rows = openRows(i);
               const isSheet = i.key === "sheet";
               const isConflict = i.key === "conflict";
@@ -955,8 +1064,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                 </section>
               );
             })}
-            {sheet && sheet.conflicts.length > 0 && (
-              <section id="issue-sheet-conflicts" className="scroll-mt-2">
+            {sheet && current === "conflicts" && (
+              <section>
                 <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
                   ⚠ مختلف عن الشيت <span className="text-gray-400 font-numbers">({formatNumber(openConflicts.length)})</span>
                   <span className="text-[12px] text-gray-400 font-bold">ERPNext مش بيتغير غير لو دوست «خد الشيت» (بيبقى تعديل في ملف الرفع)</span>
@@ -971,14 +1080,14 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                     </button>
                   )}
                 </h3>
-                {openConflicts.length === 0 ? <p className="text-statusGreen text-[14px] px-2">كله اتحسم ✅ (اللي اتحسم في «✅ اتراجعوا»)</p> : conflictTable(openConflicts)}
+                {conflictTable(openConflicts)}
               </section>
             )}
-            {sheet && missing.length > 0 && (
-              <section id="issue-sheet-missing" className="scroll-mt-2">
+            {sheet && current === "missing" && (
+              <section>
                 <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
                   🔎 مش لاقيهم في السيستم <span className="text-gray-400 font-numbers">({formatNumber(missing.length)})</span>
-                  <span className="ms-2 text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — أو «➕ عميل جديد» يتضاف في ملف الرفع</span>
+                  <span className="ms-2 text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — «➕ عميل جديد» يتضاف في ملف الرفع، أو «✓ سيبه» لو اتلاقى / مش محتاجه</span>
                 </h3>
                 <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
                   <thead>
@@ -994,7 +1103,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                   </thead>
                   <tbody>
                     {missing.map((m) => (
-                      <tr key={m.key} className={m.status === "new" ? "bg-statusGreen/[0.06]" : "hover:bg-white/5"}>
+                      <tr key={m.key} className="hover:bg-white/5">
                         <td className="px-1.5 py-1 border-b border-cardBorder/60 text-white font-semibold">
                           <span className="line-clamp-2 break-words leading-snug" title={m.name}>{m.name}</span>
                         </td>
@@ -1021,18 +1130,14 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                           )}
                         </td>
                         <td className={td}>
-                          {m.status === "new" ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="text-[12px] font-bold text-statusGreen">✓ عميل جديد</span>
-                              <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, false)} className="text-[13px] text-gray-400 hover:text-white disabled:opacity-40" title="شيله من ملف الرفع" aria-label="شيله من ملف الرفع">
-                                ↶
-                              </button>
-                            </span>
-                          ) : (
-                            <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, true)} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
+                          <div className="flex items-center gap-1 justify-end">
+                            <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, "new")} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
                               ➕ عميل جديد
                             </button>
-                          )}
+                            <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, "dismissed")} className={`${act} border-cardBorder text-gray-300 hover:bg-white/5`} title="اتلاقى في السيستم / مش محتاجه — مش هيتضاف">
+                              ✓ سيبه
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

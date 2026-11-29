@@ -37,7 +37,7 @@ function sheetView(items: SheetItem[]): { conflicts: SheetConflict[]; missing: S
         area: str(i.data.area), address: str(i.data.address), governorate: str(i.data.governorate), rep: str(i.data.rep),
         first: str(i.data.first), last: str(i.data.last), reason: i.data.reason === "ambiguous" ? "ambiguous" : "notFound",
         candidates: Array.isArray(i.data.candidates) ? (i.data.candidates as { id: string; name: string }[]) : [],
-        status: i.status === "new" ? "new" : "",
+        status: i.status === "new" || i.status === "dismissed" ? i.status : "",
       })),
   };
 }
@@ -131,12 +131,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "database failed" }, { status: 502, headers: NO_STORE });
     }
   }
-  // { action: "sheetMissing", key, isNew: boolean, by }  "عميل جديد" (في ملف الرفع) أو رجّعه - a new customer (in the upload file) or back
+  // { action: "sheetMissing", key, status: "" | "new" | "dismissed", by }  "عميل جديد" (في ملف الرفع) أو رجّعه - a new customer (in the upload file) or back
   if (action === "sheetMissing") {
     const key = clean(body.key, 300);
     const item = (await store.sheetItems()).find((i) => i.key === key && i.kind === "missing");
     if (!item) return NextResponse.json({ error: "unknown item" }, { status: 404, headers: NO_STORE });
-    await store.setSheetStatus(key, body.isNew ? "new" : "", by);
+    // status: "" رجّعه، new = عميل جديد، dismissed = سيبه (isNew القديمة لسه شغالة) - back / new / skip (the old isNew still works)
+    const status = body.status === "new" || body.status === "dismissed" || body.status === "" ? body.status : body.isNew ? "new" : "";
+    await store.setSheetStatus(key, status, by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
 

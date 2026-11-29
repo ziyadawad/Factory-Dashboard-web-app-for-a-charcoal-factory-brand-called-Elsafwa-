@@ -1508,7 +1508,7 @@ export default function CustomersPage() {
         missing: (sh?.missing ?? []).filter((m) => route === null || m.route === route),
         byId: rawById,
         onConflict: (keys, choice) => void postBasket({ action: "sheetConflict", keys, choice, by: reviewerName() }),
-        onMissing: (key, isNew) => void postBasket({ action: "sheetMissing", key, isNew, by: reviewerName() }),
+        onMissing: (key, status) => void postBasket({ action: "sheetMissing", key, status, by: reviewerName() }),
       };
     },
     [basketData, all, rawById, routeIdsOf, postBasket]
@@ -1524,8 +1524,10 @@ export default function CustomersPage() {
       const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
       // "⚠ مختلف عن الشيت" لازم يتحسم (خد الشيت / سيب السيستم) - every conflict must be decided
       const conflicts = sh?.conflicts ?? [];
-      const open = conflicts.filter((c) => c.status === "").length;
-      const total = issueIds.size + inBasket + conflicts.length;
+      // "🔎 مش لاقيهم في السيستم" كمان لازم يتحسم (➕ عميل جديد / ✓ سيبه) - every missing one must be decided too
+      const missing = sh?.missing ?? [];
+      const open = conflicts.filter((c) => c.status === "").length + missing.filter((m) => m.status === "").length;
+      const total = issueIds.size + inBasket + conflicts.length + missing.length;
       const done = total - ids.size - open;
       return { ...rt, issues, count: ids.size + open, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
     });

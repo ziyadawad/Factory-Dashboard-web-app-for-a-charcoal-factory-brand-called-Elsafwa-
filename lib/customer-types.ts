@@ -92,7 +92,7 @@ export type SheetMissing = {
   last: string;
   reason: "ambiguous" | "notFound";
   candidates: { id: string; name: string }[];
-  status: "" | "new";
+  status: "" | "new" | "dismissed"; // dismissed = «✓ سيبه» (اتلاقى / مش محتاجه) - skipped
 };
 export type BasketData = {
   enabled: boolean;
