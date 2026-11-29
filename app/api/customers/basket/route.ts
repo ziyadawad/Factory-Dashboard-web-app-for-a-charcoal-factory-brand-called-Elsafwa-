@@ -177,6 +177,19 @@ export async function POST(request: NextRequest) {
     for (const id of ids) await store.setDraft(id, { rep: to }, by);
     return NextResponse.json(await full(), { headers: NO_STORE });
   }
+  // نفس التعديل (المنطقة / النوع) لكذا عميل: { action: "draftMany", ids, fields: { area?, segment? }, by }
+  // The same edit (area / type) for many customers
+  if (action === "draftMany") {
+    const raw = (body.fields ?? {}) as Record<string, unknown>;
+    const fields: DraftFields = {};
+    if (typeof raw.area === "string" && raw.area.trim()) fields.area = clean(raw.area, 80);
+    if (raw.segment === "جملة" || raw.segment === "قطاعي") fields.segment = raw.segment;
+    const ids = Array.isArray(body.ids) ? Array.from(new Set(body.ids.map((x) => clean(x, 200)).filter(Boolean))).slice(0, MAX_IDS) : [];
+    if (ids.length === 0 || Object.keys(fields).length === 0) return NextResponse.json({ error: "nothing to save" }, { status: 400, headers: NO_STORE });
+    for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
+    for (const id of ids) await store.setDraft(id, fields, by);
+    return NextResponse.json(await full(), { headers: NO_STORE });
+  }
   // بعد الرفع على ERPNext: مراجعة كل التعديلات (اللي اتطابق بيتشال) - after the ERPNext import: re-check every draft
   // { action: "verify", route? } (route = تعديلات الخط ده بس - that route's edits only)
   if (action === "verify") {

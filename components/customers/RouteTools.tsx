@@ -12,6 +12,7 @@ import { isMisfit } from "@/lib/customer-insights";
 import type { BasketEntry, CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
 import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
+import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
 
 const cfg = dashboardConfig.customers;
 const REVIEWER_KEY = "elsafwa:reviewer";
@@ -56,6 +57,7 @@ export type DraftApi = {
   enabled: boolean;
   directWrite: boolean;
   save: (id: string, fields: DraftFields) => Promise<boolean>;
+  saveMany: (ids: string[], fields: DraftFields) => Promise<boolean>; // نفس التعديل لكذا عميل - the same edit for many
   undo: (id: string) => void;
 };
 type FieldKey = keyof DraftFields;
@@ -659,7 +661,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   const [tab, setTab] = useState<"open" | "done" | "basket">("open");
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS); // فلاتر الجدول الظاهر - the shown table's filters
   // الأقسام: المشاكل + "📄 اتملا من الشيت" - the sections: the problems + "filled from the sheet"
   type Section = { key: IssueKey | "sheet"; icon: string; label: string; rows: CustomerRow[] };
   const sections: Section[] = [
@@ -749,9 +751,15 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   const isProblem = (k: GroupKey | null): k is ProblemKey => !!k && k !== "conflicts" && k !== "missing";
   const [active, setActive] = useState<GroupKey | null>(null);
   const current = live.find((g) => g.key === active)?.key ?? live[0]?.key ?? null;
+  // الجدول الظاهر (قبل وبعد الفلتر) والتحديد عليه - the shown table (before / after the filters) and its selection
+  const currentSection = tab === "open" ? sections.find((s) => s.key === current) : undefined;
+  const tableAll = tab === "done" ? doneRows : currentSection ? openRows(currentSection) : [];
+  const tableRows = filterRows(tableAll, filters);
+  const sel = useRowSelection(tableRows.map((r) => r.id));
+  const ids = sel.ids;
   const pick = (k: GroupKey) => {
     setActive(k);
-    setSelected(new Set());
+    sel.clear();
     setFormFor(null);
   };
   // "✓ خلصت: …" لما مجموعة توصل لصفر بعد حاجة عملتها، والتاب بينط للي بعدها
@@ -773,7 +781,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       const at = groups.findIndex((g) => g.key === was);
       const next = [...groups.slice(at + 1), ...groups.slice(0, at)].find((g) => g.count > 0);
       setActive(next?.key ?? null);
-      setSelected(new Set());
+      sel.clear();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [countsKey]);
@@ -789,22 +797,16 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       else n.add(id);
       return n;
     });
-  const toggleAll = (rows: CustomerRow[]) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      const allOn = rows.every((r) => n.has(r.id));
-      for (const r of rows) {
-        if (allOn) n.delete(r.id);
-        else n.add(r.id);
-      }
-      return n;
-    });
   const switchTab = (t: "open" | "done" | "basket") => {
     setTab(t);
-    setSelected(new Set());
+    sel.clear();
     setFormFor(null);
   };
-  const ids = Array.from(selected);
+  // نقل جماعي بتأكيد العدد - a bulk move with a count confirm
+  const bulkMoves: MoveApi | undefined = moves && {
+    ...moves,
+    move: (list, to) => (confirmBulk(`هتنقل لـ ${moves.label(to)}`, list.length) ? moves.move(list, to) : Promise.resolve(false)),
+  };
   const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
   const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center";
   const act = "px-1.5 py-0.5 rounded-lg border text-[13px] font-bold whitespace-nowrap disabled:opacity-40";
@@ -951,10 +953,16 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       {header}
       {tab === "basket" && basket ? (
         <div className="flex-1 min-h-0">
-          <BasketView {...basket} enabled={enabled} onOpen={onOpen} />
+          <BasketView {...basket} enabled={enabled} onOpen={onOpen} moves={moves} drafts={drafts} />
         </div>
       ) : (
-      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
+      <>
+      {(tab === "done" || currentSection) && tableAll.length > 0 && <FilterBar rows={tableAll} value={filters} onChange={setFilters} shown={tableRows.length} />}
+      <div
+        className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4 outline-none focus-visible:border-brandOrange/60"
+        tabIndex={0}
+        onKeyDown={sel.onTableKey}
+      >
         {tab === "done" ? (
           // ✅ اتراجعوا: قايمة واحدة، العميل مرة واحدة - one list, each customer once
           <section>
@@ -975,6 +983,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
               <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
                 <thead>
                   <tr>
+                    <SelectAllHead sel={sel} className={th} />
                     <th className={`${th} text-start`}>الاسم</th>
                     <th className={th} style={{ width: 120 }}>المنطقة</th>
                     <th className={th} style={{ width: 118 }}>الموبايل</th>
@@ -986,11 +995,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                   </tr>
                 </thead>
                 <tbody>
-                  {doneRows.map((r) => {
+                  {tableRows.map((r, index) => {
                     const when = doneAt(r.id);
                     const undoable = (reviewed.get(r.id)?.size ?? 0) > 0 || settledOf(r.id).length > 0;
                     return (
                       <tr key={r.id} className="hover:bg-white/5">
+                        <SelectCell sel={sel} index={index} id={r.id} label={r.name} />
                         {nameCell(r)}
                         <EditCell r={r} k="area" api={drafts} />
                         <EditCell r={r} k="mobile" api={drafts} />
@@ -1054,7 +1064,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         ) : (
           <>
             {sections.filter((i) => i.key === current).map((i) => {
-              const rows = openRows(i);
+              const rows = tableRows;
               const isSheet = i.key === "sheet";
               const isConflict = i.key === "conflict";
               // الأعمدة اللي ظاهرة دايمًا (للـ colSpan) - always-visible columns (for the colSpan)
@@ -1076,14 +1086,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                       }))}
                   </h3>
                   {rows.length === 0 ? (
-                    <p className="text-statusGreen text-[14px] px-2">كله تمام ✅</p>
+                    <p className="text-gray-400 text-[14px] px-2 py-6 text-center">مفيش حد بالفلاتر دي</p>
                   ) : (
                     <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
                       <thead>
                         <tr>
-                          <th className={th} style={{ width: 30 }}>
-                            <input type="checkbox" aria-label="تحديد الكل" checked={rows.every((r) => selected.has(r.id))} onChange={() => toggleAll(rows)} />
-                          </th>
+                          <SelectAllHead sel={sel} className={th} />
                           <th className={`${th} text-start`}>الاسم</th>
                           {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
                           <th className={th} style={{ width: 125 }}>المنطقة ✎</th>
@@ -1102,16 +1110,14 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                         </tr>
                       </thead>
                       <tbody>
-                        {rows.map((r) => {
+                        {rows.map((r, index) => {
                           const drafted = drafts.map.has(r.id);
                           const sheetRep = isSheet ? drafts.map.get(r.id)?.fields.rep : undefined;
                           const open = expanded.has(r.id);
                           return (
                             <Fragment key={r.id}>
                               <tr className={`hover:bg-white/5 ${drafted ? "bg-statusAmber/[0.06]" : ""}`}>
-                                <td className={td}>
-                                  <input type="checkbox" aria-label={`تحديد ${r.name}`} checked={selected.has(r.id)} onChange={() => toggleIn(setSelected, r.id)} />
-                                </td>
+                                <SelectCell sel={sel} index={index} id={r.id} label={r.name} />
                                 {nameCell(
                                   r,
                                   <button
@@ -1376,32 +1382,70 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           </>
         )}
       </div>
+      </>
       )}
       {/* شريط التحديد الجماعي - the bulk selection bar */}
-      {ids.length > 0 && (
-        <div className="shrink-0 flex items-center gap-2 rounded-2xl border border-brandOrange/50 bg-brandOrange/10 px-3 py-2">
-          <span className="font-bold text-white">تم تحديد {formatNumber(ids.length)} عميل</span>
-          <button type="button" disabled={!enabled} onClick={() => { onBasket(ids); setSelected(new Set()); }} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40">
-            📦 نقل للسلة
-          </button>
+      {tab !== "basket" && (
+        <BulkBar count={ids.length} onClear={sel.clear}>
+          {tab === "open" && isProblem(current) && (
+            <button
+              type="button"
+              disabled={!enabled}
+              onClick={() => {
+                if (!confirmBulk(`✓ تمام (${OK_TITLE[current]})`, ids.length)) return;
+                onReview(ids, current);
+                sel.clear();
+              }}
+              title={OK_TITLE[current]}
+              className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+            >
+              ✓ تمام
+            </button>
+          )}
+          {tab === "done" && (
+            <button
+              type="button"
+              disabled={!enabled}
+              onClick={() => {
+                if (!confirmBulk("↩ هترجّعهم للمراجعة", ids.length)) return;
+                onUnreview(ids);
+                const keys = ids.flatMap((id) => settledOf(id).map((c) => c.key));
+                if (keys.length) sheet?.onConflict(keys, "");
+                sel.clear();
+              }}
+              className={`${bulkBtn} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
+            >
+              ↩ رجّعهم للمراجعة
+            </button>
+          )}
           <button
             type="button"
-            disabled={!enabled || !isProblem(current)}
-            onClick={() => { if (isProblem(current)) onReview(ids, current); setSelected(new Set()); }}
-            title={isProblem(current) ? OK_TITLE[current] : undefined}
-            className="px-3 py-1 rounded-xl border border-statusGreen/50 text-statusGreen font-bold disabled:opacity-40"
+            disabled={!enabled}
+            onClick={() => {
+              if (!confirmBulk("📦 هتنقل للسلة", ids.length)) return;
+              onBasket(ids);
+              sel.clear();
+            }}
+            className={`${bulkBtn} border-brandOrange/60 text-brandOrange hover:bg-brandOrange/10`}
           >
-            ✓ تمام
+            📦 السلة
           </button>
-          {moves && (
-            <MoveButton ids={ids} api={moves} onDone={() => setSelected(new Set())} className="px-3 py-1 rounded-xl border border-statusAmber/60 text-statusAmber font-bold disabled:opacity-40" title="انقل العملاء المحددين لخط تاني">
-              🔀 نقل المحددين لـ…
+          {bulkMoves && (
+            <MoveButton ids={ids} api={bulkMoves} onDone={sel.clear} className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`} title="انقل المحددين لخط تاني">
+              🔀 نقل لخط…
             </MoveButton>
           )}
-          <button type="button" onClick={() => setSelected(new Set())} className="ms-auto px-3 py-1 rounded-xl border border-cardBorder text-gray-300">
-            إلغاء التحديد
-          </button>
-        </div>
+          <BulkEdit
+            ids={ids}
+            areas={drafts.areas}
+            disabled={!drafts.enabled}
+            onApply={async (fields) => {
+              const ok = await drafts.saveMany(ids, fields);
+              if (ok) sel.clear();
+              return ok;
+            }}
+          />
+        </BulkBar>
       )}
     </div>
   );
@@ -1413,7 +1457,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 // Two tabs: "waiting" (moved recently, under basketWaitDays: check with the rep) and "long ago" (basketWaitDays+ in the
 // basket, or no purchase for basketNoBuyDays+: candidates to close in ERPNext)
 const DAY_MS = 86_400_000;
-export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, onReason, routeName }: {
+export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, onReason, routeName, moves, drafts }: {
   entries: BasketEntry[];
   byId: Map<string, CustomerRow>;
   enabled: boolean;
@@ -1422,9 +1466,12 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
   onDisable: (id: string, name: string) => void;
   onReason?: (id: string, reason: string) => void; // سبب اختياري بعدين - an optional reason, later
   routeName?: (repId: string) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
+  moves?: MoveApi; // 🔀 نقل جماعي - a bulk move
+  drafts?: DraftApi; // ✏️ تعديل جماعي - a bulk edit
 }) {
   // أول مرة: "تحت الانتظار"، ولو فاضي "من فترة كبيرة" - at first "waiting", or "long ago" when that's empty
   const [picked, setTab] = useState<"wait" | "old" | null>(null);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [reasonFor, setReasonFor] = useState<{ id: string; anchor: DOMRect } | null>(null);
   // أيام بالتقويم (توقيت القاهرة): امبارح = 1 حتى لو عدّى أقل من 24 ساعة - calendar days (Cairo): yesterday = 1
   const cairoDay = (d: Date) => Date.parse(d.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
@@ -1439,7 +1486,18 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
   const wait = sorted.filter((e) => !isOld(e));
   const old = sorted.filter(isOld);
   const tab = picked ?? (wait.length === 0 && old.length > 0 ? "old" : "wait");
-  const list = tab === "wait" ? wait : old;
+  const tabList = tab === "wait" ? wait : old;
+  // الفلاتر على العملاء الموجودين (اللي اتقفلوا / اتمسحوا بيظهروا من غير فلتر بس) - filters on existing customers
+  const tabRows = tabList.map((e) => byId.get(e.id)).filter((r): r is CustomerRow => !!r);
+  const keep = new Set(filterRows(tabRows, filters).map((r) => r.id));
+  const filtering = keep.size !== tabRows.length || tabRows.length !== tabList.length;
+  const list = filtering ? tabList.filter((e) => keep.has(e.id)) : tabList;
+  const sel = useRowSelection(list.map((e) => e.id));
+  const ids = sel.ids;
+  const bulkMoves: MoveApi | undefined = moves && {
+    ...moves,
+    move: (l, to) => (confirmBulk(`هتنقل لـ ${moves.label(to)} (وبيطلعوا من السلة)`, l.length) ? Promise.resolve(onRestore(l)).then(() => moves.move(l, to)) : Promise.resolve(false)),
+  };
   const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
   const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
   const tabBtn = (k: "wait" | "old", label: string, n: number, hint: string) => (
@@ -1447,7 +1505,10 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
       type="button"
       role="tab"
       aria-selected={tab === k}
-      onClick={() => setTab(k)}
+      onClick={() => {
+        setTab(k);
+        sel.clear();
+      }}
       title={hint}
       className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
         tab === k ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
@@ -1468,13 +1529,15 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
           {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
         </p>
       </div>
-      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3">
+      {tabRows.length > 0 && <FilterBar rows={tabRows} value={filters} onChange={setFilters} shown={list.length} />}
+      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 outline-none" tabIndex={0} onKeyDown={sel.onTableKey}>
         {list.length === 0 ? (
-          <p className="text-center text-gray-500 py-12">{entries.length === 0 ? "السلة فاضية" : "مفيش حد هنا"}</p>
+          <p className="text-center text-gray-500 py-12">{entries.length === 0 ? "السلة فاضية" : tabList.length ? "مفيش حد بالفلاتر دي" : "مفيش حد هنا"}</p>
         ) : (
           <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
             <thead>
               <tr>
+                <SelectAllHead sel={sel} className={th} />
                 <th className={`${th} text-start`}>الاسم</th>
                 {routeName && <th className={th} style={{ width: 80 }}>الخط</th>}
                 <th className={th} style={{ width: 120 }}>المنطقة</th>
@@ -1487,12 +1550,13 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
               </tr>
             </thead>
             <tbody>
-              {list.map((e) => {
+              {list.map((e, index) => {
                 const r = byId.get(e.id);
                 const name = r?.name ?? e.id;
                 const d = daysIn(e);
                 return (
                   <tr key={e.id} className="hover:bg-white/5">
+                    <SelectCell sel={sel} index={index} id={e.id} label={name} />
                     <td className="px-1.5 py-1 border-b border-cardBorder/60">
                       {r ? (
                         <button type="button" onClick={() => onOpen(e.id)} title={name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
@@ -1564,6 +1628,37 @@ export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisabl
           </table>
         )}
       </div>
+      <BulkBar count={ids.length} onClear={sel.clear}>
+        <button
+          type="button"
+          disabled={!enabled}
+          onClick={() => {
+            if (!confirmBulk("↩ هترجّعهم من السلة", ids.length)) return;
+            onRestore(ids);
+            sel.clear();
+          }}
+          className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+        >
+          ↩ رجّعهم
+        </button>
+        {bulkMoves && (
+          <MoveButton ids={ids} api={bulkMoves} onDone={sel.clear} className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`} title="انقل المحددين لخط تاني (وبيطلعوا من السلة)">
+            🔀 نقل لخط…
+          </MoveButton>
+        )}
+        {drafts && (
+          <BulkEdit
+            ids={ids}
+            areas={drafts.areas}
+            disabled={!drafts.enabled}
+            onApply={async (fields) => {
+              const ok = await drafts.saveMany(ids, fields);
+              if (ok) sel.clear();
+              return ok;
+            }}
+          />
+        )}
+      </BulkBar>
       {reasonFor && onReason && (
         <ReasonMenu
           anchor={reasonFor.anchor}

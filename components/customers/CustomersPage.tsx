@@ -1405,6 +1405,11 @@ export default function CustomersPage() {
         if (ok) setSavedAt(Date.now());
         return ok;
       },
+      saveMany: async (ids: string[], fields: DraftFields) => {
+        const ok = await postBasket({ action: "draftMany", ids, fields, by: reviewerName() });
+        if (ok) setSavedAt(Date.now());
+        return ok;
+      },
       undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
   }, [data, basketData, postBasket]);
@@ -1840,7 +1845,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-            <BasketView entries={basketOf(box)} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} />
+            <BasketView entries={basketOf(box)} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} moves={moveApi} drafts={draftApi} />
           </div>
         )}
       </>
@@ -2084,7 +2089,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-              <BasketView entries={routeBasket} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} />
+              <BasketView entries={routeBasket} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} moves={moveApi} drafts={draftApi} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2299,7 +2304,7 @@ export default function CustomersPage() {
               onOpen={openCustomer}
               onRestore={restore}
               onDisable={disableInErp}
-              onReason={setBasketReason}
+              onReason={setBasketReason} moves={moveApi} drafts={draftApi}
               routeName={rf ? undefined : (id) => routeNames.get(id) ?? ""}
             />
           )}
