@@ -27,7 +27,8 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteBasket, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/lib/customer-basket";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1208,7 +1209,8 @@ export default function CustomersPage() {
   }, [data, localNotes]);
   // السلة و"تمت المراجعة" (Postgres بتاعنا) - the basket and "reviewed" (our Postgres)
   const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
-  const basketIds = useMemo(() => new Set((basketData?.basket ?? []).map((b) => b.id)), [basketData]);
+  // 🗑️ السلة بتتحسب من الداتا (lib/customer-basket.ts) + «↩ استرجاع» / «❌ للحذف» بالإيد - the basket is computed + manual marks
+  const marks = useMemo(() => new Map<string, BasketMark>((basketData?.states ?? []).map((x) => [x.id, x.state])), [basketData]);
   // ✓ تمام لكل مشكلة (الـ ✓ القديم على العميل كله مبقاش بيحل حاجة) - ✓ تمام per problem (the old whole-customer ✓ solves nothing now)
   const reviewed = useMemo(() => {
     const m: Acks = new Map();
@@ -1236,9 +1238,23 @@ export default function CustomersPage() {
     [data, moveTo]
   );
   const rawById = useMemo(() => new Map(rawAll.map((r) => [r.id, r])), [rawAll]);
+  // عميل الخط العادي = موبايل + منطقة + عنوان واشترى آخر stoppedDays يوم؛ الباقي في السلة (تاب لكل خانة ناقصة / مشتراش / هيتحذفوا)
+  // A normal route customer = mobile + area + address and a purchase within stoppedDays; the rest are in the basket
+  const stoppedDays = data?.stoppedDays ?? 60;
+  const basketTabs = useMemo(() => {
+    const m = new Map<string, BasketTab[]>();
+    for (const r of rawAll) {
+      const tabs = basketTabsOf(r, marks.get(r.id), stoppedDays, !r.isDistributor && !isMisfit(r) && !!r.repId);
+      if (tabs.length) m.set(r.id, tabs);
+    }
+    return m;
+  }, [rawAll, marks, stoppedDays]);
+  const basketIds = useMemo(() => new Set(Array.from(basketTabs.keys())), [basketTabs]);
+  const basketRows = useMemo(() => rawAll.filter((r) => basketTabs.has(r.id)), [rawAll, basketTabs]);
+  // الخط بتاع عميل السلة ("" = مش في خط: موزع / عملاء المصنع اللي اتعلّم عليهم «❌ للحذف») - a basket customer's route
+  const basketRouteOf = useCallback((r: CustomerRow) => (!r.isDistributor && !isMisfit(r) && r.repId ? r.repId : ""), []);
   // اللي في السلة مستخبيين من الخطوط والمؤشرات والتحليل - customers in the basket are hidden from routes, KPIs and analysis
   const all = useMemo(() => rawAll.filter((r) => !basketIds.has(r.id)), [rawAll, basketIds]);
-  const liveById = useMemo(() => new Map(all.map((r) => [r.id, r])), [all]);
   const inactiveDays = data?.inactiveDays ?? 14;
   const misfits = useMemo(() => all.filter(isMisfit), [all]);
   const distributors = useMemo(() => all.filter((r) => r.isDistributor), [all]);
@@ -1283,7 +1299,7 @@ export default function CustomersPage() {
     [go]
   );
   // ===== السلة / المراجعة / القفل في ERPNext - basket / review / lock in ERPNext =====
-  // "📦 اتنقل للسلة · ↶ تراجع" (5 ثواني) - the undo toast (5 seconds)
+  // "❌ اتنقل لـ «هيتحذفوا» · ↶ تراجع" (5 ثواني) - the undo toast (5 seconds)
   const [basketToast, setBasketToast] = useState<{ ids: string[]; at: number } | null>(null);
   useEffect(() => {
     if (!basketToast) return;
@@ -1327,15 +1343,27 @@ export default function CustomersPage() {
       if (sync.failed > 0)
         setSyncToast({ tone: "err", text: `⚠ متسجلش في ERPNext${sync.failed > 1 ? ` (${formatNumber(sync.failed)})` : ""}: ${sync.errors[0] ?? ""} — فاضل مستني وفيه «🔁 جرّب تاني»`, at: Date.now() });
       else if (sync.basket > 0 && sync.written + sync.matched === 0)
-        setSyncToast({ tone: "warn", text: "📦 العميل في السلة — اتحفظ عندنا بس، ومش بيتكتب في ERPNext لحد ما يرجع", at: Date.now() });
+        setSyncToast({ tone: "warn", text: "❌ العميل في «هيتحذفوا» — اتحفظ عندنا بس، ومش بيتكتب في ERPNext لحد ما ترجّعه", at: Date.now() });
       else setSyncToast({ tone: "ok", text: `✓ اتسجل في السيستم${left}`, at: Date.now() });
     },
     []
   );
+  // "✓ رجع لمنطقة X": عميل كان في السلة وبياناته كملت بعد تعديل من هنا - a basket customer completed by an edit here
+  const lastBasketEdit = useRef(0);
+  const prevBasket = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const prev = prevBasket.current;
+    prevBasket.current = basketIds;
+    if (!prev || Date.now() - lastBasketEdit.current > 60_000) return;
+    const back = Array.from(prev).filter((id) => !basketIds.has(id) && marks.get(id) !== "keep" && rawById.get(id)?.repId);
+    if (back.length === 0) return;
+    const r = rawById.get(back[0])!;
+    setSyncToast({ tone: "ok", text: back.length === 1 ? `✓ ${r.name} رجع لمنطقة ${r.area ?? "—"}` : `✓ ${formatNumber(back.length)} عميل رجعوا لمناطقهم`, at: Date.now() });
+  }, [basketIds, marks, rawById]);
   type BasketOut = { error?: string; sync?: SyncSummary } & Partial<BasketData>;
   const applyOut = useCallback(
     (out: BasketOut) => {
-      if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, acks: out.acks, drafts: out.drafts, sheet: out.sheet }, { revalidate: false });
+      if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, acks: out.acks, drafts: out.drafts, sheet: out.sheet, states: out.states }, { revalidate: false });
       else mutateBasket();
       // ERPNext اتغير: العملاء بيتحدثوا (السيرفر حدّث الكاش) - ERPNext changed: refresh the customers (the server patched its cache)
       if (out.sync && out.sync.written > 0) void mutate();
@@ -1376,39 +1404,38 @@ export default function CustomersPage() {
     },
     [applyOut, showSync]
   );
-  // للسلة على طول (من غير سؤال): مين = اسم اللي فاتح (من المتصفح) وإمتى = دلوقتي، والسبب اختياري بعدين من السلة
-  // Straight to the basket (no dialog): who = this viewer's name (browser), when = now; the reason is optional, later
-  const toBasket = useCallback(
-    async (ids: string[]) => {
-      if (ids.length === 0) return;
+  // 🗑️ علامات السلة بالإيد (على طول قبل رد السيرفر) - the manual basket marks (at once, before the server answers)
+  const setMark = useCallback(
+    async (ids: string[], state: BasketMark | null, action: "keep" | "toDelete" | "unstate") => {
+      if (ids.length === 0) return false;
       const by = reviewerName();
-      // على طول (قبل رد السيرفر): بيختفي من المشاكل والمؤشرات، وعداد السلة بيزيد - at once (before the server answers)
       const now = new Date().toISOString();
-      const routeOfId = (id: string) => nav.route ?? rawById.get(id)?.repId ?? "";
       mutateBasket(
         (was) =>
           was && {
             ...was,
-            basket: [...ids.map((id) => ({ id, route: routeOfId(id), reason: "", by, at: now })), ...was.basket.filter((b) => !ids.includes(b.id))],
+            states: [...(state ? ids.map((id) => ({ id, state, by, at: now })) : []), ...(was.states ?? []).filter((x) => !ids.includes(x.id))],
           },
         { revalidate: false }
       );
-      // كل عميل بيتسجل في السلة على خطه (في صفحة كل الخطوط ممكن يبقوا من كذا خط) - each customer is filed under his route
-      const byRoute = new Map<string, string[]>();
-      for (const id of ids) {
-        const route = nav.route ?? rawById.get(id)?.repId ?? "";
-        byRoute.set(route, [...(byRoute.get(route) ?? []), id]);
-      }
-      let ok = true;
-      for (const [route, group] of Array.from(byRoute.entries())) ok = (await postBasket({ action: "add", ids: group, route, reason: "", by })) && ok;
-      if (ok) {
+      const ok = await postBasket({ action, ids, by });
+      if (!ok) mutateBasket(); // رجّع الحقيقة - back to the truth
+      return ok;
+    },
+    [postBasket, mutateBasket]
+  );
+  // «❌ للحذف»: لتاب "هيتحذفوا" (من أي حتة) + «↶ تراجع» - to the "to delete" tab (from anywhere) + undo
+  const toBasket = useCallback(
+    async (ids: string[]) => {
+      if (await setMark(ids, "delete", "toDelete")) {
         setPicked(new Set());
         setSelectMode(false);
         setBasketToast({ ids, at: Date.now() });
-      } else mutateBasket(); // رجّع الحقيقة - back to the truth
+      }
     },
-    [postBasket, nav.route, rawById, mutateBasket]
+    [setMark]
   );
+  const keepInRoute = useCallback((ids: string[]) => void setMark(ids, "keep", "keep"), [setMark]);
   // ===== التعديلات: بتتكتب في ERPNext على طول، واللي فشل بيفضل مستني - edits: written at once; a failure stays pending =====
   const [draftBusy, setDraftBusy] = useState(false);
   const draftApi: DraftApi = useMemo(() => {
@@ -1419,11 +1446,17 @@ export default function CustomersPage() {
       map: new Map((basketData?.drafts ?? []).map((d) => [d.id, d])),
       areas,
       enabled: !!basketData?.enabled,
-      save: (id: string, fields: DraftFields) => postBasket({ action: "draft", id, fields, by: reviewerName() }),
-      saveMany: (ids: string[], fields: DraftFields) => postBasket({ action: "draftMany", ids, fields, by: reviewerName() }),
+      save: (id: string, fields: DraftFields) => {
+        if (basketIds.has(id)) lastBasketEdit.current = Date.now();
+        return postBasket({ action: "draft", id, fields, by: reviewerName() });
+      },
+      saveMany: (ids: string[], fields: DraftFields) => {
+        if (ids.some((id) => basketIds.has(id))) lastBasketEdit.current = Date.now();
+        return postBasket({ action: "draftMany", ids, fields, by: reviewerName() });
+      },
       undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
-  }, [data, basketData, postBasket]);
+  }, [data, basketData, postBasket, basketIds]);
   // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
   const moveApi: MoveApi = useMemo(() => {
     const label = (k: string) =>
@@ -1466,24 +1499,17 @@ export default function CustomersPage() {
 
   // ✓ تمام جوه مجموعة = المشكلة دي بس - ✓ تمام inside a group = that problem only
   const markReviewed = useCallback((ids: string[], problem: string) => void postBasket({ action: "ack", ids, problem, by: reviewerName() }), [postBasket]);
-  const unmarkReviewed = useCallback((ids: string[]) => void postBasket({ action: "unack", ids }), [postBasket]);
-  // ↩ رجّعه على طول (قبل رد السيرفر) - restore at once (before the server answers)
-  const restore = useCallback(
-    async (ids: string[]) => {
-      mutateBasket((was) => was && { ...was, basket: was.basket.filter((b) => !ids.includes(b.id)) }, { revalidate: false });
-      const ok = await postBasket({ action: "restore", ids });
-      if (!ok) mutateBasket();
-      return ok;
-    },
-    [postBasket, mutateBasket]
-  );
-  const setBasketReason = useCallback((id: string, reason: string) => void postBasket({ action: "reason", ids: [id], reason }), [postBasket]);
+  // ↩ رجّعه من "هيتحذفوا" (يرجع زي ما الداتا بتقول) - back from "to delete" (to what the data says)
+  const restore = useCallback((ids: string[]) => setMark(ids, null, "unstate"), [setMark]);
   const disableInErp = useCallback(
     async (id: string, name: string) => {
-      if (!window.confirm(`هتقفل "${name}" في ERPNext (Customer → Disabled).\nمش هيظهر في ERPNext للبيع تاني لحد ما حد يفتحه من هناك.\nمتأكد؟`)) return;
-      if (await postBasket({ action: "disable", id, by: reviewerName() })) alert(`اتقفل "${name}" في ERPNext ✓`);
+      if (!window.confirm(`🗑️ هتحذف "${name}": بيتقفل في ERPNext (Customer → Disabled).\nمش هيظهر للبيع تاني ولا في الداشبورد لحد ما حد يفتحه من ERPNext.\nمتأكد؟`)) return;
+      if (await postBasket({ action: "disable", id, by: reviewerName() })) {
+        alert(`اتحذف "${name}" (اتقفل في ERPNext) ✓`);
+        void mutate();
+      }
     },
-    [postBasket]
+    [postBasket, mutate]
   );
   const togglePick = useCallback(
     (id: string) =>
@@ -1499,14 +1525,14 @@ export default function CustomersPage() {
   const onNoteSaved = useCallback((id: string, note: CustomerNote | null) => setLocalNotes((was) => ({ ...was, [id]: note })), []);
   const open = nav.customer ? rawById.get(nav.customer) : undefined;
   // مشاكل كل خط، والعدد اللي لسه متراجعش (للصندوق في الصفحة الرئيسية ولصفحة المراجعة) - every route's problems + unreviewed counts
-  // اتراجع = ✓ تمام أو متعدل أو في السلة. count = اللي لسه، total / done للتقدم
+  // count = القرارات اللي لسه مستنية (الشيت / أكتر من مندوب) - count = decisions still open (sheet / several reps)
   // Reviewed = ✓ تمام, edited or in the basket. count = what's left; total / done for the progress
   // + اللي ملهمش مندوب ومندوبهم من الشيت هو ده - + those with no rep whose sheet rep is this one
   const sheetRepOf = useMemo(() => new Map((basketData?.drafts ?? []).filter((d) => d.fields.rep && d.sheet?.includes("rep")).map((d) => [d.id, d.fields.rep!])), [basketData]);
   const routeIdsOf = useCallback(
     (route: string) =>
       new Set(
-        all
+        rawAll
           .filter(
             (r) =>
               (r.repId === route && !r.isDistributor && !isMisfit(r)) ||
@@ -1515,17 +1541,15 @@ export default function CustomersPage() {
           )
           .map((r) => r.id)
       ),
-    [all, sheetRepOf]
+    [rawAll, sheetRepOf]
   );
-  // اللي لسه متسجلش في ERPNext (مش في السلة، ومش بيانات شيت مستنية «✓ تمام») - not written yet (not in the basket, not unconfirmed sheet data)
+  // اللي لسه متسجلش في ERPNext (مش في "هيتحذفوا"، ومش بيانات شيت مستنية «✓ تمام») - not written yet (not "to delete", not unconfirmed sheet data)
   const pendingOf = useCallback(
-    (ids: Set<string> | null): DraftEntry[] => {
-      const basketIds = new Set((basketData?.basket ?? []).map((b) => b.id));
-      return (basketData?.drafts ?? []).filter(
-        (d) => (!ids || ids.has(d.id)) && !basketIds.has(d.id) && Object.keys(d.fields).some((k) => !d.sheet?.includes(k) || reviewed.get(d.id)?.has("sheet"))
-      );
-    },
-    [basketData, reviewed]
+    (ids: Set<string> | null): DraftEntry[] =>
+      (basketData?.drafts ?? []).filter(
+        (d) => (!ids || ids.has(d.id)) && marks.get(d.id) !== "delete" && Object.keys(d.fields).some((k) => !d.sheet?.includes(k) || reviewed.get(d.id)?.has("sheet"))
+      ),
+    [basketData, reviewed, marks]
   );
   // ===== شيتات المناديب (npm run customers:import-sheets) - the reps' sheets =====
   // route = خط واحد، "" = عملاء المصنع / من غير خط، null = كله - one route, "" = factory / no route, null = all
@@ -1536,10 +1560,11 @@ export default function CustomersPage() {
       if (!sh && sheetIds.size === 0) return undefined;
       const ids = route ? routeIdsOf(route) : null;
       return {
-        filled: all.filter((r) => sheetIds.has(r.id) && (!ids || ids.has(r.id))),
+        // + عملاء السلة (تأكيد الشيت بيكمّل بياناتهم) - + basket customers (confirming the sheet completes them)
+        filled: rawAll.filter((r) => sheetIds.has(r.id) && marks.get(r.id) !== "delete" && (!ids || ids.has(r.id))),
         conflicts: (sh?.conflicts ?? []).filter((c) => route === null || c.route === route),
         missing: (sh?.missing ?? []).filter((m) => route === null || m.route === route),
-        byId: liveById, // من غير السلة - without the basket
+        byId: rawById,
         onConflict: (keys, choice) => void postBasket({ action: "sheetConflict", keys, choice, by: reviewerName() }),
         onMissing: (key, status) => void postBasket({ action: "sheetMissing", key, status, by: reviewerName() }),
         onLink: async (sheetKey, customerId, sheetData, linkOthers) => {
@@ -1568,13 +1593,15 @@ export default function CustomersPage() {
         },
       };
     },
-    [basketData, all, liveById, routeIdsOf, postBasket, mutateBasket, showSync, mutate]
+    [basketData, rawAll, rawById, marks, routeIdsOf, postBasket, mutateBasket, showSync, mutate]
   );
+  const reviewOnly = (i: ReturnType<typeof routeIssues>) => ({ ...i, address: [], mobile: [], area: [], inactive: [] });
   const reviewAll = useMemo(() => {
     // اتراجع = مفيش ولا مشكلة مفتوحة (كل مشكلة بتتحل لوحدها: تعديل / نقل / ✓ تمام جوه مجموعتها) - reviewed = zero open problems
     const draftMap = new Map((basketData?.drafts ?? []).map((d) => [d.id, d]));
     const perRoute = (data?.routes ?? []).map((rt) => {
-      const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
+      // الناقصين / المشتروش في 🗑️ السلة؛ المراجعة = الشيت + أكتر من مندوب - missing / inactive live in the basket
+      const issues = reviewOnly(routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId));
       const sh = sheetFor(rt.repId);
       const moved = (byRoute.get(rt.repId) ?? []).filter((r) => r.movedFrom !== undefined);
       const st = reviewState({ issues, sheetFilled: sh?.filled ?? [], conflicts: sh?.conflicts ?? [], byId: sh?.byId ?? new Map(), moved, drafts: draftMap, acks: reviewed });
@@ -1594,6 +1621,7 @@ export default function CustomersPage() {
     });
     const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
     return { perRoute, count: allIds.size };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, byRoute, all, reviewed, basketData, sheetFor]);
 
   // ===== تفصيل المؤشرات بالخط - the KPI breakdown by route =====
@@ -1731,9 +1759,9 @@ export default function CustomersPage() {
               <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🗑️</span>
               <span className="flex-1 min-w-0">
                 <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">سلة العملاء</span>
-                <span className="block text-[12px] text-gray-500">مستخبيين من الداشبورد بس</span>
+                <span className="block text-[12px] text-gray-500">ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا</span>
               </span>
-              <N value={(basketData?.basket ?? []).length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
+              <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
             </button>
             <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
               🏭 عملاء المصنع {formatNumber(noRep)} ←
@@ -1754,7 +1782,7 @@ export default function CustomersPage() {
       { label: kLabel, onClick: box ? () => go({ kpi }) : undefined },
       ...(box ? [{ label: boxLabel(box) }] : []),
     ];
-    const basketOf = (id: string) => (basketData?.basket ?? []).filter((b) => b.route === (id === "factory" ? "" : id));
+    const basketOf = (id: string) => basketRows.filter((r) => basketRouteOf(r) === (id === "factory" ? "" : id));
     const reviewOf = (id: string) => reviewAll.perRoute.find((r) => r.repId === id);
 
     // الصناديق: الخطوط الأربعة + عملاء المصنع، وصناديق صغيرة للموزعين واللي اشتروا من أكتر من مندوب (لو فيهم حاجة)
@@ -1774,16 +1802,14 @@ export default function CustomersPage() {
         return {
           id: rt.repId,
           value: r?.count ?? 0,
-          secondary: `عنوان ${fmtN(n("address"))} · موبايل ${fmtN(n("mobile"))} · منطقة ${fmtN(n("area"))} · مش نشط ${fmtN(n("inactive"))} · مندوب ${fmtN(n("conflict"))}`,
+          secondary: `أكتر من مندوب ${fmtN(n("conflict"))}`,
         };
       });
     } else {
       boxes = [...data.routes.map((r) => r.repId), "factory"].map((id) => {
-        const entries = basketOf(id);
-        const reasons = new Map<string, number>();
-        for (const e of entries) reasons.set(e.reason, (reasons.get(e.reason) ?? 0) + 1);
-        const top = Array.from(reasons.entries()).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, v]) => `${k} ${v}`).join(" · ");
-        return { id, value: entries.length, secondary: top || "فاضية" };
+        const rows = basketOf(id);
+        const n = (k: BasketTab) => rows.filter((r) => basketTabs.get(r.id)?.includes(k)).length;
+        return { id, value: rows.length, secondary: rows.length ? BASKET_TABS.map((t) => `${t.icon} ${fmtN(n(t.key))}`).join(" · ") : "فاضية" };
       });
     }
     const totalValue = boxes.reduce((t, b) => t + Math.max(0, b.value), 0);
@@ -1846,18 +1872,15 @@ export default function CustomersPage() {
               onOpen={openCustomer}
               onBasket={toBasket}
               onReview={markReviewed}
-              onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
-              log={{ route: box, nameOf: (id) => rawById.get(id)?.name ?? id }}
               moved={(byRoute.get(box) ?? []).filter((r) => r.movedFrom !== undefined)}
-              basket={{ entries: basketOf(box), byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName: routeNames.get(box) ?? box, repName: reps.get(box)?.name, today: data.today }}
             />
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-            <BasketView entries={basketOf(box)} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} moves={moveApi} drafts={draftApi} />
+<RouteBasket rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} />
           </div>
         )}
       </>
@@ -1875,7 +1898,7 @@ export default function CustomersPage() {
       const routeName = routeNames.get(routeRep.id) ?? "";
       const toggleView = (v: RouteView) => go({ route: routeRep.id, view: nav.view === v ? null : v });
       const issues = routeIssues(routeRows, all, routeRep.id);
-      const routeBasket = (basketData?.basket ?? []).filter((b) => b.route === routeRep.id);
+      const routeBasket = basketRows.filter((r) => basketRouteOf(r) === routeRep.id);
       const badge = (
         <>
           <RouteSign name={routeName} color={routeRep.color} small />
@@ -1917,7 +1940,7 @@ export default function CustomersPage() {
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
                     nav.view === "review" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "border-statusAmber/60 bg-statusAmber/10 text-statusAmber hover:bg-statusAmber/20"
                   }`}
-                  title="عملاء الخط ده اللي محتاجين مراجعة (من غير عنوان / موبايل / منطقة، مش نشط، أكتر من مندوب)"
+                  title="قرارات لسه مستنية: بيانات الشيت، مختلف عن الشيت، مش لاقيهم، أكتر من مندوب"
                 >
                   🛠️ مراجعة وتصحيح
                   <span className="min-w-[28px] rounded-full bg-statusAmber px-1.5 text-[13px] font-black text-background font-numbers text-center">
@@ -1925,6 +1948,19 @@ export default function CustomersPage() {
                   </span>
                 </button>
               )}
+              {/* 🗑️ السلة: ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا - the basket */}
+              <button
+                type="button"
+                onClick={() => toggleView("basket")}
+                aria-pressed={nav.view === "basket"}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
+                  nav.view === "basket" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
+                }`}
+                title="عملاء الخط اللي ناقصهم موبايل / منطقة / عنوان، أو مشتروش من أكتر من 60 يوم، أو هيتحذفوا"
+              >
+                🗑️ السلة
+                <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length)}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => toggleView("insights")}
@@ -2024,7 +2060,7 @@ export default function CustomersPage() {
           ) : nav.view === "review" ? (
             <div className="flex-1 min-h-0">
               <ReviewView
-                issues={issues}
+                issues={reviewOnly(issues)}
                 reviewed={reviewed}
                 reps={reps}
                 repId={routeRep.id}
@@ -2033,33 +2069,18 @@ export default function CustomersPage() {
                 onOpen={openCustomer}
                 onBasket={toBasket}
                 onReview={markReviewed}
-                onUnreview={unmarkReviewed}
                 drafts={draftApi}
               moves={moveApi}
-              log={{ route: routeRep.id, nameOf: (id) => rawById.get(id)?.name ?? id }}
               moved={routeRows.filter((r) => r.movedFrom !== undefined)}
-              basket={{ entries: routeBasket, byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName, repName: routeRep.name, badge, today: data.today }}
                 sheet={sheetFor(routeRep.id)}
                 header={(() => {
-                  const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
-                  const total = pr?.total ?? 0;
-                  const done = pr?.done ?? 0;
                   // كل تعديل بيتكتب في ERPNext على طول؛ هنا اللي لسه متسجلش (فشل) وزرار «🔁 جرّب تاني» - what is not written yet + retry
                   const pending = pendingOf(routeIdsOf(routeRep.id));
                   const failed = pending.filter((d) => d.error);
                   return (
                     <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
-                      <div className="min-w-[220px] flex-1 max-w-[420px]">
-                        <p className="text-[14px] font-bold text-gray-300 leading-[1.6]">
-                          اتراجع <N value={done} className="text-white font-extrabold" /> من <N value={total} className="text-white font-extrabold" />
-                          <span className="text-gray-500 font-bold"> · {pr?.pct ?? 0}%</span>
-                        </p>
-                        <div className="h-1.5 rounded-full bg-background overflow-hidden">
-                          <div className="h-full rounded-full bg-statusGreen transition-[width]" style={{ width: `${pr?.pct ?? 0}%` }} />
-                        </div>
-                      </div>
-                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · السلة مش بتتكتب</span>
+                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · الناقصين والمشتروش في «🗑️ السلة»</span>
                       <span className="ms-auto flex flex-wrap items-center gap-2">
                         {pending.length > 0 ? (
                           <>
@@ -2086,7 +2107,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-              <BasketView entries={routeBasket} byId={rawById} enabled={!!basketData?.enabled} onOpen={openCustomer} onRestore={restore} onDisable={disableInErp} onReason={setBasketReason} moves={moveApi} drafts={draftApi} />
+<RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2170,7 +2191,7 @@ export default function CustomersPage() {
                         onClick={() => void toBasket(Array.from(picked))}
                         className="px-3 py-0.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-40"
                       >
-                        📦 نقل للسلة
+                        ❌ للحذف
                       </button>
                       <MoveButton
                         ids={Array.from(picked)}
@@ -2246,7 +2267,7 @@ export default function CustomersPage() {
       }
       return merged;
     })();
-    const basketEntries = (basketData?.basket ?? []).filter((b) => rf === null || b.route === rf);
+    const basketList = basketRows.filter((r) => rf === null || basketRouteOf(r) === rf);
     const distTotal = view === "distributors" ? kpisOf(distributors) : null;
     body = (
       <>
@@ -2284,10 +2305,8 @@ export default function CustomersPage() {
               onOpen={openCustomer}
               onBasket={toBasket}
               onReview={markReviewed}
-              onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
-              log={{ route: rf ?? "", nameOf: (id) => rawById.get(id)?.name ?? id, routeName: rf ? undefined : (id) => routeNames.get(id) ?? id }}
               moved={all.filter((r) => r.movedFrom !== undefined && (rf === null || r.repId === rf))}
               printHead={{ routeName: rf ? routeNames.get(rf) ?? rf : "كل الخطوط", repName: rf ? reps.get(rf)?.name : undefined, today: data.today }}
               sheet={sheetFor(rf)}
@@ -2318,16 +2337,7 @@ export default function CustomersPage() {
             />
           )}
           {view === "basket" && (
-            <BasketView
-              entries={basketEntries}
-              byId={rawById}
-              enabled={!!basketData?.enabled}
-              onOpen={openCustomer}
-              onRestore={restore}
-              onDisable={disableInErp}
-              onReason={setBasketReason} moves={moveApi} drafts={draftApi}
-              routeName={rf ? undefined : (id) => routeNames.get(id) ?? ""}
-            />
+            <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} />
           )}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}
           {view === "areas" && <AreasView rows={all} reps={reps} onPick={(key) => go({ view: "all", area: key })} />}
@@ -2406,7 +2416,7 @@ export default function CustomersPage() {
       {basketToast && (
         <div role="status" className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[85] flex items-center gap-3 rounded-2xl border border-brandOrange/60 bg-card px-4 py-2 shadow-2xl">
           <span className="text-[15px] font-extrabold text-white">
-            📦 اتنقل للسلة{basketToast.ids.length > 1 ? ` (${formatNumber(basketToast.ids.length)})` : ""}
+            ❌ اتنقل لـ «هيتحذفوا»{basketToast.ids.length > 1 ? ` (${formatNumber(basketToast.ids.length)})` : ""}
           </span>
           <button
             type="button"

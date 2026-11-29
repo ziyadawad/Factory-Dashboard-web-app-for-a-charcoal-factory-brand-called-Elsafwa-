@@ -1,4 +1,5 @@
 // صفحة العملاء (/customers): الأنواع اللي بتتبعت للمتصفح - the customers page: types sent to the browser
+import type { BasketState } from "./customer-basket";
 
 export type Totals = { packets: number; amount: number; invoices: number };
 // جملة / قطاعي - wholesale / retail
@@ -102,7 +103,8 @@ export type SheetMissing = {
 };
 export type BasketData = {
   enabled: boolean;
-  basket: BasketEntry[];
+  basket: BasketEntry[]; // السلة القديمة بالإيد (مبقتش بتحدد مين في السلة) - the old manual basket (no longer decides membership)
+  states?: BasketState[]; // «↩ استرجاع» / «❌ للحذف» - the manual basket marks
   reviewed: ReviewEntry[];
   acks?: AckEntry[];
   drafts?: DraftEntry[];

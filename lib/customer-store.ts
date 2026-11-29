@@ -3,6 +3,7 @@
 // The customers basket and the "reviewed" flag per route: in our Postgres (DATABASE_URL, the WhatsApp database),
 // not in ERPNext. Shared by every viewer. No "@/" imports so it can be tested alone
 import { neon } from "@neondatabase/serverless";
+import type { BasketState } from "./customer-basket";
 
 export type Query = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 
@@ -70,6 +71,10 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_sheet_links (
      sheet_key text PRIMARY KEY, customer_id text NOT NULL, linked_by text NOT NULL DEFAULT '', linked_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS customer_sheet_links_customer ON customer_sheet_links (customer_id)`,
+  // 🗑️ السلة بتتحسب من الداتا؛ هنا الحاجات اللي بالإيد بس: keep = «↩ استرجاع» للخط، delete = «❌ للحذف»
+  // The basket is computed from the data; only the manual marks live here: keep = forced back, delete = to be deleted
+  `CREATE TABLE IF NOT EXISTS customer_basket_state (
+     customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
 ];
 const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
 
@@ -107,13 +112,17 @@ export function makeStore(query: Query) {
     );
   }
   return {
-    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[] }> {
-      const [b, r, a] = await Promise.all([
+    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[] }> {
+      const [b, r, a, st] = await Promise.all([
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),
         q(`SELECT customer_id, reviewed_by, reviewed_at FROM customer_reviewed`),
         q(`SELECT customer_id, problem, ok_by, ok_at FROM customer_problem_ok`),
+        q(`SELECT customer_id, state, set_by, set_at FROM customer_basket_state`),
       ]);
       return {
+        states: st
+          .filter((x) => x.state === "keep" || x.state === "delete")
+          .map((x) => ({ id: text(x.customer_id), state: x.state as BasketState["state"], by: text(x.set_by), at: iso(x.set_at) })),
         acks: a.map((x) => ({ id: text(x.customer_id), problem: text(x.problem), by: text(x.ok_by), at: iso(x.ok_at) })),
         basket: b.map((x) => ({ id: text(x.customer_id), route: text(x.route), reason: text(x.reason), by: text(x.moved_by), at: iso(x.moved_at) })),
         reviewed: r.map((x) => ({ id: text(x.customer_id), by: text(x.reviewed_by), at: iso(x.reviewed_at) })),
@@ -133,6 +142,19 @@ export function makeStore(query: Query) {
     // سبب اختياري بعد النقل ("" = شيله) - an optional reason after the move ("" removes it)
     async setReason(id: string, reason: string) {
       await q(`UPDATE customer_basket SET reason = $2 WHERE customer_id = $1`, [id, reason]);
+    },
+    // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says
+    async setBasketState(ids: string[], state: BasketState["state"] | null, by: string) {
+      if (ids.length === 0) return;
+      if (state === null) {
+        await q(`DELETE FROM customer_basket_state WHERE customer_id = ANY($1::text[])`, [ids]);
+        return;
+      }
+      await q(
+        `INSERT INTO customer_basket_state (customer_id, state, set_by, set_at) SELECT unnest($1::text[]), $2, $3, now()
+         ON CONFLICT (customer_id) DO UPDATE SET state = EXCLUDED.state, set_by = EXCLUDED.set_by, set_at = now()`,
+        [ids, state, by]
+      );
     },
     async restore(ids: string[]) {
       if (ids.length === 0) return;

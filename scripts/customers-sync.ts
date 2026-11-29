@@ -6,7 +6,7 @@
 //   npm run customers:sync -- --apply   اكتب كل اللي مستني في ERPNext (دفعات، وإعادة للي فشل) - write everything pending
 //
 // - بيوزر الداشبورد (FACTORY_API_* في .env.local)، ونفس الكود اللي الصفحة بتستخدمه (lib/customer-sync.ts)
-// - السلة عمرها ما بتتكتب. بيانات الشيت اللي لسه متأكدتش (من غير «✓ تمام») بتفضل مستنية
+// - "❌ هيتحذفوا" عمرهم ما بيتكتبوا. بيانات الشيت اللي لسه متأكدتش (من غير «✓ تمام») بتفضل مستنية
 // - كل تغيير في 📜 السجل (قديم ← جديد)، والتقرير الكامل في reports/customers-sync-<التاريخ>.json (reports/ مش في git)
 // As the dashboard user, with the same code as the page. The basket is never written; unconfirmed sheet values stay pending.
 // Every change goes to the review log (old → new); the full report is reports/customers-sync-<date>.json
@@ -30,13 +30,13 @@ export async function main() {
   console.log(`Sales Person في ERPNext: ${dashboardConfig.sales.reps.map((r) => `${routeName(r.id)} = ${salesPersons.get(r.id) ?? "❌ مفيش"}`).join(" · ")}`);
   for (const a of routes) {
     if (!a.route && !a.drafts.customers && !a.missing.decidedNew && !a.basket) continue;
-    console.log(`\n— ${routeName(a.route)}${a.route ? ` (${a.route})` : ""}: ${a.customers} عميل · 📦 في السلة ${a.basket}`);
+    console.log(`\n— ${routeName(a.route)}${a.route ? ` (${a.route})` : ""}: ${a.customers} عميل · ❌ هيتحذفوا ${a.basket}`);
     console.log(`  مسودات: ${a.drafts.customers} عميل — تعديلاتك ${a.drafts.own} · نقل ${a.drafts.moves} · من الشيت متأكد ${a.drafts.sheetConfirmed} · من الشيت مستني «✓ تمام» ${a.drafts.sheetWaiting}`);
     console.log(`  الحقول: ${Object.entries(a.drafts.fields).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}`);
     console.log(`  مختلف عن الشيت: خد الشيت ${a.conflicts.taken} · سيب السيستم ${a.conflicts.kept} · لسه ${a.conflicts.open}`);
     console.log(`  مش لاقيهم: ➕ عميل جديد ${a.missing.decidedNew} (متعملش) · اتعمل ${a.missing.created} · سيبه ${a.missing.dismissed} · لسه ${a.missing.open}`);
     console.log(`  ✓ تمام ${a.acks} · مندوب متثبت ${a.pins}`);
-    console.log(`  ⇒ قرارات (حقول): ${a.decided.fields} — ERPNext مطابق ${a.decided.matching} · 🖥️ مستني الكتابة ${a.decided.pending} · في السلة (مش هيتكتب) ${a.decided.inBasket}`);
+    console.log(`  ⇒ قرارات (حقول): ${a.decided.fields} — ERPNext مطابق ${a.decided.matching} · 🖥️ مستني الكتابة ${a.decided.pending} · في «هيتحذفوا» (مش هيتكتب) ${a.decided.inBasket}`);
   }
   const t = routes.reduce((s, a) => ({ p: s.p + a.decided.pending, m: s.m + a.decided.matching, n: s.n + a.missing.decidedNew, w: s.w + a.drafts.sheetWaiting }), { p: 0, m: 0, n: 0, w: 0 });
   console.log(`\nالإجمالي: ${t.p} حقل مستني الكتابة · ${t.m} مطابق خلاص · ${t.n} عميل جديد يتعمل · ${t.w} حقل من الشيت مستني «✓ تمام»`);
@@ -69,17 +69,18 @@ export async function main() {
 
   // ===== الملخص لكل خط - the per-route summary =====
   const store = customerStore()!;
-  const [{ basket }, drafts] = await Promise.all([store.list(), store.drafts()]);
+  const [{ states }, drafts] = await Promise.all([store.list(), store.drafts()]);
+  const basket = states.filter((x) => x.state === "delete");
   const { rows } = await customerRows();
   const inBasket = new Set(basket.map((b) => b.id));
   console.log("\n===== الملخص - summary =====");
-  console.log(`${"الخط".padEnd(10)} ${pad("عملاء", 6)} ${pad("السلة", 6)} ${pad("اتكتب", 6)} ${pad("مطابق", 6)} ${pad("جديد", 5)} ${pad("فشل", 5)} ${pad("مستني", 6)}`);
+  console.log(`${"الخط".padEnd(10)} ${pad("عملاء", 6)} ${pad("للحذف", 6)} ${pad("اتكتب", 6)} ${pad("مطابق", 6)} ${pad("جديد", 5)} ${pad("فشل", 5)} ${pad("مستني", 6)}`);
   for (const id of [...cfg.routes.map((r) => r.repId), ""]) {
     const mine = Array.from(final.values()).filter((r) => (r.route || "") === id);
     const customers = rows.filter((r) => !r.isDistributor && !isMisfit(r) && (r.repId ?? "") === id && (id !== "" || r.repId === null)).length;
     const left = drafts.filter((d) => !inBasket.has(d.id) && (mine.some((m) => m.id === d.id) || false)).length;
     console.log(
-      `${routeName(id).padEnd(10)} ${pad(customers, 6)} ${pad(basket.filter((b) => (rows.find((r) => r.id === b.id)?.repId ?? b.route ?? "") === id).length, 6)} ${pad(mine.filter((r) => r.status === "written" && r.changes[0]?.field !== "customer").length, 6)} ${pad(mine.filter((r) => r.status === "matched").length, 6)} ${pad(mine.filter((r) => r.changes.some((c) => c.field === "customer") || r.notes.includes("كان اتعمل من ملف الرفع")).length, 5)} ${pad(mine.filter((r) => r.status === "failed").length, 5)} ${pad(left, 6)}`
+      `${routeName(id).padEnd(10)} ${pad(customers, 6)} ${pad(basket.filter((b) => (rows.find((r) => r.id === b.id)?.repId ?? "") === id).length, 6)} ${pad(mine.filter((r) => r.status === "written" && r.changes[0]?.field !== "customer").length, 6)} ${pad(mine.filter((r) => r.status === "matched").length, 6)} ${pad(mine.filter((r) => r.changes.some((c) => c.field === "customer") || r.notes.includes("كان اتعمل من ملف الرفع")).length, 5)} ${pad(mine.filter((r) => r.status === "failed").length, 5)} ${pad(left, 6)}`
     );
   }
   const fails = Array.from(final.values()).filter((r) => r.status === "failed");

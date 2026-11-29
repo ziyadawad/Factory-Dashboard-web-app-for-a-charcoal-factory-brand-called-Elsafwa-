@@ -1,7 +1,7 @@
 "use client";
 
-// أدوات كل خط: "🛠️ مراجعة وتصحيح"، "🗑️ سلة"، و"🖨️ تقرير الخط" للطباعة (A4 بالطول، أبيض، للقعدة مع المندوب)
-// Per-route tools: the review list, the basket, and the printable route report (A4 portrait, white, to sit with the rep)
+// أدوات كل خط: "🛠️ مراجعة وتصحيح" (الشيت / أكتر من مندوب)، "🗑️ السلة" (بتتحسب من الداتا، 5 تابات)، و"🖨️ تقرير الخط"
+// Per-route tools: the review (sheet / several reps), the basket (computed from the data, 5 tabs), and the printable report
 
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -9,9 +9,9 @@ import { ArrowRight, Printer, Search, Check, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
-import type { BasketEntry, CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
-import useSWR from "swr";
-import { fetcher, fmtDate, N, RepChip } from "./common";
+import type { CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
+import { BASKET_TABS, type BasketTab } from "@/lib/customer-basket";
+import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
 import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
 
@@ -820,7 +820,7 @@ function CustomerPicker({ routeId, onSelect, onClose }: {
   );
 }
 
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket, moved = [], log }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, routeOf, drafts, header, sheet, moves, printHead, moved = [] }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Acks; // ✓ تمام لكل مشكلة - ✓ تمام per problem
   reps: Map<string, CustomersRep>;
@@ -828,22 +828,16 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   erpBase: string;
   enabled: boolean; // قاعدة البيانات متظبطة - the database is configured
   onOpen: (id: string) => void;
-  onBasket: (ids: string[]) => void;
+  onBasket: (ids: string[]) => void; // ❌ للحذف (تاب "هيتحذفوا" في السلة) - to the "to delete" basket tab
   onReview: (ids: string[], problem: ProblemKey) => void; // ✓ تمام للمشكلة دي بس - ✓ تمام for this problem only
-  onUnreview: (ids: string[]) => void; // شيل كل ✓ تمام بتاعته - remove all his ✓ تمام
   routeOf?: (r: CustomerRow) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
   drafts: DraftApi; // التعديل جوه الجدول - inline editing
   header?: ReactNode; // تقدم المراجعة واللي لسه متسجلش في ERPNext (🔁 جرّب تاني) - review progress and what is not written yet (retry)
   sheet?: SheetApi; // من شيتات المناديب - from the reps' sheets
   moves?: MoveApi; // 🔀 نقل لخط تاني - moving to another route
   printHead?: PrintHead; // 🖨️ طباعة كل مجموعة - printing each group
-  // 🗑️ سلة الخط جوه المراجعة (نفس التابين) - the route's basket inside the review (the same two tabs)
-  basket?: Omit<Parameters<typeof BasketView>[0], "enabled" | "onOpen">;
-  moved?: CustomerRow[]; // اللي اتنقلوا للخط ده (في "✅ اتراجعوا" لو مفيش مشاكل) - moved into this route
-  log?: { route: string; nameOf: (id: string) => string; routeName?: (route: string) => string }; // 📜 السجل ("" = كل الخطوط) - the log
+  moved?: CustomerRow[]; // اللي اتنقلوا للخط ده - moved into this route
 }) {
-  // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
-  const [tab, setTab] = useState<"open" | "done" | "basket" | "log">("open");
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
   const [filters, setFilters] = useState<Filters>(NO_FILTERS); // فلاتر الجدول الظاهر - the shown table's filters
@@ -855,13 +849,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   type Section = { key: IssueKey | "sheet"; icon: string; label: string; rows: CustomerRow[] };
   const sections: Section[] = [
     ...(sheet && sheet.filled.length ? [{ key: "sheet" as const, icon: "📄", label: "اتملا من الشيت (أكّد بـ ✓ تمام أو عدّل)", rows: sheet.filled }] : []),
-    ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
+    // الناقصين / مشتروش بقوا في 🗑️ السلة؛ هنا "أكتر من مندوب" بس - missing data / inactive are in the basket; here only "several reps"
+    ...ISSUES.filter((i) => i.key === "conflict").map((i) => ({ ...i, rows: issues[i.key] })),
   ];
   // المشاكل اللي لسه مفتوحة لكل عميل - every customer's still-open problems
   const state = reviewState({ issues, sheetFilled: sheet?.filled ?? [], conflicts: sheet?.conflicts ?? [], byId: sheet?.byId ?? new Map(), moved, drafts: drafts.map, acks: reviewed });
   const problems = state.problems;
-  // قرارات "مختلف عن الشيت" اللي اتاخدت للعميل - his decided sheet conflicts
-  const settledOf = (id: string) => (sheet?.conflicts ?? []).filter((c) => c.customerId === id && c.status !== "");
   // في المجموعة لحد ما مشكلتها هي تتحل أو ✓ تمام (السلة والنقل بيطلّعوه من الخط أصلًا). اللي فورم التعديل بتاعه مفتوح بيفضل لحد ما تقفله
   // In a group until that very problem is solved or ✓ تمام (basket / move take him out of the route). The edit-form row stays until closed
   const openRows = (s: Section) => s.rows.filter((r) => r.id === formFor || !!problems.get(r.id)?.includes(s.key));
@@ -870,13 +863,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     const d = drafts.map.get(r.id);
     return d?.sheet?.includes("rep") ? d.fields.rep : undefined;
   };
-  // اتراجعوا = ✓ تمام، أو مفيش ولا مشكلة مفتوحة (التعديل أو النقل لوحده مش كفاية) (الأحدث الأول)
-  // Reviewed = ✓ تمام, or no open problem left (an edit or a move alone isn't enough) (newest first)
-  // آخر حاجة اتعملت (✓ تمام أو تعديل) - the latest action (✓ تمام or an edit)
-  const lastOk = (id: string) => Array.from(reviewed.get(id)?.values() ?? []).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const doneAt = (id: string) => [lastOk(id)?.at ?? "", drafts.map.get(id)?.at ?? ""].sort().pop() ?? "";
-  // صفر مشاكل مفتوحة بس، والعميل مرة واحدة (الأحدث الأول) - zero open problems only, each customer once (newest first)
-  const doneRows = state.done.slice().sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)) || a.name.localeCompare(b.name, "ar"));
 
   // ===== 🖨️ الطباعة - printing =====
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
@@ -902,7 +888,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   ];
   const FILE_OF: Record<string, string> = {
     sheet: "اتملا-من-الشيت", address: "من-غير-عنوان", mobile: "من-غير-موبايل", area: "من-غير-منطقة", inactive: "مش-نشط",
-    conflict: "أكتر-من-مندوب", conflicts: "مختلف-عن-الشيت", missing: "مش-لاقيهم-في-السيستم", done: "اتراجعوا",
+    conflict: "أكتر-من-مندوب", conflicts: "مختلف-عن-الشيت", missing: "مش-لاقيهم-في-السيستم",
   };
   const printBtn = (make: () => PrintJob) =>
     printHead ? (
@@ -931,8 +917,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   const [active, setActive] = useState<GroupKey | null>(null);
   const current = live.find((g) => g.key === active)?.key ?? live[0]?.key ?? null;
   // الجدول الظاهر (قبل وبعد الفلتر) والتحديد عليه - the shown table (before / after the filters) and its selection
-  const currentSection = tab === "open" ? sections.find((s) => s.key === current) : undefined;
-  const tableAll = tab === "done" ? doneRows : currentSection ? openRows(currentSection) : [];
+  const currentSection = sections.find((s) => s.key === current);
+  const tableAll = currentSection ? openRows(currentSection) : [];
   const tableRows = filterRows(tableAll, filters);
   const sel = useRowSelection(tableRows.map((r) => r.id));
   const ids = sel.ids;
@@ -976,11 +962,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       else n.add(id);
       return n;
     });
-  const switchTab = (t: "open" | "done" | "basket" | "log") => {
-    setTab(t);
-    sel.clear();
-    setFormFor(null);
-  };
   // نقل جماعي بتأكيد العدد - a bulk move with a count confirm
   const bulkMoves: MoveApi | undefined = moves && {
     ...moves,
@@ -1004,7 +985,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     </td>
   );
 
-  // جدول "مختلف عن الشيت" (المفتوح في المشاكل، اللي اتحسم في "اتراجعوا") - the sheet-conflicts table (open / settled)
+  // جدول "مختلف عن الشيت" - the sheet-conflicts table
   const conflictTable = (list: SheetConflict[]) => (
     <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
       <thead>
@@ -1078,172 +1059,40 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           {toast}
         </div>
       )}
-      {/* تاب لكل مجموعة لسه فيها حاجة (اللي خلصت بتختفي) + "✅ اتراجعوا" - a tab per non-empty group + the reviewed tab */}
+      {/* تاب لكل مجموعة لسه فيها حاجة (اللي خلصت بتختفي) - a tab per non-empty group */}
       <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
-        {tab === "open" ? (
-          live.map((g) => {
-            const on = g.key === current;
-            return (
-              <button
-                key={g.key}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => pick(g.key)}
-                className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
-                  on ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : `${g.tone ?? "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
-                }`}
-              >
-                {g.icon} {g.label} <span className={`font-numbers ${on ? "text-white" : "text-brandOrange"}`}>{formatNumber(g.count)}</span>
-              </button>
-            );
-          })
-        ) : (
-          <button type="button" onClick={() => switchTab("open")} className="flex items-center gap-1 rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-            <ArrowRight size={15} /> رجوع للمشاكل
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => switchTab(tab === "done" ? "open" : "done")}
-          aria-pressed={tab === "done"}
-          className={`ms-auto rounded-full border px-3 py-1 text-[14px] font-bold ${
-            tab === "done" ? "border-statusGreen bg-statusGreen/20 text-white" : "border-statusGreen/50 bg-card text-gray-200 hover:bg-statusGreen/10"
-          }`}
-          title="اللي اتعمله ✓ تمام أو اتعدّل أو اتحسم — بيطلعوا من المشاكل، وتقدر ترجّعهم للمراجعة"
-        >
-          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length)}</span>
-        </button>
-        {basket && (
-          <button
-            type="button"
-            onClick={() => switchTab(tab === "basket" ? "open" : "basket")}
-            aria-pressed={tab === "basket"}
-            className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
-              tab === "basket" ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
-            }`}
-            title="عملاء الخط اللي في السلة — مستخبيين من المشاكل والمؤشرات، و«↩ رجّعه» بيرجّعه"
-          >
-            🗑️ السلة <span className="font-numbers text-brandOrange">{formatNumber(basket.entries.length)}</span>
-          </button>
-        )}
-        {log && (
-          <button
-            type="button"
-            onClick={() => switchTab(tab === "log" ? "open" : "log")}
-            aria-pressed={tab === "log"}
-            className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
-              tab === "log" ? "border-sky-400 bg-sky-400/20 text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
-            }`}
-            title="كل حاجة اتعملت في المراجعة: تمام / تعديل / نقل / سلة / رجّعه، بالوقت والعميل"
-          >
-            📜 السجل
-          </button>
-        )}
+        {live.map((g) => {
+          const on = g.key === current;
+          return (
+            <button
+              key={g.key}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => pick(g.key)}
+              className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+                on ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : `${g.tone ?? "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
+              }`}
+            >
+              {g.icon} {g.label} <span className={`font-numbers ${on ? "text-white" : "text-brandOrange"}`}>{formatNumber(g.count)}</span>
+            </button>
+          );
+        })}
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
       {header}
-      {tab === "log" && log ? (
-        <LogView log={log} onOpen={onOpen} />
-      ) : tab === "basket" && basket ? (
-        <div className="flex-1 min-h-0">
-          <BasketView {...basket} enabled={enabled} onOpen={onOpen} moves={moves} drafts={drafts} />
-        </div>
-      ) : (
-      <>
-      {(tab === "done" || currentSection) && tableAll.length > 0 && <FilterBar rows={tableAll} value={filters} onChange={setFilters} shown={tableRows.length} />}
+      {currentSection && tableAll.length > 0 && <FilterBar rows={tableAll} value={filters} onChange={setFilters} shown={tableRows.length} />}
       <div
         className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4 outline-none focus-visible:border-brandOrange/60"
         tabIndex={0}
         onKeyDown={sel.onTableKey}
       >
-        {tab === "done" ? (
-          // ✅ اتراجعوا: قايمة واحدة، العميل مرة واحدة - one list, each customer once
-          <section>
-            <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
-              ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
-              <span className="text-[12px] text-gray-400 font-bold">العملاء اللي مفيش ليهم ولا مشكلة مفتوحة — كل عميل مرة واحدة</span>
-              {doneRows.length > 0 &&
-                printBtn(() => ({
-                  title: "✅ اتراجعوا",
-                  file: FILE_OF.done,
-                  columns: custCols,
-                  rows: doneRows.map(custRow),
-                }))}
-            </h3>
-            {doneRows.length === 0 ? (
-              <p className="text-center text-gray-500 py-10">لسه مفيش عميل اتحلت كل مشاكله</p>
-            ) : (
-              <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
-                <thead>
-                  <tr>
-                    <SelectAllHead sel={sel} className={th} />
-                    <th className={`${th} text-start`}>الاسم</th>
-                    <th className={th} style={{ width: 120 }}>المنطقة</th>
-                    <th className={th} style={{ width: 118 }}>الموبايل</th>
-                    <th className={th} style={{ width: "22%" }}>العنوان</th>
-                    <th className={th} style={{ width: 120 }}>المندوب</th>
-                    <th className={th} style={{ width: 120 }}>إمتى</th>
-                    <th className={th} style={{ width: 200 }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableRows.map((r, index) => {
-                    const when = doneAt(r.id);
-                    const undoable = (reviewed.get(r.id)?.size ?? 0) > 0 || settledOf(r.id).length > 0;
-                    return (
-                      <tr key={r.id} className="hover:bg-white/5">
-                        <SelectCell sel={sel} index={index} id={r.id} label={r.name} />
-                        {nameCell(r)}
-                        <EditCell r={r} k="area" api={drafts} />
-                        <EditCell r={r} k="mobile" api={drafts} />
-                        <EditCell r={r} k="address" api={drafts} clamp />
-                        <td className={`${td} truncate`}>
-                          {moves ? <MoveCell r={r} api={moves} reps={reps} /> : <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />}
-                        </td>
-                        <td className={`${td} text-gray-300 leading-tight`}>
-                          {when ? (
-                            <>
-                              <span className="block truncate">{fmtDate(new Date(when).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))}</span>
-                              <span className="block text-[11px] text-gray-500">{formatTime12(when)}</span>
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className={td}>
-                          <div className="flex items-center gap-1 justify-end">
-                            <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="نقل للسلة على طول">
-                              📦 السلة
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!enabled || !undoable}
-                              onClick={() => {
-                                onUnreview([r.id]);
-                                const keys = settledOf(r.id).map((c) => c.key);
-                                if (keys.length) sheet?.onConflict(keys, "");
-                              }}
-                              className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
-                              title={undoable ? "بيشيل ✓ تمام وقرارات الشيت بتاعته، فيرجع لمجموعاته" : "اتحلت بالتعديل / النقل — شيل التعديل من الخانة نفسها (↶)"}
-                            >
-                              ↩ رجّعه للمراجعة
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </section>
-        ) : current === null ? (
-          // كله اتراجع - everything is reviewed
+        {current === null ? (
+          // مفيش حاجة محتاجة قرار - nothing needs a decision
           <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="text-[40px] leading-none">🎉</p>
-            <p className="text-[24px] font-extrabold text-white">{routeOf ? "كل الخطوط اتراجعت" : "الخط ده اتراجع كله"}</p>
-            <p className="text-[14px] text-gray-400">{routeOf ? "" : "كل التعديلات اتسجلت في ERPNext على طول"}</p>
+            <p className="text-[24px] font-extrabold text-white">مفيش حاجة محتاجة قرار</p>
+            <p className="text-[14px] text-gray-400">الناقصين والمشتروش في «🗑️ السلة»</p>
           </div>
         ) : (
           <>
@@ -1384,8 +1233,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                 )}
                                 <td className={td}>
                                   <div className="flex items-center gap-1 justify-end">
-                                    <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="نقل للسلة">
-                                      📦<span className="rv-label"> للسلة</span>
+                                    <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="لتاب «هيتحذفوا» في السلة">
+                                      ❌<span className="rv-label"> للحذف</span>
                                     </button>
                                     <button
                                       type="button"
@@ -1583,8 +1432,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           </>
         )}
       </div>
-      </>
-      )}
       {/* 🔗 Popup للمقارنة - compare popup */}
       {compareFor && (
         <ComparePopup
@@ -1636,9 +1483,9 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         />
       )}
       {/* شريط التحديد الجماعي - the bulk selection bar */}
-      {tab !== "basket" && (
+      {(
         <BulkBar count={ids.length} onClear={sel.clear}>
-          {tab === "open" && isProblem(current) && (
+          {isProblem(current) && (
             <button
               type="button"
               disabled={!enabled}
@@ -1653,33 +1500,17 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
               ✓ تمام
             </button>
           )}
-          {tab === "done" && (
-            <button
-              type="button"
-              disabled={!enabled}
-              onClick={() => {
-                if (!confirmBulk("↩ هترجّعهم للمراجعة", ids.length)) return;
-                onUnreview(ids);
-                const keys = ids.flatMap((id) => settledOf(id).map((c) => c.key));
-                if (keys.length) sheet?.onConflict(keys, "");
-                sel.clear();
-              }}
-              className={`${bulkBtn} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
-            >
-              ↩ رجّعهم للمراجعة
-            </button>
-          )}
           <button
             type="button"
             disabled={!enabled}
             onClick={() => {
-              if (!confirmBulk("📦 هتنقل للسلة", ids.length)) return;
+              if (!confirmBulk("❌ هتنقلهم لـ «هيتحذفوا» في السلة", ids.length)) return;
               onBasket(ids);
               sel.clear();
             }}
-            className={`${bulkBtn} border-brandOrange/60 text-brandOrange hover:bg-brandOrange/10`}
+            className={`${bulkBtn} border-statusRed/50 text-statusRed hover:bg-statusRed/10`}
           >
-            📦 السلة
+            ❌ للحذف
           </button>
           {bulkMoves && (
             <MoveButton ids={ids} api={bulkMoves} onDone={sel.clear} className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`} title="انقل المحددين لخط تاني">
@@ -1702,364 +1533,223 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   );
 }
 
-// ===== 📜 السجل - the log =====
-type LogLine = { at: string; route: string; customerId: string; action: string; detail: string; by: string };
-function LogView({ log, onOpen }: { log: NonNullable<Parameters<typeof ReviewView>[0]["log"]>; onOpen: (id: string) => void }) {
-  const { data, isLoading, mutate } = useSWR<{ entries: LogLine[] }>(`/api/customers/log?route=${encodeURIComponent(log.route)}`, fetcher, { revalidateOnFocus: false });
-  const [q, setQ] = useState("");
-  const entries = data?.entries ?? [];
-  const needle = q.trim();
-  const shown = needle
-    ? entries.filter((e) => `${log.nameOf(e.customerId)} ${e.action} ${e.detail} ${e.by}`.includes(needle))
-    : entries;
-  const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
-  const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
-  const day = (at: string) => fmtDate(new Date(at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
-  return (
-    <div className="flex-1 min-h-0 flex flex-col gap-2">
-      <div className="shrink-0 flex flex-wrap items-center gap-2">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="🔎 عميل / عملية / مين"
-          className="min-w-[200px] rounded-lg border border-cardBorder bg-background px-2 py-1 text-[13px] text-white outline-none focus:border-brandOrange"
-        />
-        <button type="button" onClick={() => mutate()} className="rounded-lg border border-cardBorder px-2 py-1 text-[13px] font-bold text-gray-300 hover:bg-white/5">
-          ↻ تحديث
-        </button>
-        <p className="ms-auto text-[12px] text-gray-400">
-          {isLoading ? "جاري التحميل..." : `${formatNumber(shown.length)} عملية`} · الأحدث الأول (آخر 1000)
-        </p>
-      </div>
-      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3">
-        {shown.length === 0 ? (
-          <p className="text-center text-gray-500 py-12">{isLoading ? "…" : "لسه مفيش حاجة في السجل"}</p>
-        ) : (
-          <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
-            <thead>
-              <tr>
-                <th className={th} style={{ width: 130 }}>إمتى</th>
-                {log.routeName && <th className={th} style={{ width: 80 }}>الخط</th>}
-                <th className={`${th} text-start`}>العميل</th>
-                <th className={th} style={{ width: 170 }}>العملية</th>
-                <th className={th} style={{ width: "30%" }}>التفاصيل</th>
-                <th className={th} style={{ width: 120 }}>مين</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((e, i) => {
-                const name = e.customerId ? log.nameOf(e.customerId) : "";
-                return (
-                  <tr key={`${e.at}-${i}`} className="hover:bg-white/5">
-                    <td className={`${td} text-gray-300 leading-tight`}>
-                      <span className="block">{day(e.at)}</span>
-                      <span className="block text-[11px] text-gray-500">{formatTime12(e.at)}</span>
-                    </td>
-                    {log.routeName && <td className={`${td} text-gray-200 font-bold`}>{e.route ? log.routeName(e.route) : "—"}</td>}
-                    <td className="px-1.5 py-1 border-b border-cardBorder/60">
-                      {e.customerId ? (
-                        <button type="button" onClick={() => onOpen(e.customerId)} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words" title={name}>
-                          {name}
-                        </button>
-                      ) : (
-                        <span className="text-gray-400">{e.detail || "—"}</span>
-                      )}
-                    </td>
-                    <td className={`${td} font-bold text-gray-100`}>{e.action}</td>
-                    <td className={`${td} text-gray-300`} title={e.detail}>
-                      {e.customerId ? e.detail || "—" : ""}
-                    </td>
-                    <td className={`${td} text-gray-400`}>{e.by || "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ===== 🗑️ السلة - the basket =====
-// تابين: "⏳ تحت الانتظار" (اتنقل قريب، أقل من customers.basketWaitDays يوم: اتأكد مع المندوب) و"🕰️ من فترة كبيرة"
-// (في السلة basketWaitDays يوم وأكتر، أو مشتراش من basketNoBuyDays يوم وأكتر: مرشحين يتقفلوا في ERPNext)
-// Two tabs: "waiting" (moved recently, under basketWaitDays: check with the rep) and "long ago" (basketWaitDays+ in the
-// basket, or no purchase for basketNoBuyDays+: candidates to close in ERPNext)
-const DAY_MS = 86_400_000;
-export function BasketView({ entries, byId, enabled, onOpen, onRestore, onDisable, onReason, routeName, moves, drafts }: {
-  entries: BasketEntry[];
-  byId: Map<string, CustomerRow>;
+// ===== 🗑️ السلة: 5 تابات بتتحسب من الداتا (lib/customer-basket.ts) - the basket: 5 tabs computed from the data =====
+// التعديل جوه الجدول بيتكتب في ERPNext على طول؛ العميل اللي بقى كامل (واشترى آخر 60 يوم) بيخرج لوحده ويرجع لمنطقته.
+// «↩ استرجاع» = يرجع للخط غصب، «❌ للحذف» = تاب "هيتحذفوا"، و«🗑️ حذف» هناك = قفله في ERPNext بعد تأكيد (عمره ما بيحصل لوحده)
+// Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
+// «↩ استرجاع» = forced back to the route, «❌ للحذف» = the "to delete" tab, «🗑️ حذف» there = disable in ERPNext after a confirm
+const TAB_HINT: Record<BasketTab, string> = {
+  mobile: "اكتب الموبايل في الخانة — بيتكتب في ERPNext على طول، ولما بياناته تكمل بيرجع لمنطقته",
+  area: "اختار / اكتب المنطقة (مش المحافظة) — بيتكتب في ERPNext على طول",
+  address: "اكتب العنوان — بيتكتب في ERPNext على طول",
+  inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
+  delete: "«🗑️ حذف» = بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد. «↩ رجّعه» = يرجع زي ما الداتا بتقول",
+};
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName }: {
+  rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
+  tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
+  drafts: DraftApi;
+  moves?: MoveApi;
   onOpen: (id: string) => void;
-  onRestore: (ids: string[]) => void;
-  onDisable: (id: string, name: string) => void;
-  onReason?: (id: string, reason: string) => void; // سبب اختياري بعدين - an optional reason, later
-  routeName?: (repId: string) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
-  moves?: MoveApi; // 🔀 نقل جماعي - a bulk move
-  drafts?: DraftApi; // ✏️ تعديل جماعي - a bulk edit
+  onKeep: (ids: string[]) => void; // ↩ استرجاع للخط - forced back to the route
+  onToDelete: (ids: string[]) => void; // ❌ للحذف
+  onUnstate: (ids: string[]) => void; // ↩ رجّعه من "هيتحذفوا" - back from "to delete"
+  onDisable: (id: string, name: string) => void; // 🗑️ حذف = قفله في ERPNext (بعد تأكيد) - disable in ERPNext (after a confirm)
+  routeName?: (r: CustomerRow) => string; // عمود "الخط" (كل الخطوط) - a "route" column (all routes)
 }) {
-  // أول مرة: "تحت الانتظار"، ولو فاضي "من فترة كبيرة" - at first "waiting", or "long ago" when that's empty
-  const [picked, setTab] = useState<"wait" | "old" | null>(null);
+  const counts = BASKET_TABS.map((t) => ({ ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length }));
+  const [picked, setPicked] = useState<BasketTab | null>(null);
+  const tab: BasketTab = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [reasonFor, setReasonFor] = useState<{ id: string; anchor: DOMRect } | null>(null);
-  // أيام بالتقويم (توقيت القاهرة): امبارح = 1 حتى لو عدّى أقل من 24 ساعة - calendar days (Cairo): yesterday = 1
-  const cairoDay = (d: Date) => Date.parse(d.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }));
-  const today = cairoDay(new Date());
-  const daysIn = (e: BasketEntry) => (e.at ? Math.max(0, Math.round((today - cairoDay(new Date(e.at))) / DAY_MS)) : 0);
-  const isOld = (e: BasketEntry) => {
-    const r = byId.get(e.id);
-    const noBuy = !r || r.daysSince === null || r.daysSince >= cfg.basketNoBuyDays;
-    return daysIn(e) >= cfg.basketWaitDays || noBuy;
-  };
-  const sorted = entries.slice().sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-  const wait = sorted.filter((e) => !isOld(e));
-  const old = sorted.filter(isOld);
-  const tab = picked ?? (wait.length === 0 && old.length > 0 ? "old" : "wait");
-  const tabList = tab === "wait" ? wait : old;
-  // الفلاتر على العملاء الموجودين (اللي اتقفلوا / اتمسحوا بيظهروا من غير فلتر بس) - filters on existing customers
-  const tabRows = tabList.map((e) => byId.get(e.id)).filter((r): r is CustomerRow => !!r);
-  const keep = new Set(filterRows(tabRows, filters).map((r) => r.id));
-  const filtering = keep.size !== tabRows.length || tabRows.length !== tabList.length;
-  const list = filtering ? tabList.filter((e) => keep.has(e.id)) : tabList;
-  const sel = useRowSelection(list.map((e) => e.id));
+  // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
+  const tabRows = rows
+    .filter((r) => tabsOf.get(r.id)?.includes(tab))
+    .sort((a, b) => (a.daysSince ?? 1e9) - (b.daysSince ?? 1e9) || a.name.localeCompare(b.name, "ar"));
+  const list = filterRows(tabRows, filters);
+  const sel = useRowSelection(list.map((r) => r.id));
   const ids = sel.ids;
-  const bulkMoves: MoveApi | undefined = moves && {
-    ...moves,
-    move: (l, to) => (confirmBulk(`هتنقل لـ ${moves.label(to)} (وبيطلعوا من السلة)`, l.length) ? Promise.resolve(onRestore(l)).then(() => moves.move(l, to)) : Promise.resolve(false)),
-  };
+  const del = tab === "delete";
   const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
   const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
-  const tabBtn = (k: "wait" | "old", label: string, n: number, hint: string) => (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={tab === k}
-      onClick={() => {
-        setTab(k);
-        sel.clear();
-      }}
-      title={hint}
-      className={`rounded-full border px-3 py-1 text-[14px] font-bold ${
-        tab === k ? "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
-      }`}
-    >
-      {label} <span className={`font-numbers ${tab === k ? "text-white" : "text-brandOrange"}`}>{formatNumber(n)}</span>
-    </button>
-  );
+  const act = "px-2 py-0.5 rounded-lg border text-[13px] font-bold whitespace-nowrap disabled:opacity-40";
+  const missingChips = (r: CustomerRow) =>
+    (tabsOf.get(r.id) ?? []).filter((k) => k !== tab && k !== "inactive" && k !== "delete").map((k) => BASKET_TABS.find((t) => t.key === k)!.icon).join(" ");
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
       <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
-        {tabBtn("wait", "⏳ تحت الانتظار", wait.length, `اتنقلوا للسلة من أقل من ${cfg.basketWaitDays} يوم — اتأكد مع المندوب`)}
-        {tabBtn("old", "🕰️ من فترة كبيرة", old.length, `في السلة من ${cfg.basketWaitDays} يوم وأكتر، أو مشتروش من ${cfg.basketNoBuyDays} يوم وأكتر — مرشحين يتقفلوا`)}
+        {counts.map((c) => {
+          const on = c.key === tab;
+          return (
+            <button
+              key={c.key}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => {
+                setPicked(c.key);
+                sel.clear();
+              }}
+              className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+                on
+                  ? c.key === "delete"
+                    ? "border-statusRed bg-statusRed/30 text-white"
+                    : "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white"
+                  : `${c.key === "delete" ? "border-statusRed/40" : "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
+              }`}
+            >
+              {c.icon} {c.label} <span className={`font-numbers ${on ? "text-white" : c.key === "delete" ? "text-statusRed" : "text-brandOrange"}`}>{formatNumber(c.n)}</span>
+            </button>
+          );
+        })}
         <p className="ms-auto text-[13px] text-gray-400">
-          {tab === "wait"
-            ? `اتنقلوا من أقل من ${cfg.basketWaitDays} يوم — اتأكد مع المندوب. مستخبيين من الداشبورد بس، ERPNext زي ما هو.`
-            : `في السلة من ${cfg.basketWaitDays} يوم وأكتر، أو مشتروش من ${cfg.basketNoBuyDays} يوم وأكتر — «🔒 اقفله في ERPNext» بيقفله هناك فعلًا (بعد تأكيد).`}
+          {TAB_HINT[tab]}
           {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
         </p>
       </div>
       {tabRows.length > 0 && <FilterBar rows={tabRows} value={filters} onChange={setFilters} shown={list.length} />}
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 outline-none" tabIndex={0} onKeyDown={sel.onTableKey}>
         {list.length === 0 ? (
-          <p className="text-center text-gray-500 py-12">{entries.length === 0 ? "السلة فاضية" : tabList.length ? "مفيش حد بالفلاتر دي" : "مفيش حد هنا"}</p>
+          <p className="text-center text-gray-500 py-12">{tabRows.length ? "مفيش حد بالفلاتر دي" : del ? "مفيش حد هنا — «❌ للحذف» من أي تاب بينقله هنا" : "مفيش حد هنا ✓"}</p>
         ) : (
           <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
             <thead>
               <tr>
                 <SelectAllHead sel={sel} className={th} />
                 <th className={`${th} text-start`}>الاسم</th>
-                {routeName && <th className={th} style={{ width: 80 }}>الخط</th>}
-                <th className={th} style={{ width: 120 }}>المنطقة</th>
-                <th className={th} style={{ width: 118 }}>الموبايل</th>
-                <th className={th} style={{ width: 112 }}>آخر شراء</th>
-                <th className={th} style={{ width: 82 }}>المديونية</th>
-                <th className={th} style={{ width: 128 }}>اتنقل</th>
-                <th className={th} style={{ width: 130 }}>السبب</th>
-                <th className={th} style={{ width: tab === "old" ? 250 : 110 }}></th>
+                {routeName && <th className={th} style={{ width: 70 }}>الخط</th>}
+                <th className={th} style={{ width: 130 }}>📍 المنطقة</th>
+                <th className={th} style={{ width: 120 }}>☎️ الموبايل</th>
+                <th className={th} style={{ width: "22%" }}>🏠 العنوان</th>
+                <th className={th} style={{ width: 100 }}>المحافظة</th>
+                <th className={th} style={{ width: 104 }}>آخر شراء</th>
+                <th className={th} style={{ width: 76 }}>المديونية</th>
+                <th className={th} style={{ width: 196 }}></th>
               </tr>
             </thead>
             <tbody>
-              {list.map((e, index) => {
-                const r = byId.get(e.id);
-                const name = r?.name ?? e.id;
-                const d = daysIn(e);
-                return (
-                  <tr key={e.id} className="hover:bg-white/5">
-                    <SelectCell sel={sel} index={index} id={e.id} label={name} />
-                    <td className="px-1.5 py-1 border-b border-cardBorder/60">
-                      {r ? (
-                        <button type="button" onClick={() => onOpen(e.id)} title={name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
-                          {name}
-                        </button>
-                      ) : (
-                        <span className="text-gray-400 leading-snug line-clamp-2">
-                          {name} <span className="text-[12px]">(مقفول أو اتمسح في ERPNext)</span>
-                        </span>
-                      )}
-                    </td>
-                    {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(e.route) || "—"}</td>}
-                    <td className={`${td} text-gray-300`} title={r?.area ?? ""}>{r?.area ?? "—"}</td>
-                    <td className={`${td} text-gray-300 font-numbers`} dir="ltr">{r?.mobile ?? "—"}</td>
-                    <td className={`${td} text-gray-300 leading-tight`}>
-                      {r?.lastDate ? (
+              {list.map((r, index) => (
+                <tr key={r.id} className="hover:bg-white/5">
+                  <SelectCell sel={sel} index={index} id={r.id} label={r.name} />
+                  <td className="px-1.5 py-1 border-b border-cardBorder/60">
+                    <button type="button" onClick={() => onOpen(r.id)} title={r.name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
+                      {r.name}
+                    </button>
+                    {missingChips(r) && <span className="block text-[11px] text-gray-500" title="ناقصه كمان">ناقص كمان: {missingChips(r)}</span>}
+                    <MovedBadge r={r} api={moves} />
+                  </td>
+                  {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(r) || "—"}</td>}
+                  <EditCell r={r} k="area" api={drafts} />
+                  <EditCell r={r} k="mobile" api={drafts} />
+                  <EditCell r={r} k="address" api={drafts} clamp />
+                  <EditCell r={r} k="governorate" api={drafts} />
+                  <td className={`${td} text-gray-300 leading-tight`}>
+                    {r.lastDate ? (
+                      <>
+                        <span className="block truncate">{fmtDate(r.lastDate)}</span>
+                        <span className={`block text-[11px] ${(r.daysSince ?? 0) > cfg.status.stoppedDays ? "text-statusRed" : "text-gray-500"}`}>({r.daysSince} يوم)</span>
+                      </>
+                    ) : (
+                      <span className="text-statusRed">مشتراش</span>
+                    )}
+                  </td>
+                  <td className={td}>
+                    <N value={r.debt} className={r.debt > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} />
+                  </td>
+                  <td className={td}>
+                    <div className="flex items-center gap-1 justify-end">
+                      {del ? (
                         <>
-                          <span className="block truncate">{fmtDate(r.lastDate)}</span>
-                          <span className={`block text-[11px] ${(r.daysSince ?? 0) >= cfg.basketNoBuyDays ? "text-statusRed" : "text-gray-500"}`}>({r.daysSince} يوم)</span>
-                        </>
-                      ) : (
-                        <span className="text-statusRed">مشتراش</span>
-                      )}
-                    </td>
-                    <td className={td}>{r ? <N value={r.debt} className={r.debt > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} /> : "—"}</td>
-                    <td className={`${td} text-gray-300 leading-tight`} title={e.by ? `نقله: ${e.by}` : undefined}>
-                      {e.at ? (
-                        <>
-                          <span className="block truncate">{fmtDate(new Date(e.at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))}</span>
-                          <span className="block text-[11px] text-gray-500 truncate">
-                            {d === 0 ? "النهارده" : d === 1 ? "امبارح" : `من ${d} يوم`}
-                            {e.by ? ` · ${e.by}` : ""}
-                          </span>
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className={td}>
-                      {/* سبب اختياري: الضغط بيفتح القايمة - an optional reason: a click opens the list */}
-                      <button
-                        type="button"
-                        disabled={!enabled || !onReason}
-                        onClick={(ev) => setReasonFor({ id: e.id, anchor: ev.currentTarget.getBoundingClientRect() })}
-                        className={`max-w-full truncate rounded-full px-2 text-[12px] font-bold leading-[1.8] ${
-                          e.reason ? "border border-cardBorder text-gray-200 hover:bg-white/5" : "text-gray-500 hover:text-gray-300"
-                        }`}
-                        title={e.reason || "ضيف سبب (اختياري)"}
-                      >
-                        {e.reason || "+ سبب"}
-                      </button>
-                    </td>
-                    <td className={td}>
-                      <div className="flex items-center gap-1 justify-end">
-                        <button type="button" disabled={!enabled} onClick={() => onRestore([e.id])} className="px-2 py-0.5 rounded-lg border border-statusGreen/50 text-statusGreen text-[13px] font-bold hover:bg-statusGreen/10 disabled:opacity-40">
-                          ↩ رجّعه
-                        </button>
-                        {tab === "old" && r && (
-                          <button type="button" onClick={() => onDisable(e.id, name)} className="px-2 py-0.5 rounded-lg border border-statusRed/50 text-statusRed text-[13px] font-bold hover:bg-statusRed/10">
-                            🔒 اقفله في ERPNext
+                          <button type="button" disabled={!enabled} onClick={() => onUnstate([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`} title="يرجع زي ما الداتا بتقول">
+                            ↩ رجّعه
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                          <button type="button" disabled={!enabled} onClick={() => onDisable(r.id, r.name)} className={`${act} border-statusRed/60 text-statusRed hover:bg-statusRed/10`} title="بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد">
+                            🗑️ حذف
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" disabled={!enabled} onClick={() => onKeep([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`} title="يرجع للخط ومنطقته حتى لو ناقصه حاجة">
+                            ↩ استرجاع
+                          </button>
+                          <button type="button" disabled={!enabled} onClick={() => onToDelete([r.id])} className={`${act} border-statusRed/50 text-statusRed hover:bg-statusRed/10`} title="لتاب «هيتحذفوا»">
+                            ❌ للحذف
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
       </div>
       <BulkBar count={ids.length} onClear={sel.clear}>
-        <button
-          type="button"
-          disabled={!enabled}
-          onClick={() => {
-            if (!confirmBulk("↩ هترجّعهم من السلة", ids.length)) return;
-            onRestore(ids);
-            sel.clear();
-          }}
-          className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
-        >
-          ↩ رجّعهم
-        </button>
-        {bulkMoves && (
-          <MoveButton ids={ids} api={bulkMoves} onDone={sel.clear} className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`} title="انقل المحددين لخط تاني (وبيطلعوا من السلة)">
+        {del ? (
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => {
+              if (!confirmBulk("↩ هترجّعهم من «هيتحذفوا»", ids.length)) return;
+              onUnstate(ids);
+              sel.clear();
+            }}
+            className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+          >
+            ↩ رجّعهم
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              disabled={!enabled}
+              onClick={() => {
+                if (!confirmBulk("↩ هترجّعهم للخط", ids.length)) return;
+                onKeep(ids);
+                sel.clear();
+              }}
+              className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+            >
+              ↩ استرجاع
+            </button>
+            <button
+              type="button"
+              disabled={!enabled}
+              onClick={() => {
+                if (!confirmBulk("❌ هتنقلهم لـ «هيتحذفوا»", ids.length)) return;
+                onToDelete(ids);
+                sel.clear();
+              }}
+              className={`${bulkBtn} border-statusRed/50 text-statusRed hover:bg-statusRed/10`}
+            >
+              ❌ للحذف
+            </button>
+          </>
+        )}
+        {moves && (
+          <MoveButton
+            ids={ids}
+            api={{ ...moves, move: (l, to) => (confirmBulk(`هتنقل لـ ${moves.label(to)}`, l.length) ? moves.move(l, to) : Promise.resolve(false)) }}
+            onDone={sel.clear}
+            className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`}
+            title="انقل المحددين لخط تاني"
+          >
             🔀 نقل لخط…
           </MoveButton>
         )}
-        {drafts && (
-          <BulkEdit
-            ids={ids}
-            areas={drafts.areas}
-            disabled={!drafts.enabled}
-            onApply={async (fields) => {
-              const ok = await drafts.saveMany(ids, fields);
-              if (ok) sel.clear();
-              return ok;
-            }}
-          />
-        )}
-      </BulkBar>
-      {reasonFor && onReason && (
-        <ReasonMenu
-          anchor={reasonFor.anchor}
-          current={entries.find((x) => x.id === reasonFor.id)?.reason ?? ""}
-          onClose={() => setReasonFor(null)}
-          onPick={(reason) => {
-            onReason(reasonFor.id, reason);
-            setReasonFor(null);
+        <BulkEdit
+          ids={ids}
+          areas={drafts.areas}
+          disabled={!drafts.enabled}
+          onApply={async (fields) => {
+            const ok = await drafts.saveMany(ids, fields);
+            if (ok) sel.clear();
+            return ok;
           }}
         />
-      )}
+      </BulkBar>
     </div>
-  );
-}
-
-// قايمة السبب (customers.basketReasons + أخرى + شيل السبب) - the reason menu
-function ReasonMenu({ anchor, current, onPick, onClose }: { anchor: DOMRect; current: string; onPick: (reason: string) => void; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [other, setOther] = useState(current.startsWith("أخرى: ") ? current.slice(6) : "");
-  const [typing, setTyping] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onDown);
-    };
-  }, [onClose]);
-  const width = 220;
-  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8);
-  const height = 60 + cfg.basketReasons.length * 34;
-  const top = anchor.bottom + 4 + height < window.innerHeight ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
-  return createPortal(
-    <div ref={ref} dir="rtl" role="menu" className="fixed z-[80] rounded-2xl border border-cardBorder bg-card shadow-2xl p-1.5 flex flex-col gap-0.5" style={{ left, top, width }}>
-      <p className="px-2 pb-1 text-[12px] font-bold text-gray-400">السبب (اختياري)</p>
-      {cfg.basketReasons.map((r) =>
-        r === "أخرى" ? (
-          typing ? (
-            <form
-              key={r}
-              className="flex gap-1 px-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (other.trim()) onPick(`أخرى: ${other.trim()}`);
-              }}
-            >
-              <input autoFocus value={other} onChange={(e) => setOther(e.target.value)} placeholder="اكتب السبب" className="min-w-0 flex-1 px-2 py-0.5 rounded-lg border border-cardBorder bg-background text-white text-[13px] outline-none focus:border-brandOrange" />
-              <button type="submit" className="px-2 rounded-lg bg-brandOrange text-white text-[13px] font-bold">✓</button>
-            </form>
-          ) : (
-            <button key={r} type="button" role="menuitem" onClick={() => setTyping(true)} className="rounded-xl px-2 py-1 text-start text-[14px] font-bold text-gray-200 hover:bg-white/5">
-              {r}…
-            </button>
-          )
-        ) : (
-          <button key={r} type="button" role="menuitem" onClick={() => onPick(r)} className={`rounded-xl px-2 py-1 text-start text-[14px] font-bold hover:bg-white/5 ${current === r ? "text-brandOrange" : "text-gray-200"}`}>
-            {r}
-          </button>
-        )
-      )}
-      {current && (
-        <button type="button" role="menuitem" onClick={() => onPick("")} className="rounded-xl px-2 py-1 text-start text-[13px] text-gray-400 hover:bg-white/5">
-          ✕ شيل السبب
-        </button>
-      )}
-    </div>,
-    document.body
   );
 }
 

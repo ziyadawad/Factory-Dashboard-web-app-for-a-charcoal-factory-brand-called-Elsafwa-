@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
-import { customerExists, customerRows } from "@/lib/customers";
+import { customerExists, customerRows, invalidateCustomers } from "@/lib/customers";
 import { routeCustomerIds } from "@/lib/customer-drafts";
 import { syncCustomers } from "@/lib/customer-sync";
 import { isGovernorate } from "@/lib/customer-insights";
@@ -24,6 +24,7 @@ const SYNC_LIMIT = 12;
 //                            { action: "reason", ids, reason }  سبب بعدين ("" = شيله) - a reason later ("" removes it)
 //                            { action: "restore" | "review" | "unreview", ids, by? }
 //                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1)
+//                            { action: "keep" | "toDelete" | "unstate", ids, by }  🗑️ السلة: «↩ استرجاع» للخط / «❌ للحذف» / شيل العلامة
 //                            { action: "push", ids? | route? }  🔁 جرّب تاني / كمّل: اكتب اللي لسه مستني في ERPNext - retry / continue
 // كل حركة بتتكتب في ERPNext على طول (lib/customer-sync.ts) والرد فيه sync = النتيجة - every action is written at once; sync = the result
 const MAX_IDS = 500;
@@ -89,8 +90,10 @@ export async function POST(request: NextRequest) {
     try {
       await erpPost("/api/method/frappe.client.set_value", { doctype: "Customer", name: id, fieldname: "disabled", value: 1 });
       console.log(`[customers] disabled in ERPNext: ${id}${by ? ` (by ${by})` : ""}`);
+      // العميل المقفول مش بيتحمّل تاني (بيختفي من كل حتة) - a disabled customer is not loaded any more (gone everywhere)
+      invalidateCustomers();
       const logStore = customerStore();
-      if (logStore) await logAction(logStore, [id], "🔒 اتقفل في ERPNext", "", by);
+      if (logStore) await logAction(logStore, [id], "🗑️ اتحذف (اتقفل في ERPNext)", "", by);
       return NextResponse.json({ ok: true }, { headers: NO_STORE });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -256,6 +259,19 @@ export async function POST(request: NextRequest) {
       await logAction(store, ids, "↩ رجّعه من السلة", "", by);
       await store.restore(ids);
       // تعديلاته اللي كانت مستنية (في السلة مش بتتكتب) بتتكتب دلوقتي - his pending edits (never written in the basket) go now
+      return done(await writeNow(ids));
+    }
+    // ===== 🗑️ السلة (بتتحسب من الداتا) - the basket (computed from the data) =====
+    else if (action === "keep") {
+      await store.setBasketState(ids, "keep", by);
+      await logAction(store, ids, "↩ استرجاع للخط", "", by);
+    } else if (action === "toDelete") {
+      await store.setBasketState(ids, "delete", by);
+      await logAction(store, ids, "❌ للحذف", "", by);
+    } else if (action === "unstate") {
+      await store.setBasketState(ids, null, by);
+      await logAction(store, ids, "↩ رجّعه (السلة)", "", by);
+      // تعديلاته اللي كانت مستنية وهو في "هيتحذفوا" بتتكتب دلوقتي - his edits held while "to delete" are written now
       return done(await writeNow(ids));
     }
     else if (action === "review") await store.review(ids, by);

@@ -5,7 +5,7 @@
 // كل عميل بيتقري من ERPNext الأول (فالإعادة آمنة واللي متطابق مش بيتكتب)، وكل تغيير بيتسجل في 📜 السجل (قديم ← جديد).
 // السلة: عمرها ما بتتكتب في ERPNext. بيانات الشيت: بس بعد «✓ تمام» (تأكيد الشيت)
 // Direct ERPNext writes from the review (no import files), as the dashboard user. Each customer is read fresh first (so a
-// retry is safe and matching values are not written); every change is logged (old → new). The basket is never written;
+// retry is safe and matching values are not written); every change is logged (old → new). "❌ هيتحذفوا" is never written;
 // sheet values only after their ✓ تمام (sheet confirmation)
 import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "./arabic";
@@ -402,10 +402,12 @@ export async function syncCustomers(opts: {
   const store = customerStore();
   if (!store) throw new Error("DATABASE_URL مش متظبط");
   const by = opts.by || "الداشبورد";
-  const [{ basket, acks }, drafts, items, links] = await Promise.all([store.list(), store.drafts(), store.sheetItems(), store.sheetLinks()]);
+  const [{ states, acks }, drafts, items, links] = await Promise.all([store.list(), store.drafts(), store.sheetItems(), store.sheetLinks()]);
   const { rows } = await customerRows();
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const inBasket = new Set(basket.map((b) => b.id));
+  // السلة بتتحسب من الداتا والتعديل جواها بيتكتب على طول؛ "❌ هيتحذفوا" بس هي اللي مش بتتكتب
+  // The basket is computed and edits inside it are written at once; only "to delete" customers are never written
+  const inBasket = new Set(states.filter((x) => x.state === "delete").map((x) => x.id));
   const sheetOk = new Set(acks.filter((a) => a.problem === "sheet").map((a) => a.id));
   const want = opts.ids ? new Set(opts.ids) : null;
   const results: CustomerResult[] = [];
@@ -589,7 +591,8 @@ export type RouteAudit = {
 export async function auditDecisions(): Promise<{ routes: RouteAudit[]; salesPersons: Map<string, string> }> {
   const store = customerStore();
   if (!store) throw new Error("DATABASE_URL مش متظبط");
-  const [{ basket, acks }, drafts, items, links, pins] = await Promise.all([store.list(), store.drafts(), store.sheetItems(), store.sheetLinks(), store.pins()]);
+  const [{ states, acks }, drafts, items, links, pins] = await Promise.all([store.list(), store.drafts(), store.sheetItems(), store.sheetLinks(), store.pins()]);
+  const basket = states.filter((x) => x.state === "delete");
   const { rows } = await customerRows();
   const byId = new Map(rows.map((r) => [r.id, r]));
   const inBasket = new Set(basket.map((b) => b.id));
@@ -605,7 +608,7 @@ export async function auditDecisions(): Promise<{ routes: RouteAudit[]; salesPer
   const at = (route: string) => out.get(ids.includes(route) ? route : "")!;
   const draftOf = new Map(drafts.map((d) => [d.id, d]));
   for (const r of rows) if (!r.isDistributor && r.repId && !isMisfit(r)) at(r.repId).customers += 1;
-  for (const b of basket) at(byId.get(b.id)?.repId ?? b.route).basket += 1;
+  for (const b of basket) at(byId.get(b.id)?.repId ?? "").basket += 1;
   for (const a of acks) at(routeOf(byId.get(a.id), draftOf.get(a.id))).acks += 1;
   for (const [id] of Array.from(pins.entries())) at(routeOf(byId.get(id))).pins += 1;
   const matches = (r: CustomerRow | undefined, k: string, v: string) => {
