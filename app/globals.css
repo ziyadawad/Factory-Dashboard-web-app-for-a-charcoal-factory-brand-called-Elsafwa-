@@ -924,3 +924,19 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .areas-wheel .wheel-spin,
   .areas-wheel .wheel-counter { animation: none; }
 }
+
+/* ===== 🛠️ جدول المراجعة: بيتقاس على عرض الصفحة (من غير سكرول بالعرض) - the review table fits the page width ===== */
+.rv-wrap { container-type: inline-size; }
+.rv-table { table-layout: fixed; width: 100%; font-size: 14px; }
+.rv-act { width: 290px; }
+.rv-small, .rv-small-row { display: none; }
+@container (max-width: 1500px) {
+  .rv-table { font-size: 13px; }
+  /* عرض صفر بدل display:none عشان عدد الأعمدة (colSpan) يفضل زي ما هو - zero width, so column counts (colSpan) stay intact */
+  .rv-opt { width: 0 !important; padding: 0 !important; overflow: hidden; font-size: 0; border-width: 0 !important; }
+  .rv-opt > * { display: none !important; }
+  .rv-small { display: inline; }
+  .rv-small-row { display: table-row; }
+  .rv-label { display: none; }
+  .rv-act { width: 178px; }
+}

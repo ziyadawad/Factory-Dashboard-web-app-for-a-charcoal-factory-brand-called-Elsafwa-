@@ -205,9 +205,11 @@ function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = 
   );
 }
 
-// خانة قابلة للتعديل: الضغط بيفتح المدخل، وبيتحفظ لوحده (بره / Enter / اختيار من القايمة)، Esc = إلغاء. المتعدل بيتنور كهرماني
-// An editable cell: a click opens the input; it saves by itself (blur / Enter / picking from the list), Esc cancels
-function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; api: DraftApi; className?: string }) {
+// خانة قابلة للتعديل: الضغط بيفتح المدخل، وبيتحفظ لوحده (بره / Enter / اختيار من القايمة)، Esc = إلغاء
+// المتعدل: نص كهرماني + ↶ صغيرة جوه الخانة. من الشيت: نص أزرق فاتح + 📄 (من غير إطار)
+// An editable value: a click opens the input; it saves by itself (blur / Enter / picking), Esc cancels.
+// Edited = amber text + a small ↶ inside the cell. From the sheet = light-blue text + 📄 (no box)
+function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; api: DraftApi; clamp?: boolean }) {
   const draft = api.map.get(r.id);
   const drafted = draft?.fields[k];
   const shown = drafted ?? currentOf(r, k);
@@ -234,8 +236,7 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
   };
   if (editing) {
     return (
-      <td
-        className={`px-1 border-b border-cardBorder/60 ${className}`}
+      <div
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             done.current = true;
@@ -245,14 +246,15 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
       >
         <FieldInput k={k} value={value} areas={api.areas} onChange={(v) => (setValue(v), setErr(""))} onCommit={commit} autoFocus />
         {err && <p className="text-[11px] text-statusRed">{err}</p>}
-      </td>
+      </div>
     );
   }
   const mismatch = draft?.mismatch?.[k];
-  // من شيتات المناديب: أزرق ومعاه 📄 لحد ما تأكده (✓ تمام) أو تعدّله - from the reps' sheets: blue with 📄 until confirmed or edited
   const fromSheet = drafted !== undefined && !!draft?.sheet?.includes(k);
+  const edited = drafted !== undefined && !fromSheet;
   return (
-    <td className={`px-2 border-b border-cardBorder/60 text-center ${className}`}>
+    <div className="min-w-0">
+    <div className="flex items-center justify-center gap-1 min-w-0">
       <button
         type="button"
         disabled={!api.enabled}
@@ -265,25 +267,40 @@ function EditCell({ r, k, api, className = "" }: { r: CustomerRow; k: FieldKey; 
         title={
           fromSheet
             ? `من الشيت (مستني تأكيدك) — في ERPNext: ${currentOf(r, k) || "فاضي"}`
-            : drafted !== undefined
+            : edited
               ? `متعدل (مستني الرفع) — في ERPNext: ${currentOf(r, k) || "—"}`
-              : "اضغط عشان تعدّل"
-        }
-        className={`max-w-[220px] truncate rounded-md px-1.5 py-0.5 border border-dashed text-[13px] ${
-          fromSheet
-            ? "border-sky-400 bg-sky-400/15 text-sky-200 font-bold"
-            : drafted !== undefined
-              ? "border-statusAmber bg-statusAmber/15 text-statusAmber font-bold"
               : shown
-                ? "border-transparent text-gray-300 hover:border-gray-500"
-                : "border-gray-600 text-statusRed hover:border-gray-400"
+                ? `${shown} — اضغط عشان تعدّل`
+                : "اضغط عشان تعدّل"
+        }
+        className={`min-w-0 max-w-full text-start leading-snug hover:underline decoration-dotted underline-offset-4 ${clamp ? "line-clamp-2 break-words" : "truncate"} ${
+          fromSheet ? "text-sky-300" : edited ? "text-statusAmber font-bold" : shown ? "text-gray-300" : "text-statusRed"
         } ${k === "mobile" ? "font-numbers" : ""}`}
         dir={k === "mobile" && shown ? "ltr" : undefined}
       >
-        {fromSheet && <span className="me-1">📄</span>}
+        {fromSheet && <span className="me-1 text-[11px] opacity-80">📄</span>}
         {shown || "—"}
       </button>
-      {mismatch !== undefined && <p className="text-[11px] text-statusRed leading-tight">ERPNext: {mismatch}</p>}
+      {edited && (
+        <button
+          type="button"
+          onClick={() => void api.save(r.id, { [k]: "" } as DraftFields)}
+          className="shrink-0 text-[12px] text-statusAmber/80 hover:text-statusAmber leading-none"
+          title={`شيل التعديل ده (يرجع زي ERPNext: ${currentOf(r, k) || "فاضي"})`}
+          aria-label="شيل التعديل"
+        >
+          ↶
+        </button>
+      )}
+    </div>
+      {mismatch !== undefined && <p className="text-[11px] text-statusRed leading-tight truncate" title={`ERPNext: ${mismatch}`}>ERPNext: {mismatch}</p>}
+    </div>
+  );
+}
+function EditCell({ r, k, api, clamp, className = "" }: { r: CustomerRow; k: FieldKey; api: DraftApi; clamp?: boolean; className?: string }) {
+  return (
+    <td className={`px-1.5 py-1 border-b border-cardBorder/60 text-center ${className}`}>
+      <EditValue r={r} k={k} api={api} clamp={clamp} />
     </td>
   );
 }
@@ -357,8 +374,10 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   header?: ReactNode; // تقدم المراجعة وزرار ملف الرفع (صفحة الخط) - review progress and the download button (the route page)
   sheet?: SheetApi; // من شيتات المناديب - from the reps' sheets
 }) {
-  const [showReviewed, setShowReviewed] = useState(false);
+  // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
+  const [tab, setTab] = useState<"open" | "done">("open");
   const [formFor, setFormFor] = useState<string | null>(null); // "✏️ تعديل" مفتوح لعميل - the edit form open for a customer
+  const [expanded, setExpanded] = useState<Set<string>>(new Set()); // الأعمدة المستخبية في الشاشات الصغيرة - hidden columns on small widths
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // الأقسام: المشاكل + "📄 اتملا من الشيت" - the sections: the problems + "filled from the sheet"
   type Section = { key: IssueKey | "sheet"; icon: string; label: string; rows: CustomerRow[] };
@@ -366,12 +385,19 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...(sheet && sheet.filled.length ? [{ key: "sheet" as const, icon: "📄", label: "اتملا من الشيت (أكّد بـ ✓ تمام أو عدّل)", rows: sheet.filled }] : []),
     ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
   ];
-  const visibleRows = (s: Section) => s.rows.filter((r) => showReviewed || !reviewed.has(r.id));
-  const conflicts = (sheet?.conflicts ?? []).filter((c) => showReviewed || c.status === "");
-  const missing = (sheet?.missing ?? []).filter((m) => showReviewed || m.status === "" || m.status === "new");
-  const hinted = (sheet?.conflicts ?? []).filter((c) => c.status === "" && hintOf(c));
-  const toggle = (id: string) =>
-    setSelected((s) => {
+  const openRows = (s: Section) => s.rows.filter((r) => !reviewed.has(r.id));
+  // اللي اتراجعوا (من غير تكرار، الأحدث الأول) - the reviewed ones (deduped, newest first)
+  const doneRows = (() => {
+    const m = new Map<string, CustomerRow>();
+    for (const s of sections) for (const r of s.rows) if (reviewed.has(r.id)) m.set(r.id, r);
+    return Array.from(m.values()).sort((a, b) => (reviewed.get(b.id)?.at ?? "").localeCompare(reviewed.get(a.id)?.at ?? ""));
+  })();
+  const openConflicts = (sheet?.conflicts ?? []).filter((c) => c.status === "");
+  const doneConflicts = (sheet?.conflicts ?? []).filter((c) => c.status !== "");
+  const missing = sheet?.missing ?? [];
+  const hinted = openConflicts.filter((c) => hintOf(c));
+  const toggleIn = (set: (f: (s: Set<string>) => Set<string>) => void, id: string) =>
+    set((s) => {
       const n = new Set(s);
       if (n.has(id)) n.delete(id);
       else n.add(id);
@@ -387,307 +413,436 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       }
       return n;
     });
+  const switchTab = (t: "open" | "done") => {
+    setTab(t);
+    setSelected(new Set());
+    setFormFor(null);
+  };
   const ids = Array.from(selected);
-  const th = "px-2 py-1.5 text-center font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
-  const td = "px-2 border-b border-cardBorder/60 text-center whitespace-nowrap";
-  const act = "px-2 py-0.5 rounded-lg border text-[13px] font-bold whitespace-nowrap disabled:opacity-40";
+  const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
+  const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center";
+  const act = "px-1.5 py-0.5 rounded-lg border text-[13px] font-bold whitespace-nowrap disabled:opacity-40";
+  // الاسم: سطرين بالكتير و"…" - the name: two lines at most, then an ellipsis
+  const nameCell = (r: CustomerRow, extra?: ReactNode) => (
+    <td className="px-1.5 py-1 border-b border-cardBorder/60">
+      <div className="flex items-start gap-1 min-w-0">
+        {extra}
+        <button type="button" onClick={() => onOpen(r.id)} title={r.name} className="min-w-0 text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
+          {r.name}
+        </button>
+      </div>
+    </td>
+  );
+  const atText = (at: string) => (at ? `${fmtDate(new Date(at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))} ${formatTime12(at)}` : "—");
+
+  // جدول "مختلف عن الشيت" (المفتوح في المشاكل، اللي اتحسم في "اتراجعوا") - the sheet-conflicts table (open / settled)
+  const conflictTable = (list: SheetConflict[]) => (
+    <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+      <thead>
+        <tr>
+          <th className={`${th} text-start`}>الاسم</th>
+          {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
+          <th className={th} style={{ width: 110 }}>الخانة</th>
+          <th className={th} style={{ width: "20%" }}>📄 في الشيت</th>
+          <th className={th} style={{ width: "20%" }}>🖥️ في السيستم</th>
+          <th className={th} style={{ width: 150 }}>ملحوظة</th>
+          <th className={th} style={{ width: 210 }}></th>
+        </tr>
+      </thead>
+      <tbody>
+        {list.map((c) => {
+          const r = sheet?.byId.get(c.customerId);
+          const mono = c.field === "mobile" ? "font-numbers" : "";
+          return (
+            <tr key={c.key} className="hover:bg-white/5">
+              {r ? nameCell(r) : <td className="px-1.5 border-b border-cardBorder/60 text-gray-400 truncate">{c.customerId}</td>}
+              {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{r ? routeOf(r) || "—" : "—"}</td>}
+              <td className={`${td} text-gray-300 truncate`}>{SHEET_FIELD[c.field]}</td>
+              <td className={`${td} text-sky-300 ${mono}`} dir={c.field === "mobile" ? "ltr" : undefined}>
+                <span className="line-clamp-2 break-words leading-snug" title={c.sheetValue}>{c.sheetValue}</span>
+              </td>
+              <td className={`${td} text-gray-300 ${mono}`} dir={c.field === "mobile" ? "ltr" : undefined}>
+                <span className="line-clamp-2 break-words leading-snug" title={c.erpValue}>{c.erpValue || "—"}</span>
+              </td>
+              <td className={`${td} text-[12px] text-statusAmber`}>
+                <span className="line-clamp-2 leading-snug">{hintOf(c) || ""}</span>
+              </td>
+              <td className={td}>
+                <div className="flex items-center gap-1 justify-end">
+                  {c.status === "" ? (
+                    <>
+                      <button type="button" disabled={!enabled} onClick={() => sheet?.onConflict([c.key], "sheet")} className={`${act} border-sky-400/60 text-sky-200 hover:bg-sky-400/10`}>
+                        📄 خد الشيت
+                      </button>
+                      <button type="button" disabled={!enabled} onClick={() => sheet?.onConflict([c.key], "erp")} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`}>
+                        🖥️ سيب السيستم
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className={`text-[12px] font-bold truncate ${c.status === "taken" ? "text-sky-300" : "text-gray-400"}`}>
+                        {c.status === "taken" ? "✓ اتاخد من الشيت" : "✓ فضل زي السيستم"}
+                      </span>
+                      <button type="button" disabled={!enabled} onClick={() => sheet?.onConflict([c.key], "")} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`} title="رجّعه للمراجعة">
+                        ↩ رجّعه
+                      </button>
+                    </>
+                  )}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
-      {/* العدد لكل نوع (الضغط بينزل للقسم) - the count per type (a click scrolls to the section) */}
+      {/* العدد لكل نوع (الضغط بينزل للقسم) + "✅ اتراجعوا" - the count per type + the reviewed tab */}
       <div className="shrink-0 flex flex-wrap items-center gap-2">
-        {sections.map((i) => (
-          <a key={i.key} href={`#issue-${i.key}`} className="rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-            {i.icon} {i.label} <span className="font-numbers text-brandOrange">{formatNumber(visibleRows(i).length)}</span>
-          </a>
-        ))}
-        {sheet && sheet.conflicts.length > 0 && (
-          <a href="#issue-sheet-conflicts" className="rounded-full border border-statusAmber/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-            ⚠ مختلف عن الشيت <span className="font-numbers text-brandOrange">{formatNumber(sheet.conflicts.filter((c) => c.status === "").length)}</span>
-          </a>
+        {tab === "open" ? (
+          <>
+            {sections.map((i) => (
+              <a key={i.key} href={`#issue-${i.key}`} className="rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
+                {i.icon} {i.label} <span className="font-numbers text-brandOrange">{formatNumber(openRows(i).length)}</span>
+              </a>
+            ))}
+            {sheet && sheet.conflicts.length > 0 && (
+              <a href="#issue-sheet-conflicts" className="rounded-full border border-statusAmber/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
+                ⚠ مختلف عن الشيت <span className="font-numbers text-brandOrange">{formatNumber(openConflicts.length)}</span>
+              </a>
+            )}
+            {missing.length > 0 && (
+              <a href="#issue-sheet-missing" className="rounded-full border border-sky-400/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
+                🔎 مش لاقيهم في السيستم <span className="font-numbers text-brandOrange">{formatNumber(missing.length)}</span>
+              </a>
+            )}
+          </>
+        ) : (
+          <button type="button" onClick={() => switchTab("open")} className="flex items-center gap-1 rounded-full border border-cardBorder bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
+            <ArrowRight size={15} /> رجوع للمشاكل
+          </button>
         )}
-        {sheet && sheet.missing.length > 0 && (
-          <a href="#issue-sheet-missing" className="rounded-full border border-sky-400/50 bg-card px-3 py-1 text-[14px] font-bold text-gray-200 hover:bg-white/5">
-            🔎 مش لاقيهم في السيستم <span className="font-numbers text-brandOrange">{formatNumber(sheet.missing.length)}</span>
-          </a>
-        )}
-        <label className="ms-auto flex items-center gap-1.5 text-[13px] text-gray-400 cursor-pointer">
-          <input type="checkbox" checked={showReviewed} onChange={(e) => setShowReviewed(e.target.checked)} /> اظهر اللي اتراجعوا (✓ تمام)
-        </label>
+        <button
+          type="button"
+          onClick={() => switchTab(tab === "done" ? "open" : "done")}
+          aria-pressed={tab === "done"}
+          className={`ms-auto rounded-full border px-3 py-1 text-[14px] font-bold ${
+            tab === "done" ? "border-statusGreen bg-statusGreen/20 text-white" : "border-statusGreen/50 bg-card text-gray-200 hover:bg-statusGreen/10"
+          }`}
+          title="اللي اتعمله ✓ تمام — بيطلعوا من المشاكل، وتقدر ترجّعهم للمراجعة"
+        >
+          ✅ اتراجعوا <span className="font-numbers text-statusGreen">{formatNumber(doneRows.length)}</span>
+        </button>
         {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
       {header}
-      <div className="flex-1 min-h-0 overflow-y-auto rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
-        {sections.map((i) => {
-          const rows = visibleRows(i);
-          const isSheet = i.key === "sheet";
-          return (
-            <section key={i.key} id={`issue-${i.key}`} className="scroll-mt-2">
+      <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
+        {tab === "done" ? (
+          <>
+            {/* ✅ اتراجعوا - the reviewed */}
+            <section>
               <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
-                {i.icon} {i.label} <span className="text-gray-400 font-numbers">({formatNumber(rows.length)})</span>
+                ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
+                <span className="ms-2 text-[12px] text-gray-400 font-bold">اتعملهم ✓ تمام — «↩ رجّعه للمراجعة» بيرجّعه لقايمة المشاكل</span>
               </h3>
-              {rows.length === 0 ? (
-                <p className="text-statusGreen text-[14px] px-2">كله تمام ✅</p>
+              {doneRows.length === 0 ? (
+                <p className="text-center text-gray-500 py-10">لسه مفيش حد اتراجع</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
-                    <thead>
-                      <tr>
-                        <th className={th}>
-                          <input type="checkbox" aria-label="تحديد الكل" checked={rows.every((r) => selected.has(r.id))} onChange={() => toggleAll(rows)} />
-                        </th>
-                        <th className={`${th} text-start`}>الاسم</th>
-                        {routeOf && <th className={th}>الخط</th>}
-                        <th className={th}>المنطقة ✎</th>
-                        <th className={th}>الموبايل ✎</th>
-                        <th className={th}>العنوان ✎</th>
-                        <th className={th}>النوع ✎</th>
-                        {isSheet && <th className={th}>المحافظة ✎</th>}
-                        {isSheet && <th className={th}>المندوب</th>}
-                        <th className={th}>آخر شراء</th>
-                        <th className={th}>باكت 3 شهور</th>
-                        <th className={th}>المديونية</th>
-                        {i.key === "conflict" && <th className={th}>المناديب التانيين</th>}
-                        <th className={th}></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((r) => {
-                        const done = reviewed.has(r.id);
-                        const drafted = drafts.map.has(r.id);
-                        const cols = 11 + (routeOf ? 1 : 0) + (i.key === "conflict" ? 1 : 0) + (isSheet ? 2 : 0);
-                        const sheetRep = isSheet ? drafts.map.get(r.id)?.fields.rep : undefined;
-                        return (
-                          <Fragment key={r.id}>
-                          <tr className={`${done ? "opacity-55" : "hover:bg-white/5"} ${drafted ? "bg-statusAmber/[0.06]" : ""}`}>
-                            <td className={td}>
-                              <input type="checkbox" aria-label={`تحديد ${r.name}`} checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
-                            </td>
-                            <td className="px-2 border-b border-cardBorder/60">
-                              <button type="button" onClick={() => onOpen(r.id)} className="text-white font-semibold hover:underline text-start">
-                                {r.name}
-                              </button>
-                              {done && <span className="ms-2 text-[12px] text-statusGreen">✓ اتراجع</span>}
-                            </td>
-                            {routeOf && <td className={`${td} text-gray-200 font-bold`}>{routeOf(r) || "—"}</td>}
-                            <EditCell r={r} k="area" api={drafts} />
-                            <EditCell r={r} k="mobile" api={drafts} />
-                            <EditCell r={r} k="address" api={drafts} />
-                            <EditCell r={r} k="segment" api={drafts} />
-                            {isSheet && <EditCell r={r} k="governorate" api={drafts} />}
-                            {isSheet && (
-                              <td className={td}>
-                                {sheetRep ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-sky-400 bg-sky-400/15 px-1.5" title="من الشيت: العميل ملوش مندوب في ERPNext — بيتثبت في الداشبورد بعد الرفع">
-                                    📄 <RepChip rep={reps.get(sheetRep)} small />
-                                  </span>
-                                ) : (
-                                  <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />
-                                )}
-                              </td>
-                            )}
-                            <td className={`${td} text-gray-300`}>{lastText(r)}</td>
-                            <td className={td}><N value={r.three.packets} className={r.three.packets ? "text-brandYellow font-bold" : "text-gray-600"} /></td>
-                            <td className={td}><N value={r.debt} className={r.debt > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} /></td>
-                            {i.key === "conflict" && (
-                              <td className="px-2 border-b border-cardBorder/60">
-                                <div className="flex flex-wrap gap-1.5">
-                                  {r.repHistory.filter((h) => h.id !== repId).map((h) => (
-                                    <span key={h.id} className="inline-flex items-center gap-1 whitespace-nowrap">
-                                      <RepChip rep={reps.get(h.id)} small />
-                                      <span className="text-[12px] text-gray-400">{fmtDate(h.last)}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              </td>
-                            )}
-                            <td className={td}>
-                              <div className="flex items-center gap-1 justify-end">
-                                <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`}>
-                                  📦 للسلة
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!drafts.enabled}
-                                  onClick={() => setFormFor(formFor === r.id ? null : r.id)}
-                                  className={`${act} border-sky-400/50 text-sky-200 hover:bg-sky-400/10`}
-                                  title="عدّل الموبايل / المنطقة / العنوان / النوع هنا (بيتحفظ مسودة لحد الرفع)"
-                                >
-                                  ✏️ تعديل
-                                </button>
-                                {drafted && (
-                                  <button type="button" onClick={() => drafts.undo(r.id)} className={`${act} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`} title="شيل تعديلات العميل ده">
-                                    ↶ تراجع
-                                  </button>
-                                )}
-                                <a href={`${erpBase}${encodeURIComponent(r.id)}`} target="_blank" rel="noreferrer" className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="افتح في ERPNext">
-                                  ↗
-                                </a>
-                                {done ? (
-                                  <button type="button" disabled={!enabled} onClick={() => onUnreview([r.id])} className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="رجّعها للمراجعة">
-                                    ↺
-                                  </button>
-                                ) : (
-                                  <button type="button" disabled={!enabled} onClick={() => onReview([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
-                                    ✓ تمام
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                          {formFor === r.id && <EditRow r={r} api={drafts} cols={cols} onClose={() => setFormFor(null)} />}
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          );
-        })}
-        {sheet && sheet.conflicts.length > 0 && (
-          <section id="issue-sheet-conflicts" className="scroll-mt-2">
-            <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
-              ⚠ مختلف عن الشيت <span className="text-gray-400 font-numbers">({formatNumber(conflicts.length)})</span>
-              <span className="text-[12px] text-gray-400 font-bold">ERPNext مش بيتغير غير لو دوست «خد الشيت» (بيبقى تعديل في ملف الرفع)</span>
-              {hinted.length > 0 && (
-                <button
-                  type="button"
-                  disabled={!enabled}
-                  onClick={() => window.confirm(`خد الشيت لـ ${hinted.length} خانة عليها تلميح (ERPNext فيه المحافظة بس / اسم مكان بس / رقم غلط)؟`) && sheet.onConflict(hinted.map((c) => c.key), "sheet")}
-                  className={`${act} ms-auto border-sky-400/60 text-sky-200 hover:bg-sky-400/10`}
-                >
-                  📄 خد الشيت لكل اللي عليهم تلميح ({formatNumber(hinted.length)})
-                </button>
-              )}
-            </h3>
-            {conflicts.length === 0 ? (
-              <p className="text-statusGreen text-[14px] px-2">كله اتحسم ✅</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
+                <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
                   <thead>
                     <tr>
                       <th className={`${th} text-start`}>الاسم</th>
-                      {routeOf && <th className={th}>الخط</th>}
-                      <th className={th}>الخانة</th>
-                      <th className={th}>📄 في الشيت</th>
-                      <th className={th}>🖥️ في السيستم</th>
-                      <th className={th}>ملحوظة</th>
-                      <th className={th}></th>
+                      {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
+                      <th className={th} style={{ width: 130 }}>المنطقة</th>
+                      <th className={th} style={{ width: 120 }}>الموبايل</th>
+                      <th className={th} style={{ width: "20%" }}>العنوان</th>
+                      <th className={`${th} rv-opt`} style={{ width: 120 }}>مين راجعه</th>
+                      <th className={th} style={{ width: 150 }}>إمتى</th>
+                      <th className={th} style={{ width: 170 }}></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {conflicts.map((c) => {
-                      const r = sheet.byId.get(c.customerId);
-                      const mono = c.field === "mobile" ? "font-numbers" : "";
+                    {doneRows.map((r) => {
+                      const e = reviewed.get(r.id);
                       return (
-                        <tr key={c.key} className={c.status ? "opacity-60" : "hover:bg-white/5"}>
-                          <td className="px-2 border-b border-cardBorder/60">
-                            {r ? (
-                              <button type="button" onClick={() => onOpen(r.id)} className="text-white font-semibold hover:underline text-start">{r.name}</button>
-                            ) : (
-                              <span className="text-gray-400">{c.customerId}</span>
-                            )}
-                          </td>
-                          {routeOf && <td className={`${td} text-gray-200 font-bold`}>{r ? routeOf(r) || "—" : "—"}</td>}
-                          <td className={`${td} text-gray-300`}>{SHEET_FIELD[c.field]}</td>
-                          <td className={`${td} text-sky-200 font-bold ${mono}`} dir={c.field === "mobile" ? "ltr" : undefined}>{c.sheetValue}</td>
-                          <td className={`${td} text-gray-300 ${mono}`} dir={c.field === "mobile" ? "ltr" : undefined}>{c.erpValue || "—"}</td>
-                          <td className={`${td} text-[12px] text-statusAmber`}>{hintOf(c) || ""}</td>
+                        <tr key={r.id} className="hover:bg-white/5">
+                          {nameCell(r)}
+                          {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{routeOf(r) || "—"}</td>}
+                          <EditCell r={r} k="area" api={drafts} />
+                          <EditCell r={r} k="mobile" api={drafts} />
+                          <EditCell r={r} k="address" api={drafts} clamp />
+                          <td className={`${td} rv-opt text-gray-300 truncate`}>{e?.by || "—"}</td>
+                          <td className={`${td} text-gray-300 truncate`} title={e?.by ? `راجعه: ${e.by}` : undefined}>{atText(e?.at ?? "")}</td>
                           <td className={td}>
-                            <div className="flex items-center gap-1 justify-end">
-                              {c.status === "" ? (
-                                <>
-                                  <button type="button" disabled={!enabled} onClick={() => sheet.onConflict([c.key], "sheet")} className={`${act} border-sky-400/60 text-sky-200 hover:bg-sky-400/10`}>
-                                    📄 خد الشيت
-                                  </button>
-                                  <button type="button" disabled={!enabled} onClick={() => sheet.onConflict([c.key], "erp")} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`}>
-                                    🖥️ سيب السيستم
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <span className={`text-[12px] font-bold ${c.status === "taken" ? "text-sky-200" : "text-gray-400"}`}>
-                                    {c.status === "taken" ? "✓ اتاخد من الشيت (في ملف الرفع)" : "✓ فضل زي السيستم"}
-                                  </span>
-                                  <button type="button" disabled={!enabled} onClick={() => sheet.onConflict([c.key], "")} className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="رجّعها">
-                                    ↺
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                            <button type="button" disabled={!enabled} onClick={() => onUnreview([r.id])} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}>
+                              ↩ رجّعه للمراجعة
+                            </button>
                           </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-              </div>
+              )}
+            </section>
+            {doneConflicts.length > 0 && (
+              <section>
+                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
+                  ⚠ اتحسم من «مختلف عن الشيت» <span className="text-gray-400 font-numbers">({formatNumber(doneConflicts.length)})</span>
+                </h3>
+                {conflictTable(doneConflicts)}
+              </section>
             )}
-          </section>
-        )}
-        {sheet && sheet.missing.length > 0 && (
-          <section id="issue-sheet-missing" className="scroll-mt-2">
-            <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
-              🔎 مش لاقيهم في السيستم <span className="text-gray-400 font-numbers">({formatNumber(missing.length)})</span>
-              <span className="ms-2 text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — أو «➕ عميل جديد» يتضاف في ملف الرفع</span>
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
-                <thead>
-                  <tr>
-                    <th className={`${th} text-start`}>الاسم (في الشيت)</th>
-                    <th className={th}>الموبايل</th>
-                    <th className={th}>المنطقة</th>
-                    <th className={th}>المندوب</th>
-                    <th className={th}>آخر بيع</th>
-                    <th className={th}>في السيستم</th>
-                    <th className={th}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {missing.map((m) => (
-                    <tr key={m.key} className={m.status === "new" ? "bg-statusGreen/[0.06]" : "hover:bg-white/5"}>
-                      <td className="px-2 border-b border-cardBorder/60 text-white font-semibold">{m.name}</td>
-                      <td className={`${td} font-numbers text-gray-200`} dir="ltr">{m.mobiles.slice(0, 2).join(" / ") || "—"}</td>
-                      <td className={`${td} text-gray-300`}>{[m.area, m.governorate].filter(Boolean).join(" — ") || "—"}</td>
-                      <td className={`${td} text-gray-300`}>{m.rep || "—"}</td>
-                      <td className={`${td} text-gray-300`}>{m.last ? fmtDate(m.last) : "—"}</td>
-                      <td className="px-2 border-b border-cardBorder/60 text-[13px]">
-                        {m.reason === "ambiguous" && m.candidates.length > 0 ? (
-                          <span className="flex flex-wrap items-center gap-1">
-                            <span className="text-statusAmber font-bold">أكتر من احتمال:</span>
-                            {m.candidates.map((c) => (
-                              <button key={c.id} type="button" onClick={() => sheet.byId.has(c.id) && onOpen(c.id)} className="rounded-md border border-cardBorder px-1.5 text-gray-200 hover:bg-white/5">
-                                {c.name}
-                              </button>
-                            ))}
-                          </span>
-                        ) : (
-                          <span className="text-gray-500">مش موجود</span>
-                        )}
-                      </td>
-                      <td className={td}>
-                        {m.status === "new" ? (
-                          <span className="inline-flex items-center gap-1">
-                            <span className="text-[12px] font-bold text-statusGreen">✓ عميل جديد (في ملف الرفع)</span>
-                            <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, false)} className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="شيله من ملف الرفع">
-                              ↶
-                            </button>
-                          </span>
-                        ) : (
-                          <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, true)} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
-                            ➕ عميل جديد
-                          </button>
-                        )}
-                      </td>
+          </>
+        ) : (
+          <>
+            {sections.map((i) => {
+              const rows = openRows(i);
+              const isSheet = i.key === "sheet";
+              const isConflict = i.key === "conflict";
+              // الأعمدة اللي ظاهرة دايمًا (للـ colSpan) - always-visible columns (for the colSpan)
+              const cols = 9 + (routeOf ? 1 : 0) + (isConflict ? 1 : 0) + (isSheet ? 1 : 0);
+              const allCols = cols + (isSheet ? 2 : 1);
+              return (
+                <section key={i.key} id={`issue-${i.key}`} className="scroll-mt-2">
+                  <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
+                    {i.icon} {i.label} <span className="text-gray-400 font-numbers">({formatNumber(rows.length)})</span>
+                  </h3>
+                  {rows.length === 0 ? (
+                    <p className="text-statusGreen text-[14px] px-2">كله تمام ✅</p>
+                  ) : (
+                    <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+                      <thead>
+                        <tr>
+                          <th className={th} style={{ width: 30 }}>
+                            <input type="checkbox" aria-label="تحديد الكل" checked={rows.every((r) => selected.has(r.id))} onChange={() => toggleAll(rows)} />
+                          </th>
+                          <th className={`${th} text-start`}>الاسم</th>
+                          {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
+                          <th className={th} style={{ width: 125 }}>المنطقة ✎</th>
+                          <th className={th} style={{ width: 118 }}>الموبايل ✎</th>
+                          <th className={th} style={{ width: isConflict ? "15%" : "17%" }}>العنوان ✎</th>
+                          <th className={th} style={{ width: 78 }}>النوع ✎</th>
+                          {isSheet && <th className={`${th} rv-opt`} style={{ width: 110 }}>المحافظة ✎</th>}
+                          {isSheet && <th className={th} style={{ width: 120 }}>المندوب</th>}
+                          <th className={th} style={{ width: 112 }}>آخر شراء</th>
+                          <th className={`${th} rv-opt`} style={{ width: 78 }}>باكت 3 شهور</th>
+                          <th className={th} style={{ width: 82 }}>المديونية</th>
+                          {isConflict && <th className={th} style={{ width: "12%" }}>المناديب التانيين</th>}
+                          <th className={`${th} rv-act`}>
+                            <span className="sr-only">إجراءات</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((r) => {
+                          const drafted = drafts.map.has(r.id);
+                          const sheetRep = isSheet ? drafts.map.get(r.id)?.fields.rep : undefined;
+                          const open = expanded.has(r.id);
+                          return (
+                            <Fragment key={r.id}>
+                              <tr className={`hover:bg-white/5 ${drafted ? "bg-statusAmber/[0.06]" : ""}`}>
+                                <td className={td}>
+                                  <input type="checkbox" aria-label={`تحديد ${r.name}`} checked={selected.has(r.id)} onChange={() => toggleIn(setSelected, r.id)} />
+                                </td>
+                                {nameCell(
+                                  r,
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleIn(setExpanded, r.id)}
+                                    aria-expanded={open}
+                                    aria-label="باقي البيانات"
+                                    title={isSheet ? "المحافظة وباكت 3 شهور" : "باكت 3 شهور"}
+                                    className="rv-small shrink-0 text-[12px] text-gray-400 hover:text-white leading-snug"
+                                  >
+                                    {open ? "▾" : "◂"}
+                                  </button>,
+                                )}
+                                {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{routeOf(r) || "—"}</td>}
+                                <EditCell r={r} k="area" api={drafts} />
+                                <EditCell r={r} k="mobile" api={drafts} />
+                                <EditCell r={r} k="address" api={drafts} clamp />
+                                <EditCell r={r} k="segment" api={drafts} />
+                                {isSheet && <EditCell r={r} k="governorate" api={drafts} className="rv-opt" />}
+                                {isSheet && (
+                                  <td className={`${td} truncate`}>
+                                    {sheetRep ? (
+                                      <span className="inline-flex items-center gap-1 text-sky-300" title="من الشيت: العميل ملوش مندوب في ERPNext — بيتثبت في الداشبورد بعد الرفع">
+                                        <span className="text-[11px] opacity-80">📄</span>
+                                        <RepChip rep={reps.get(sheetRep)} small />
+                                      </span>
+                                    ) : (
+                                      <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />
+                                    )}
+                                  </td>
+                                )}
+                                <td className={`${td} text-gray-300 leading-tight`}>
+                                  {r.lastDate ? (
+                                    <>
+                                      <span className="block truncate">{fmtDate(r.lastDate)}</span>
+                                      <span className="block text-[11px] text-gray-500">({r.daysSince} يوم)</span>
+                                    </>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                                <td className={`${td} rv-opt`}>
+                                  <N value={r.three.packets} className={r.three.packets ? "text-brandYellow font-bold" : "text-gray-600"} />
+                                </td>
+                                <td className={`${td} truncate`}>
+                                  <N value={r.debt} className={r.debt > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} />
+                                </td>
+                                {isConflict && (
+                                  <td className="px-1.5 py-1 border-b border-cardBorder/60">
+                                    <div className="flex flex-wrap gap-1">
+                                      {r.repHistory.filter((h) => h.id !== repId).map((h) => (
+                                        <span key={h.id} className="inline-flex items-center whitespace-nowrap" title={`آخر شراء: ${fmtDate(h.last)}`}>
+                                          <RepChip rep={reps.get(h.id)} small />
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </td>
+                                )}
+                                <td className={td}>
+                                  <div className="flex items-center gap-1 justify-end">
+                                    <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="نقل للسلة">
+                                      📦<span className="rv-label"> للسلة</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={!drafts.enabled}
+                                      onClick={() => setFormFor(formFor === r.id ? null : r.id)}
+                                      className={`${act} border-sky-400/50 text-sky-200 hover:bg-sky-400/10`}
+                                      title="عدّل الموبايل / المنطقة / العنوان / النوع هنا (بيتحفظ مسودة لحد الرفع)"
+                                    >
+                                      ✏️<span className="rv-label"> تعديل</span>
+                                    </button>
+                                    <a href={`${erpBase}${encodeURIComponent(r.id)}`} target="_blank" rel="noreferrer" className={`${act} border-cardBorder text-gray-400 hover:bg-white/5`} title="افتح في ERPNext">
+                                      ↗
+                                    </a>
+                                    <button type="button" disabled={!enabled} onClick={() => onReview([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
+                                      ✓ تمام
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                              {/* الأعمدة المستخبية في الشاشات الصغيرة - the columns hidden on small widths */}
+                              {open && (
+                                <tr className="rv-small-row">
+                                  <td colSpan={allCols} className="px-3 py-1.5 border-b border-cardBorder/60 bg-white/[0.03]">
+                                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[13px]">
+                                      {isSheet && (
+                                        <span className="flex items-center gap-2 min-w-[220px]">
+                                          <span className="text-gray-400 font-bold shrink-0">🗺️ المحافظة:</span>
+                                          <EditValue r={r} k="governorate" api={drafts} />
+                                        </span>
+                                      )}
+                                      <span className="flex items-center gap-2">
+                                        <span className="text-gray-400 font-bold">📦 باكت 3 شهور:</span>
+                                        <N value={r.three.packets} className={r.three.packets ? "text-brandYellow font-bold" : "text-gray-600"} />
+                                      </span>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                              {formFor === r.id && <EditRow r={r} api={drafts} cols={allCols} onClose={() => setFormFor(null)} />}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+              );
+            })}
+            {sheet && sheet.conflicts.length > 0 && (
+              <section id="issue-sheet-conflicts" className="scroll-mt-2">
+                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
+                  ⚠ مختلف عن الشيت <span className="text-gray-400 font-numbers">({formatNumber(openConflicts.length)})</span>
+                  <span className="text-[12px] text-gray-400 font-bold">ERPNext مش بيتغير غير لو دوست «خد الشيت» (بيبقى تعديل في ملف الرفع)</span>
+                  {hinted.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => window.confirm(`خد الشيت لـ ${hinted.length} خانة عليها تلميح (ERPNext فيه المحافظة بس / اسم مكان بس / رقم غلط)؟`) && sheet.onConflict(hinted.map((c) => c.key), "sheet")}
+                      className={`${act} ms-auto border-sky-400/60 text-sky-200 hover:bg-sky-400/10`}
+                    >
+                      📄 خد الشيت لكل اللي عليهم تلميح ({formatNumber(hinted.length)})
+                    </button>
+                  )}
+                </h3>
+                {openConflicts.length === 0 ? <p className="text-statusGreen text-[14px] px-2">كله اتحسم ✅ (اللي اتحسم في «✅ اتراجعوا»)</p> : conflictTable(openConflicts)}
+              </section>
+            )}
+            {sheet && missing.length > 0 && (
+              <section id="issue-sheet-missing" className="scroll-mt-2">
+                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
+                  🔎 مش لاقيهم في السيستم <span className="text-gray-400 font-numbers">({formatNumber(missing.length)})</span>
+                  <span className="ms-2 text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — أو «➕ عميل جديد» يتضاف في ملف الرفع</span>
+                </h3>
+                <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+                  <thead>
+                    <tr>
+                      <th className={`${th} text-start`}>الاسم (في الشيت)</th>
+                      <th className={th} style={{ width: 130 }}>الموبايل</th>
+                      <th className={th} style={{ width: "17%" }}>المنطقة</th>
+                      <th className={th} style={{ width: 110 }}>المندوب</th>
+                      <th className={th} style={{ width: 100 }}>آخر بيع</th>
+                      <th className={th} style={{ width: "22%" }}>في السيستم</th>
+                      <th className={th} style={{ width: 170 }}></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                  </thead>
+                  <tbody>
+                    {missing.map((m) => (
+                      <tr key={m.key} className={m.status === "new" ? "bg-statusGreen/[0.06]" : "hover:bg-white/5"}>
+                        <td className="px-1.5 py-1 border-b border-cardBorder/60 text-white font-semibold">
+                          <span className="line-clamp-2 break-words leading-snug" title={m.name}>{m.name}</span>
+                        </td>
+                        <td className={`${td} font-numbers text-gray-200 leading-tight`} dir="ltr">
+                          {m.mobiles.length ? m.mobiles.slice(0, 2).map((x) => <span key={x} className="block truncate">{x}</span>) : "—"}
+                        </td>
+                        <td className={`${td} text-gray-300`}>
+                          <span className="line-clamp-2 break-words leading-snug">{[m.area, m.governorate].filter(Boolean).join(" — ") || "—"}</span>
+                        </td>
+                        <td className={`${td} text-gray-300 truncate`}>{m.rep || "—"}</td>
+                        <td className={`${td} text-gray-300 truncate`}>{m.last ? fmtDate(m.last) : "—"}</td>
+                        <td className="px-1.5 py-1 border-b border-cardBorder/60 text-[13px]">
+                          {m.reason === "ambiguous" && m.candidates.length > 0 ? (
+                            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">
+                              <span className="text-statusAmber font-bold">أكتر من احتمال:</span>
+                              {m.candidates.map((c) => (
+                                <button key={c.id} type="button" onClick={() => sheet.byId.has(c.id) && onOpen(c.id)} className="text-gray-200 underline decoration-dotted underline-offset-4 hover:text-white">
+                                  {c.name}
+                                </button>
+                              ))}
+                            </span>
+                          ) : (
+                            <span className="text-gray-500">مش موجود</span>
+                          )}
+                        </td>
+                        <td className={td}>
+                          {m.status === "new" ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="text-[12px] font-bold text-statusGreen">✓ عميل جديد</span>
+                              <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, false)} className="text-[13px] text-gray-400 hover:text-white disabled:opacity-40" title="شيله من ملف الرفع" aria-label="شيله من ملف الرفع">
+                                ↶
+                              </button>
+                            </span>
+                          ) : (
+                            <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, true)} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
+                              ➕ عميل جديد
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </>
         )}
       </div>
       {/* شريط التحديد الجماعي - the bulk selection bar */}
