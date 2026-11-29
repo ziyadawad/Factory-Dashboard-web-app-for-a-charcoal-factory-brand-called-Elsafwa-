@@ -1109,7 +1109,6 @@ const SEG_DETAILS_KEY = "elsafwa:customers-seg-details";
 // زرار "🖨️ طباعة تقرير الخط" (الكود موجود، والزرار مستخبي لحد ما customers.showPrintButton = true)
 // The route report print button (the code stays; the button is hidden until customers.showPrintButton = true)
 const SHOW_PRINT = dashboardConfig.customers.showPrintButton;
-// زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (اقفله لما المراجعة تخلص) - the review button in each route header (hide when done)
 
 const GLOBAL_TITLES: Record<GlobalView, string> = {
   all: "📋 كل العملاء",
