@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
-import { customerExists } from "@/lib/customers";
-import { pushDrafts, routeCustomerIds, settleDrafts } from "@/lib/customer-drafts";
+import { customerExists, customerRows } from "@/lib/customers";
+import { routeCustomerIds } from "@/lib/customer-drafts";
+import { syncCustomers } from "@/lib/customer-sync";
+import { isGovernorate } from "@/lib/customer-insights";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
-import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing } from "@/lib/customer-types";
-import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
+import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type SyncSummary } from "@/lib/customer-types";
+import { erpPost, ErpError } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
+// عملاء في الطلب الواحد (الباقي بيكمل لوحده من المتصفح بـ "push") - customers per request (the browser continues with "push")
+const SYNC_LIMIT = 12;
 
 // سلة العملاء و"تمت المراجعة" لكل خط (Postgres بتاعنا، مش ERPNext) - محمي بكوكي الدخول
 // The customers basket and the "reviewed" flag (our Postgres, not ERPNext) - behind the login cookie
@@ -19,7 +23,9 @@ export const maxDuration = 30;
 // POST /api/customers/basket { action: "add", ids, route, reason?, by }   للسلة - to the basket
 //                            { action: "reason", ids, reason }  سبب بعدين ("" = شيله) - a reason later ("" removes it)
 //                            { action: "restore" | "review" | "unreview", ids, by? }
-//                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1) بيوزر المبيعات
+//                            { action: "disable", id }  اقفل العميل في ERPNext (Customer.disabled = 1)
+//                            { action: "push", ids? | route? }  🔁 جرّب تاني / كمّل: اكتب اللي لسه مستني في ERPNext - retry / continue
+// كل حركة بتتكتب في ERPNext على طول (lib/customer-sync.ts) والرد فيه sync = النتيجة - every action is written at once; sync = the result
 const MAX_IDS = 500;
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -54,7 +60,7 @@ export async function GET(request: NextRequest) {
   if (!store) return NextResponse.json({ enabled: false, basket: [], reviewed: [], acks: [] }, { headers: NO_STORE });
   try {
     return NextResponse.json(
-      { enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite, sheet: sheetView(await store.sheetItems()) },
+      { enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()) },
       { headers: NO_STORE }
     );
   } catch (error) {
@@ -81,7 +87,7 @@ export async function POST(request: NextRequest) {
     const id = clean(body.id, 200);
     if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
     try {
-      await erpPostAs(salesErpAuth(), "/api/method/frappe.client.set_value", { doctype: "Customer", name: id, fieldname: "disabled", value: 1 });
+      await erpPost("/api/method/frappe.client.set_value", { doctype: "Customer", name: id, fieldname: "disabled", value: 1 });
       console.log(`[customers] disabled in ERPNext: ${id}${by ? ` (by ${by})` : ""}`);
       const logStore = customerStore();
       if (logStore) await logAction(logStore, [id], "🔒 اتقفل في ERPNext", "", by);
@@ -90,15 +96,8 @@ export async function POST(request: NextRequest) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[customers] disable failed:", message);
       const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
-      const notSet = /SALES_API_KEY/.test(message);
       return NextResponse.json(
-        {
-          error: notSet
-            ? "SALES_API_KEY / SALES_API_SECRET مش متظبطين"
-            : noPermission
-              ? "يوزر المبيعات في ERPNext ملوش صلاحية Write على Customer"
-              : "ERPNext رفض — جرّب تاني",
-        },
+        { error: noPermission ? "يوزر الداشبورد في ERPNext ملوش صلاحية Write على Customer" : "ERPNext رفض — جرّب تاني" },
         { status: error instanceof ErpError && noPermission ? 403 : 502, headers: NO_STORE }
       );
     }
@@ -106,13 +105,23 @@ export async function POST(request: NextRequest) {
 
   const store = customerStore();
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط — فعّل Neon Postgres من Vercel → Storage" }, { status: 503, headers: NO_STORE });
-  const full = async () => ({
-    ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite,
-    sheet: sheetView(await store.sheetItems()),
-  });
+  const full = async () => ({ ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()) });
+  // ===== الكتابة في ERPNext على طول - the immediate ERPNext write =====
+  // اللي فشل بيفضل مسودة ومعاه السبب (والصفحة بتوريه بزرار «🔁 جرّب تاني») - what failed stays a draft with its reason
+  const writeNow = async (ids: string[] | null, newKeys: string[] = []): Promise<SyncSummary> => {
+    try {
+      return (await syncCustomers({ ids, newKeys, by, limit: SYNC_LIMIT })).summary;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[customers] ERPNext write failed:", message);
+      return { written: 0, matched: 0, failed: ids?.length ?? 1, pending: 0, basket: 0, errors: [message.slice(0, 200)] };
+    }
+  };
+  const done = async (sync: SyncSummary | null) => NextResponse.json({ ...(await full()), ...(sync ? { sync } : {}) }, { headers: NO_STORE });
 
   // ===== شيتات المناديب - the reps' sheets =====
-  // { action: "sheetConflict", keys, choice: "sheet" | "erp" | "", by }  خد الشيت (مسودة) / سيب السيستم / رجّعها
+  // { action: "sheetConflict", keys, choice: "sheet" | "erp" | "", by }  خد الشيت (بيتكتب في ERPNext) / سيب السيستم / رجّعها
+  // سيب السيستم بعد ما الشيت اتكتب = قيمة ERPNext القديمة بترجع - keeping the system after the sheet was written = the old value goes back
   if (action === "sheetConflict") {
     const choice = clean(body.choice, 10);
     if (choice !== "sheet" && choice !== "erp" && choice !== "") return NextResponse.json({ error: "bad choice" }, { status: 400, headers: NO_STORE });
@@ -120,6 +129,7 @@ export async function POST(request: NextRequest) {
     const items = (await store.sheetItems()).filter((i) => keys.has(i.key) && i.kind === "conflict" && i.customerId && i.field);
     if (items.length === 0) return NextResponse.json({ error: "unknown item" }, { status: 404, headers: NO_STORE });
     try {
+      const drafts = new Map((await store.drafts()).map((d) => [d.id, d]));
       for (const item of items) {
         const field = item.field as keyof DraftFields;
         if (choice === "sheet") {
@@ -127,8 +137,13 @@ export async function POST(request: NextRequest) {
           await store.setDraft(item.customerId!, { [field]: item.sheetValue } as DraftFields, by);
           await store.setSheetStatus(item.key, "taken", by);
         } else {
-          // رجوع من "خد الشيت" = شيل الحقل ده من المسودة - undoing "take the sheet" removes that draft field
-          if (item.status === "taken") await store.setDraft(item.customerId!, { [field]: "" } as DraftFields, by);
+          // رجوع من "خد الشيت": لسه مستني = يتشال من المسودة، اتكتب خلاص + سيب السيستم = القيمة القديمة ترجع ERPNext
+          // Undoing "take the sheet": still pending = drop the draft field; already written + keep = the old value goes back
+          if (item.status === "taken") {
+            const pending = !!drafts.get(item.customerId!)?.fields[field];
+            if (pending) await store.setDraft(item.customerId!, { [field]: "" } as DraftFields, by);
+            else if (choice === "erp" && item.erpValue && !(field === "area" && isGovernorate(item.erpValue))) await store.setDraft(item.customerId!, { [field]: item.erpValue } as DraftFields, by);
+          }
           await store.setSheetStatus(item.key, choice === "erp" ? "kept" : "", by);
         }
       }
@@ -142,13 +157,13 @@ export async function POST(request: NextRequest) {
           by,
           item.route
         );
-      return NextResponse.json(await full(), { headers: NO_STORE });
+      return done(await writeNow(Array.from(new Set(items.map((i) => i.customerId!)))));
     } catch (error) {
       console.error("[customers] sheet conflict failed:", error instanceof Error ? error.message : error);
       return NextResponse.json({ error: "database failed" }, { status: 502, headers: NO_STORE });
     }
   }
-  // { action: "sheetMissing", key, status: "" | "new" | "dismissed", by }  "عميل جديد" (في ملف الرفع) أو رجّعه - a new customer (in the upload file) or back
+  // { action: "sheetMissing", key, status: "" | "new" | "dismissed", by }  "عميل جديد" (بيتعمل في ERPNext على طول) أو رجّعه - a new customer (created at once) or back
   if (action === "sheetMissing") {
     const key = clean(body.key, 300);
     const item = (await store.sheetItems()).find((i) => i.key === key && i.kind === "missing");
@@ -157,7 +172,7 @@ export async function POST(request: NextRequest) {
     const status = body.status === "new" || body.status === "dismissed" || body.status === "" ? body.status : body.isNew ? "new" : "";
     await store.setSheetStatus(key, status, by);
     await store.log([{ route: item.route, customerId: "", action: status === "new" ? "➕ عميل جديد" : status === "dismissed" ? "✓ سيبه (مش لاقيينه)" : "↩ رجّعه (مش لاقيينه)", detail: String(item.data.name ?? ""), by }]).catch(() => {});
-    return NextResponse.json(await full(), { headers: NO_STORE });
+    return done(status === "new" ? await writeNow([], [key]) : null);
   }
 
   // ===== تعديلات مستنية الرفع - pending edits =====
@@ -173,15 +188,17 @@ export async function POST(request: NextRequest) {
       fields.mobile = m;
     }
     if (typeof raw.area === "string") fields.area = clean(raw.area, 80);
+    // المنطقة عمرها ما بتبقى محافظة - the area is never a governorate
+    if (fields.area && isGovernorate(fields.area)) return NextResponse.json({ error: `"${fields.area}" محافظة مش منطقة — اكتبها في خانة المحافظة، واكتب المنطقة نفسها (الحي / القرية)` }, { status: 400, headers: NO_STORE });
     if (typeof raw.address === "string") fields.address = clean(raw.address, 140);
     if (typeof raw.governorate === "string") fields.governorate = clean(raw.governorate, 60);
     if (raw.segment === "جملة" || raw.segment === "قطاعي" || raw.segment === "") fields.segment = (raw.segment || "") as DraftFields["segment"];
     await store.setDraft(id, fields, by);
     await logAction(store, [id], "✏️ تعديل", fieldsText(fields), by);
-    return NextResponse.json(await full(), { headers: NO_STORE });
+    return done(await writeNow([id]));
   }
-  // 🔀 نقل لخط تاني (مسودة rep لحد الرفع): { action: "move", ids, to: repId | "__factory__" | "__dist__" | "" (= رجّعه), by }
-  // Move to another route (a rep draft until the upload); to "" = undo
+  // 🔀 نقل لخط تاني (نهائي: Sales Team في ERPNext + التثبيت عندنا): { action: "move", ids, to: repId | "__factory__" | "__dist__" | "" (= رجّعه), by }
+  // Move to another route (final: the ERPNext Sales Team + our pin); to "" = drop a move that is still pending
   if (action === "move") {
     const to = clean(body.to, 60);
     const ids = Array.isArray(body.ids) ? Array.from(new Set(body.ids.map((x) => clean(x, 200)).filter(Boolean))).slice(0, MAX_IDS) : [];
@@ -193,7 +210,7 @@ export async function POST(request: NextRequest) {
     if (to && to !== MOVE_FACTORY && to !== MOVE_DIST) await logAction(store, ids, "🔀 نقل", `لـ ${repLabelAr(to)}`, by, to);
     await logAction(store, ids, to ? "🔀 نقل" : "↶ رجوع النقل", to ? `لـ ${repLabelAr(to)}` : "رجع لخطه", by);
     for (const id of ids) await store.setDraft(id, { rep: to }, by);
-    return NextResponse.json(await full(), { headers: NO_STORE });
+    return done(to ? await writeNow(ids) : null);
   }
   // نفس التعديل (المنطقة / النوع) لكذا عميل: { action: "draftMany", ids, fields: { area?, segment? }, by }
   // The same edit (area / type) for many customers
@@ -201,44 +218,25 @@ export async function POST(request: NextRequest) {
     const raw = (body.fields ?? {}) as Record<string, unknown>;
     const fields: DraftFields = {};
     if (typeof raw.area === "string" && raw.area.trim()) fields.area = clean(raw.area, 80);
+    if (fields.area && isGovernorate(fields.area)) return NextResponse.json({ error: `"${fields.area}" محافظة مش منطقة` }, { status: 400, headers: NO_STORE });
     if (raw.segment === "جملة" || raw.segment === "قطاعي") fields.segment = raw.segment;
     const ids = Array.isArray(body.ids) ? Array.from(new Set(body.ids.map((x) => clean(x, 200)).filter(Boolean))).slice(0, MAX_IDS) : [];
     if (ids.length === 0 || Object.keys(fields).length === 0) return NextResponse.json({ error: "nothing to save" }, { status: 400, headers: NO_STORE });
     for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
     for (const id of ids) await store.setDraft(id, fields, by);
     await logAction(store, ids, "✏️ تعديل جماعي", fieldsText(fields), by);
-    return NextResponse.json(await full(), { headers: NO_STORE });
+    return done(await writeNow(ids));
   }
-  // بعد الرفع على ERPNext: مراجعة كل التعديلات (اللي اتطابق بيتشال) - after the ERPNext import: re-check every draft
-  // { action: "verify", route? } (route = تعديلات الخط ده بس - that route's edits only)
-  if (action === "verify") {
-    const route = clean(body.route, 60);
-    const all = await store.drafts();
-    const ids = route ? await routeCustomerIds(route, all) : null;
-    const drafts = all.filter((d) => !ids || ids.has(d.id));
-    const result = await settleDrafts(drafts, (id, f, m) => store.settleDraft(id, f, m), (id, rep) => store.pin(id, rep, by));
-    await store.log([{ route, customerId: "", action: "⬆️ اترفع على ERPNext", detail: `${result.cleared} اتطابق · ${result.remaining} لسه مختلف`, by }]).catch(() => {});
-    return NextResponse.json({ ...(await full()), result }, { headers: NO_STORE });
-  }
-  // الرفع المباشر (customers.directWrite بس)، وبعده مراجعة - the direct write (customers.directWrite only), then a re-check
+  // 🔁 جرّب تاني / كمّل: اللي لسه مستني (العملاء دول، أو الخط ده، أو كله) - retry / continue what is still pending
   if (action === "push") {
-    if (!dashboardConfig.customers.directWrite) return NextResponse.json({ error: "الرفع المباشر مقفول (customers.directWrite)" }, { status: 403, headers: NO_STORE });
-    try {
-      // route = الخط ده بس - that route only
-      const route = clean(body.route, 60);
-      const ids = route ? await routeCustomerIds(route, await store.drafts()) : null;
-      const mine = async () => (await store.drafts()).filter((d) => !ids || ids.has(d.id));
-      const pushed = await pushDrafts(await mine());
-      const result = await settleDrafts(await mine(), (id, f, m) => store.settleDraft(id, f, m), (id, rep) => store.pin(id, rep, by));
-      return NextResponse.json({ ...(await full()), result, pushed }, { headers: NO_STORE });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
-      return NextResponse.json(
-        { error: noPermission ? "يوزر المبيعات ملوش صلاحية Write على Customer / Address / Territory" : "ERPNext رفض — جرّب تاني" },
-        { status: noPermission ? 403 : 502, headers: NO_STORE }
-      );
-    }
+    const route = clean(body.route, 60);
+    const given = Array.isArray(body.ids) ? body.ids.map((x) => clean(x, 200)).filter(Boolean).slice(0, MAX_IDS) : [];
+    const ids = given.length ? given : route ? Array.from(await routeCustomerIds(route, await store.drafts())) : null;
+    // + "عميل جديد" اللي لسه متعملش (للخط ده) - + the "new customers" not created yet (for this route)
+    const items = await store.sheetItems();
+    const links = await store.sheetLinks();
+    const newKeys = given.length ? [] : items.filter((i) => i.kind === "missing" && i.status === "new" && !links.has(i.key) && (!route || i.route === route)).slice(0, 4).map((i) => i.key);
+    return done(await writeNow(ids, newKeys));
   }
 
   const ids = Array.isArray(body.ids) ? Array.from(new Set(body.ids.map((x) => clean(x, 200)).filter(Boolean))).slice(0, MAX_IDS) : [];
@@ -257,6 +255,8 @@ export async function POST(request: NextRequest) {
     } else if (action === "restore") {
       await logAction(store, ids, "↩ رجّعه من السلة", "", by);
       await store.restore(ids);
+      // تعديلاته اللي كانت مستنية (في السلة مش بتتكتب) بتتكتب دلوقتي - his pending edits (never written in the basket) go now
+      return done(await writeNow(ids));
     }
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);
@@ -264,8 +264,18 @@ export async function POST(request: NextRequest) {
     else if (action === "ack") {
       const problem = clean(body.problem, 20);
       if (!PROBLEMS.has(problem)) return NextResponse.json({ error: "unknown problem" }, { status: 400, headers: NO_STORE });
+      // «أكتر من مندوب» لعميل متثبت (فاتورة جديدة من مندوب تاني) = يفضل على خطه، والتثبيت بيبدأ من النهارده
+      // "several reps" for a pinned customer (a new invoice from another rep) = he stays on his route, the pin restarts today
+      if (problem === "conflict") {
+        const pins = await store.pins();
+        const { rows } = await customerRows();
+        for (const r of rows.filter((x) => ids.includes(x.id) && x.newRepAfterPin && pins.get(x.id) === x.repId)) await store.pin(r.id, r.repId!, by);
+      }
       await store.ack(ids, problem, by);
       await logAction(store, ids, "✓ تمام", PROBLEM_AR[problem] ?? problem, by);
+      // ✓ تمام على "اتملا من الشيت" = تأكيد بيانات الشيت ← تتكتب في ERPNext - confirming the sheet data = written to ERPNext
+      if (problem === "sheet") return done(await writeNow(ids));
+      return done({ written: 0, matched: ids.length, failed: 0, pending: 0, basket: 0, errors: [] });
     } else if (action === "unack") {
       await store.unack(ids, clean(body.problem, 20));
       await logAction(store, ids, "↩ رجّعه للمراجعة", clean(body.problem, 20) ? PROBLEM_AR[clean(body.problem, 20)] ?? "" : "كل ✓ تمام بتاعته", by);

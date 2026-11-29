@@ -27,7 +27,8 @@ export type CustomerRow = {
   repFromOverride: boolean;
   // 🔀 اتنقل لخط تاني (مسودة لحد الرفع): الخط اللي كان فيه (id المندوب أو MOVE_*) - moved (a draft until the upload): where he was
   movedFrom?: string;
-  reps: string[]; // كل المناديب اللي باعوله آخر repLookbackDays يوم - every rep who sold to him lately
+  reps: string[]; // كل المناديب اللي باعوله آخر repLookbackDays يوم (المتثبت: هو + اللي باعوا بعد التثبيت) - every rep lately (pinned: him + those after the pin)
+  newRepAfterPin?: boolean; // متثبت على خط، ومندوب تاني عمل له فاتورة بعد التثبيت - pinned, and another rep invoiced him after the pin
   // كل مندوب باعله (من الأول): فواتير آخر 90 يوم، كل الفواتير، وآخر شرا منه - every rep who ever sold to him
   repHistory: { id: string; invoices90: number; invoicesAll: number; last: string }[];
   created: string | null; // تاريخ إضافته - creation date
@@ -65,11 +66,14 @@ export type BasketEntry = { id: string; route: string; reason: string; by: strin
 export type ReviewEntry = { id: string; by: string; at: string };
 // ✓ تمام لكل مشكلة (sheet / address / mobile / area / inactive / conflict) - ✓ تمام per problem
 export type AckEntry = { id: string; problem: string; by: string; at: string };
-// تعديل مستني الرفع لـ ERPNext (مسودة في Postgres بتاعنا) - an edit waiting for the ERPNext upload (a draft in our Postgres)
+// تعديل لسه متسجلش في ERPNext (بيتكتب على طول؛ اللي فشل بيفضل هنا) - an edit not yet written to ERPNext (written at once; a failure stays)
 // governorate = المحافظة (Address → State)، rep = المندوب (الداشبورد بس) - rep is dashboard-only
 export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب - the fields that came from the reps' sheets
-export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[] };
+// error = آخر كتابة في ERPNext فشلت ليه - why the last ERPNext write failed
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[]; error?: string };
+// نتيجة الكتابة في ERPNext بعد كل حركة (للرسالة الصغيرة) - the ERPNext write result after each action (for the toast)
+export type SyncSummary = { written: number; matched: number; failed: number; pending: number; basket: number; errors: string[] };
 // من شيتات المناديب: مختلف عن ERPNext / مش لاقيينه - from the reps' sheets: differs from ERPNext / not found
 export type SheetConflict = {
   key: string;
@@ -102,7 +106,6 @@ export type BasketData = {
   reviewed: ReviewEntry[];
   acks?: AckEntry[];
   drafts?: DraftEntry[];
-  directWrite?: boolean;
   sheet?: { conflicts: SheetConflict[]; missing: SheetMissing[] };
 };
 

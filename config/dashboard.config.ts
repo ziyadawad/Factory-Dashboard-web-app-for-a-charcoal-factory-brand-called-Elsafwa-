@@ -849,9 +849,15 @@ export const dashboardConfig = {
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,
-    // "🛠️ مراجعة وتصحيح": التعديلات بتتحفظ مسودة عندنا وبتترفع بملفات Data Import. true = زرار "رفع مباشر" كمان (محتاج يوزر
-    // المبيعات SALES_API_* يكون عنده Write على Customer و Address و Territory) - true = a "direct write" button as well
-    directWrite: false,
+    // "🛠️ مراجعة وتصحيح": كل تعديل بيتكتب في ERPNext على طول بيوزر الداشبورد (FACTORY_API_*، Sales User: Read/Write/Create
+    // على Customer و Address و Contact، وCreate على Territory). اللي فشل بيفضل مستني ومعاه زرار «🔁 جرّب تاني»
+    // "🛠️ مراجعة وتصحيح": every edit is written to ERPNext at once as the dashboard user; a failed one stays pending with a retry
+    // ===== المحافظات: عمرها ما بتبقى "منطقة" (Territory اسمها محافظة = المنطقة من مدينة العنوان، وإلا "من غير منطقة") =====
+    // Governorates: never an "area" (a governorate Territory = the area comes from the address city, else "no area")
+    governorates: [
+      "القاهرة", "الجيزة", "القليوبية", "الشرقية", "الإسكندرية", "المنوفية", "الغربية", "الدقهلية", "البحيرة", "كفر الشيخ", "دمياط",
+      "بورسعيد", "الإسماعيلية", "السويس", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "مطروح",
+    ] as string[],
     // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (بعدده). false = يستخبى لما المراجعة تخلص - the review button in each route header
     showReview: true,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)

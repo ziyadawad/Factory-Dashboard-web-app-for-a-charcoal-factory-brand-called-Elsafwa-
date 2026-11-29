@@ -570,7 +570,7 @@ async function main() {
   console.log(`  الإجمالي: ${totalFill} | مختلف ${items.filter((i) => i.kind === "conflict").length} | مش لاقيهم ${unmatched.length}`);
   if (write) console.log(`\n✓ ${written} حقل اتحط مسودة "${SOURCE}" — افتح "🛠️ مراجعة وتصحيح" في كل خط`);
   if (namedByName < 0.9 && items.some((i) => i.kind === "missing"))
-    console.log(`⚠ ${Math.round(namedByName * 100)}% بس من العملاء الـ ID = الاسم: "عميل جديد" محتاج ID = الاسم عشان العنوان يتربط (README في ملف الرفع)`);
+    console.log(`⚠ ${Math.round(namedByName * 100)}% بس من العملاء الـ ID = الاسم: "عميل جديد" محتاج ID = الاسم عشان العنوان يتربط (Selling Settings → Customer Naming By)`);
 
   // تقرير محلي (reports/ مش في git) - a local report (reports/ is not committed)
   const out = path.join("reports", "customer-sheets-import.json");

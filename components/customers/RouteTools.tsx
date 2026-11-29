@@ -42,7 +42,8 @@ export function routeIssues(routeRows: CustomerRow[], all: CustomerRow[], repId:
     mobile: routeRows.filter((r) => !r.mobile),
     area: routeRows.filter((r) => !r.areaKey),
     inactive: routeRows.filter((r) => r.activity !== "active"),
-    conflict: all.filter((r) => isMisfit(r) && r.reps.length > 1 && r.reps.includes(repId)),
+    // + المتثبت على الخط ده ومندوب تاني عمل له فاتورة *بعد* التثبيت (الفواتير القديمة مش بتعمل مشكلة) - + pinned here with a new invoice from another rep after the pin
+    conflict: all.filter((r) => (isMisfit(r) && r.reps.length > 1 && r.reps.includes(repId)) || (!!r.newRepAfterPin && r.repId === repId)),
   };
 }
 
@@ -51,12 +52,11 @@ const statusText = (r: CustomerRow, _inactiveDays: number) =>
   r.daysSince === null ? "مشتراش" : r.isNew ? "جديد" : r.activity === "active" ? "نشط" : r.activity === "notActive" ? "مش نشط" : "متوقف";
 const lastText = (r: CustomerRow) => (r.lastDate ? `${fmtDate(r.lastDate)} (${r.daysSince} يوم)` : "—");
 
-// ===== التعديل جوه الجدول (مسودة عندنا لحد الرفع لـ ERPNext) - inline editing (a draft on our side until the ERPNext upload) =====
+// ===== التعديل جوه الجدول: بيتكتب في ERPNext على طول (اللي فشل بيفضل مستني بـ ⚠) - inline editing: written to ERPNext at once (a failure stays pending with ⚠) =====
 export type DraftApi = {
   map: Map<string, DraftEntry>;
   areas: string[]; // المناطق الموجودة (Territory + اللي في الداتا) - existing areas
   enabled: boolean;
-  directWrite: boolean;
   save: (id: string, fields: DraftFields) => Promise<boolean>;
   saveMany: (ids: string[], fields: DraftFields) => Promise<boolean>; // نفس التعديل لكذا عميل - the same edit for many
   undo: (id: string) => void;
@@ -195,7 +195,7 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
           fromSheet
             ? `من الشيت (مستني تأكيدك) — في ERPNext: ${currentOf(r, k) || "فاضي"}`
             : edited
-              ? `متعدل (مستني الرفع) — في ERPNext: ${currentOf(r, k) || "—"}`
+              ? `متعدل ولسه متسجلش في ERPNext${draft?.error ? ` (${draft.error})` : ""} — في ERPNext: ${currentOf(r, k) || "—"}`
               : shown
                 ? `${shown} — اضغط عشان تعدّل`
                 : "اضغط عشان تعدّل"
@@ -220,6 +220,11 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
         </button>
       )}
     </div>
+      {edited && draft?.error && (
+        <p className="text-[11px] text-statusRed leading-tight truncate" title={draft.error}>
+          ⚠ متسجلش في ERPNext
+        </p>
+      )}
       {mismatch !== undefined && <p className="text-[11px] text-statusRed leading-tight truncate" title={`ERPNext: ${mismatch}`}>ERPNext: {mismatch}</p>}
     </div>
   );
@@ -273,7 +278,7 @@ function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; col
 }
 
 // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
-// مسودة rep (مشتركة) لحد الرفع: العميل بيختفي من خطه ويظهر في الخط الجديد على طول، و↶ بترجّعه
+// النقل نهائي (Sales Team في ERPNext + التثبيت عندنا): العميل بيختفي من خطه ويظهر في الخط الجديد على طول
 // A shared rep draft until the upload: the customer leaves his route and shows in the new one at once; ↶ undoes it
 export type MoveOption = { key: string; label: string; color: string; rep?: CustomersRep };
 export type MoveApi = {
@@ -423,11 +428,11 @@ export function MoveCell({ r, api, reps, sheetRep }: { r: CustomerRow; api: Move
   );
 }
 
-// "🔀 منقول من خط 3" جنب الاسم (لحد الرفع) - next to the name (until the upload)
+// "🔀 منقول من خط 3" جنب الاسم (لحد ما يتسجل في ERPNext) - next to the name (until it is written)
 export function MovedBadge({ r, api }: { r: CustomerRow; api?: MoveApi }) {
   if (r.movedFrom === undefined || !api) return null;
   return (
-    <span className="ms-1.5 inline-block text-[11px] font-bold text-statusAmber whitespace-nowrap align-middle" title="اتنقل (مسودة لحد الرفع على ERPNext)">
+    <span className="ms-1.5 inline-block text-[11px] font-bold text-statusAmber whitespace-nowrap align-middle" title="اتنقل (لسه بيتسجل في ERPNext)">
       🔀 منقول من {api.label(r.movedFrom)}
     </span>
   );
@@ -828,7 +833,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   onUnreview: (ids: string[]) => void; // شيل كل ✓ تمام بتاعته - remove all his ✓ تمام
   routeOf?: (r: CustomerRow) => string; // عمود "الخط" (صفحة كل الخطوط) - a "route" column (the all-routes page)
   drafts: DraftApi; // التعديل جوه الجدول - inline editing
-  header?: ReactNode; // تقدم المراجعة وزرار ملف الرفع (صفحة الخط) - review progress and the download button (the route page)
+  header?: ReactNode; // تقدم المراجعة واللي لسه متسجلش في ERPNext (🔁 جرّب تاني) - review progress and what is not written yet (retry)
   sheet?: SheetApi; // من شيتات المناديب - from the reps' sheets
   moves?: MoveApi; // 🔀 نقل لخط تاني - moving to another route
   printHead?: PrintHead; // 🖨️ طباعة كل مجموعة - printing each group
@@ -1238,7 +1243,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="text-[40px] leading-none">🎉</p>
             <p className="text-[24px] font-extrabold text-white">{routeOf ? "كل الخطوط اتراجعت" : "الخط ده اتراجع كله"}</p>
-            <p className="text-[14px] text-gray-400">{routeOf ? "" : "زرار «📦 خلصت مراجعة الخط — حمّل ملف الرفع» فوق اتفتح"}</p>
+            <p className="text-[14px] text-gray-400">{routeOf ? "" : "كل التعديلات اتسجلت في ERPNext على طول"}</p>
           </div>
         ) : (
           <>
@@ -1325,7 +1330,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                     {moves ? (
                                       <MoveCell r={r} api={moves} reps={reps} sheetRep={sheetRep} />
                                     ) : sheetRep ? (
-                                      <span className="inline-flex items-center gap-1 text-sky-300" title="من الشيت: العميل ملوش مندوب في ERPNext — بيتثبت في الداشبورد بعد الرفع">
+                                      <span className="inline-flex items-center gap-1 text-sky-300" title="من الشيت: العميل ملوش مندوب في ERPNext — «✓ تمام» بيثبته ويكتبه في ERPNext">
                                         <span className="text-[11px] opacity-80">📄</span>
                                         <RepChip rep={reps.get(sheetRep)} small />
                                       </span>
@@ -1387,7 +1392,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                       disabled={!drafts.enabled}
                                       onClick={() => setFormFor(formFor === r.id ? null : r.id)}
                                       className={`${act} border-sky-400/50 text-sky-200 hover:bg-sky-400/10`}
-                                      title="عدّل الموبايل / المنطقة / العنوان / النوع هنا (بيتحفظ مسودة لحد الرفع)"
+                                      title="عدّل الموبايل / المنطقة / العنوان / النوع هنا (بيتكتب في ERPNext على طول)"
                                     >
                                       ✏️<span className="rv-label"> تعديل</span>
                                     </button>
@@ -1438,7 +1443,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
               <section>
                 <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
                   ⚠ مختلف عن الشيت <span className="text-gray-400 font-numbers">({formatNumber(openConflicts.length)})</span>
-                  <span className="text-[12px] text-gray-400 font-bold">ERPNext مش بيتغير غير لو دوست «خد الشيت» (بيبقى تعديل في ملف الرفع)</span>
+                  <span className="text-[12px] text-gray-400 font-bold">«خد الشيت» بيتكتب في ERPNext على طول · «سيب السيستم» بيسيب ERPNext زي ما هو</span>
                   {hinted.length > 0 && (
                     <button
                       type="button"
@@ -1480,7 +1485,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
               <section>
                 <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
                   🔎 مش لاقيهم في السيستم <span className="text-gray-400 font-numbers">({formatNumber(missing.length)})</span>
-                  <span className="text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — «➕ عميل جديد» يتضاف في ملف الرفع، أو «✓ سيبه» لو اتلاقى / مش محتاجه</span>
+                  <span className="text-[12px] text-gray-400 font-bold">دوّر عليهم في ERPNext — «🔗 هو ده» لو موجود، «➕ عميل جديد» بيتعمل في ERPNext على طول، أو «✓ سيبه» لو مش محتاجه</span>
                   {printBtn(() => ({
                     title: "🔎 مش لاقيهم في السيستم",
                     file: FILE_OF.missing,

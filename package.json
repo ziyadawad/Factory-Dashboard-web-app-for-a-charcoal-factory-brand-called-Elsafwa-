@@ -12,7 +12,8 @@
     "audit:issues": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/issue-comparison.ts",
     "audit:snapshot": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/erp-snapshot.ts",
     "audit:wa-images": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/wa-image-stats.ts",
-    "customers:import-sheets": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/import-customer-sheets.ts"
+    "customers:import-sheets": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/import-customer-sheets.ts",
+    "customers:sync": "node --env-file=.env.local scripts/run-ts.cjs scripts/customers-sync.ts"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.0",

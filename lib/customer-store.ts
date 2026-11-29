@@ -15,9 +15,10 @@ export type LogEntry = { at: string; route: string; customerId: string; action: 
 // governorate = المحافظة (Address → State)، rep = المندوب (في الداشبورد بس: بيتثبت بعد الرفع) - rep is dashboard-only (pinned after the upload)
 export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب (npm run customers:import-sheets) - the fields that came from the reps' sheets
-export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[] };
+// error = آخر محاولة كتابة في ERPNext فشلت ليه (فاضي = لسه متجربش / مستني تأكيد) - why the last ERPNext write failed
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[]; error?: string };
 // من الشيتات: fill = حقل اتملا (عشان لو اتشال ميرجعش)، conflict = مختلف عن ERPNext، missing = مش لاقيينه في ERPNext
-// status: "" مستني، taken = خد الشيت، kept = سيب السيستم، new = عميل جديد (في ملف الرفع)، dismissed = اتشال بالإيد
+// status: "" مستني، taken = خد الشيت، kept = سيب السيستم، new = عميل جديد (بيتعمل في ERPNext على طول)، dismissed = اتشال بالإيد
 // From the sheets: fill = a filled field (so a removed one never comes back), conflict = differs from ERPNext,
 // missing = not found in ERPNext. status: "" pending, taken, kept, new (in the upload file), dismissed (removed by hand)
 export type SheetItem = {
@@ -40,11 +41,12 @@ export const SCHEMA = [
      moved_by text NOT NULL DEFAULT '', moved_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_reviewed (
      customer_id text PRIMARY KEY, reviewed_by text NOT NULL DEFAULT '', reviewed_at timestamptz NOT NULL DEFAULT now())`,
-  // تعديلات مستنية الرفع لـ ERPNext - edits waiting for the ERPNext upload
+  // تعديلات لسه متسجلتش في ERPNext (بتتكتب على طول، واللي فشل بيفضل هنا ومعاه push_error) - edits not yet written to ERPNext
   `CREATE TABLE IF NOT EXISTS customer_drafts (
      customer_id text PRIMARY KEY, fields jsonb NOT NULL DEFAULT '{}'::jsonb, mismatch jsonb,
      edited_by text NOT NULL DEFAULT '', edited_at timestamptz NOT NULL DEFAULT now())`,
   `ALTER TABLE customer_drafts ADD COLUMN IF NOT EXISTS sheet_fields jsonb`,
+  `ALTER TABLE customer_drafts ADD COLUMN IF NOT EXISTS push_error text`,
   // شيتات المناديب (npm run customers:import-sheets) - the reps' sheets
   `CREATE TABLE IF NOT EXISTS customer_sheet_items (
      key text PRIMARY KEY, kind text NOT NULL, route text NOT NULL DEFAULT '', customer_id text, field text,
@@ -146,11 +148,12 @@ export function makeStore(query: Query) {
       );
     },
     async drafts(): Promise<DraftEntry[]> {
-      const rows = await q(`SELECT customer_id, fields, mismatch, sheet_fields, edited_by, edited_at FROM customer_drafts ORDER BY edited_at DESC`);
+      const rows = await q(`SELECT customer_id, fields, mismatch, sheet_fields, push_error, edited_by, edited_at FROM customer_drafts ORDER BY edited_at DESC`);
       return rows.map((x) => {
         const fields = (obj(x.fields) ?? {}) as DraftFields;
         const sheet = ((obj(x.sheet_fields) ?? []) as string[]).filter((k) => k in fields);
-        return { id: text(x.customer_id), fields, mismatch: obj(x.mismatch) ?? undefined, by: text(x.edited_by), at: iso(x.edited_at), ...(sheet.length ? { sheet } : {}) };
+        const error = text(x.push_error);
+        return { id: text(x.customer_id), fields, mismatch: obj(x.mismatch) ?? undefined, by: text(x.edited_by), at: iso(x.edited_at), ...(sheet.length ? { sheet } : {}), ...(error ? { error } : {}) };
       });
     },
     // الحقول الجديدة بتتدمج مع القديمة (حقل فاضي = اتشال)، وأي فرق قديم بيتمسح - new fields merge into old ones (empty = removed)
@@ -160,7 +163,7 @@ export function makeStore(query: Query) {
       await dropSheetFields(id, Object.keys(clean), by);
       await q(
         `INSERT INTO customer_drafts (customer_id, fields, mismatch, edited_by, edited_at) VALUES ($1, $2::jsonb, NULL, $3, now())
-         ON CONFLICT (customer_id) DO UPDATE SET fields = customer_drafts.fields || EXCLUDED.fields, mismatch = NULL,
+         ON CONFLICT (customer_id) DO UPDATE SET fields = customer_drafts.fields || EXCLUDED.fields, mismatch = NULL, push_error = NULL,
            edited_by = EXCLUDED.edited_by, edited_at = now()`,
         [id, JSON.stringify(clean), by]
       );
@@ -179,6 +182,20 @@ export function makeStore(query: Query) {
         return;
       }
       await q(`UPDATE customer_drafts SET fields = $2::jsonb, mismatch = $3::jsonb WHERE customer_id = $1`, [id, JSON.stringify(fields), JSON.stringify(mismatch)]);
+    },
+    // بعد الكتابة في ERPNext: الحقول اللي اتكتبت (أو كانت متطابقة) بتتشال، والباقي بيفضل ومعاه سبب الفشل
+    // After the ERPNext write: written (or already matching) fields leave; the rest stay with the failure reason
+    async finishDraft(id: string, done: string[], error: string) {
+      if (done.length > 0) {
+        await q(
+          `UPDATE customer_drafts SET fields = fields - $2::text[], mismatch = CASE WHEN mismatch IS NULL THEN NULL ELSE mismatch - $2::text[] END,
+             sheet_fields = CASE WHEN sheet_fields IS NULL THEN NULL ELSE (SELECT coalesce(jsonb_agg(f), '[]'::jsonb) FROM jsonb_array_elements_text(sheet_fields) f WHERE f <> ALL($2::text[])) END
+           WHERE customer_id = $1`,
+          [id, done]
+        );
+      }
+      await q(`UPDATE customer_drafts SET push_error = $2 WHERE customer_id = $1`, [id, error || null]);
+      await q(`DELETE FROM customer_drafts WHERE customer_id = $1 AND fields = '{}'::jsonb`, [id]);
     },
     async undraft(ids: string[], by = "") {
       if (ids.length === 0) return;
@@ -256,6 +273,11 @@ export function makeStore(query: Query) {
     async pins(): Promise<Map<string, string>> {
       const rows = await q(`SELECT customer_id, rep_id FROM customer_rep_pins`);
       return new Map(rows.map((x) => [text(x.customer_id), text(x.rep_id)]));
+    },
+    // + إمتى اتثبت (الفواتير القديمة قبله مش بتعمل "أكتر من مندوب") - + when (older invoices never make "several reps")
+    async pinsAt(): Promise<Map<string, { rep: string; at: string }>> {
+      const rows = await q(`SELECT customer_id, rep_id, pinned_at FROM customer_rep_pins`);
+      return new Map(rows.map((x) => [text(x.customer_id), { rep: text(x.rep_id), at: iso(x.pinned_at) }]));
     },
     async pin(id: string, rep: string, by = "") {
       await q(

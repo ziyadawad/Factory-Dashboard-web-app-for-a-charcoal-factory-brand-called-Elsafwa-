@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
 import { customerRows } from "@/lib/customers";
+import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "@/lib/arabic";
+import { isGovernorate } from "@/lib/customer-insights";
+import { syncCustomers } from "@/lib/customer-sync";
+import { logAction } from "@/lib/review-log";
 import type { DraftFields } from "@/lib/customer-types";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +15,8 @@ export const maxDuration = 60;
 // ربط عميل من الشيت بعميل موجود في ERPNext — POST /api/customers/link-sheet
 // Linking a sheet customer to an existing ERPNext customer
 // Body: { sheetKey: string, customerId: string, sheetData: { name, mobiles, area, address, governorate, rep } }
-// Returns: { success: boolean, drafts?: { id: string; fields: Record<string, string> }[], linkedCount?: number, error?: string }
+// Returns: { success: boolean, drafts?: { id: string; fields: Record<string, string> }[], linkedCount?: number, sync?: SyncSummary, error?: string }
+// «هو ده» = قرارك: الخانات الفاضية عنده بتتملا من الشيت وبتتكتب في ERPNext على طول - your decision: empty fields are filled and written
 export async function POST(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -55,8 +60,8 @@ export async function POST(request: NextRequest) {
       mismatch.mobile = customer.mobile;
     }
 
-    // المنطقة: لو العميل ملوش منطقة - area: if customer has no area
-    if (!customer.area && sheetData.area) {
+    // المنطقة: لو العميل ملوش منطقة (والمحافظة عمرها ما بتبقى منطقة) - area: if none (a governorate is never an area)
+    if (!customer.area && sheetData.area && !isGovernorate(sheetData.area)) {
       fields.area = sheetData.area;
     } else if (customer.area && sheetData.area && normalizeArabic(customer.area) !== normalizeArabic(sheetData.area)) {
       mismatch.area = customer.area;
@@ -76,16 +81,27 @@ export async function POST(request: NextRequest) {
       mismatch.governorate = customer.addr.state;
     }
 
-    // المندوب: لو العميل ملوش مندوب - rep: if customer has no rep
-    if (!customer.repId && sheetData.rep) {
-      fields.rep = sheetData.rep;
+    // المندوب: لو العميل ملوش مندوب = خط صف الشيت (id المندوب، مش الاسم المكتوب في الشيت)
+    // Rep: if he has none = the sheet row's route (the rep id, not the name written in the sheet)
+    const item = (await store.sheetItems()).find((i) => i.key === sheetKey);
+    if (!customer.repId && item?.route && dashboardConfig.sales.reps.some((r) => r.id === item.route)) {
+      fields.rep = item.route;
     }
 
-    // احفظ المسودات - save the drafts
+    // احفظ كتعديلك (قرار) واكتبه في ERPNext على طول - saved as your edit (a decision) and written to ERPNext at once
     const drafts: { id: string; fields: Record<string, string> }[] = [];
+    let sync = null;
     if (Object.keys(fields).length > 0) {
-      await store.sheetDraft(customerId, fields as DraftFields, by);
+      await store.setDraft(customerId, fields as DraftFields, by);
       drafts.push({ id: customerId, fields });
+    }
+    await logAction(store, [customerId], "🔗 هو ده", `${sheetData.name}${Object.keys(fields).length ? ` · ${Object.keys(fields).join("، ")} من الشيت` : ""}`, by, item?.route);
+    if (Object.keys(fields).length > 0) {
+      try {
+        sync = (await syncCustomers({ ids: [customerId], newKeys: [], by, limit: 1 })).summary;
+      } catch (error) {
+        sync = { written: 0, matched: 0, failed: 1, pending: 0, basket: 0, errors: [error instanceof Error ? error.message.slice(0, 200) : String(error)] };
+      }
     }
 
     // لو فيه فرق، سجله كـ mismatch - if there are differences, log them as mismatch
@@ -121,7 +137,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, drafts, linkedCount }, { headers: NO_STORE });
+    return NextResponse.json({ success: true, drafts, linkedCount, ...(sync ? { sync } : {}) }, { headers: NO_STORE });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[customers] link-sheet failed:", message);

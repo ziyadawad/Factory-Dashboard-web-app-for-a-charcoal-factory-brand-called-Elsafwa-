@@ -9,7 +9,7 @@ import { loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
-import { moveRow } from "./customer-insights";
+import { isGovernorate, moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
 import { aliasText } from "./rep-alias";
 
@@ -212,7 +212,10 @@ async function loadModel(): Promise<Model> {
   const rows: CustomerRow[] = customers.map((c) => {
     const a = (c.customer_primary_address && addrByName.get(c.customer_primary_address)) || addrByCustomer.get(c.name);
     const territory = c.territory && !GENERIC_TERRITORY.has(c.territory) ? c.territory.trim() : null;
-    const area = territory || a?.city?.trim() || null;
+    // المنطقة = Territory، ولو هو محافظة (أو فاضي) = مدينة العنوان، ولو هي كمان محافظة = من غير منطقة (المحافظة في عمودها)
+    // The area = the Territory; a governorate (or empty) one falls back to the address city; a governorate city = no area
+    const city = a?.city?.trim() || null;
+    const area = (territory && !isGovernorate(territory) ? territory : null) || (city && !isGovernorate(city) ? city : null);
     const areaKey = area ? normalizeArabic(area) : "";
     if (areaKey) {
       const spell = areaSpellings.get(areaKey) ?? new Map<string, number>();
@@ -289,7 +292,7 @@ async function loadModel(): Promise<Model> {
       areaKey,
       address: addressLine || null,
       gps: gpsOf(a?.address_line2, a?.address_line1),
-      // العنوان الحقيقي في ERPNext (لملف الرفع) - the real ERPNext address (for the import files)
+      // العنوان الحقيقي في ERPNext - the real ERPNext address
       addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), city: (a.city ?? "").trim(), state: (a.state ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
       territory: c.territory?.trim() || null,
       type: typeOf(c),
@@ -407,32 +410,42 @@ export async function saveNote(id: string, text: string, tags: string[]): Promis
   return note;
 }
 
-// ===== المندوب المتثبت من الشيت (Postgres بتاعنا، بعد الرفع) - reps pinned from the sheets (our Postgres, after the upload) =====
-// زي customers.repOverrides بالظبط (والكونفج بيغلب) - exactly like customers.repOverrides (the config wins)
-async function withPins(rows: CustomerRow[]): Promise<CustomerRow[]> {
-  let pins: Map<string, string>;
+// ===== المندوب المتثبت (Postgres بتاعنا): النقل / التعيين نهائي - the pinned rep (our Postgres): a move is final =====
+// زي customers.repOverrides بالظبط (والكونفج بيغلب). العميل بيتحسب على الخط ده في كل حتة، و"أكتر من مندوب" مش بيظهر
+// تاني بسبب فواتير قديمة: بس لو مندوب تاني عمل له فاتورة *بعد* يوم التثبيت (newRepAfterPin)
+// Exactly like customers.repOverrides (the config wins). He counts on that route everywhere, and "several reps" never comes
+// back because of old invoices: only when another rep invoices him *after* the pin day (newRepAfterPin)
+async function withPins(rows: CustomerRow[], invoicesBy: Map<string, Invoice[]>): Promise<CustomerRow[]> {
+  let pins: Map<string, { rep: string; at: string }>;
   try {
-    pins = (await customerStore()?.pins()) ?? new Map();
+    pins = (await customerStore()?.pinsAt()) ?? new Map();
   } catch (error) {
     console.error("[customers] rep pins read failed:", error instanceof Error ? error.message : error);
     return rows;
   }
   if (pins.size === 0) return rows;
   const repIds = new Set(sales.reps.map((r) => r.id));
+  const vanToRep = new Map(sales.reps.map((r) => [r.warehouse, r.id]));
   return rows.map((r) => {
     const pin = pins.get(r.id);
     if (!pin || cfg.repOverrides[r.id]) return r;
     // 🔀 نقل لعملاء المصنع / موزع - moved to the factory customers / a distributor
-    if (pin === MOVE_FACTORY || pin === MOVE_DIST) return moveRow(r, pin);
-    if (!repIds.has(pin)) return r;
-    return { ...r, repId: pin, repFromOverride: true, isDistributor: false };
+    if (pin.rep === MOVE_FACTORY || pin.rep === MOVE_DIST) return moveRow(r, pin.rep);
+    if (!repIds.has(pin.rep)) return r;
+    const pinDay = pin.at.slice(0, 10);
+    const after = new Set<string>();
+    for (const inv of invoicesBy.get(r.id) ?? []) {
+      const rep = inv.van ? vanToRep.get(inv.van) : undefined;
+      if (!inv.isReturn && rep && rep !== pin.rep && inv.date > pinDay) after.add(rep);
+    }
+    return { ...r, repId: pin.rep, repFromOverride: true, isDistributor: false, reps: [pin.rep, ...Array.from(after)], ...(after.size ? { newRepAfterPin: true } : {}) };
   });
 }
 
 // ===== اللي بيتبعت - what is served =====
 export async function customersData(): Promise<CustomersData> {
   const [m, notes] = await Promise.all([model(), allNotes()]);
-  return { ...m.data, customers: await withPins(m.data.customers), notes, notesEnabled: notesEnabled() };
+  return { ...m.data, customers: await withPins(m.data.customers, m.invoicesBy), notes, notesEnabled: notesEnabled() };
 }
 
 // تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)
@@ -447,7 +460,40 @@ export async function customerExists(id: string): Promise<boolean> {
 
 export async function customerRows(): Promise<{ rows: CustomerRow[]; data: Model["data"] }> {
   const m = await model();
-  return { rows: await withPins(m.data.customers), data: m.data };
+  return { rows: await withPins(m.data.customers, m.invoicesBy), data: m.data };
+}
+
+// ===== بعد الكتابة في ERPNext: العميل بيتحدث في الكاش على طول (من غير تحميل كل الفواتير تاني) =====
+// After an ERPNext write: the customer is updated in the cache at once (without reloading every invoice)
+export type CustomerPatch = {
+  mobile?: string;
+  territory?: string;
+  group?: string;
+  addr?: { id: string; line1: string; city: string; state: string; phone: string };
+};
+export function patchCustomer(id: string, p: CustomerPatch) {
+  const row = cache?.model.data.customers.find((c) => c.id === id);
+  if (!row) return;
+  if (p.mobile !== undefined) row.mobile = p.mobile || null;
+  if (p.territory !== undefined) row.territory = p.territory || null;
+  if (p.addr) {
+    row.addr = p.addr;
+    row.address = [p.addr.line1, p.addr.city].filter(Boolean).join(" — ") || null;
+  }
+  if (p.group !== undefined) {
+    row.group = p.group || null;
+    const seg = segmentOf(id, row.group, row.avgPackets);
+    row.segment = seg.segment;
+    row.segmentSource = seg.source;
+  }
+  const territory = row.territory && !GENERIC_TERRITORY.has(row.territory) && !isGovernorate(row.territory) ? row.territory : null;
+  const city = row.addr?.city && !isGovernorate(row.addr.city) ? row.addr.city : null;
+  row.area = territory || city;
+  row.areaKey = row.area ? normalizeArabic(row.area) : "";
+}
+// عميل جديد اتعمل في ERPNext: التحميل الجاي من الأول - a new ERPNext customer: the next load starts from scratch
+export function invalidateCustomers() {
+  cache = null;
 }
 
 const AGING = [

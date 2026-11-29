@@ -1,9 +1,14 @@
 // "🧠 تحليل واقتراحات" في صفحة العملاء: قواعد ثابتة من الداتا (من غير AI)، والحدود في customers.insights
 // The customers page "🧠 تحليل واقتراحات": fixed rules over the data (no AI), thresholds in customers.insights
 import { dashboardConfig } from "@/config/dashboard.config";
+import { normalizeArabic } from "./arabic";
 import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type CustomerRow, type CustomersRep, type Segment } from "./customer-types";
 
 const T = dashboardConfig.customers.insights;
+// المحافظة مش منطقة ("الجيزه" / "محافظة الجيزة" / "جيزة") - a governorate is not an area
+const govKey = (v: string) => normalizeArabic(v).replace(/^محافظه/, "").replace(/^ال/, "");
+const GOVERNORATES = new Set(dashboardConfig.customers.governorates.map(govKey));
+export const isGovernorate = (v: string | null | undefined) => !!v && GOVERNORATES.has(govKey(v));
 export const NO_REP = "__none__";
 export const DISTRIBUTORS = "__dist__"; // رابط لصفحة الموزعين - a link to the distributors page
 
