@@ -7,6 +7,7 @@ import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { redis, redisSettings } from "./redis";
 import { loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
+import { customerStore } from "./customer-store";
 import type { Segment } from "./customer-types";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
 
@@ -36,7 +37,7 @@ type CustomerDoc = {
   customer_primary_address: string | null;
   creation: string | null;
 };
-type AddressDoc = { name: string; address_line1: string | null; address_line2: string | null; city: string | null; phone: string | null; customer: string };
+type AddressDoc = { name: string; address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; phone: string | null; customer: string };
 type InvoiceDoc = {
   name: string;
   customer: string;
@@ -114,7 +115,7 @@ async function loadModel(): Promise<Model> {
     }),
     list<AddressDoc>({
       doctype: "Address",
-      fields: ["name", "address_line1", "address_line2", "city", "phone", "`tabDynamic Link`.link_name as customer"],
+      fields: ["name", "address_line1", "address_line2", "city", "state", "phone", "`tabDynamic Link`.link_name as customer"],
       filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["disabled", "=", 0]],
       order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
     }).catch(() => [] as AddressDoc[]),
@@ -287,7 +288,7 @@ async function loadModel(): Promise<Model> {
       address: addressLine || null,
       gps: gpsOf(a?.address_line2, a?.address_line1),
       // العنوان الحقيقي في ERPNext (لملف الرفع) - the real ERPNext address (for the import files)
-      addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), city: (a.city ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
+      addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), city: (a.city ?? "").trim(), state: (a.state ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
       territory: c.territory?.trim() || null,
       type: typeOf(c),
       group: c.customer_group?.trim() || null,
@@ -404,10 +405,29 @@ export async function saveNote(id: string, text: string, tags: string[]): Promis
   return note;
 }
 
+// ===== المندوب المتثبت من الشيت (Postgres بتاعنا، بعد الرفع) - reps pinned from the sheets (our Postgres, after the upload) =====
+// زي customers.repOverrides بالظبط (والكونفج بيغلب) - exactly like customers.repOverrides (the config wins)
+async function withPins(rows: CustomerRow[]): Promise<CustomerRow[]> {
+  let pins: Map<string, string>;
+  try {
+    pins = (await customerStore()?.pins()) ?? new Map();
+  } catch (error) {
+    console.error("[customers] rep pins read failed:", error instanceof Error ? error.message : error);
+    return rows;
+  }
+  if (pins.size === 0) return rows;
+  const repIds = new Set(sales.reps.map((r) => r.id));
+  return rows.map((r) => {
+    const pin = pins.get(r.id);
+    if (!pin || !repIds.has(pin) || cfg.repOverrides[r.id]) return r;
+    return { ...r, repId: pin, repFromOverride: true };
+  });
+}
+
 // ===== اللي بيتبعت - what is served =====
 export async function customersData(): Promise<CustomersData> {
   const [m, notes] = await Promise.all([model(), allNotes()]);
-  return { ...m.data, notes, notesEnabled: notesEnabled() };
+  return { ...m.data, customers: await withPins(m.data.customers), notes, notesEnabled: notesEnabled() };
 }
 
 // تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)
@@ -422,7 +442,7 @@ export async function customerExists(id: string): Promise<boolean> {
 
 export async function customerRows(): Promise<{ rows: CustomerRow[]; data: Model["data"] }> {
   const m = await model();
-  return { rows: m.data.customers, data: m.data };
+  return { rows: await withPins(m.data.customers), data: m.data };
 }
 
 const AGING = [

@@ -13,7 +13,7 @@ export type CustomerRow = {
   area: string | null; // المنطقة (Territory أو مدينة العنوان) - territory or address city
   areaKey: string; // المنطقة بعد التوحيد (للتجميع) - normalized area (grouping key), "" = none
   address: string | null;
-  addr: { id: string; line1: string; city: string; phone: string } | null; // العنوان في ERPNext - the ERPNext address
+  addr: { id: string; line1: string; city: string; state: string; phone: string } | null; // العنوان في ERPNext - the ERPNext address
   territory: string | null; // Territory في ERPNext (لو مش عامة) - the ERPNext territory (non-generic)
   gps: { lat: number; lng: number } | null;
   group: string | null; // مجموعة العميل في ERPNext - the ERPNext customer group
@@ -56,9 +56,44 @@ export type CustomersRoute = { repId: string; name: string };
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
 // تعديل مستني الرفع لـ ERPNext (مسودة في Postgres بتاعنا) - an edit waiting for the ERPNext upload (a draft in our Postgres)
-export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي" };
-export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>> };
-export type BasketData = { enabled: boolean; basket: BasketEntry[]; reviewed: ReviewEntry[]; drafts?: DraftEntry[]; directWrite?: boolean };
+// governorate = المحافظة (Address → State)، rep = المندوب (الداشبورد بس) - rep is dashboard-only
+export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
+// sheet = الحقول اللي جت من شيتات المناديب - the fields that came from the reps' sheets
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[] };
+// من شيتات المناديب: مختلف عن ERPNext / مش لاقيينه - from the reps' sheets: differs from ERPNext / not found
+export type SheetConflict = {
+  key: string;
+  route: string;
+  customerId: string;
+  field: "mobile" | "area" | "address" | "governorate";
+  sheetValue: string;
+  erpValue: string;
+  hint: string; // ليه الشيت غالبًا أحسن (ERPNext فيه المحافظة بس...) - why the sheet is probably better
+  status: "" | "taken" | "kept";
+};
+export type SheetMissing = {
+  key: string;
+  route: string; // "" = عملاء المصنع - factory customers
+  name: string;
+  mobiles: string[];
+  area: string;
+  address: string;
+  governorate: string;
+  rep: string; // اسم المندوب في الشيت - the rep name in the sheet
+  first: string;
+  last: string;
+  reason: "ambiguous" | "notFound";
+  candidates: { id: string; name: string }[];
+  status: "" | "new";
+};
+export type BasketData = {
+  enabled: boolean;
+  basket: BasketEntry[];
+  reviewed: ReviewEntry[];
+  drafts?: DraftEntry[];
+  directWrite?: boolean;
+  sheet?: { conflicts: SheetConflict[]; missing: SheetMissing[] };
+};
 
 export type CustomersData = {
   today: string;

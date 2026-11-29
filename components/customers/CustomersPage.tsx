@@ -27,7 +27,7 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi } from "./RouteTools";
+import { BasketView, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1253,7 +1253,7 @@ export default function CustomersPage() {
           alert(out.error ?? `حصلت مشكلة (${res.status})`);
           return false;
         }
-        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
+        if (out.basket && out.reviewed) mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
         else mutateBasket();
         return true;
       } catch {
@@ -1321,7 +1321,7 @@ export default function CustomersPage() {
         if (ok) setSavedAt(Date.now());
         return ok;
       },
-      undo: (id: string) => void postBasket({ action: "undraft", ids: [id] }),
+      undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
   }, [data, basketData, postBasket]);
   // ملف الرفع لخط واحد (بعد ما مراجعته تخلص) - one route's import file (once its review is done)
@@ -1358,7 +1358,7 @@ export default function CustomersPage() {
         const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, route }) });
         const out = await res.json().catch(() => ({}));
         if (!res.ok) return alert(out.error ?? `حصلت مشكلة (${res.status})`);
-        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite }, { revalidate: false });
+        mutateBasket({ enabled: true, basket: out.basket, reviewed: out.reviewed, drafts: out.drafts, directWrite: out.directWrite, sheet: out.sheet }, { revalidate: false });
         mutate();
         const r = out.result as { cleared: number; remaining: number } | undefined;
         if (r && r.remaining === 0) markDownloaded(route, false);
@@ -1396,24 +1396,60 @@ export default function CustomersPage() {
   // مشاكل كل خط، والعدد اللي لسه متراجعش (للصندوق في الصفحة الرئيسية ولصفحة المراجعة) - every route's problems + unreviewed counts
   // اتراجع = ✓ تمام أو متعدل أو في السلة. count = اللي لسه، total / done للتقدم
   // Reviewed = ✓ تمام, edited or in the basket. count = what's left; total / done for the progress
+  // + اللي ملهمش مندوب ومندوبهم من الشيت هو ده - + those with no rep whose sheet rep is this one
+  const sheetRepOf = useMemo(() => new Map((basketData?.drafts ?? []).filter((d) => d.fields.rep).map((d) => [d.id, d.fields.rep!])), [basketData]);
   const routeIdsOf = useCallback(
-    (route: string) => new Set(all.filter((r) => (r.repId === route && !r.isDistributor && !isMisfit(r)) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id)),
-    [all]
+    (route: string) =>
+      new Set(
+        all
+          .filter(
+            (r) =>
+              (r.repId === route && !r.isDistributor && !isMisfit(r)) ||
+              (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route)) ||
+              (!r.repId && sheetRepOf.get(r.id) === route)
+          )
+          .map((r) => r.id)
+      ),
+    [all, sheetRepOf]
+  );
+  // ===== شيتات المناديب (npm run customers:import-sheets) - the reps' sheets =====
+  // route = خط واحد، "" = عملاء المصنع / من غير خط، null = كله - one route, "" = factory / no route, null = all
+  const sheetFor = useCallback(
+    (route: string | null): SheetApi | undefined => {
+      const sh = basketData?.sheet;
+      const sheetIds = new Set((basketData?.drafts ?? []).filter((d) => d.sheet?.length).map((d) => d.id));
+      if (!sh && sheetIds.size === 0) return undefined;
+      const ids = route ? routeIdsOf(route) : null;
+      return {
+        filled: all.filter((r) => sheetIds.has(r.id) && (!ids || ids.has(r.id))),
+        conflicts: (sh?.conflicts ?? []).filter((c) => route === null || c.route === route),
+        missing: (sh?.missing ?? []).filter((m) => route === null || m.route === route),
+        byId: rawById,
+        onConflict: (keys, choice) => void postBasket({ action: "sheetConflict", keys, choice, by: reviewerName() }),
+        onMissing: (key, isNew) => void postBasket({ action: "sheetMissing", key, isNew, by: reviewerName() }),
+      };
+    },
+    [basketData, all, rawById, routeIdsOf, postBasket]
   );
   const reviewAll = useMemo(() => {
-    const drafted = new Set((basketData?.drafts ?? []).map((d) => d.id));
+    // اتعدّل = فيه حقل انت عدّلته (مش بس "من الشيت": دول محتاجين ✓ تمام) - edited = a field you edited (sheet-only needs ✓ تمام)
+    const drafted = new Set((basketData?.drafts ?? []).filter((d) => Object.keys(d.fields).some((k) => !d.sheet?.includes(k))).map((d) => d.id));
     const perRoute = (data?.routes ?? []).map((rt) => {
       const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
-      const issueIds = new Set(Object.values(issues).flat().map((r) => r.id));
+      const sh = sheetFor(rt.repId);
+      const issueIds = new Set([...Object.values(issues).flat(), ...(sh?.filled ?? [])].map((r) => r.id));
       const ids = new Set(Array.from(issueIds).filter((id) => !reviewed.has(id) && !drafted.has(id)));
       const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
-      const total = issueIds.size + inBasket;
-      const done = total - ids.size;
-      return { ...rt, issues, count: ids.size, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
+      // "⚠ مختلف عن الشيت" لازم يتحسم (خد الشيت / سيب السيستم) - every conflict must be decided
+      const conflicts = sh?.conflicts ?? [];
+      const open = conflicts.filter((c) => c.status === "").length;
+      const total = issueIds.size + inBasket + conflicts.length;
+      const done = total - ids.size - open;
+      return { ...rt, issues, count: ids.size + open, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
     });
     const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
     return { perRoute, count: allIds.size };
-  }, [data, byRoute, all, reviewed, basketData]);
+  }, [data, byRoute, all, reviewed, basketData, sheetFor]);
 
   // ===== تفصيل المؤشرات بالخط - the KPI breakdown by route =====
   const defs = useMemo(() => kpiDefs(), []);
@@ -1848,12 +1884,15 @@ export default function CustomersPage() {
                 onReview={markReviewed}
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
+                sheet={sheetFor(routeRep.id)}
                 header={(() => {
                   const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
                   const total = pr?.total ?? 0;
                   const done = pr?.done ?? 0;
                   const complete = total > 0 && done >= total;
-                  const edits = (basketData?.drafts ?? []).filter((d) => routeIdsOf(routeRep.id).has(d.id)).length;
+                  const edits =
+                    (basketData?.drafts ?? []).filter((d) => routeIdsOf(routeRep.id).has(d.id)).length +
+                    (basketData?.sheet?.missing ?? []).filter((m) => m.route === routeRep.id && m.status === "new").length;
                   return (
                     // تقدم المراجعة وزرار ملف الرفع (بيتفتح لما كل العملاء يتراجعوا) - progress and the download (enabled once all are reviewed)
                     <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
@@ -1872,7 +1911,7 @@ export default function CustomersPage() {
                           type="button"
                           disabled={!complete || draftBusy}
                           onClick={() => downloadRoute(routeRep.id)}
-                          title={complete ? `${edits} عميل متعدل — zip فيه ملفات Data Import + README-ar` : "خلّص مراجعة كل العملاء الأول"}
+                          title={complete ? `${edits} عميل متعدل / جديد — zip فيه ملفات Data Import + README-ar` : "خلّص مراجعة كل العملاء الأول"}
                           className="px-3 py-1.5 rounded-xl text-[14px] font-extrabold disabled:cursor-not-allowed enabled:bg-gradient-to-l enabled:from-brandOrange enabled:to-brandDeepOrange enabled:text-white disabled:bg-card disabled:text-gray-500 disabled:border disabled:border-cardBorder"
                         >
                           📦 خلصت مراجعة الخط — حمّل ملف الرفع
@@ -2095,7 +2134,8 @@ export default function CustomersPage() {
               onReview={markReviewed}
               onUnreview={unmarkReviewed}
               drafts={draftApi}
-              routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : "")}
+              sheet={sheetFor(rf)}
+              routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : sheetRepOf.has(r.id) ? `📄 ${routeNames.get(sheetRepOf.get(r.id)!) ?? ""}` : "")}
             />
           )}
           {view === "basket" && (

@@ -4,7 +4,8 @@ import { customerStore } from "@/lib/customer-store";
 import { customerExists } from "@/lib/customers";
 import { pushDrafts, routeCustomerIds, settleDrafts } from "@/lib/customer-drafts";
 import { dashboardConfig } from "@/config/dashboard.config";
-import type { DraftFields } from "@/lib/customer-store";
+import type { DraftFields, SheetItem } from "@/lib/customer-store";
+import type { SheetConflict, SheetMissing } from "@/lib/customer-types";
 import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,28 @@ export const maxDuration = 30;
 const MAX_IDS = 500;
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
+// شيتات المناديب للمتصفح: "مختلف عن الشيت" و"مش لاقيهم في السيستم" - the reps' sheets for the browser
+function sheetView(items: SheetItem[]): { conflicts: SheetConflict[]; missing: SheetMissing[] } {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    conflicts: items
+      .filter((i) => i.kind === "conflict" && i.customerId && i.field)
+      .map((i) => ({
+        key: i.key, route: i.route, customerId: i.customerId!, field: i.field as SheetConflict["field"],
+        sheetValue: i.sheetValue, erpValue: i.erpValue, hint: str(i.data.hint), status: (i.status === "taken" || i.status === "kept" ? i.status : "") as SheetConflict["status"],
+      })),
+    missing: items
+      .filter((i) => i.kind === "missing")
+      .map((i) => ({
+        key: i.key, route: i.route, name: str(i.data.name), mobiles: Array.isArray(i.data.mobiles) ? (i.data.mobiles as string[]) : [],
+        area: str(i.data.area), address: str(i.data.address), governorate: str(i.data.governorate), rep: str(i.data.rep),
+        first: str(i.data.first), last: str(i.data.last), reason: i.data.reason === "ambiguous" ? "ambiguous" : "notFound",
+        candidates: Array.isArray(i.data.candidates) ? (i.data.candidates as { id: string; name: string }[]) : [],
+        status: i.status === "new" ? "new" : "",
+      })),
+  };
+}
+
 export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -26,7 +49,7 @@ export async function GET(request: NextRequest) {
   if (!store) return NextResponse.json({ enabled: false, basket: [], reviewed: [] }, { headers: NO_STORE });
   try {
     return NextResponse.json(
-      { enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite },
+      { enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite, sheet: sheetView(await store.sheetItems()) },
       { headers: NO_STORE }
     );
   } catch (error) {
@@ -76,7 +99,46 @@ export async function POST(request: NextRequest) {
 
   const store = customerStore();
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط — فعّل Neon Postgres من Vercel → Storage" }, { status: 503, headers: NO_STORE });
-  const full = async () => ({ ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite });
+  const full = async () => ({
+    ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), directWrite: dashboardConfig.customers.directWrite,
+    sheet: sheetView(await store.sheetItems()),
+  });
+
+  // ===== شيتات المناديب - the reps' sheets =====
+  // { action: "sheetConflict", keys, choice: "sheet" | "erp" | "", by }  خد الشيت (مسودة) / سيب السيستم / رجّعها
+  if (action === "sheetConflict") {
+    const choice = clean(body.choice, 10);
+    if (choice !== "sheet" && choice !== "erp" && choice !== "") return NextResponse.json({ error: "bad choice" }, { status: 400, headers: NO_STORE });
+    const keys = new Set((Array.isArray(body.keys) ? body.keys : [body.key]).map((k) => clean(k, 300)).filter(Boolean).slice(0, MAX_IDS));
+    const items = (await store.sheetItems()).filter((i) => keys.has(i.key) && i.kind === "conflict" && i.customerId && i.field);
+    if (items.length === 0) return NextResponse.json({ error: "unknown item" }, { status: 404, headers: NO_STORE });
+    try {
+      for (const item of items) {
+        const field = item.field as keyof DraftFields;
+        if (choice === "sheet") {
+          if (!(await customerExists(item.customerId!))) continue;
+          await store.setDraft(item.customerId!, { [field]: item.sheetValue } as DraftFields, by);
+          await store.setSheetStatus(item.key, "taken", by);
+        } else {
+          // رجوع من "خد الشيت" = شيل الحقل ده من المسودة - undoing "take the sheet" removes that draft field
+          if (item.status === "taken") await store.setDraft(item.customerId!, { [field]: "" } as DraftFields, by);
+          await store.setSheetStatus(item.key, choice === "erp" ? "kept" : "", by);
+        }
+      }
+      return NextResponse.json(await full(), { headers: NO_STORE });
+    } catch (error) {
+      console.error("[customers] sheet conflict failed:", error instanceof Error ? error.message : error);
+      return NextResponse.json({ error: "database failed" }, { status: 502, headers: NO_STORE });
+    }
+  }
+  // { action: "sheetMissing", key, isNew: boolean, by }  "عميل جديد" (في ملف الرفع) أو رجّعه - a new customer (in the upload file) or back
+  if (action === "sheetMissing") {
+    const key = clean(body.key, 300);
+    const item = (await store.sheetItems()).find((i) => i.key === key && i.kind === "missing");
+    if (!item) return NextResponse.json({ error: "unknown item" }, { status: 404, headers: NO_STORE });
+    await store.setSheetStatus(key, body.isNew ? "new" : "", by);
+    return NextResponse.json(await full(), { headers: NO_STORE });
+  }
 
   // ===== تعديلات مستنية الرفع - pending edits =====
   // { action: "draft", id, fields: { mobile?, area?, address?, segment? }, by }  (حقل "" = اتشال - "" removes a field)
@@ -92,6 +154,7 @@ export async function POST(request: NextRequest) {
     }
     if (typeof raw.area === "string") fields.area = clean(raw.area, 80);
     if (typeof raw.address === "string") fields.address = clean(raw.address, 140);
+    if (typeof raw.governorate === "string") fields.governorate = clean(raw.governorate, 60);
     if (raw.segment === "جملة" || raw.segment === "قطاعي" || raw.segment === "") fields.segment = (raw.segment || "") as DraftFields["segment"];
     await store.setDraft(id, fields, by);
     return NextResponse.json(await full(), { headers: NO_STORE });
@@ -100,9 +163,10 @@ export async function POST(request: NextRequest) {
   // { action: "verify", route? } (route = تعديلات الخط ده بس - that route's edits only)
   if (action === "verify") {
     const route = clean(body.route, 60);
-    const ids = route ? await routeCustomerIds(route) : null;
-    const drafts = (await store.drafts()).filter((d) => !ids || ids.has(d.id));
-    const result = await settleDrafts(drafts, (id, f, m) => store.settleDraft(id, f, m));
+    const all = await store.drafts();
+    const ids = route ? await routeCustomerIds(route, all) : null;
+    const drafts = all.filter((d) => !ids || ids.has(d.id));
+    const result = await settleDrafts(drafts, (id, f, m) => store.settleDraft(id, f, m), (id, rep) => store.pin(id, rep, by));
     return NextResponse.json({ ...(await full()), result }, { headers: NO_STORE });
   }
   // الرفع المباشر (customers.directWrite بس)، وبعده مراجعة - the direct write (customers.directWrite only), then a re-check
@@ -111,10 +175,10 @@ export async function POST(request: NextRequest) {
     try {
       // route = الخط ده بس - that route only
       const route = clean(body.route, 60);
-      const ids = route ? await routeCustomerIds(route) : null;
+      const ids = route ? await routeCustomerIds(route, await store.drafts()) : null;
       const mine = async () => (await store.drafts()).filter((d) => !ids || ids.has(d.id));
       const pushed = await pushDrafts(await mine());
-      const result = await settleDrafts(await mine(), (id, f, m) => store.settleDraft(id, f, m));
+      const result = await settleDrafts(await mine(), (id, f, m) => store.settleDraft(id, f, m), (id, rep) => store.pin(id, rep, by));
       return NextResponse.json({ ...(await full()), result, pushed }, { headers: NO_STORE });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -138,7 +202,7 @@ export async function POST(request: NextRequest) {
     } else if (action === "restore") await store.restore(ids);
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);
-    else if (action === "undraft") await store.undraft(ids);
+    else if (action === "undraft") await store.undraft(ids, by);
     else return NextResponse.json({ error: "unknown action" }, { status: 400, headers: NO_STORE });
     return NextResponse.json(await full(), { headers: NO_STORE });
   } catch (error) {

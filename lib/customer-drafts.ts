@@ -4,8 +4,8 @@
 import JSZip from "jszip";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "./arabic";
-import { buildImportFiles, type ImportRow } from "./customer-import";
-import type { DraftEntry, DraftFields } from "./customer-store";
+import { buildImportFiles, type ImportRow, type NewCustomer } from "./customer-import";
+import type { DraftEntry, DraftFields, SheetItem } from "./customer-store";
 import { customerRows, reloadCustomers } from "./customers";
 import { inRoute, isMisfit } from "./customer-insights";
 import { erpPostAs, salesErpAuth } from "./erp";
@@ -19,13 +19,31 @@ function groupFor(): Partial<Record<"جملة" | "قطاعي", string>> {
   return out;
 }
 
-// عملاء خط (زي صفحة المراجعة: عملاء الخط + اللي اشتروا من مندوبه ومن مندوب تاني) - a route's customers (as on its review page)
-export async function routeCustomerIds(route: string): Promise<Set<string>> {
+// عملاء خط (زي صفحة المراجعة: عملاء الخط + اللي اشتروا من مندوبه ومن مندوب تاني + اللي مندوبهم من الشيت هو ده)
+// A route's customers (as on its review page: the route + multi-rep ones + those whose sheet rep is this one)
+export async function routeCustomerIds(route: string, drafts: DraftEntry[] = []): Promise<Set<string>> {
   const { rows } = await customerRows();
-  return new Set(rows.filter((r) => inRoute(r, route) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id));
+  const ids = new Set(rows.filter((r) => inRoute(r, route) || (isMisfit(r) && r.reps.length > 1 && r.reps.includes(route))).map((r) => r.id));
+  const noRep = new Set(rows.filter((r) => !r.repId).map((r) => r.id));
+  for (const d of drafts) if (d.fields.rep === route && noRep.has(d.id)) ids.add(d.id);
+  return ids;
 }
 
-export async function importZip(drafts: DraftEntry[]): Promise<{ buffer: ArrayBuffer; fileName: string; count: number }> {
+// "عميل جديد" من "مش لاقيهم في السيستم" (لخط واحد أو كله) - the "new customer" ones (one route or all)
+export function newCustomersOf(items: SheetItem[], route?: string): NewCustomer[] {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return items
+    .filter((i) => i.kind === "missing" && i.status === "new" && (route === undefined || i.route === route))
+    .map((i) => ({
+      name: str(i.data.name),
+      mobile: (Array.isArray(i.data.mobiles) ? (i.data.mobiles as string[]) : [])[0] ?? "",
+      area: str(i.data.area),
+      address: str(i.data.address),
+      governorate: str(i.data.governorate),
+    }));
+}
+
+export async function importZip(drafts: DraftEntry[], newCustomers: NewCustomer[] = []): Promise<{ buffer: ArrayBuffer; fileName: string; count: number }> {
   const { rows, data } = await customerRows();
   const map = new Map<string, ImportRow>(rows.map((r) => [r.id, { id: r.id, name: r.name, area: r.area, address: r.address, mobile: r.mobile, territory: r.territory, group: r.group, addr: r.addr }]));
   const { files } = buildImportFiles({
@@ -35,27 +53,31 @@ export async function importZip(drafts: DraftEntry[]): Promise<{ buffer: ArrayBu
     country: dashboardConfig.sales.repApp.country,
     groupFor: groupFor(),
     today: data.today,
+    newCustomers,
   });
   const zip = new JSZip();
   for (const f of files) zip.file(f.name, f.content);
   const buffer = await zip.generateAsync({ type: "arraybuffer" });
-  return { buffer, fileName: `رفع-عملاء-ERPNext-${data.today}.zip`, count: drafts.length };
+  return { buffer, fileName: `رفع-عملاء-ERPNext-${data.today}.zip`, count: drafts.length + newCustomers.length };
 }
 
 // ملف خط واحد: "رفع-خط-2-<تاريخ>.zip" - one route's zip
-export async function routeImportZip(drafts: DraftEntry[], route: string, routeName: string) {
-  const ids = await routeCustomerIds(route);
+export async function routeImportZip(drafts: DraftEntry[], route: string, routeName: string, items: SheetItem[] = []) {
+  const ids = await routeCustomerIds(route, drafts);
   const own = drafts.filter((d) => ids.has(d.id));
-  const out = await importZip(own);
+  const fresh = newCustomersOf(items, route);
+  const out = await importZip(own, fresh);
   const { data } = await customerRows();
-  return { ...out, count: own.length, fileName: `رفع-${routeName.trim().replace(/\s+/g, "-")}-${data.today}.zip` };
+  return { ...out, count: own.length + fresh.length, fileName: `رفع-${routeName.trim().replace(/\s+/g, "-")}-${data.today}.zip` };
 }
 
 // مقارنة المسودة بـ ERPNext بعد تحميل جديد: اللي اتطابق بيتشال، والباقي بيفضل ومعاه قيمة ERPNext
 // Compare the drafts with a fresh ERPNext load: matches are cleared, the rest stay with ERPNext's value
+// المندوب (الداشبورد بس) بيتثبت هنا ويتشال من المسودة - the rep (dashboard-only) is pinned here and leaves the draft
 export async function settleDrafts(
   drafts: DraftEntry[],
-  settle: (id: string, fields: DraftFields, mismatch: Partial<Record<keyof DraftFields, string>>) => Promise<void>
+  settle: (id: string, fields: DraftFields, mismatch: Partial<Record<keyof DraftFields, string>>) => Promise<void>,
+  pin?: (id: string, rep: string) => Promise<void>
 ): Promise<{ cleared: number; remaining: number }> {
   const data = await reloadCustomers();
   const byId = new Map(data.customers.map((r) => [r.id, r]));
@@ -68,7 +90,16 @@ export async function settleDrafts(
     const mismatch: Partial<Record<keyof DraftFields, string>> = {};
     for (const [k, v] of Object.entries(d.fields) as [keyof DraftFields, string][]) {
       if (!v) continue;
-      const erp = !r ? "" : k === "mobile" ? r.mobile ?? "" : k === "area" ? r.area ?? "" : k === "address" ? r.addr?.line1 ?? "" : r.segment;
+      if (k === "rep") {
+        if (r && pin) {
+          await pin(d.id, v);
+          cleared += 1;
+        } else (left as Record<string, string>)[k] = v;
+        continue;
+      }
+      const erp = !r
+        ? ""
+        : k === "mobile" ? r.mobile ?? "" : k === "area" ? r.area ?? "" : k === "address" ? r.addr?.line1 ?? "" : k === "governorate" ? r.addr?.state ?? "" : r.segment;
       const same = k === "mobile" ? digits(erp) === digits(v) : k === "segment" ? erp === v : normalizeArabic(erp) === normalizeArabic(v);
       if (same) cleared += 1;
       else {
@@ -110,17 +141,18 @@ export async function pushDrafts(drafts: DraftEntry[]): Promise<{ done: number; 
       }
       if (f.segment && groups[f.segment]) values.customer_group = groups[f.segment];
       if (Object.keys(values).length) await call("frappe.client.set_value", { doctype: "Customer", name: r.id, fieldname: values });
-      if (f.address?.trim() || f.area?.trim() || f.mobile?.trim()) {
+      if (f.address?.trim() || f.area?.trim() || f.mobile?.trim() || f.governorate?.trim()) {
         const a: Record<string, unknown> = {};
         if (f.address?.trim()) a.address_line1 = f.address.trim();
         if (f.area?.trim()) a.city = f.area.trim();
+        if (f.governorate?.trim()) a.state = f.governorate.trim();
         if (f.mobile?.trim()) a.phone = f.mobile.trim();
         if (r.addr) await call("frappe.client.set_value", { doctype: "Address", name: r.addr.id, fieldname: a });
         else {
           const city = (a.city as string) || r.area || "غير محدد";
           await call("frappe.client.insert", {
             doc: {
-              doctype: "Address", address_title: r.name, address_type: "Billing", address_line1: (a.address_line1 as string) || city, city,
+              doctype: "Address", address_title: r.name, address_type: "Billing", address_line1: (a.address_line1 as string) || city, city, state: (a.state as string) || "",
               country: dashboardConfig.sales.repApp.country, phone: (a.phone as string) || r.mobile || "", links: [{ link_doctype: "Customer", link_name: r.id }],
             },
           });

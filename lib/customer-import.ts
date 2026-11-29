@@ -4,7 +4,7 @@
 // tested alone. Headers exactly as ERPNext's import template writes them (the label; a child table "Label (Links)")
 import { normalizeArabic } from "./arabic";
 
-export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي" };
+export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 export type ImportDraft = { id: string; fields: DraftFields };
 export type ImportRow = {
   id: string;
@@ -14,8 +14,10 @@ export type ImportRow = {
   mobile: string | null;
   territory: string | null;
   group: string | null;
-  addr: { id: string; line1: string; city: string; phone: string } | null;
+  addr: { id: string; line1: string; city: string; state: string; phone: string } | null;
 };
+// عميل جديد من الشيت ("عميل جديد" في "مش لاقيهم في السيستم") - a new customer from the sheet
+export type NewCustomer = { name: string; mobile: string; area: string; address: string; governorate: string };
 export type ImportFile = { name: string; content: string; rows: number };
 
 // عناوين الأعمدة من الـ DocType meta (Customer / Address / Territory / Dynamic Link) - headers from the DocType meta
@@ -30,6 +32,9 @@ export const H = {
   addressType: "Address Type",
   line1: "Address Line 1",
   city: "City/Town",
+  state: "State/Province",
+  customerName: "Customer Name",
+  customerType: "Customer Type",
   country: "Country",
   phone: "Phone",
   linkDoctype: "Link Document Type (Links)",
@@ -49,8 +54,10 @@ export function buildImportFiles(opts: {
   country: string;
   groupFor: Partial<Record<"جملة" | "قطاعي", string>>; // جملة / قطاعي ← Customer Group
   today: string;
+  newCustomers?: NewCustomer[];
+  newGroup?: string; // Customer Group للعملاء الجداد - the new customers' group
 }): { files: ImportFile[]; skipped: string[] } {
-  const { drafts, rows, territories, country, groupFor, today } = opts;
+  const { drafts, rows, territories, country, groupFor, today, newCustomers = [], newGroup = "" } = opts;
   const skipped: string[] = [];
   const known = new Map(territories.map((t) => [normalizeArabic(t), t]));
   const newTerritories = new Map<string, string>();
@@ -64,8 +71,8 @@ export function buildImportFiles(opts: {
   };
 
   type CustUpd = { id: string; territory?: string; group?: string };
-  type AddrUpd = { id: string; line1?: string; city?: string; phone?: string };
-  type AddrNew = { title: string; line1: string; city: string; phone: string; customer: string };
+  type AddrUpd = { id: string; line1?: string; city?: string; state?: string; phone?: string };
+  type AddrNew = { title: string; line1: string; city: string; state: string; phone: string; customer: string };
   const custUpd: CustUpd[] = [];
   const addrUpd: AddrUpd[] = [];
   const addrNew: AddrNew[] = [];
@@ -88,26 +95,43 @@ export function buildImportFiles(opts: {
 
     // الموبايل والعنوان والمنطقة على الـ Address (Customer.mobile_no للقراية بس، جاي من الـ Contact)
     // Mobile, address and area go on the Address (Customer.mobile_no is read-only, fetched from the Contact)
-    const wantsAddr = !!(f.address?.trim() || f.area?.trim() || f.mobile?.trim());
+    // المحافظة = Address → State/Province - the governorate
+    const wantsAddr = !!(f.address?.trim() || f.area?.trim() || f.mobile?.trim() || f.governorate?.trim());
     if (!wantsAddr) continue;
     if (r.addr) {
       const au: AddrUpd = { id: r.addr.id };
       if (f.address?.trim()) au.line1 = f.address.trim();
       if (f.area?.trim()) au.city = territoryOf(f.area); // نفس كتابة المنطقة في ERPNext - the same spelling as the territory
+      if (f.governorate?.trim()) au.state = f.governorate.trim();
       if (f.mobile?.trim()) au.phone = f.mobile.trim();
       addrUpd.push(au);
     } else {
       // عنوان جديد: Address Line 1 و City/Town إجباريين في ERPNext - a new address: line 1 and city are required in ERPNext
       const city = (f.area?.trim() && territoryOf(f.area)) || r.area || "غير محدد";
       const line1 = f.address?.trim() || (r.address ? r.address.split(" — ")[0] : "") || city;
-      addrNew.push({ title: r.name, line1, city, phone: f.mobile?.trim() || r.mobile || "", customer: r.id });
+      addrNew.push({ title: r.name, line1, city, state: f.governorate?.trim() || "", phone: f.mobile?.trim() || r.mobile || "", customer: r.id });
     }
+  }
+  // عملاء جداد (من "مش لاقيهم في السيستم"): Customer جديد + عنوانه مربوط باسمه - new customers: a Customer + an address linked by name
+  const custNew: { name: string; territory: string }[] = [];
+  for (const c of newCustomers) {
+    const name = c.name.trim();
+    if (!name) continue;
+    const territory = c.area.trim() ? territoryOf(c.area) : "";
+    custNew.push({ name, territory });
+    const city = territory || c.governorate.trim() || "غير محدد";
+    addrNew.push({ title: name, line1: c.address.trim() || city, city, state: c.governorate.trim(), phone: c.mobile, customer: name });
   }
 
   const files: ImportFile[] = [];
   if (newTerritories.size > 0) {
     const list = Array.from(newTerritories.values());
     files.push({ name: "1-Territory.csv", rows: list.length, content: csv([H.territoryName, H.parentTerritory, H.isGroup], list.map((t) => [t, "All Territories", "0"])) });
+  }
+  if (custNew.length > 0) {
+    const header = [H.customerName, H.customerType, H.customerGroup, H.territory];
+    const body = custNew.map((c) => [c.name, "Company", newGroup, c.territory]);
+    files.push({ name: "2-Customer-new.csv", rows: body.length, content: csv(header, body) });
   }
   if (custUpd.length > 0) {
     // الأعمدة اللي فيها تغيير بس، والخانات اللي متغيرتش بقيمتها الحالية (فالتحديث مش بيمسح حاجة)
@@ -119,33 +143,35 @@ export function buildImportFiles(opts: {
       const r = rows.get(c.id)!;
       return [c.id, ...(hasT ? [c.territory ?? r.territory ?? ""] : []), ...(hasG ? [c.group ?? r.group ?? ""] : [])];
     });
-    files.push({ name: "2-Customer-update.csv", rows: body.length, content: csv(header, body) });
+    files.push({ name: "3-Customer-update.csv", rows: body.length, content: csv(header, body) });
   }
   if (addrUpd.length > 0) {
     const cur = new Map(Array.from(rows.values()).filter((r) => r.addr).map((r) => [r.addr!.id, r.addr!]));
     const hasL = addrUpd.some((a) => a.line1);
     const hasC = addrUpd.some((a) => a.city);
+    const hasS = addrUpd.some((a) => a.state);
     const hasP = addrUpd.some((a) => a.phone);
-    const header = [H.id, ...(hasL ? [H.line1] : []), ...(hasC ? [H.city] : []), ...(hasP ? [H.phone] : [])];
+    const header = [H.id, ...(hasL ? [H.line1] : []), ...(hasC ? [H.city] : []), ...(hasS ? [H.state] : []), ...(hasP ? [H.phone] : [])];
     const body = addrUpd.map((a) => {
       const c = cur.get(a.id)!;
-      return [a.id, ...(hasL ? [a.line1 ?? c.line1] : []), ...(hasC ? [a.city ?? c.city] : []), ...(hasP ? [a.phone ?? c.phone] : [])];
+      return [a.id, ...(hasL ? [a.line1 ?? c.line1] : []), ...(hasC ? [a.city ?? c.city] : []), ...(hasS ? [a.state ?? c.state] : []), ...(hasP ? [a.phone ?? c.phone] : [])];
     });
-    files.push({ name: "3-Address-update.csv", rows: body.length, content: csv(header, body) });
+    files.push({ name: "4-Address-update.csv", rows: body.length, content: csv(header, body) });
   }
   if (addrNew.length > 0) {
-    const header = [H.addressTitle, H.addressType, H.line1, H.city, H.country, H.phone, H.linkDoctype, H.linkName];
-    const body = addrNew.map((a) => [a.title, "Billing", a.line1, a.city, country, a.phone, "Customer", a.customer]);
-    files.push({ name: "4-Address-new.csv", rows: body.length, content: csv(header, body) });
+    const header = [H.addressTitle, H.addressType, H.line1, H.city, H.state, H.country, H.phone, H.linkDoctype, H.linkName];
+    const body = addrNew.map((a) => [a.title, "Billing", a.line1, a.city, a.state, country, a.phone, "Customer", a.customer]);
+    files.push({ name: "5-Address-new.csv", rows: body.length, content: csv(header, body) });
   }
 
   const step = (f: ImportFile, n: number, type: string, doctype: string) =>
     `${n}) ${f.name}  (${f.rows} صف)\n   ERPNext → Data Import → New → Document Type: ${doctype} → Import Type: ${type}\n   ارفع الملف → Start Import، واستنى لحد ما يخلص من غير أخطاء قبل الملف اللي بعده.\n`;
   const order: [string, string, string][] = [
     ["1-Territory.csv", "Insert New Records", "Territory"],
-    ["2-Customer-update.csv", "Update Existing Records", "Customer"],
-    ["3-Address-update.csv", "Update Existing Records", "Address"],
-    ["4-Address-new.csv", "Insert New Records", "Address"],
+    ["2-Customer-new.csv", "Insert New Records", "Customer"],
+    ["3-Customer-update.csv", "Update Existing Records", "Customer"],
+    ["4-Address-update.csv", "Update Existing Records", "Address"],
+    ["5-Address-new.csv", "Insert New Records", "Address"],
   ];
   let n = 0;
   const steps = order
@@ -161,7 +187,14 @@ export function buildImportFiles(opts: {
     (steps || "مفيش تعديلات.\n") +
     `\nملاحظات:\n` +
     `- الموبايل بيترفع على العنوان (Address → Phone)، لأن Customer → Mobile No في ERPNext للقراية بس وجاي من الـ Contact.\n` +
-    `- المنطقة بتتحط في Customer → Territory وكمان في Address → City/Town.\n` +
+    `- المنطقة بتتحط في Customer → Territory وكمان في Address → City/Town، والمحافظة في Address → State/Province.\n` +
+    (custNew.length
+      ? `- 2-Customer-new.csv: عملاء جداد من شيتات المناديب. ID العميل لازم يطلع زي اسمه بالظبط (Selling Settings → Customer Naming By = Customer Name)\n` +
+        `  عشان عناوينهم في 5-Address-new.csv تتربط بيه. لو الاسم موجود قبل كده ERPNext هيزوّد " - 1" والعنوان مش هيتربط: اتأكد قبل الرفع.\n`
+      : "") +
+    (drafts.some((d) => d.fields.rep)
+      ? `- المندوب (من الشيت) مش في الملفات: ERPNext ملوش خانة مندوب للعميل، فبيتثبت في الداشبورد لما تدوس «✓ رفعته على ERPNext».\n`
+      : "") +
     `- جملة / قطاعي = Customer Group (${Object.entries(groupFor).map(([k, v]) => `${k} ← ${v}`).join("، ")}).\n` +
     `- في ملفات التحديث، الخانات اللي متغيرتش متكتوبة بقيمتها الحالية، فمفيش حاجة بتتمسح.\n` +
     `- بعد الرفع: ارجع للداشبورد واضغط «✓ اتعمل الرفع» عشان التعديلات اللي اترفعت تتشال.\n` +

@@ -8,8 +8,27 @@ export type Query = (text: string, params?: unknown[]) => Promise<Record<string,
 
 export type BasketEntry = { id: string; route: string; reason: string; by: string; at: string };
 export type ReviewEntry = { id: string; by: string; at: string };
-export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي" };
-export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>> };
+// governorate = المحافظة (Address → State)، rep = المندوب (في الداشبورد بس: بيتثبت بعد الرفع) - rep is dashboard-only (pinned after the upload)
+export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
+// sheet = الحقول اللي جت من شيتات المناديب (npm run customers:import-sheets) - the fields that came from the reps' sheets
+export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[] };
+// من الشيتات: fill = حقل اتملا (عشان لو اتشال ميرجعش)، conflict = مختلف عن ERPNext، missing = مش لاقيينه في ERPNext
+// status: "" مستني، taken = خد الشيت، kept = سيب السيستم، new = عميل جديد (في ملف الرفع)، dismissed = اتشال بالإيد
+// From the sheets: fill = a filled field (so a removed one never comes back), conflict = differs from ERPNext,
+// missing = not found in ERPNext. status: "" pending, taken, kept, new (in the upload file), dismissed (removed by hand)
+export type SheetItem = {
+  key: string;
+  kind: "fill" | "conflict" | "missing";
+  route: string; // id المندوب، "" = عملاء المصنع - the rep id, "" = factory customers
+  customerId: string | null;
+  field: string | null;
+  sheetValue: string;
+  erpValue: string;
+  data: Record<string, unknown>; // missing: name / mobiles / area / address / governorate / rep / first / last / candidates
+  status: "" | "taken" | "kept" | "new" | "dismissed";
+  by: string;
+  at: string;
+};
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_basket (
@@ -21,13 +40,24 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_drafts (
      customer_id text PRIMARY KEY, fields jsonb NOT NULL DEFAULT '{}'::jsonb, mismatch jsonb,
      edited_by text NOT NULL DEFAULT '', edited_at timestamptz NOT NULL DEFAULT now())`,
+  `ALTER TABLE customer_drafts ADD COLUMN IF NOT EXISTS sheet_fields jsonb`,
+  // شيتات المناديب (npm run customers:import-sheets) - the reps' sheets
+  `CREATE TABLE IF NOT EXISTS customer_sheet_items (
+     key text PRIMARY KEY, kind text NOT NULL, route text NOT NULL DEFAULT '', customer_id text, field text,
+     sheet_value text NOT NULL DEFAULT '', erp_value text NOT NULL DEFAULT '', data jsonb NOT NULL DEFAULT '{}'::jsonb,
+     status text NOT NULL DEFAULT '', decided_by text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now())`,
+  // مندوب اتثبت من الشيت (بعد الرفع): زي customers.repOverrides بالظبط - a rep pinned from the sheet (after the upload)
+  `CREATE TABLE IF NOT EXISTS customer_rep_pins (
+     customer_id text PRIMARY KEY, rep_id text NOT NULL, pinned_by text NOT NULL DEFAULT '', pinned_at timestamptz NOT NULL DEFAULT now())`,
 ];
+const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
 
 const iso = (v: unknown) => {
   const d = v instanceof Date ? v : new Date(String(v ?? ""));
   return Number.isNaN(d.getTime()) ? "" : d.toISOString();
 };
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const obj = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v ?? undefined);
 
 export function makeStore(query: Query) {
   let ready: Promise<void> | null = null;
@@ -41,6 +71,20 @@ export function makeStore(query: Query) {
     await ready;
     return query(sql, params);
   };
+  // الحقول دي مبقتش "من الشيت" (اتعدّلت أو اتشالت بالإيد) - these fields are no longer "from the sheet" (edited / removed by hand)
+  async function dropSheetFields(id: string, keys: string[], by = "") {
+    if (keys.length === 0) return;
+    await q(
+      `UPDATE customer_drafts SET sheet_fields = (SELECT coalesce(jsonb_agg(f), '[]'::jsonb) FROM jsonb_array_elements_text(sheet_fields) f WHERE f <> ALL($2::text[]))
+       WHERE customer_id = $1 AND sheet_fields IS NOT NULL`,
+      [id, keys]
+    );
+    await q(
+      `UPDATE customer_sheet_items SET status = 'dismissed', decided_by = $3, updated_at = now()
+       WHERE kind = 'fill' AND customer_id = $1 AND field = ANY($2::text[]) AND status = ''`,
+      [id, keys, by]
+    );
+  }
   return {
     async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[] }> {
       const [b, r] = await Promise.all([
@@ -77,13 +121,18 @@ export function makeStore(query: Query) {
       );
     },
     async drafts(): Promise<DraftEntry[]> {
-      const rows = await q(`SELECT customer_id, fields, mismatch, edited_by, edited_at FROM customer_drafts ORDER BY edited_at DESC`);
-      const obj = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v ?? undefined);
-      return rows.map((x) => ({ id: text(x.customer_id), fields: obj(x.fields) ?? {}, mismatch: obj(x.mismatch) ?? undefined, by: text(x.edited_by), at: iso(x.edited_at) }));
+      const rows = await q(`SELECT customer_id, fields, mismatch, sheet_fields, edited_by, edited_at FROM customer_drafts ORDER BY edited_at DESC`);
+      return rows.map((x) => {
+        const fields = (obj(x.fields) ?? {}) as DraftFields;
+        const sheet = ((obj(x.sheet_fields) ?? []) as string[]).filter((k) => k in fields);
+        return { id: text(x.customer_id), fields, mismatch: obj(x.mismatch) ?? undefined, by: text(x.edited_by), at: iso(x.edited_at), ...(sheet.length ? { sheet } : {}) };
+      });
     },
     // الحقول الجديدة بتتدمج مع القديمة (حقل فاضي = اتشال)، وأي فرق قديم بيتمسح - new fields merge into old ones (empty = removed)
     async setDraft(id: string, fields: DraftFields, by: string) {
       const clean = Object.fromEntries(Object.entries(fields).filter(([, v]) => typeof v === "string"));
+      // حقل من الشيت واتعدّل بالإيد = بقى تعديلك، والشيت مش هيرجّعه تاني - a sheet field edited by hand becomes yours
+      await dropSheetFields(id, Object.keys(clean), by);
       await q(
         `INSERT INTO customer_drafts (customer_id, fields, mismatch, edited_by, edited_at) VALUES ($1, $2::jsonb, NULL, $3, now())
          ON CONFLICT (customer_id) DO UPDATE SET fields = customer_drafts.fields || EXCLUDED.fields, mismatch = NULL,
@@ -106,9 +155,89 @@ export function makeStore(query: Query) {
       }
       await q(`UPDATE customer_drafts SET fields = $2::jsonb, mismatch = $3::jsonb WHERE customer_id = $1`, [id, JSON.stringify(fields), JSON.stringify(mismatch)]);
     },
-    async undraft(ids: string[]) {
+    async undraft(ids: string[], by = "") {
       if (ids.length === 0) return;
+      // اللي جه من الشيت واتشال مش بيرجع لو الأمر اشتغل تاني - sheet fields removed here don't come back on a re-run
+      await q(
+        `UPDATE customer_sheet_items SET status = 'dismissed', decided_by = $2, updated_at = now()
+         WHERE kind = 'fill' AND customer_id = ANY($1::text[]) AND status = ''`,
+        [ids, by]
+      );
       await q(`DELETE FROM customer_drafts WHERE customer_id = ANY($1::text[])`, [ids]);
+    },
+    dropSheetFields,
+    // ===== شيتات المناديب - the reps' sheets =====
+    // حقول من الشيت: بتتحط بس لو الحقل مش متعدّل بالإيد (تعديلك عمره ما بيتمسح). بيرجع الحقول اللي اتحطت
+    // Sheet fields: only where you haven't edited the field (your edit is never replaced). Returns the fields written
+    async sheetDraft(id: string, fields: DraftFields, by: string): Promise<string[]> {
+      const [cur] = await q(`SELECT fields, sheet_fields FROM customer_drafts WHERE customer_id = $1`, [id]);
+      const have = (obj(cur?.fields) ?? {}) as Record<string, string>;
+      const fromSheet = new Set((obj(cur?.sheet_fields) ?? []) as string[]);
+      const put = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v && (!(k in have) || fromSheet.has(k))));
+      const keys = Object.keys(put);
+      if (keys.length === 0) return [];
+      await q(
+        `INSERT INTO customer_drafts (customer_id, fields, mismatch, sheet_fields, edited_by, edited_at) VALUES ($1, $2::jsonb, NULL, $3::jsonb, $4, now())
+         ON CONFLICT (customer_id) DO UPDATE SET fields = customer_drafts.fields || EXCLUDED.fields,
+           sheet_fields = (SELECT jsonb_agg(DISTINCT f) FROM jsonb_array_elements_text(coalesce(customer_drafts.sheet_fields, '[]'::jsonb) || EXCLUDED.sheet_fields) f),
+           edited_at = now()`,
+        [id, JSON.stringify(put), JSON.stringify(keys), by]
+      );
+      return keys;
+    },
+    async sheetItems(): Promise<SheetItem[]> {
+      const rows = await q(`SELECT key, kind, route, customer_id, field, sheet_value, erp_value, data, status, decided_by, updated_at FROM customer_sheet_items ORDER BY key`);
+      return rows.map((x) => ({
+        key: text(x.key),
+        kind: text(x.kind) as SheetItem["kind"],
+        route: text(x.route),
+        customerId: x.customer_id === null ? null : text(x.customer_id),
+        field: x.field === null ? null : text(x.field),
+        sheetValue: text(x.sheet_value),
+        erpValue: text(x.erp_value),
+        data: (obj(x.data) ?? {}) as Record<string, unknown>,
+        status: text(x.status) as SheetItem["status"],
+        by: text(x.decided_by),
+        at: iso(x.updated_at),
+      }));
+    },
+    // تشغيل جديد: القيم بتتحدث والقرار (خد الشيت / سيب السيستم / عميل جديد) بيفضل. المختلف / المش لاقيينه اللي مبقاش
+    // موجود (اترفع واتطابق، أو اتلاقى) بيتشال. "fill" بيفضل عشان اللي اتشال بالإيد ميرجعش
+    // A new run: values update, decisions stay. Conflicts / missing the run no longer produced (uploaded and matching,
+    // or found) are removed. "fill" rows stay so what you removed by hand never comes back
+    async replaceSheetItems(items: Omit<SheetItem, "status" | "by" | "at">[]) {
+      // 300 في المرة (طلب واحد لكل دفعة) - 300 per request
+      for (let i = 0; i < items.length; i += 300) {
+        const chunk = items.slice(i, i + 300).map((it) => ({
+          key: it.key, kind: it.kind, route: it.route, customer_id: it.customerId, field: it.field,
+          sheet_value: it.sheetValue, erp_value: it.erpValue, data: it.data,
+        }));
+        await q(
+          `INSERT INTO customer_sheet_items (key, kind, route, customer_id, field, sheet_value, erp_value, data, updated_at)
+           SELECT x.key, x.kind, x.route, x.customer_id, x.field, x.sheet_value, x.erp_value, coalesce(x.data, '{}'::jsonb), now()
+           FROM jsonb_to_recordset($1::jsonb) AS x(key text, kind text, route text, customer_id text, field text, sheet_value text, erp_value text, data jsonb)
+           ON CONFLICT (key) DO UPDATE SET kind = EXCLUDED.kind, route = EXCLUDED.route, customer_id = EXCLUDED.customer_id, field = EXCLUDED.field,
+             sheet_value = EXCLUDED.sheet_value, erp_value = EXCLUDED.erp_value, data = EXCLUDED.data`,
+          [JSON.stringify(chunk)]
+        );
+      }
+      await q(`DELETE FROM customer_sheet_items WHERE kind <> 'fill' AND NOT (key = ANY($1::text[]))`, [items.map((i) => i.key)]);
+    },
+    async setSheetStatus(key: string, status: SheetItem["status"], by: string): Promise<SheetItem | null> {
+      if (!SHEET_STATUS.has(status)) return null;
+      await q(`UPDATE customer_sheet_items SET status = $2, decided_by = $3, updated_at = now() WHERE key = $1`, [key, status, by]);
+      return (await this.sheetItems()).find((i) => i.key === key) ?? null;
+    },
+    async pins(): Promise<Map<string, string>> {
+      const rows = await q(`SELECT customer_id, rep_id FROM customer_rep_pins`);
+      return new Map(rows.map((x) => [text(x.customer_id), text(x.rep_id)]));
+    },
+    async pin(id: string, rep: string, by = "") {
+      await q(
+        `INSERT INTO customer_rep_pins (customer_id, rep_id, pinned_by) VALUES ($1, $2, $3)
+         ON CONFLICT (customer_id) DO UPDATE SET rep_id = EXCLUDED.rep_id, pinned_by = EXCLUDED.pinned_by, pinned_at = now()`,
+        [id, rep, by]
+      );
     },
     async unreview(ids: string[]) {
       if (ids.length === 0) return;
