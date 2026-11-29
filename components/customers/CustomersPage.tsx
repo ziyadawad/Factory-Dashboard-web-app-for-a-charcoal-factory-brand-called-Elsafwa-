@@ -27,7 +27,7 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, MoveButton, MoveCell, MovedBadge, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReasonDialog, ReviewView, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1514,13 +1514,14 @@ export default function CustomersPage() {
     [basketData, all, rawById, routeIdsOf, postBasket]
   );
   const reviewAll = useMemo(() => {
-    // اتعدّل = فيه حقل انت عدّلته (مش بس "من الشيت": دول محتاجين ✓ تمام) - edited = a field you edited (sheet-only needs ✓ تمام)
-    const drafted = new Set((basketData?.drafts ?? []).filter((d) => Object.keys(d.fields).some((k) => !d.sheet?.includes(k))).map((d) => d.id));
+    // اتراجع = ✓ تمام أو مفيش ولا مشكلة مفتوحة (التعديل أو النقل لوحده مش كفاية) - reviewed = ✓ تمام or no open problem left
+    const draftMap = new Map((basketData?.drafts ?? []).map((d) => [d.id, d]));
     const perRoute = (data?.routes ?? []).map((rt) => {
       const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
       const sh = sheetFor(rt.repId);
-      const issueIds = new Set([...Object.values(issues).flat(), ...(sh?.filled ?? [])].map((r) => r.id));
-      const ids = new Set(Array.from(issueIds).filter((id) => !reviewed.has(id) && !drafted.has(id)));
+      const problems = openProblems(issues, sh?.filled ?? [], draftMap);
+      const issueIds = new Set(problems.keys());
+      const ids = new Set(Array.from(problems.entries()).filter(([id, open]) => open.length > 0 && !reviewed.has(id)).map(([id]) => id));
       const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
       // "⚠ مختلف عن الشيت" لازم يتحسم (خد الشيت / سيب السيستم) - every conflict must be decided
       const conflicts = sh?.conflicts ?? [];
@@ -1788,6 +1789,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              printHead={{ routeName: routeNames.get(box) ?? box, repName: reps.get(box)?.name, today: data.today }}
             />
           </div>
         ) : (
@@ -1971,6 +1973,7 @@ export default function CustomersPage() {
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
               moves={moveApi}
+              printHead={{ routeName, repName: routeRep.name, badge, today: data.today }}
                 sheet={sheetFor(routeRep.id)}
                 header={(() => {
                   const pr = reviewAll.perRoute.find((x) => x.repId === routeRep.id);
@@ -2233,6 +2236,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              printHead={{ routeName: rf ? routeNames.get(rf) ?? rf : "كل الخطوط", repName: rf ? reps.get(rf)?.name : undefined, today: data.today }}
               sheet={sheetFor(rf)}
               routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : sheetRepOf.has(r.id) ? `📄 ${routeNames.get(sheetRepOf.get(r.id)!) ?? ""}` : "")}
             />
