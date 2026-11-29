@@ -1,78 +1,30 @@
 "use client";
 
-// أدوات جداول المراجعة: فلاتر (آخر شراء، المنطقة، النوع، المديونية، باكت 3 شهور، بحث)، تحديد بالماوس (ضغطة، Shift
+// أدوات جداول المراجعة: فلاتر (بحث + آخر شراء من أكتر من كام يوم)، تحديد بالماوس (ضغطة، Shift
 // لمدى، سحب على خانات التحديد، Ctrl+A)، وشريط الإجراءات الجماعية
-// Review table tools: filters (last purchase, area, type, debt, 3-month packets, search), mouse selection (click, Shift
+// Review table tools: filters (search + last purchase more than N days ago), mouse selection (click, Shift
 // for a range, dragging over the checkboxes, Ctrl+A) and the bulk action bar
 
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { normalizeArabic } from "@/lib/arabic";
 import { formatNumber } from "@/lib/format";
 import type { CustomerRow, DraftFields } from "@/lib/customer-types";
 
-// ===== الفلاتر - the filters =====
-export type LastKey = "" | "lt30" | "30-60" | "60-90" | "gt90" | "gt180" | "never" | "custom";
-export type Filters = {
-  last: LastKey;
-  from: string; // "من … يوم" (custom) - from … days
-  to: string; // "لـ … يوم" (custom) - to … days
-  area: string; // areaKey ("-" = من غير منطقة) - areaKey ("-" = no area)
-  seg: "" | "جملة" | "قطاعي";
-  debt: "" | "yes" | "no";
-  packets: "" | "zero" | "some";
-  q: string;
-};
-export const NO_FILTERS: Filters = { last: "", from: "", to: "", area: "", seg: "", debt: "", packets: "", q: "" };
-const LAST_CHIPS: { key: Exclude<LastKey, "" | "custom">; label: string }[] = [
-  { key: "lt30", label: "أقل من 30 يوم" },
-  { key: "30-60", label: "30–60 يوم" },
-  { key: "60-90", label: "60–90 يوم" },
-  { key: "gt90", label: "أكتر من 90 يوم" },
-  { key: "gt180", label: "أكتر من 180 يوم" },
-  { key: "never", label: "مشتراش خالص" },
-];
-export const filtersOn = (f: Filters) => !!((f.last && (f.last !== "custom" || f.from || f.to)) || f.area || f.seg || f.debt || f.packets || f.q.trim());
+// ===== الفلاتر: بحث + "آخر شراء من أكتر من [ ] يوم" بس - the filters: search + "last purchase more than [ ] days ago" only =====
+export type Filters = { q: string; over: string };
+export const NO_FILTERS: Filters = { q: "", over: "" };
+const OVER_CHIPS = [30, 60, 90, 180];
+export const filtersOn = (f: Filters) => !!(f.q.trim() || f.over);
 
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
-function lastOk(r: CustomerRow, f: Filters): boolean {
-  const d = r.daysSince;
-  switch (f.last) {
-    case "":
-      return true;
-    case "never":
-      return d === null;
-    case "lt30":
-      return d !== null && d < 30;
-    case "30-60":
-      return d !== null && d >= 30 && d < 60;
-    case "60-90":
-      return d !== null && d >= 60 && d < 90;
-    case "gt90":
-      return d !== null && d > 90;
-    case "gt180":
-      return d !== null && d > 180;
-    case "custom": {
-      const from = f.from ? Number(digits(f.from)) : null;
-      const to = f.to ? Number(digits(f.to)) : null;
-      if (from === null && to === null) return true;
-      if (d === null) return false;
-      return (from === null || d >= from) && (to === null || d <= to);
-    }
-  }
-}
-// الفلاتر كلها مع بعض - every filter combined
+// الاتنين مع بعض. "من أكتر من N يوم" بيشمل اللي مشتروش خالص - both combined; "more than N days" includes never bought
 export function filterRows(rows: CustomerRow[], f: Filters): CustomerRow[] {
   if (!filtersOn(f)) return rows;
   const q = normalizeArabic(f.q);
   const qDigits = digits(f.q);
+  const over = f.over ? Number(f.over) : null;
   return rows.filter((r) => {
-    if (!lastOk(r, f)) return false;
-    if (f.area && (f.area === "-" ? r.areaKey !== "" : r.areaKey !== f.area)) return false;
-    if (f.seg && r.segment !== f.seg) return false;
-    if (f.debt === "yes" && !(r.debt > 0.5)) return false;
-    if (f.debt === "no" && r.debt > 0.5) return false;
-    if (f.packets === "zero" && r.three.packets > 0) return false;
-    if (f.packets === "some" && !(r.three.packets > 0)) return false;
+    if (over !== null && r.daysSince !== null && r.daysSince <= over) return false;
     if (f.q.trim()) {
       const byName = q && normalizeArabic(r.name).includes(q);
       const byMobile = qDigits.length >= 3 && digits(r.mobile ?? "").includes(qDigits);
@@ -83,85 +35,37 @@ export function filterRows(rows: CustomerRow[], f: Filters): CustomerRow[] {
 }
 
 export function FilterBar({ rows, value, onChange, shown }: { rows: CustomerRow[]; value: Filters; onChange: (f: Filters) => void; shown: number }) {
-  const set = <K extends keyof Filters>(k: K, v: Filters[K]) => onChange({ ...value, [k]: v });
-  // المناطق اللي في الجدول ده بس (الأكتر الأول) - only this table's areas (most first)
-  const areas = useMemo(() => {
-    const m = new Map<string, { label: string; n: number }>();
-    for (const r of rows) {
-      const k = r.areaKey || "-";
-      const a = m.get(k) ?? { label: r.area ?? "من غير منطقة", n: 0 };
-      a.n += 1;
-      m.set(k, a);
-    }
-    return Array.from(m.entries()).sort((a, b) => b[1].n - a[1].n);
-  }, [rows]);
   const chip = (on: boolean) =>
-    `shrink-0 rounded-full border px-2 py-0.5 text-[12px] font-bold leading-[1.6] ${on ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder text-gray-300 hover:bg-white/5"}`;
-  const sel = "shrink-0 rounded-lg border border-cardBorder bg-background px-1.5 py-0.5 text-[12px] font-bold text-gray-200 outline-none focus:border-brandOrange";
-  const on = filtersOn(value);
+    `shrink-0 rounded-full border px-2 py-0.5 text-[12px] font-bold leading-[1.6] font-numbers ${on ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder text-gray-300 hover:bg-white/5"}`;
   return (
     <div className="shrink-0 flex flex-wrap items-center gap-1.5 rounded-xl border border-cardBorder bg-background/40 px-2 py-1.5">
-      <span className="text-[12px] font-bold text-gray-400">آخر شراء:</span>
-      {LAST_CHIPS.map((c) => (
-        <button key={c.key} type="button" onClick={() => set("last", value.last === c.key ? "" : c.key)} className={chip(value.last === c.key)} aria-pressed={value.last === c.key}>
-          {c.label}
-        </button>
-      ))}
-      <span className={`flex items-center gap-1 ${chip(value.last === "custom")}`}>
-        من
-        <input
-          inputMode="numeric"
-          value={value.from}
-          onChange={(e) => onChange({ ...value, last: "custom", from: digits(e.target.value).slice(0, 4) })}
-          className="w-10 bg-transparent text-center font-numbers outline-none border-b border-gray-500"
-          aria-label="من كام يوم"
-        />
-        لـ
-        <input
-          inputMode="numeric"
-          value={value.to}
-          onChange={(e) => onChange({ ...value, last: "custom", to: digits(e.target.value).slice(0, 4) })}
-          className="w-10 bg-transparent text-center font-numbers outline-none border-b border-gray-500"
-          aria-label="لكام يوم"
-        />
-        يوم
-      </span>
-      <span className="mx-1 h-4 w-px bg-cardBorder" />
-      <select value={value.area} onChange={(e) => set("area", e.target.value)} className={sel} aria-label="المنطقة">
-        <option value="">📍 كل المناطق</option>
-        {areas.map(([k, a]) => (
-          <option key={k} value={k}>
-            {a.label} ({a.n})
-          </option>
-        ))}
-      </select>
-      <select value={value.seg} onChange={(e) => set("seg", e.target.value as Filters["seg"])} className={sel} aria-label="النوع">
-        <option value="">النوع: الكل</option>
-        <option value="جملة">🏪 جملة</option>
-        <option value="قطاعي">🛒 قطاعي</option>
-      </select>
-      <select value={value.debt} onChange={(e) => set("debt", e.target.value as Filters["debt"])} className={sel} aria-label="المديونية">
-        <option value="">💰 المديونية: الكل</option>
-        <option value="yes">فيه مديونية</option>
-        <option value="no">من غير مديونية</option>
-      </select>
-      <select value={value.packets} onChange={(e) => set("packets", e.target.value as Filters["packets"])} className={sel} aria-label="باكت 3 شهور">
-        <option value="">📦 باكت 3 شهور: الكل</option>
-        <option value="zero">0</option>
-        <option value="some">أكتر من 0</option>
-      </select>
       <input
         value={value.q}
-        onChange={(e) => set("q", e.target.value)}
+        onChange={(e) => onChange({ ...value, q: e.target.value })}
         placeholder="🔎 اسم أو موبايل"
-        className="min-w-[130px] flex-1 max-w-[220px] rounded-lg border border-cardBorder bg-background px-2 py-0.5 text-[13px] text-white outline-none focus:border-brandOrange"
+        className="min-w-[160px] w-[220px] rounded-lg border border-cardBorder bg-background px-2 py-0.5 text-[13px] text-white outline-none focus:border-brandOrange"
       />
+      <span className="mx-1 h-4 w-px bg-cardBorder" />
+      <span className="text-[12px] font-bold text-gray-400">آخر شراء من أكتر من</span>
+      <input
+        inputMode="numeric"
+        value={value.over}
+        onChange={(e) => onChange({ ...value, over: digits(e.target.value).slice(0, 4) })}
+        className="w-14 rounded-lg border border-cardBorder bg-background px-1.5 py-0.5 text-center text-[13px] font-numbers text-white outline-none focus:border-brandOrange"
+        aria-label="آخر شراء من أكتر من كام يوم"
+      />
+      <span className="text-[12px] font-bold text-gray-400">يوم</span>
+      {OVER_CHIPS.map((n) => (
+        <button key={n} type="button" onClick={() => onChange({ ...value, over: value.over === String(n) ? "" : String(n) })} className={chip(value.over === String(n))} aria-pressed={value.over === String(n)}>
+          {n}
+        </button>
+      ))}
       <span className="ms-auto text-[12px] text-gray-400 whitespace-nowrap">
         ظاهر <span className="font-numbers font-bold text-white">{formatNumber(shown)}</span> من <span className="font-numbers">{formatNumber(rows.length)}</span>
       </span>
-      {on && (
+      {filtersOn(value) && (
         <button type="button" onClick={() => onChange(NO_FILTERS)} className="shrink-0 rounded-lg border border-cardBorder px-2 py-0.5 text-[12px] font-bold text-gray-300 hover:bg-white/5">
-          ✕ مسح الفلاتر
+          ✕ مسح
         </button>
       )}
     </div>

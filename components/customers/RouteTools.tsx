@@ -448,15 +448,6 @@ export const PROBLEM_CHIP: Record<ProblemKey, string> = {
   inactive: "⏸ مش نشط",
   conflict: "🔀 أكتر من مندوب",
 };
-// اتحلت إزاي (في "✅ اتراجعوا") - how it was solved (in "✅ اتراجعوا")
-const SOLVED_CHIP: Record<ProblemKey, { ok: string; edit: string }> = {
-  sheet: { ok: "📄 الشيت اتأكد", edit: "📄 الشيت اتعدّل" },
-  address: { ok: "❌ مفيش عنوان، اتساب", edit: "❌ العنوان اتملا" },
-  mobile: { ok: "☎️ مفيش موبايل، اتساب", edit: "☎️ الموبايل اتملا" },
-  area: { ok: "📍 مفيش منطقة، اتسابت", edit: "📍 المنطقة اتملت" },
-  inactive: { ok: "⏸ لسه عميل", edit: "⏸ لسه عميل" },
-  conflict: { ok: "🔀 فضل على أكتر من مندوب", edit: "🔀 اتنقل لخط" },
-};
 // ✓ تمام جوه كل مجموعة معناه إيه - what ✓ تمام means in each group
 const OK_TITLE: Record<ProblemKey, string> = {
   sheet: "أكّد بيانات الشيت",
@@ -673,8 +664,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   // المشاكل اللي لسه مفتوحة لكل عميل - every customer's still-open problems
   const state = reviewState({ issues, sheetFilled: sheet?.filled ?? [], conflicts: sheet?.conflicts ?? [], byId: sheet?.byId ?? new Map(), moved, drafts: drafts.map, acks: reviewed });
   const problems = state.problems;
-  // كل مشاكله من الأول (قبل أي حل) - all his problems from the start (before any fix)
-  const allProblems = state.all;
   // قرارات "مختلف عن الشيت" اللي اتاخدت للعميل - his decided sheet conflicts
   const settledOf = (id: string) => (sheet?.conflicts ?? []).filter((c) => c.customerId === id && c.status !== "");
   // في المجموعة لحد ما مشكلتها هي تتحل أو ✓ تمام (السلة والنقل بيطلّعوه من الخط أصلًا). اللي فورم التعديل بتاعه مفتوح بيفضل لحد ما تقفله
@@ -692,14 +681,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   const doneAt = (id: string) => [lastOk(id)?.at ?? "", drafts.map.get(id)?.at ?? ""].sort().pop() ?? "";
   // صفر مشاكل مفتوحة بس، والعميل مرة واحدة (الأحدث الأول) - zero open problems only, each customer once (newest first)
   const doneRows = state.done.slice().sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)) || a.name.localeCompare(b.name, "ar"));
-  // اتحلت إزاي - how each problem was solved
-  const FIELD_SHORT: Record<SheetConflict["field"], string> = { mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة" };
-  const solved = (r: CustomerRow) => {
-    const out = (allProblems.get(r.id) ?? []).map((k) => (reviewed.get(r.id)?.has(k) ? `✓ ${SOLVED_CHIP[k].ok}` : SOLVED_CHIP[k].edit));
-    for (const c of settledOf(r.id)) out.push(c.status === "taken" ? `📄 اتاخد من الشيت: ${FIELD_SHORT[c.field]}` : `🖥️ ${FIELD_SHORT[c.field]} زي السيستم`);
-    if (r.movedFrom !== undefined && moves) out.push(`🔀 اتنقل من ${moves.label(r.movedFrom)}`);
-    return Array.from(new Set(out));
-  };
 
   // ===== 🖨️ الطباعة - printing =====
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
@@ -990,8 +971,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                 printBtn(() => ({
                   title: "✅ اتراجعوا",
                   file: FILE_OF.done,
-                  columns: [...custCols, { label: "اتحلت إزاي", width: 110 }],
-                  rows: doneRows.map((r) => [...custRow(r), solved(r).join(" · ") || "—"]),
+                  columns: custCols,
+                  rows: doneRows.map(custRow),
                 }))}
             </h3>
             {doneRows.length === 0 ? (
@@ -1004,9 +985,8 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                     <th className={`${th} text-start`}>الاسم</th>
                     <th className={th} style={{ width: 120 }}>المنطقة</th>
                     <th className={th} style={{ width: 118 }}>الموبايل</th>
-                    <th className={th} style={{ width: "15%" }}>العنوان</th>
+                    <th className={th} style={{ width: "22%" }}>العنوان</th>
                     <th className={th} style={{ width: 120 }}>المندوب</th>
-                    <th className={th} style={{ width: "22%" }}>اتحلت إزاي</th>
                     <th className={th} style={{ width: 120 }}>إمتى</th>
                     <th className={th} style={{ width: 200 }}></th>
                   </tr>
@@ -1024,15 +1004,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                         <EditCell r={r} k="address" api={drafts} clamp />
                         <td className={`${td} truncate`}>
                           {moves ? <MoveCell r={r} api={moves} reps={reps} /> : <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />}
-                        </td>
-                        <td className="px-1.5 py-1 border-b border-cardBorder/60">
-                          <div className="flex flex-wrap justify-center gap-1">
-                            {solved(r).map((c) => (
-                              <span key={c} className="rounded-full border border-statusGreen/40 bg-statusGreen/10 px-1.5 text-[11px] font-bold text-statusGreen whitespace-nowrap leading-[1.7]">
-                                {c}
-                              </span>
-                            ))}
-                          </div>
                         </td>
                         <td className={`${td} text-gray-300 leading-tight`}>
                           {when ? (
