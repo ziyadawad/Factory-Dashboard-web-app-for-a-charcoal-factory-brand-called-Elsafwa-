@@ -560,7 +560,7 @@ function kpiDefs(): Record<Exclude<KpiId, "review" | "basket">, KpiDef> {
   };
 }
 const REVIEW_LABEL = "🛠️ مراجعة وتصحيح";
-const BASKET_LABEL = "🗑️ سلة العملاء";
+const BASKET_LABEL = "🛠️ المراجعة";
 const FACTORY_LABEL = "🏭 عملاء المصنع";
 
 // صندوق في صف التفصيل: رأسه (الخط أو المصنع أو الموزعين)، الرقم، رقم صغير، وشريط نصيبه من الإجمالي
@@ -1110,7 +1110,6 @@ const SEG_DETAILS_KEY = "elsafwa:customers-seg-details";
 // The route report print button (the code stays; the button is hidden until customers.showPrintButton = true)
 const SHOW_PRINT = dashboardConfig.customers.showPrintButton;
 // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (اقفله لما المراجعة تخلص) - the review button in each route header (hide when done)
-const SHOW_REVIEW = dashboardConfig.customers.showReview;
 
 const GLOBAL_TITLES: Record<GlobalView, string> = {
   all: "📋 كل العملاء",
@@ -1119,7 +1118,7 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   insights: "🧠 تحليل واقتراحات",
   misfits: "⚠ عملاء مش متظبطين",
   review: "🛠️ مراجعة وتصحيح — كل الخطوط",
-  basket: "🗑️ سلة العملاء — كل الخطوط",
+  basket: "🛠️ المراجعة — كل الخطوط",
   distributors: "🚛 الموزعين",
 };
 
@@ -1717,7 +1716,6 @@ export default function CustomersPage() {
                     onOpen={() => go({ route: route.repId })}
                     presence={presence[route.repId]}
                     arrived={arrived.has(route.repId)}
-                    reviewPct={SHOW_REVIEW ? reviewAll.perRoute.find((x) => x.repId === route.repId)?.pct : undefined}
                   />
                 );
               })}
@@ -1750,15 +1748,15 @@ export default function CustomersPage() {
               </span>
               <span className="text-[15px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
             </button>
-            {/* 🗑️ السلة لكل الخطوط - the basket for every route */}
+            {/* 🛠️ المراجعة لكل الخطوط (الناقصين / المشتروش / هيتحذفوا) - the review basket for every route */}
             <button
               type="button"
               onClick={() => go({ kpi: "basket" })}
               className="rounded-2xl border border-cardBorder bg-card/90 hover:bg-white/[0.06] px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-2 flex items-center gap-3 text-start transition-colors"
             >
-              <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🗑️</span>
+              <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🛠️</span>
               <span className="flex-1 min-w-0">
-                <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">سلة العملاء</span>
+                <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">المراجعة</span>
                 <span className="block text-[12px] text-gray-500">ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا</span>
               </span>
               <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
@@ -1930,25 +1928,9 @@ export default function CustomersPage() {
               driving={!!presence[routeRep.id]?.present && !arrived.has(routeRep.id)}
               flash={arrived.has(routeRep.id)}
             />
-            {/* "🛠️ مراجعة وتصحيح" (customers.showReview) والتحليل في هيدر الخط - the route's review (customers.showReview) and analysis */}
+            {/* 🛠️ المراجعة والتحليل في هيدر الخط - the route's review basket and analysis */}
             <div className="ms-auto flex flex-wrap items-center gap-2">
-              {SHOW_REVIEW && (
-                <button
-                  type="button"
-                  onClick={() => toggleView("review")}
-                  aria-pressed={nav.view === "review"}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
-                    nav.view === "review" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "border-statusAmber/60 bg-statusAmber/10 text-statusAmber hover:bg-statusAmber/20"
-                  }`}
-                  title="قرارات لسه مستنية: بيانات الشيت، مختلف عن الشيت، مش لاقيهم، أكتر من مندوب"
-                >
-                  🛠️ مراجعة وتصحيح
-                  <span className="min-w-[28px] rounded-full bg-statusAmber px-1.5 text-[13px] font-black text-background font-numbers text-center">
-                    {formatNumber(reviewAll.perRoute.find((x) => x.repId === routeRep.id)?.count ?? 0)}
-                  </span>
-                </button>
-              )}
-              {/* 🗑️ السلة: ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا - the basket */}
+              {/* 🛠️ المراجعة: ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا - the review basket */}
               <button
                 type="button"
                 onClick={() => toggleView("basket")}
@@ -1958,7 +1940,7 @@ export default function CustomersPage() {
                 }`}
                 title="عملاء الخط اللي ناقصهم موبايل / منطقة / عنوان، أو مشتروش من أكتر من 60 يوم، أو هيتحذفوا"
               >
-                🗑️ السلة
+                🛠️ المراجعة
                 <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length)}</span>
               </button>
               <button
@@ -2080,7 +2062,7 @@ export default function CustomersPage() {
                   const failed = pending.filter((d) => d.error);
                   return (
                     <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
-                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · الناقصين والمشتروش في «🗑️ السلة»</span>
+                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · الناقصين والمشتروش في «🛠️ المراجعة»</span>
                       <span className="ms-auto flex flex-wrap items-center gap-2">
                         {pending.length > 0 ? (
                           <>
@@ -2314,7 +2296,7 @@ export default function CustomersPage() {
               header={
                 // اللي لسه متسجلش في ERPNext في كل الخطوط + «🔁 جرّب تاني» - not written yet across all routes + retry
                 <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
-                  <span className="text-[13px] text-gray-400">كل تعديل بيتكتب في ERPNext على طول · السلة مش بتتكتب</span>
+                  <span className="text-[13px] text-gray-400">كل تعديل بيتكتب في ERPNext على طول · «هيتحذفوا» مش بيتكتبوا</span>
                   {pendingOf(null).length > 0 ? (
                     <>
                       <span className="ms-auto text-[13px] font-bold text-statusAmber">

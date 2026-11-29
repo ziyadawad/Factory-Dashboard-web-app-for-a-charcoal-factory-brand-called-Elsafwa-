@@ -1,6 +1,6 @@
 "use client";
 
-// أدوات كل خط: "🛠️ مراجعة وتصحيح" (الشيت / أكتر من مندوب)، "🗑️ السلة" (بتتحسب من الداتا، 5 تابات)، و"🖨️ تقرير الخط"
+// أدوات كل خط: "🛠️ المراجعة" (بتتحسب من الداتا، 5 تابات)، قرارات الشيت / أكتر من مندوب، و"🖨️ تقرير الخط"
 // Per-route tools: the review (sheet / several reps), the basket (computed from the data, 5 tabs), and the printable report
 
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -1078,7 +1078,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
             </button>
           );
         })}
-        {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — السلة و«تمام» والتعديلات مش هيتحفظوا</span>}
+        {!enabled && <span className="text-[13px] text-statusRed font-bold">⚠ DATABASE_URL مش متظبط — المراجعة و«تمام» والتعديلات مش هيتحفظوا</span>}
       </div>
       {header}
       {currentSection && tableAll.length > 0 && <FilterBar rows={tableAll} value={filters} onChange={setFilters} shown={tableRows.length} />}
@@ -1092,7 +1092,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="text-[40px] leading-none">🎉</p>
             <p className="text-[24px] font-extrabold text-white">مفيش حاجة محتاجة قرار</p>
-            <p className="text-[14px] text-gray-400">الناقصين والمشتروش في «🗑️ السلة»</p>
+            <p className="text-[14px] text-gray-400">الناقصين والمشتروش في «🛠️ المراجعة»</p>
           </div>
         ) : (
           <>
@@ -1233,7 +1233,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                 )}
                                 <td className={td}>
                                   <div className="flex items-center gap-1 justify-end">
-                                    <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="لتاب «هيتحذفوا» في السلة">
+                                    <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="لتاب «هيتحذفوا» في المراجعة">
                                       ❌<span className="rv-label"> للحذف</span>
                                     </button>
                                     <button
@@ -1504,7 +1504,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
             type="button"
             disabled={!enabled}
             onClick={() => {
-              if (!confirmBulk("❌ هتنقلهم لـ «هيتحذفوا» في السلة", ids.length)) return;
+              if (!confirmBulk("❌ هتنقلهم لـ «هيتحذفوا» في المراجعة", ids.length)) return;
               onBasket(ids);
               sel.clear();
             }}
@@ -1533,7 +1533,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   );
 }
 
-// ===== 🗑️ السلة: 5 تابات بتتحسب من الداتا (lib/customer-basket.ts) - the basket: 5 tabs computed from the data =====
+// ===== 🛠️ المراجعة: 5 تابات بتتحسب من الداتا (lib/customer-basket.ts) - the basket: 5 tabs computed from the data =====
 // التعديل جوه الجدول بيتكتب في ERPNext على طول؛ العميل اللي بقى كامل (واشترى آخر 60 يوم) بيخرج لوحده ويرجع لمنطقته.
 // «↩ استرجاع» = يرجع للخط غصب، «❌ للحذف» = تاب "هيتحذفوا"، و«🗑️ حذف» هناك = قفله في ERPNext بعد تأكيد (عمره ما بيحصل لوحده)
 // Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
