@@ -27,7 +27,7 @@ import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
-import { BasketView, MoveButton, MoveCell, MovedBadge, openProblems, ReviewView, type Acks, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { BasketView, MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -1239,6 +1239,7 @@ export default function CustomersPage() {
   const rawById = useMemo(() => new Map(rawAll.map((r) => [r.id, r])), [rawAll]);
   // اللي في السلة مستخبيين من الخطوط والمؤشرات والتحليل - customers in the basket are hidden from routes, KPIs and analysis
   const all = useMemo(() => rawAll.filter((r) => !basketIds.has(r.id)), [rawAll, basketIds]);
+  const liveById = useMemo(() => new Map(all.map((r) => [r.id, r])), [all]);
   const inactiveDays = data?.inactiveDays ?? 14;
   const misfits = useMemo(() => all.filter(isMisfit), [all]);
   const distributors = useMemo(() => all.filter((r) => r.isDistributor), [all]);
@@ -1546,12 +1547,12 @@ export default function CustomersPage() {
         filled: all.filter((r) => sheetIds.has(r.id) && (!ids || ids.has(r.id))),
         conflicts: (sh?.conflicts ?? []).filter((c) => route === null || c.route === route),
         missing: (sh?.missing ?? []).filter((m) => route === null || m.route === route),
-        byId: rawById,
+        byId: liveById, // من غير السلة - without the basket
         onConflict: (keys, choice) => void postBasket({ action: "sheetConflict", keys, choice, by: reviewerName() }),
         onMissing: (key, status) => void postBasket({ action: "sheetMissing", key, status, by: reviewerName() }),
       };
     },
-    [basketData, all, rawById, routeIdsOf, postBasket]
+    [basketData, all, liveById, routeIdsOf, postBasket]
   );
   const reviewAll = useMemo(() => {
     // اتراجع = مفيش ولا مشكلة مفتوحة (كل مشكلة بتتحل لوحدها: تعديل / نقل / ✓ تمام جوه مجموعتها) - reviewed = zero open problems
@@ -1559,19 +1560,20 @@ export default function CustomersPage() {
     const perRoute = (data?.routes ?? []).map((rt) => {
       const issues = routeIssues(byRoute.get(rt.repId) ?? [], all, rt.repId);
       const sh = sheetFor(rt.repId);
-      const problems = openProblems(issues, sh?.filled ?? [], draftMap, reviewed);
-      const issueIds = new Set(problems.keys());
-      const ids = new Set(Array.from(problems.entries()).filter(([, open]) => open.length > 0).map(([id]) => id));
-      const inBasket = (basketData?.basket ?? []).filter((b) => b.route === rt.repId).length;
+      const moved = (byRoute.get(rt.repId) ?? []).filter((r) => r.movedFrom !== undefined);
+      const st = reviewState({ issues, sheetFilled: sh?.filled ?? [], conflicts: sh?.conflicts ?? [], byId: sh?.byId ?? new Map(), moved, drafts: draftMap, acks: reviewed });
+      const problems = st.problems;
+      const ids = new Set(st.open.map((r) => r.id));
       // "⚠ مختلف عن الشيت" لازم يتحسم (خد الشيت / سيب السيستم) - every conflict must be decided
-      const conflicts = sh?.conflicts ?? [];
       // "🔎 مش لاقيهم في السيستم" كمان لازم يتحسم (➕ عميل جديد / ✓ سيبه) - every missing one must be decided too
       const missing = sh?.missing ?? [];
-      const open = conflicts.filter((c) => c.status === "").length + missing.filter((m) => m.status === "").length;
+      // العملاء المفتوحين (فيهم "مختلف عن الشيت" المستني) + "مش لاقيهم" المستنيين - open customers (incl. pending sheet conflicts) + pending not-found
+      const open = missing.filter((m) => m.status === "").length;
       // التقدم = العملاء اللي مفيش ليهم ولا مشكلة مفتوحة (السلة = خلص). قرارات الشيت (مختلف / مش لاقيهم) في count بس
       // Progress = customers with zero open problems (basket = done). Sheet decisions (conflicts / not found) are in count only
-      const total = issueIds.size + inBasket;
-      const done = total - ids.size;
+      // نفس عدد "✅ اتراجعوا" (عملاء، كل واحد مرة) - the same count as "✅ اتراجعوا" (customers, each once)
+      const total = st.rows.size;
+      const done = st.done.length;
       return { ...rt, issues, problems, count: ids.size + open, ids, total, done, pct: total > 0 ? Math.round((done / total) * 100) : 100 };
     });
     const allIds = new Set(perRoute.flatMap((r) => Array.from(r.ids)));
@@ -1831,6 +1833,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              moved={(byRoute.get(box) ?? []).filter((r) => r.movedFrom !== undefined)}
               basket={{ entries: basketOf(box), byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName: routeNames.get(box) ?? box, repName: reps.get(box)?.name, today: data.today }}
             />
@@ -2016,6 +2019,7 @@ export default function CustomersPage() {
                 onUnreview={unmarkReviewed}
                 drafts={draftApi}
               moves={moveApi}
+              moved={routeRows.filter((r) => r.movedFrom !== undefined)}
               basket={{ entries: routeBasket, byId: rawById, onRestore: restore, onDisable: disableInErp, onReason: setBasketReason }}
               printHead={{ routeName, repName: routeRep.name, badge, today: data.today }}
                 sheet={sheetFor(routeRep.id)}
@@ -2281,6 +2285,7 @@ export default function CustomersPage() {
               onUnreview={unmarkReviewed}
               drafts={draftApi}
               moves={moveApi}
+              moved={all.filter((r) => r.movedFrom !== undefined && (rf === null || r.repId === rf))}
               printHead={{ routeName: rf ? routeNames.get(rf) ?? rf : "كل الخطوط", repName: rf ? reps.get(rf)?.name : undefined, today: data.today }}
               sheet={sheetFor(rf)}
               routeOf={rf ? undefined : (r) => (r.repId ? routeNames.get(r.repId) ?? "" : sheetRepOf.has(r.id) ? `📄 ${routeNames.get(sheetRepOf.get(r.id)!) ?? ""}` : "")}

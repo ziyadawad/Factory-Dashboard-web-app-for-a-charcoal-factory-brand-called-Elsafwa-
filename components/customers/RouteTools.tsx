@@ -492,6 +492,36 @@ export function openProblems(issues: Record<IssueKey, CustomerRow[]>, sheetFille
   return out;
 }
 
+// ===== حالة المراجعة (صفحة المراجعة والتقدم بنفس الحسبة) - the review state (the page and the progress, one rule) =====
+// العملاء: اللي في أي مجموعة + اللي ليهم "مختلف عن الشيت" + اللي اتنقلوا للخط. خلص = مفيش ولا مشكلة مفتوحة (ولا
+// "مختلف عن الشيت" مستني). العميل مرة واحدة
+// Customers: those in any group + those with sheet conflicts + those moved into the route. Done = no open problem (and no
+// pending sheet conflict). Each customer once
+export function reviewState(opts: {
+  issues: Record<IssueKey, CustomerRow[]>;
+  sheetFilled: CustomerRow[];
+  conflicts: SheetConflict[];
+  byId: Map<string, CustomerRow>; // العملاء الظاهرين (من غير السلة) - visible customers (no basket)
+  moved: CustomerRow[]; // اللي اتنقلوا للخط ده - moved into this route
+  drafts: Map<string, DraftEntry>;
+  acks: Acks;
+}) {
+  const problems = openProblems(opts.issues, opts.sheetFilled, opts.drafts, opts.acks);
+  const all = openProblems(opts.issues, opts.sheetFilled, new Map());
+  const rows = new Map<string, CustomerRow>();
+  for (const list of [...Object.values(opts.issues), opts.sheetFilled, opts.moved]) for (const r of list) rows.set(r.id, r);
+  for (const c of opts.conflicts) {
+    const r = opts.byId.get(c.customerId);
+    if (r) rows.set(r.id, r);
+  }
+  const pendingConflict = new Set(opts.conflicts.filter((c) => c.status === "").map((c) => c.customerId));
+  const isOpen = (id: string) => (problems.get(id)?.length ?? 0) > 0 || pendingConflict.has(id);
+  const done: CustomerRow[] = [];
+  const open: CustomerRow[] = [];
+  for (const r of Array.from(rows.values())) (isOpen(r.id) ? open : done).push(r);
+  return { problems, all, rows, done, open };
+}
+
 // ===== 🖨️ طباعة مجموعة (A4 بالطول، أبيض) - printing one group (A4 portrait, white) =====
 // زي تقرير الخط: معاينة فوق الصفحة، و"طباعة / حفظ PDF" (Cairo من الصفحة بيتحط جوه الـ PDF). اسم الملف = عنوان الصفحة
 // Like the route report: a preview over the page and "print / save PDF" (the page's Cairo is embedded). File name = page title
@@ -604,7 +634,7 @@ export type SheetApi = {
 const SHEET_FIELD: Record<SheetConflict["field"], string> = { mobile: "☎️ الموبايل", area: "📍 المنطقة", address: "🏠 العنوان", governorate: "🗺️ المحافظة" };
 const hintOf = (c: SheetConflict) => c.hint;
 
-export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket }: {
+export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, onOpen, onBasket, onReview, onUnreview, routeOf, drafts, header, sheet, moves, printHead, basket, moved = [] }: {
   issues: Record<IssueKey, CustomerRow[]>;
   reviewed: Acks; // ✓ تمام لكل مشكلة - ✓ تمام per problem
   reps: Map<string, CustomersRep>;
@@ -623,6 +653,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   printHead?: PrintHead; // 🖨️ طباعة كل مجموعة - printing each group
   // 🗑️ سلة الخط جوه المراجعة (نفس التابين) - the route's basket inside the review (the same two tabs)
   basket?: Omit<Parameters<typeof BasketView>[0], "enabled" | "onOpen">;
+  moved?: CustomerRow[]; // اللي اتنقلوا للخط ده (في "✅ اتراجعوا" لو مفيش مشاكل) - moved into this route
 }) {
   // "المشاكل" أو "✅ اتراجعوا" (زي السلة: اللي اتعمله ✓ تمام بيطلع من المشاكل ويروح هنا) - problems or the reviewed tab
   const [tab, setTab] = useState<"open" | "done" | "basket">("open");
@@ -636,9 +667,12 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
     ...ISSUES.map((i) => ({ ...i, rows: issues[i.key] })),
   ];
   // المشاكل اللي لسه مفتوحة لكل عميل - every customer's still-open problems
-  const problems = openProblems(issues, sheet?.filled ?? [], drafts.map, reviewed);
+  const state = reviewState({ issues, sheetFilled: sheet?.filled ?? [], conflicts: sheet?.conflicts ?? [], byId: sheet?.byId ?? new Map(), moved, drafts: drafts.map, acks: reviewed });
+  const problems = state.problems;
   // كل مشاكله من الأول (قبل أي حل) - all his problems from the start (before any fix)
-  const allProblems = openProblems(issues, sheet?.filled ?? [], new Map());
+  const allProblems = state.all;
+  // قرارات "مختلف عن الشيت" اللي اتاخدت للعميل - his decided sheet conflicts
+  const settledOf = (id: string) => (sheet?.conflicts ?? []).filter((c) => c.customerId === id && c.status !== "");
   // في المجموعة لحد ما مشكلتها هي تتحل أو ✓ تمام (السلة والنقل بيطلّعوه من الخط أصلًا). اللي فورم التعديل بتاعه مفتوح بيفضل لحد ما تقفله
   // In a group until that very problem is solved or ✓ تمام (basket / move take him out of the route). The edit-form row stays until closed
   const openRows = (s: Section) => s.rows.filter((r) => r.id === formFor || !!problems.get(r.id)?.includes(s.key));
@@ -652,14 +686,16 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
   // آخر حاجة اتعملت (✓ تمام أو تعديل) - the latest action (✓ تمام or an edit)
   const lastOk = (id: string) => Array.from(reviewed.get(id)?.values() ?? []).sort((a, b) => b.at.localeCompare(a.at))[0];
   const doneAt = (id: string) => [lastOk(id)?.at ?? "", drafts.map.get(id)?.at ?? ""].sort().pop() ?? "";
-  const doneRows = (() => {
-    const m = new Map<string, CustomerRow>();
-    // صفر مشاكل مفتوحة بس - zero open problems only
-    for (const s of sections) for (const r of s.rows) if ((problems.get(r.id)?.length ?? 1) === 0) m.set(r.id, r);
-    return Array.from(m.values()).sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)));
-  })();
+  // صفر مشاكل مفتوحة بس، والعميل مرة واحدة (الأحدث الأول) - zero open problems only, each customer once (newest first)
+  const doneRows = state.done.slice().sort((a, b) => doneAt(b.id).localeCompare(doneAt(a.id)) || a.name.localeCompare(b.name, "ar"));
   // اتحلت إزاي - how each problem was solved
-  const solved = (id: string) => (allProblems.get(id) ?? []).map((k) => (reviewed.get(id)?.has(k) ? SOLVED_CHIP[k].ok : SOLVED_CHIP[k].edit));
+  const FIELD_SHORT: Record<SheetConflict["field"], string> = { mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة" };
+  const solved = (r: CustomerRow) => {
+    const out = (allProblems.get(r.id) ?? []).map((k) => (reviewed.get(r.id)?.has(k) ? `✓ ${SOLVED_CHIP[k].ok}` : SOLVED_CHIP[k].edit));
+    for (const c of settledOf(r.id)) out.push(c.status === "taken" ? `📄 اتاخد من الشيت: ${FIELD_SHORT[c.field]}` : `🖥️ ${FIELD_SHORT[c.field]} زي السيستم`);
+    if (r.movedFrom !== undefined && moves) out.push(`🔀 اتنقل من ${moves.label(r.movedFrom)}`);
+    return Array.from(new Set(out));
+  };
 
   // ===== 🖨️ الطباعة - printing =====
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
@@ -699,9 +735,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       </button>
     ) : null;
   const openConflicts = (sheet?.conflicts ?? []).filter((c) => c.status === "");
-  const doneConflicts = (sheet?.conflicts ?? []).filter((c) => c.status !== "");
   const missing = (sheet?.missing ?? []).filter((m) => m.status === "");
-  const doneMissing = (sheet?.missing ?? []).filter((m) => m.status !== "");
   const hinted = openConflicts.filter((c) => hintOf(c));
 
   // ===== التابات: تاب لكل مجموعة لسه فيها حاجة - the tabs: one per group that still has items =====
@@ -788,7 +822,6 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       </div>
     </td>
   );
-  const atText = (at: string) => (at ? `${fmtDate(new Date(at).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))} ${formatTime12(at)}` : "—");
 
   // جدول "مختلف عن الشيت" (المفتوح في المشاكل، اللي اتحسم في "اتراجعوا") - the sheet-conflicts table (open / settled)
   const conflictTable = (list: SheetConflict[]) => (
@@ -923,115 +956,94 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
       ) : (
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 flex flex-col gap-4">
         {tab === "done" ? (
-          <>
-            {/* ✅ اتراجعوا - the reviewed */}
-            <section>
-              <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
-                ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
-                <span className="text-[12px] text-gray-400 font-bold">اللي مفيش ولا مشكلة مفتوحة ليهم بس — «↩ رجّعه للمراجعة» بيشيل ✓ تمام بتاعته</span>
-                {doneRows.length > 0 &&
-                  printBtn(() => ({
-                    title: "✅ اتراجعوا",
-                    file: FILE_OF.done,
-                    columns: [...custCols, { label: "اتحل", width: 90 }],
-                    rows: doneRows.map((r) => [...custRow(r), solved(r.id).join(" · ") || "—"]),
-                  }))}
-              </h3>
-              {doneRows.length === 0 ? (
-                <p className="text-center text-gray-500 py-10">لسه مفيش حد اتراجع</p>
-              ) : (
-                <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
-                  <thead>
-                    <tr>
-                      <th className={`${th} text-start`}>الاسم</th>
-                      {routeOf && <th className={th} style={{ width: 100 }}>الخط</th>}
-                      <th className={th} style={{ width: "18%" }}>اتحلت إزاي</th>
-                      <th className={th} style={{ width: 130 }}>المنطقة</th>
-                      <th className={th} style={{ width: 120 }}>الموبايل</th>
-                      <th className={th} style={{ width: "16%" }}>العنوان</th>
-                      <th className={`${th} rv-opt`} style={{ width: 110 }}>مين راجعه</th>
-                      <th className={th} style={{ width: 150 }}>إمتى</th>
-                      <th className={th} style={{ width: 170 }}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {doneRows.map((r) => {
-                      const last = lastOk(r.id);
-                      const d = drafts.map.get(r.id);
-                      const e = last && (!d || last.at >= d.at) ? last : d ? { by: d.by, at: d.at } : last;
-                      const ok = (reviewed.get(r.id)?.size ?? 0) > 0;
-                      return (
-                        <tr key={r.id} className="hover:bg-white/5">
-                          {nameCell(r)}
-                          {routeOf && <td className={`${td} text-gray-200 font-bold truncate`}>{routeOf(r) || "—"}</td>}
-                          <td className="px-1.5 py-1 border-b border-cardBorder/60">
-                            <div className="flex flex-wrap justify-center gap-1">
-                              {solved(r.id).map((c) => (
-                                <span key={c} className="rounded-full border border-statusGreen/40 bg-statusGreen/10 px-1.5 text-[11px] font-bold text-statusGreen whitespace-nowrap leading-[1.7]">
-                                  {c}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <EditCell r={r} k="area" api={drafts} />
-                          <EditCell r={r} k="mobile" api={drafts} />
-                          <EditCell r={r} k="address" api={drafts} clamp />
-                          <td className={`${td} rv-opt text-gray-300 truncate`}>{e?.by || "—"}</td>
-                          <td className={`${td} text-gray-300 truncate`} title={e?.by ? `راجعه: ${e.by}` : undefined}>{atText(e?.at ?? "")}</td>
-                          <td className={td}>
-                            {ok ? (
-                              <button type="button" disabled={!enabled} onClick={() => onUnreview([r.id])} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}>
-                                ↩ رجّعه للمراجعة
-                              </button>
-                            ) : (
-                              <span className="text-[12px] font-bold text-statusGreen" title="كل مشاكله اتحلت بالتعديلات">
-                                ✓ اتحلت بالتعديل
+          // ✅ اتراجعوا: قايمة واحدة، العميل مرة واحدة - one list, each customer once
+          <section>
+            <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1 flex flex-wrap items-center gap-2">
+              ✅ اتراجعوا <span className="text-gray-400 font-numbers">({formatNumber(doneRows.length)})</span>
+              <span className="text-[12px] text-gray-400 font-bold">العملاء اللي مفيش ليهم ولا مشكلة مفتوحة — كل عميل مرة واحدة</span>
+              {doneRows.length > 0 &&
+                printBtn(() => ({
+                  title: "✅ اتراجعوا",
+                  file: FILE_OF.done,
+                  columns: [...custCols, { label: "اتحلت إزاي", width: 110 }],
+                  rows: doneRows.map((r) => [...custRow(r), solved(r).join(" · ") || "—"]),
+                }))}
+            </h3>
+            {doneRows.length === 0 ? (
+              <p className="text-center text-gray-500 py-10">لسه مفيش عميل اتحلت كل مشاكله</p>
+            ) : (
+              <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
+                <thead>
+                  <tr>
+                    <th className={`${th} text-start`}>الاسم</th>
+                    <th className={th} style={{ width: 120 }}>المنطقة</th>
+                    <th className={th} style={{ width: 118 }}>الموبايل</th>
+                    <th className={th} style={{ width: "15%" }}>العنوان</th>
+                    <th className={th} style={{ width: 120 }}>المندوب</th>
+                    <th className={th} style={{ width: "22%" }}>اتحلت إزاي</th>
+                    <th className={th} style={{ width: 120 }}>إمتى</th>
+                    <th className={th} style={{ width: 200 }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {doneRows.map((r) => {
+                    const when = doneAt(r.id);
+                    const undoable = (reviewed.get(r.id)?.size ?? 0) > 0 || settledOf(r.id).length > 0;
+                    return (
+                      <tr key={r.id} className="hover:bg-white/5">
+                        {nameCell(r)}
+                        <EditCell r={r} k="area" api={drafts} />
+                        <EditCell r={r} k="mobile" api={drafts} />
+                        <EditCell r={r} k="address" api={drafts} clamp />
+                        <td className={`${td} truncate`}>
+                          {moves ? <MoveCell r={r} api={moves} reps={reps} /> : <RepChip rep={r.repId ? reps.get(r.repId) : undefined} small />}
+                        </td>
+                        <td className="px-1.5 py-1 border-b border-cardBorder/60">
+                          <div className="flex flex-wrap justify-center gap-1">
+                            {solved(r).map((c) => (
+                              <span key={c} className="rounded-full border border-statusGreen/40 bg-statusGreen/10 px-1.5 text-[11px] font-bold text-statusGreen whitespace-nowrap leading-[1.7]">
+                                {c}
                               </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </section>
-            {doneConflicts.length > 0 && (
-              <section>
-                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
-                  ⚠ اتحسم من «مختلف عن الشيت» <span className="text-gray-400 font-numbers">({formatNumber(doneConflicts.length)})</span>
-                </h3>
-                {conflictTable(doneConflicts)}
-              </section>
-            )}
-            {sheet && doneMissing.length > 0 && (
-              <section>
-                <h3 className="sticky top-0 z-[1] bg-card/95 backdrop-blur text-[17px] font-extrabold text-white py-1">
-                  🔎 اتحسم من «مش لاقيهم في السيستم» <span className="text-gray-400 font-numbers">({formatNumber(doneMissing.length)})</span>
-                </h3>
-                <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
-                  <tbody>
-                    {doneMissing.map((m) => (
-                      <tr key={m.key} className="hover:bg-white/5">
-                        <td className="px-1.5 py-1 border-b border-cardBorder/60 text-white font-semibold">
-                          <span className="line-clamp-2 break-words leading-snug" title={m.name}>{m.name}</span>
+                            ))}
+                          </div>
                         </td>
-                        <td className={`${td} font-numbers text-gray-300 truncate`} dir="ltr" style={{ width: 140 }}>{m.mobiles[0] ?? "—"}</td>
-                        <td className={`${td} text-[13px] font-bold truncate ${m.status === "new" ? "text-statusGreen" : "text-gray-400"}`} style={{ width: 220 }}>
-                          {m.status === "new" ? "✓ عميل جديد (في ملف الرفع)" : "✓ اتساب"}
+                        <td className={`${td} text-gray-300 leading-tight`}>
+                          {when ? (
+                            <>
+                              <span className="block truncate">{fmtDate(new Date(when).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))}</span>
+                              <span className="block text-[11px] text-gray-500">{formatTime12(when)}</span>
+                            </>
+                          ) : (
+                            "—"
+                          )}
                         </td>
-                        <td className={td} style={{ width: 130 }}>
-                          <button type="button" disabled={!enabled} onClick={() => sheet.onMissing(m.key, "")} className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`} title="رجّعه للمراجعة">
-                            ↩ رجّعه
-                          </button>
+                        <td className={td}>
+                          <div className="flex items-center gap-1 justify-end">
+                            <button type="button" disabled={!enabled} onClick={() => onBasket([r.id])} className={`${act} border-cardBorder text-gray-200 hover:bg-white/5`} title="نقل للسلة على طول">
+                              📦 السلة
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!enabled || !undoable}
+                              onClick={() => {
+                                onUnreview([r.id]);
+                                const keys = settledOf(r.id).map((c) => c.key);
+                                if (keys.length) sheet?.onConflict(keys, "");
+                              }}
+                              className={`${act} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
+                              title={undoable ? "بيشيل ✓ تمام وقرارات الشيت بتاعته، فيرجع لمجموعاته" : "اتحلت بالتعديل / النقل — شيل التعديل من الخانة نفسها (↶)"}
+                            >
+                              ↩ رجّعه للمراجعة
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
+                    );
+                  })}
+                </tbody>
+              </table>
             )}
-          </>
+          </section>
         ) : current === null ? (
           // كله اتراجع - everything is reviewed
           <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
