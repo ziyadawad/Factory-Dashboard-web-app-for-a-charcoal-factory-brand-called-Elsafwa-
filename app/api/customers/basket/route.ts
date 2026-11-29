@@ -7,6 +7,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing } from "@/lib/customer-types";
 import { erpPostAs, ErpError, salesErpAuth } from "@/lib/erp";
+import { aliasText } from "@/lib/rep-alias";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -34,10 +35,10 @@ function sheetView(items: SheetItem[]): { conflicts: SheetConflict[]; missing: S
     missing: items
       .filter((i) => i.kind === "missing")
       .map((i) => ({
-        key: i.key, route: i.route, name: str(i.data.name), mobiles: Array.isArray(i.data.mobiles) ? (i.data.mobiles as string[]) : [],
-        area: str(i.data.area), address: str(i.data.address), governorate: str(i.data.governorate), rep: str(i.data.rep),
+        key: i.key, route: i.route, name: aliasText(str(i.data.name)), mobiles: Array.isArray(i.data.mobiles) ? (i.data.mobiles as string[]) : [],
+        area: str(i.data.area), address: str(i.data.address), governorate: str(i.data.governorate), rep: aliasText(str(i.data.rep)),
         first: str(i.data.first), last: str(i.data.last), reason: i.data.reason === "ambiguous" ? "ambiguous" : "notFound",
-        candidates: Array.isArray(i.data.candidates) ? (i.data.candidates as { id: string; name: string }[]) : [],
+        candidates: Array.isArray(i.data.candidates) ? (i.data.candidates as { id: string; name: string }[]).map((c) => ({ ...c, name: aliasText(c.name) })) : [],
         status: i.status === "new" || i.status === "dismissed" ? i.status : "",
       })),
   };

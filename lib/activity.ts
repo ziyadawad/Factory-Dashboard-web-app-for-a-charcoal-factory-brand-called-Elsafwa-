@@ -15,6 +15,7 @@ import { packetsOf, productOfItem } from "./sales";
 import { ActivityData, ActivityEvent, MoveOut } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { loadItStatus } from "./it-store";
+import { aliasText } from "./rep-alias";
 
 const config = dashboardConfig.activity;
 const enabled = (type: (typeof config.enabledTypes)[number]) => config.enabledTypes.includes(type);
@@ -248,7 +249,7 @@ async function saleEvents(since: string): Promise<ActivityEvent[]> {
     invoices.set(row.name, inv);
   }
   return Array.from(invoices.values()).map(({ row, packets, rep }) => {
-    const customer = (row.customer_name || row.customer || "").trim();
+    const customer = aliasText((row.customer_name || row.customer || "").trim());
     const isReturn = Number(row.is_return) === 1;
     return {
       id: `sale:${row.name}`,

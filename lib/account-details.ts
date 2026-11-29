@@ -6,6 +6,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpPost, erpToday } from "./erp";
 import { advanceDues } from "./advance-due";
 import { AccountDetails, AccountMonth, AccountMove, AdvanceSummary, MoveOut } from "./types";
+import { aliasText } from "./rep-alias";
+
 
 const CACHE_MS = 30_000;
 const LOOKBACK_DAYS = 15; // وضع الخزنة: آخر 15 يوم (النهارده منهم) - treasury mode: last 15 days including today
@@ -132,7 +134,8 @@ async function listOrEmpty<T>(doctype: string, body: Record<string, unknown>): P
 }
 
 // "5234 - صيانة - AC" -> "صيانة" - an account's short name
-export const shortAccount = (account: string) => account.replace(/^\d+\s*-\s*/, "").replace(/\s*-\s*[A-Z]{1,6}$/, "").trim();
+// + الاسم القديم لمندوب بالاسم الجديد ("خزنة مصطفى الصافورى" → "خزنة اسلام عوض") - an old rep name → the new one
+export const shortAccount = (account: string) => aliasText(account.replace(/^\d+\s*-\s*/, "").replace(/\s*-\s*[A-Z]{1,6}$/, "").trim());
 
 // نوع الصرف لموظف من الحساب / البيان - the type of a payment to an employee, from the account / remarks
 function employeeKind(text: string): string | null {
@@ -183,7 +186,7 @@ export async function describeOutgoing(account: string, rows: GlRow[]): Promise<
         })
       : Promise.resolve([]),
   ]);
-  const nameOf = new Map(employees.map((e) => [e.name, (e.employee_name || e.name).trim()]));
+  const nameOf = new Map(employees.map((e) => [e.name, aliasText((e.employee_name || e.name).trim())]));
   const adjusted = new Set(adjustments.map((a) => `${a.employee}|${String(a.date).slice(0, 10)}|${money(a.amount)}`));
   const advancesAccount = dashboardConfig.salaries.advancesAccount;
 
@@ -272,7 +275,7 @@ async function tagLines(rows: GlRow[]): Promise<Tagged> {
   const employees = ids.length
     ? await listOrEmpty<{ name: string; employee_name: string | null }>("Employee", { filters: [["name", "in", ids]], fields: ["name", "employee_name"] })
     : [];
-  return { lines, names: new Map(employees.map((e) => [e.name, (e.employee_name || e.name).trim()])) };
+  return { lines, names: new Map(employees.map((e) => [e.name, aliasText((e.employee_name || e.name).trim())])) };
 }
 
 function tagOf(row: GlRow, out: MoveOut | null, tagged: Tagged): Pick<AccountMove, "advance" | "charity"> {

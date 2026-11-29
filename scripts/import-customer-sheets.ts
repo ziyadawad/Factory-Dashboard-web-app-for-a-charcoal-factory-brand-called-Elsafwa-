@@ -26,6 +26,7 @@ import ExcelJS from "exceljs";
 import { dashboardConfig } from "../config/dashboard.config.ts";
 import { normalizeArabic } from "../lib/arabic.ts";
 import { applySheetImport, basketDatabaseUrl, customerStore, type SheetItem } from "../lib/customer-store.ts";
+import { aliasRepId } from "../lib/rep-alias.ts";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
@@ -37,8 +38,8 @@ const GENERIC_TERRITORY = new Set(["All Territories", "Egypt", "Rest Of The Worl
 
 // ===== أسامي المناديب في الشيت ← id في sales.reps (المصنع = من غير مندوب) - sheet rep names → sales.reps id =====
 const FACTORY = "factory";
+// "مصطفى الصافوري" (بأي كتابة) = اسلام عوض: lib/rep-alias.ts - the old name of اسلام عوض (any spelling)
 const REP_ALIASES: Record<string, string> = {
-  "مصطفى الصافوري": "islam", // في الشيتات = اسلام عوض (خط 3) - in the sheets = اسلام عوض (route 3)
   "مصنع": FACTORY,
   "المصنع": FACTORY,
 };
@@ -177,7 +178,7 @@ async function readSheets(dir: string) {
       const { ok: mobiles, bad } = mobilesOf(mobileRaw);
       if (get("mobile")) stats.badMobiles += bad;
       const repName = get("rep");
-      const repKey = repName ? repByName.get(normalizeArabic(repName)) ?? `?${repName}` : "";
+      const repKey = repName ? aliasRepId(repName) ?? repByName.get(normalizeArabic(repName)) ?? `?${repName}` : "";
       if (repKey.startsWith("?")) bump(stats.unknownReps, repName);
       const area = get("area");
       const key = `${nameKey}|${repKey}|${normalizeArabic(area)}`;
@@ -528,7 +529,8 @@ async function main() {
         area: top(rec.areas),
         address: top(rec.addresses),
         governorate: top(rec.governorates),
-        rep: top(rec.repNames),
+        // اسم المندوب زي الداشبورد (مش زي الشيت: "مصطفى الصافوري" = اسلام عوض) - the rep name as in the dashboard
+        rep: sales.reps.find((r) => r.id === repKey)?.name ?? (repKey === FACTORY ? "المصنع" : top(rec.repNames)),
         first: rec.first,
         last: rec.last,
         rows: rec.rows,

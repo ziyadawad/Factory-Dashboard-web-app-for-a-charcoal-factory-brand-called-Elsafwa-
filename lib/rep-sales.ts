@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth } from "./erp";
 import { redis, redisSettings } from "./redis";
 import { managerPinOk, managerPinSet, RepConfig } from "./rep-auth";
+import { aliasText } from "./rep-alias";
 import {
   RepCustomer, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
 } from "./rep-types";
@@ -142,7 +143,7 @@ async function customers(): Promise<RepCustomer[]> {
       const a = (r.customer_primary_address && byName.get(r.customer_primary_address)) || byCustomer.get(r.name);
       const territory = r.territory && !GENERIC_TERRITORY.has(r.territory) ? r.territory : null;
       const line = a ? [a.address_line1, a.city].map((x) => (x ?? "").trim()).filter(Boolean).join(" — ") : "";
-      return { id: r.name, name: (r.customer_name || r.name).trim(), phone: r.mobile_no || null, area: territory ?? (a?.city?.trim() || null), address: line || null };
+      return { id: r.name, name: aliasText((r.customer_name || r.name).trim()), phone: r.mobile_no || null, area: territory ?? (a?.city?.trim() || null), address: line || null };
     });
   });
   const known = new Set(base.map((c) => c.id));
@@ -587,7 +588,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       time,
       repName: rep.name,
       van: rep.van,
-      customerName: String(inv.customer_name ?? customer),
+      customerName: aliasText(String(inv.customer_name ?? customer)),
       customerAddress,
       items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty), rate: num(l.rate), amount: num(l.amount) })),
       subtotal: money(num(inv.total)),
@@ -641,7 +642,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     time: String(inv.posting_time ?? "").slice(0, 5),
     repName: rep.name,
     van: rep.van,
-    customerName: String(inv.customer_name ?? inv.customer),
+    customerName: aliasText(String(inv.customer_name ?? inv.customer)),
     // عنوان الفاتورة نفسها (address_display)، وإلا عنوان العميل - the invoice's own address, else the customer's
     customerAddress:
       String(inv.address_display ?? "").replace(/<br\s*\/?>/gi, " — ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").replace(/(\s—\s*)+$/, "").trim() ||
@@ -696,7 +697,7 @@ export async function repToday(rep: RepConfig): Promise<RepToday> {
     return {
       name: r.name,
       time: String(r.posting_time ?? "").slice(0, 5),
-      customerName: r.customer_name,
+      customerName: aliasText(r.customer_name),
       total,
       paid: money(total - remaining),
       remaining,

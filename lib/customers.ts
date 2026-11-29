@@ -11,6 +11,7 @@ import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
 import { moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
+import { aliasText } from "./rep-alias";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
@@ -282,7 +283,7 @@ async function loadModel(): Promise<Model> {
     const round = (t: Totals): Totals => ({ packets: Math.round(t.packets), amount: money(t.amount), invoices: t.invoices });
     return {
       id: c.name,
-      name: (c.customer_name || c.name).trim(),
+      name: aliasText((c.customer_name || c.name).trim()), // من غير الاسم القديم للمندوب - without the rep's old name
       mobile: (c.mobile_no || a?.phone || "").trim() || null,
       area,
       areaKey,

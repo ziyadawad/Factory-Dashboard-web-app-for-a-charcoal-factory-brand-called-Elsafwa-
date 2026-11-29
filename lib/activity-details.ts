@@ -10,6 +10,7 @@ import { advanceDues, AdvanceRef } from "./advance-due";
 import { packetsOf, productOfItem } from "./sales";
 import { ActivityDetails, ActivityDetailsTable } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { aliasText } from "./rep-alias";
 
 type Doc = Record<string, unknown> & { name: string; owner?: string; creation?: string };
 type Row = Record<string, unknown>;
@@ -186,7 +187,7 @@ async function invoiceBody(doc: Doc): Promise<Body> {
   const grand = Number(doc.grand_total) || 0;
   const outstanding = Number(doc.outstanding_amount) || 0;
   const fields: ActivityDetails["fields"] = [
-    { label: "العميل", value: str(doc.customer_name) || customer },
+    { label: "العميل", value: aliasText(str(doc.customer_name) || customer) },
     { label: "المندوب / العربية", value: rep ? `${rep.name} — ${rep.van}` : "—" },
     { label: "المخزن", value: warehouses.join("، ") || str(doc.set_warehouse) || "—" },
     { label: isReturn ? "إجمالي المرتجع" : "الإجمالي", value: egp(grand), tone: "accent" },

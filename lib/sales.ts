@@ -3,6 +3,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { fullNames } from "./account-details";
+import { aliasText } from "./rep-alias";
 import {
   DebtCustomer,
   DebtInvoice,
@@ -322,7 +323,7 @@ function debtsFrom(rows: DebtRow[], unlinked: Map<string, number>, today: string
       const { row, date, outstanding } = open;
       let customer = customers.get(row.customer);
       if (!customer) {
-        customer = { customer: row.customer_name || row.customer, amount: 0, openInvoices: 0, oldest: null, unlinkedApplied: 0, invoices: [] };
+        customer = { customer: aliasText(row.customer_name || row.customer), amount: 0, openInvoices: 0, oldest: null, unlinkedApplied: 0, invoices: [] };
         customers.set(row.customer, customer);
       }
       customer.unlinkedApplied += open.unlinked;
@@ -643,7 +644,7 @@ function detailsFrom(
     if (!invoice) {
       invoice = {
         id: row.name,
-        customer: row.customer_name || row.customer,
+        customer: aliasText(row.customer_name || row.customer),
         isReturn: !!row.is_return,
         columns: blank(),
         packets: 0,
