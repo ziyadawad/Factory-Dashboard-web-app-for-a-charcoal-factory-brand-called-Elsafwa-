@@ -862,6 +862,9 @@ export const dashboardConfig = {
     // محافظات بتتعد "منطقة" لو مفيش منطقة أدق (Territory أو مدينة العنوان = المحافظة نفسها): بتظهر شريحة باسمها في العجلة
     // Governorates that count as the area when nothing finer exists (Territory or address city = the governorate itself)
     governorateAsArea: ["الشرقية"] as string[],
+    // 🔒 حذف / دمج / قفل عملاء من الداشبورد: مقفول (ERPNext بيلمس فواتيرهم ومستنداتهم وقت الدمج / الحذف). المسموح بس تعديل
+    // خانات Customer / Address / Contact (القفل في lib/erp.ts كمان) - delete / merge / disable from the dashboard: locked
+    allowDestructive: false,
     // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (بعدده). false = يستخبى لما المراجعة تخلص - the review button in each route header
     showReview: true,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)

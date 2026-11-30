@@ -93,6 +93,9 @@ export async function POST(request: NextRequest) {
   // A permanent delete (after an on-screen confirm): ERPNext refuses a customer with linked documents, so invoices and
   // payments are counted first
   if (action === "erpDelete") {
+    // 🔒 مقفول: الداشبورد مش بيمسح / يدمج / يقفل عملاء (ERPNext بيعدّل مستنداتهم) - locked: no delete / merge / disable
+    if (!dashboardConfig.customers.allowDestructive)
+      return NextResponse.json({ error: "🔒 مقفول — الداشبورد مش بيمسح ولا بيدمج ولا بيقفل عملاء. اعملها من ERPNext بنفسك" }, { status: 403, headers: NO_STORE });
     const id = clean(body.id, 200);
     if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
     const count = async (doctype: string, filters: unknown[]) =>
@@ -174,6 +177,9 @@ export async function POST(request: NextRequest) {
   // والعناوين لـ keep ويشيل drop - A merge (after a confirm): drop's missing fields go to keep, then ERPNext rename-with-merge
   // moves invoices, payments and addresses to keep and removes drop
   if (action === "merge") {
+    // 🔒 مقفول: الداشبورد مش بيمسح / يدمج / يقفل عملاء (ERPNext بيعدّل مستنداتهم) - locked: no delete / merge / disable
+    if (!dashboardConfig.customers.allowDestructive)
+      return NextResponse.json({ error: "🔒 مقفول — الداشبورد مش بيمسح ولا بيدمج ولا بيقفل عملاء. اعملها من ERPNext بنفسك" }, { status: 403, headers: NO_STORE });
     const keep = clean(body.keep, 200);
     const drop = clean(body.drop, 200);
     const mStore = customerStore();
@@ -209,6 +215,9 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === "disable") {
+    // 🔒 مقفول: الداشبورد مش بيمسح / يدمج / يقفل عملاء (ERPNext بيعدّل مستنداتهم) - locked: no delete / merge / disable
+    if (!dashboardConfig.customers.allowDestructive)
+      return NextResponse.json({ error: "🔒 مقفول — الداشبورد مش بيمسح ولا بيدمج ولا بيقفل عملاء. اعملها من ERPNext بنفسك" }, { status: 403, headers: NO_STORE });
     const id = clean(body.id, 200);
     if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
     try {

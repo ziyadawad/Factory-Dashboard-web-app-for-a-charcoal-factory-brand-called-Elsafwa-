@@ -99,7 +99,43 @@ async function erpRequest<T>(path: string, url: URL, init: RequestInit): Promise
   }
 }
 
+// ===== 🔒 قفل الكتابة بيوزر الداشبورد (FACTORY_API_*): الداشبورد عمره ما يلغي / يمسح / يدمج / يعدّل فواتير أو دفعات أو قيود أو حركات مخزن =====
+// المسموح بس: تعديل خانات Customer / Address / Contact (من غير disabled / docstatus / name)، وعمل Address / Contact / Territory
+// جديد (لخانات العميل)، وسجلات الإنتاج (Kiln Exit / Trolley). أي حاجة تانية (cancel / submit / delete / rename / merge / save /
+// insert تاني) بترجع خطأ قبل ما توصل ERPNext
+// 🔒 The dashboard user's write lock: the dashboard never cancels / deletes / merges / modifies invoices, payments, journal
+// entries or stock entries. Allowed only: Customer / Address / Contact field updates (never disabled / docstatus / name), new
+// Address / Contact / Territory (for those fields), and the production records (Kiln Exit / Trolley). Anything else
+// (cancel / submit / delete / rename / merge / save / another insert) fails before reaching ERPNext
+const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
+const FORBIDDEN_FIELDS = new Set(["disabled", "docstatus", "name", "amended_from", "is_cancelled"]);
+const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley"]);
+// الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
+const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get)$/;
+export class ErpWriteBlocked extends Error {}
+function guardWrite(path: string, init: RequestInit) {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method === "GET") return;
+  const plain = decodeURIComponent(path.split("?")[0]);
+  if (READ_METHODS.test(plain)) return;
+  let body: Record<string, unknown> = {};
+  try {
+    body = typeof init.body === "string" ? JSON.parse(init.body) : {};
+  } catch {}
+  if (plain === "/api/method/frappe.client.set_value") {
+    const doctype = String(body.doctype ?? "");
+    const fields = typeof body.fieldname === "string" ? [body.fieldname] : Object.keys((body.fieldname as Record<string, unknown>) ?? {});
+    if (SET_VALUE_DOCTYPES.has(doctype) && fields.length && fields.every((f) => !FORBIDDEN_FIELDS.has(f))) return;
+    throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله يعدّل ${doctype} (${fields.join(", ")})`);
+  }
+  const insert = /^\/api\/resource\/([^/]+)$/.exec(plain);
+  if (method === "POST" && insert && INSERT_DOCTYPES.has(insert[1])) return;
+  throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله: ${method} ${plain}`);
+}
+
 async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOverride?: string): Promise<T> {
+  // يوزر الداشبورد بس (يوزر المناديب SALES_API_* بتاع تطبيق الفواتير له طريقه) - the dashboard user only (the reps' SALES user has its own path)
+  if (!authOverride) guardWrite(path, init);
   const auth = authOverride ?? erpSettings().auth;
   const started = Date.now();
   let response: Response;

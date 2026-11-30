@@ -1543,7 +1543,7 @@ const TAB_HINT: Record<BasketTab, string> = {
   area: "اختار / اكتب المنطقة (مش المحافظة) — بيتكتب في ERPNext على طول",
   address: "اكتب العنوان — بيتكتب في ERPNext على طول",
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
-  delete: "«🗑️ حذف» = بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد. «↩ رجّعه» = يرجع زي ما الداتا بتقول",
+  delete: "قايمة اللي هتحذفهم بنفسك من ERPNext (الداشبورد مش بيمسح). «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
 export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
@@ -1718,7 +1718,8 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                                     {menuFor === r.id && (
                                       <div role="menu" className="absolute end-0 top-full z-20 mt-1 min-w-[190px] rounded-xl border border-cardBorder bg-card p-1 shadow-2xl flex flex-col text-start">
                                         {[
-                                          { label: "🔀 ادمجه في ⭐", hint: `نفس الشخص: بياناته الناقصة وفواتيره بتروح لـ «${keep.name}» وهو بيتشال`, run: () => onMerge?.(keep, r) },
+                                          // 🔒 الدمج مقفول (customers.allowDestructive) - merging is locked
+                                          ...(cfg.allowDestructive ? [{ label: "🔀 ادمجه في ⭐", hint: `نفس الشخص: بياناته الناقصة وفواتيره بتروح لـ «${keep.name}» وهو بيتشال`, run: () => onMerge?.(keep, r) }] : []),
                                           { label: "✓ محل مختلف", hint: "محل تاني — بيطلع من المجموعة", run: () => onDupRow?.([r.id], "distinct", groupIds) },
                                           { label: "❌ للحذف", hint: "لتاب «هيتحذفوا» (بتحذفه انت بعدين)", run: () => onToDelete([r.id]) },
                                           dupDecisions?.get(r.id) === "review"
@@ -1809,9 +1810,11 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                           <button type="button" disabled={!enabled} onClick={() => onUnstate([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`} title="يرجع زي ما الداتا بتقول">
                             ↩ رجّعه
                           </button>
-                          <button type="button" disabled={!enabled} onClick={() => onDisable(r.id, r.name)} className={`${act} border-statusRed/60 text-statusRed hover:bg-statusRed/10`} title="بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد">
-                            🗑️ حذف
-                          </button>
+                          {cfg.allowDestructive && (
+                            <button type="button" disabled={!enabled} onClick={() => onDisable(r.id, r.name)} className={`${act} border-statusRed/60 text-statusRed hover:bg-statusRed/10`} title="بيتمسح من ERPNext بعد تأكيد">
+                              🗑️ حذف
+                            </button>
+                          )}
                         </>
                       ) : (
                         <>
