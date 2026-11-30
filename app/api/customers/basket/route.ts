@@ -27,6 +27,7 @@ const SYNC_LIMIT = 12;
 //                            { action: "erpDelete", id, by }  🗑️ حذف نهائي من ERPNext (+ الـ Contact / Address اللي عليه بس)
 //                              عليه فواتير / دفعات = { cannotDelete, invoices, payments } (والصفحة بتعرض «اقفله بدل كده»)
 //                            { action: "dupOk", groupKey, on, by }  👥 «✓ محلات مختلفة» (أو رجّعها)
+//                            { action: "dupRow", ids, decision: "distinct" | "review" | "main" | "", group, by }  👥 قرار لصف
 //                            { action: "merge", keep, drop, by }  👥 دمج: الخانات الناقصة + الفواتير بتروح لـ keep، وdrop بيتشال من ERPNext
 //                            { action: "keep" | "toDelete" | "unstate", ids, by }  🗑️ السلة: «↩ استرجاع» للخط / «❌ للحذف» / شيل العلامة
 //                            { action: "push", ids? | route? }  🔁 جرّب تاني / كمّل: اكتب اللي لسه مستني في ERPNext - retry / continue
@@ -156,6 +157,18 @@ export async function POST(request: NextRequest) {
     await okStore.dupOk(groupKey, by, body.on !== false);
     await okStore.log([{ route: "", customerId: "", action: body.on !== false ? "👥 محلات مختلفة" : "↩ أسماء متكررة", detail: groupKey.split("|").join("، "), by }]).catch(() => {});
     return NextResponse.json({ ok: true, enabled: true, ...(await okStore.list()), drafts: await okStore.drafts(), sheet: sheetView(await okStore.sheetItems()) }, { headers: NO_STORE });
+  }
+  // 👥 قرار لصف في الأسماء المتكررة: محل مختلف / محتاج مراجعة / ⭐ الأساسي / "" = رجّعه - a per-row decision ("" = undo)
+  if (action === "dupRow") {
+    const rowStore = customerStore();
+    const decision = clean(body.decision, 20);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => clean(x, 200)).filter(Boolean).slice(0, MAX_IDS) : [];
+    const group = Array.isArray(body.group) ? body.group.map((x) => clean(x, 200)).filter(Boolean).slice(0, MAX_IDS) : [];
+    if (!rowStore || ids.length === 0 || !["distinct", "review", "main", ""].includes(decision)) return NextResponse.json({ error: "bad request" }, { status: 400, headers: NO_STORE });
+    await rowStore.setDupRow(ids, decision, by, group);
+    const LABEL: Record<string, string> = { distinct: "👥 محل مختلف", review: "👥 محتاج مراجعة", main: "👥 ⭐ الأساسي", "": "↩ رجّعه (أسماء متكررة)" };
+    await logAction(rowStore, ids, LABEL[decision], "", by);
+    return NextResponse.json({ ok: true, enabled: true, ...(await rowStore.list()), drafts: await rowStore.drafts(), sheet: sheetView(await rowStore.sheetItems()) }, { headers: NO_STORE });
   }
   // 👥 دمج (بعد تأكيد في الشاشة): الخانات الناقصة من drop لـ keep، وبعدين ERPNext "Rename + Merge" بينقل الفواتير والدفعات
   // والعناوين لـ keep ويشيل drop - A merge (after a confirm): drop's missing fields go to keep, then ERPNext rename-with-merge

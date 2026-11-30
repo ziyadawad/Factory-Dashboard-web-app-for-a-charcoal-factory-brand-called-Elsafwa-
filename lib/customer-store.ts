@@ -87,6 +87,9 @@ export const SCHEMA = [
   // 👥 أسماء متكررة اتأكد إنهم محلات مختلفة (المفتاح = الأكواد مترتبة؛ لو حد جديد انضم بيظهروا تاني)
   // Repeated names confirmed as different shops (key = the sorted ids; a newcomer shows the group again)
   `CREATE TABLE IF NOT EXISTS customer_dup_ok (group_key text PRIMARY KEY, ok_by text NOT NULL DEFAULT '', ok_at timestamptz NOT NULL DEFAULT now())`,
+  // 👥 قرار لكل عميل في الأسماء المتكررة: distinct = محل مختلف (بيطلع من المجموعة)، review = محتاج مراجعة، main = ⭐ الأساسي
+  // A per-customer decision in repeated names: distinct = another shop (leaves the group), review = not sure yet, main = ⭐ the kept one
+  `CREATE TABLE IF NOT EXISTS customer_dup_row (customer_id text PRIMARY KEY, decision text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_basket_state (
      customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
 ];
@@ -126,15 +129,17 @@ export function makeStore(query: Query) {
     );
   }
   return {
-    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[]; dupOk: string[] }> {
-      const [b, r, a, st, dk] = await Promise.all([
+    async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[]; dupOk: string[]; dupRows: { id: string; decision: string }[] }> {
+      const [b, r, a, st, dk, dr] = await Promise.all([
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),
         q(`SELECT customer_id, reviewed_by, reviewed_at FROM customer_reviewed`),
         q(`SELECT customer_id, problem, ok_by, ok_at FROM customer_problem_ok`),
         q(`SELECT customer_id, state, set_by, set_at FROM customer_basket_state`),
         q(`SELECT group_key FROM customer_dup_ok`),
+        q(`SELECT customer_id, decision FROM customer_dup_row`),
       ]);
       return {
+        dupRows: dr.map((x) => ({ id: text(x.customer_id), decision: text(x.decision) })),
         dupOk: dk.map((x) => text(x.group_key)),
         states: st
           .filter((x) => x.state === "keep" || x.state === "delete")
@@ -194,6 +199,20 @@ export function makeStore(query: Query) {
         first: text(x.first_day), last: text(x.last_day), rows: Number(x.rows ?? 0),
       }));
     },
+    // قرار لعميل (أو "" = شيله). main: الأساسي واحد بس في المجموعة - a decision for customers ("" clears); one main per group
+    async setDupRow(ids: string[], decision: string, by: string, group: string[] = []) {
+      if (ids.length === 0) return;
+      if (decision === "main" && group.length) await q(`DELETE FROM customer_dup_row WHERE customer_id = ANY($1::text[]) AND decision = 'main'`, [group]);
+      if (!decision) {
+        await q(`DELETE FROM customer_dup_row WHERE customer_id = ANY($1::text[])`, [ids]);
+        return;
+      }
+      await q(
+        `INSERT INTO customer_dup_row (customer_id, decision, set_by, set_at) SELECT unnest($1::text[]), $2, $3, now()
+         ON CONFLICT (customer_id) DO UPDATE SET decision = EXCLUDED.decision, set_by = EXCLUDED.set_by, set_at = now()`,
+        [ids, decision, by]
+      );
+    },
     async dupOk(groupKey: string, by: string, on = true) {
       if (on) await q(`INSERT INTO customer_dup_ok (group_key, ok_by) VALUES ($1, $2) ON CONFLICT (group_key) DO NOTHING`, [groupKey, by]);
       else await q(`DELETE FROM customer_dup_ok WHERE group_key = $1`, [groupKey]);
@@ -202,7 +221,7 @@ export function makeStore(query: Query) {
     async mergedInto(drop: string, keep: string) {
       await q(`UPDATE customer_sheet_links SET customer_id = $2 WHERE customer_id = $1`, [drop, keep]);
       await q(`UPDATE customer_sheet_records SET customer_id = $2 WHERE customer_id = $1`, [drop, keep]);
-      for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_problem_ok", "customer_basket", "customer_reviewed"])
+      for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_problem_ok", "customer_basket", "customer_reviewed", "customer_dup_row"])
         await q(`DELETE FROM ${t} WHERE customer_id = $1`, [drop]);
     },
     // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says

@@ -1545,7 +1545,7 @@ const TAB_HINT: Record<BasketTab, string> = {
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
   delete: "«🗑️ حذف» = بيتقفل في ERPNext (Customer → Disabled) بعد تأكيد. «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
-export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge }: {
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
   tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
@@ -1561,12 +1561,14 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   dups?: CustomerRow[][];
   onDupOk?: (groupKey: string) => void; // ✓ محلات مختلفة
   onMerge?: (keep: CustomerRow, drop: CustomerRow) => void; // 🔀 دمج (بعد تأكيد) - merge (after a confirm)
+  dupDecisions?: Map<string, string>; // قرار كل صف: distinct / review / main - each row's decision
+  onDupRow?: (ids: string[], decision: "distinct" | "review" | "main" | "", group: string[]) => void;
 }) {
   const counts = BASKET_TABS.map((t) => ({ ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length }));
   const [picked, setPicked] = useState<BasketTab | "dups" | null>(null);
   const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
-  // الأساسي في كل مجموعة (أول مرة: اللي عليه فواتير أكتر) - the kept one per group (by default: most invoices)
-  const [keepOf, setKeepOf] = useState<Record<string, string>>({});
+  // قايمة القرارات المفتوحة لصف - the open decisions menu of a row
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
@@ -1623,7 +1625,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
           👥 أسماء متكررة <span className={`font-numbers ${tab === "dups" ? "text-white" : "text-sky-300"}`}>{formatNumber(dups.length)}</span>
         </button>
         <p className="ms-auto text-[13px] text-gray-400">
-          {tab === "dups" ? "نفس الاسم في مناطق مختلفة: «✓ محلات مختلفة» لو كل واحد محل، أو اختار الأساسي ★ و«🔀 ادمجه» للمكرر" : TAB_HINT[tab]}
+          {tab === "dups" ? "نفس الاسم في مناطق مختلفة: قرار لكل صف من «⋯ قرار» (ادمجه في ⭐ / محل مختلف / للحذف / محتاج مراجعة)، والمجموعة بتختفي لما صفوفها تتحسم" : TAB_HINT[tab]}
           {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
         </p>
       </div>
@@ -1636,7 +1638,9 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             <div className="flex flex-col gap-3">
               {dups.map((g) => {
                 const gk = g.map((r) => r.id).sort().join("|");
-                const keepId = keepOf[gk] ?? g.slice().sort((a, b) => b.all.invoices - a.all.invoices)[0].id;
+                // ⭐ الأساسي: اللي اتختار (محفوظ)، وإلا اللي عليه فواتير أكتر - the chosen one (saved), else the one with most invoices
+                const keepId = g.find((r) => dupDecisions?.get(r.id) === "main")?.id ?? g.slice().sort((a, b) => b.all.invoices - a.all.invoices)[0].id;
+                const groupIds = g.map((r) => r.id);
                 const keep = g.find((r) => r.id === keepId)!;
                 return (
                   <section key={gk} className="rounded-xl border border-cardBorder bg-background/40 p-2">
@@ -1672,7 +1676,13 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                           return (
                             <tr key={r.id} className={isKeep ? "bg-statusGreen/10" : "hover:bg-white/5"}>
                               <td className={td}>
-                                <button type="button" onClick={() => setKeepOf((was) => ({ ...was, [gk]: r.id }))} className={`text-[18px] leading-none ${isKeep ? "text-brandYellow" : "text-gray-600 hover:text-gray-300"}`} title="خليه الأساسي">
+                                <button
+                                  type="button"
+                                  disabled={!enabled || isKeep}
+                                  onClick={() => onDupRow?.([r.id], "main", groupIds)}
+                                  className={`text-[18px] leading-none ${isKeep ? "text-brandYellow" : "text-gray-600 hover:text-gray-300"}`}
+                                  title="⭐ خليه الأساسي"
+                                >
                                   ★
                                 </button>
                               </td>
@@ -1680,6 +1690,9 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                                 <button type="button" onClick={() => onOpen(r.id)} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
                                   {r.name}
                                 </button>
+                                {dupDecisions?.get(r.id) === "review" && (
+                                  <span className="ms-1 inline-block rounded-full border border-statusAmber/60 bg-statusAmber/15 px-2 text-[11px] font-extrabold text-statusAmber align-middle">محتاج مراجعة</span>
+                                )}
                               </td>
                               {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(r) || "—"}</td>}
                               <td className={`${td} text-gray-300`}>{r.area ?? "—"}</td>
@@ -1687,17 +1700,49 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                               <td className={`${td} text-gray-300`} title={r.address ?? ""}>{r.addr?.line1 || r.address || "—"}</td>
                               <td className={`${td} text-gray-300`}>{r.lastDate ? fmtDate(r.lastDate) : <span className="text-statusRed">مشتراش</span>}</td>
                               <td className={`${td} text-gray-300 font-numbers`}>{formatNumber(r.all.invoices)}</td>
-                              <td className={td}>
-                                {!isKeep && (
-                                  <button
-                                    type="button"
-                                    disabled={!enabled}
-                                    onClick={() => onMerge?.(keep, r)}
-                                    className={`${act} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`}
-                                    title={`ادمجه في «${keep.name}»: بياناته الناقصة وفواتيره بتروح للأساسي، وهو بيتشال من ERPNext`}
-                                  >
-                                    🔀 ادمجه في ★
-                                  </button>
+                              <td className={`${td} overflow-visible`}>
+                                {isKeep ? (
+                                  <span className="text-[12px] font-bold text-brandYellow">⭐ الأساسي</span>
+                                ) : (
+                                  // قايمة قرارات الصف - the row's decisions menu
+                                  <div className="relative inline-block" onMouseLeave={() => setMenuFor((m) => (m === r.id ? null : m))}>
+                                    <button
+                                      type="button"
+                                      disabled={!enabled}
+                                      onClick={() => setMenuFor((m) => (m === r.id ? null : r.id))}
+                                      aria-expanded={menuFor === r.id}
+                                      className={`${act} border-cardBorder text-gray-100 hover:bg-white/5`}
+                                    >
+                                      ⋯ قرار
+                                    </button>
+                                    {menuFor === r.id && (
+                                      <div role="menu" className="absolute end-0 top-full z-20 mt-1 min-w-[190px] rounded-xl border border-cardBorder bg-card p-1 shadow-2xl flex flex-col text-start">
+                                        {[
+                                          { label: "🔀 ادمجه في ⭐", hint: `نفس الشخص: بياناته الناقصة وفواتيره بتروح لـ «${keep.name}» وهو بيتشال`, run: () => onMerge?.(keep, r) },
+                                          { label: "✓ محل مختلف", hint: "محل تاني — بيطلع من المجموعة", run: () => onDupRow?.([r.id], "distinct", groupIds) },
+                                          { label: "❌ للحذف", hint: "لتاب «هيتحذفوا» (بتحذفه انت بعدين)", run: () => onToDelete([r.id]) },
+                                          dupDecisions?.get(r.id) === "review"
+                                            ? { label: "↩ شيل «محتاج مراجعة»", hint: "", run: () => onDupRow?.([r.id], "", groupIds) }
+                                            : { label: "🛠️ للمراجعة", hint: "مش متأكد — بيفضل في المجموعة بعلامة", run: () => onDupRow?.([r.id], "review", groupIds) },
+                                          { label: "⭐ خليه الأساسي", hint: "", run: () => onDupRow?.([r.id], "main", groupIds) },
+                                        ].map((m) => (
+                                          <button
+                                            key={m.label}
+                                            type="button"
+                                            role="menuitem"
+                                            title={m.hint}
+                                            onClick={() => {
+                                              setMenuFor(null);
+                                              m.run();
+                                            }}
+                                            className="rounded-lg px-2 py-1 text-start text-[13px] font-bold text-gray-100 hover:bg-white/10 whitespace-nowrap"
+                                          >
+                                            {m.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </td>
                             </tr>
