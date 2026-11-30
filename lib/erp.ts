@@ -69,13 +69,40 @@ export async function erpInsert<T = Record<string, unknown>>(doctype: string, do
 }
 
 // مسح مستند من ERPNext (DELETE /api/resource/<doctype>/<name>) - محاولة واحدة - delete a document (one attempt)
+// عميل عليه أي حركة (حتى الملغية) = مينفعش يتمسح، بيرجع خطأ قبل ما يوصل ERPNext - a customer with any transaction (even
+// cancelled) cannot be deleted: refused before reaching ERPNext
+export async function customerTransactions(name: string): Promise<Record<string, number>> {
+  const party: Record<string, unknown[]> = {
+    "Sales Invoice": [["customer", "=", name]],
+    "Payment Entry": [["party_type", "=", "Customer"], ["party", "=", name]],
+    "Journal Entry": [["Journal Entry Account", "party_type", "=", "Customer"], ["Journal Entry Account", "party", "=", name]],
+    "Delivery Note": [["customer", "=", name]],
+    "Sales Order": [["customer", "=", name]],
+  };
+  const out: Record<string, number> = {};
+  for (const [doctype, filters] of Object.entries(party)) {
+    const { message } = await erpPost<{ message: { n: number }[] }>("/api/method/frappe.client.get_list", { doctype, filters, fields: ["count(distinct `tab" + doctype + "`.name) as n"], limit_page_length: 0 });
+    const n = Number(message?.[0]?.n ?? 0);
+    if (n) out[doctype] = n;
+  }
+  return out;
+}
 export async function erpDelete(doctype: string, name: string): Promise<void> {
+  if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يمسح ${doctype}`);
+  if (doctype === "Customer") {
+    const linked = await customerTransactions(name);
+    if (Object.keys(linked).length) throw new ErpWriteBlocked(`🔒 مينفعش يتمسح — عليه ${Object.entries(linked).map(([d, n]) => `${n} ${d}`).join("، ")}`);
+  }
   const { baseUrl } = erpSettings();
   const path = `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
+  const key = `${doctype}/${name}`;
+  deleteChecked.add(key);
   try {
     await erpAttempt(path, new URL(baseUrl + path), { method: "DELETE" });
   } catch (error) {
     throw error instanceof ErpError ? error : new ErpError(String(error));
+  } finally {
+    deleteChecked.delete(key);
   }
 }
 
@@ -99,18 +126,26 @@ async function erpRequest<T>(path: string, url: URL, init: RequestInit): Promise
   }
 }
 
-// ===== 🔒 قفل الكتابة بيوزر الداشبورد (FACTORY_API_*): الداشبورد عمره ما يلغي / يمسح / يدمج / يعدّل فواتير أو دفعات أو قيود أو حركات مخزن =====
-// المسموح بس: تعديل خانات Customer / Address / Contact (من غير disabled / docstatus / name)، وعمل Address / Contact / Territory
-// جديد (لخانات العميل)، وسجلات الإنتاج (Kiln Exit / Trolley). أي حاجة تانية (cancel / submit / delete / rename / merge / save /
-// insert تاني) بترجع خطأ قبل ما توصل ERPNext
-// 🔒 The dashboard user's write lock: the dashboard never cancels / deletes / merges / modifies invoices, payments, journal
-// entries or stock entries. Allowed only: Customer / Address / Contact field updates (never disabled / docstatus / name), new
-// Address / Contact / Territory (for those fields), and the production records (Kiln Exit / Trolley). Anything else
-// (cancel / submit / delete / rename / merge / save / another insert) fails before reaching ERPNext
+// ===== 🔒 قفل الكتابة بيوزر الداشبورد (FACTORY_API_*) =====
+// الداشبورد عمره ما يلغي / يعمل submit / amend / يمسح أي حركة (فواتير، دفعات، قيود، أذون تسليم، حركات مخزن، أوامر بيع)، ولا يغيّر
+// Customer Group (ERPNext بينسخه على كل فواتير العميل). المسموح:
+//  - تعديل خانات Customer / Address / Contact (من غير docstatus / name / customer_group)، وقفل عميل (Customer.disabled)
+//  - عمل Address / Contact / Territory جديد، وسجلات الإنتاج (Kiln Exit / Trolley)
+//  - دمج عميل في عميل (rename_doc + merge على Customer بس: ERPNext بينقل الفواتير والدفعات من غير ما يلغي حاجة)
+//  - مسح Customer (بس لو مفيش عليه ولا حركة — erpDelete بيتأكد الأول) أو Address / Contact
+// أي حاجة تانية بترجع خطأ قبل ما توصل ERPNext
+// 🔒 The dashboard user's write lock: the dashboard never cancels / submits / amends / deletes any transaction, and never
+// changes a Customer Group (ERPNext copies it onto all the customer's invoices). Allowed: Customer / Address / Contact field
+// updates (never docstatus / name / customer_group) incl. disabling a customer; new Address / Contact / Territory and the
+// production records; merging a customer into another (rename_doc + merge on Customer only: ERPNext moves invoices and
+// payments, cancelling nothing); deleting a Customer (only with no transactions — erpDelete checks first) or an Address /
+// Contact. Anything else fails before reaching ERPNext
+export const TRANSACTION_DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Delivery Note", "Stock Entry", "Sales Order"];
 const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // customer_group: لما بيتغير ERPNext بينسخه على كل فواتير العميل (حتى الملغية) - ERPNext copies it onto all of the customer's invoices
-const FORBIDDEN_FIELDS = new Set(["disabled", "docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
+const FORBIDDEN_FIELDS = new Set(["docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
 const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley"]);
+const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
 const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get)$/;
 export class ErpWriteBlocked extends Error {}
@@ -123,16 +158,24 @@ function guardWrite(path: string, init: RequestInit) {
   try {
     body = typeof init.body === "string" ? JSON.parse(init.body) : {};
   } catch {}
+  // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
+  const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
+  if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
   if (plain === "/api/method/frappe.client.set_value") {
-    const doctype = String(body.doctype ?? "");
     const fields = typeof body.fieldname === "string" ? [body.fieldname] : Object.keys((body.fieldname as Record<string, unknown>) ?? {});
-    if (SET_VALUE_DOCTYPES.has(doctype) && fields.length && fields.every((f) => !FORBIDDEN_FIELDS.has(f))) return;
+    if (SET_VALUE_DOCTYPES.has(doctype) && fields.length && fields.every((f) => !FORBIDDEN_FIELDS.has(f)) && (doctype === "Customer" || !fields.includes("disabled")))
+      return;
     throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله يعدّل ${doctype} (${fields.join(", ")})`);
   }
-  const insert = /^\/api\/resource\/([^/]+)$/.exec(plain);
-  if (method === "POST" && insert && INSERT_DOCTYPES.has(insert[1])) return;
+  // الدمج: Customer في Customer بس - merging: Customer into Customer only
+  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true)) return;
+  const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
+  if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
+  if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
   throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله: ${method} ${plain}`);
 }
+// المسح بيعدّي من erpDelete بس (اللي بيتأكد إن العميل مفيش عليه حركات) - deletes go through erpDelete only (which checks first)
+const deleteChecked = new Set<string>();
 
 async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOverride?: string): Promise<T> {
   // يوزر الداشبورد بس (يوزر المناديب SALES_API_* بتاع تطبيق الفواتير له طريقه) - the dashboard user only (the reps' SALES user has its own path)

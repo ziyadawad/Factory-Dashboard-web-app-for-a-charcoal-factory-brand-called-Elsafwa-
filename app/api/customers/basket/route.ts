@@ -4,11 +4,12 @@ import { customerStore } from "@/lib/customer-store";
 import { customerExists, customerRows, invalidateCustomers } from "@/lib/customers";
 import { routeCustomerIds } from "@/lib/customer-drafts";
 import { syncCustomers } from "@/lib/customer-sync";
-import { isGovernorate } from "@/lib/customer-insights";
+import { isGovernorate, isMisfit } from "@/lib/customer-insights";
+import { basketTabsOf, MISSING_TABS } from "@/lib/customer-basket";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type SyncSummary } from "@/lib/customer-types";
-import { erpDelete, erpPost, ErpError } from "@/lib/erp";
+import { customerTransactions, erpDelete, erpPost, ErpError } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 
@@ -65,6 +66,25 @@ export async function GET(request: NextRequest) {
   const store = customerStore();
   if (!store) return NextResponse.json({ enabled: false, basket: [], reviewed: [], acks: [] }, { headers: NO_STORE });
   try {
+    // 🛠️ عميل خط ناقصه موبايل / منطقة / عنوان = بيتمسك في المراجعة (لحد «↩ استرجاع»، حتى لو البيانات اتملت)
+    // A route customer missing mobile / area / address is held in review (until «↩ استرجاع», even once completed)
+    try {
+      const { states } = await store.list();
+      const marked = new Map(states.map((x) => [x.id, x]));
+      const { rows } = await customerRows();
+      const add: { id: string; tabs: string[] }[] = [];
+      for (const r of rows) {
+        if (r.isDistributor || isMisfit(r) || !r.repId) continue;
+        const missing = basketTabsOf(r, undefined, dashboardConfig.customers.status.stoppedDays, true).filter((t) => MISSING_TABS.includes(t));
+        const m = marked.get(r.id);
+        if (missing.length === 0 || m?.state === "keep" || m?.state === "delete") continue;
+        if (m?.state === "hold" && missing.every((t) => m.tabs?.includes(t))) continue;
+        add.push({ id: r.id, tabs: missing });
+      }
+      if (add.length) await store.holdMissing(add);
+    } catch (error) {
+      console.error("[customers] review hold failed:", error instanceof Error ? error.message : error);
+    }
     return NextResponse.json(
       { enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()) },
       { headers: NO_STORE }
@@ -89,6 +109,13 @@ export async function POST(request: NextRequest) {
 
   // اقفل في ERPNext: بعد تأكيد في الشاشة، Customer.disabled = 1 بيوزر المبيعات (محتاج Write على Customer)
   // Lock in ERPNext: after an on-screen confirm, Customer.disabled = 1 as the sales user (needs Write on Customer)
+  // عدد المستندات المربوطة بكل عميل (قراية بس): { ids } → { linked: { id: { doctype: n } } } - linked documents (read-only)
+  if (action === "linked") {
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => clean(x, 200)).filter(Boolean).slice(0, 60) : [];
+    const linked: Record<string, Record<string, number>> = {};
+    for (const id of ids) linked[id] = await customerTransactions(id).catch(() => ({}));
+    return NextResponse.json({ linked }, { headers: NO_STORE });
+  }
   // 🗑️ حذف نهائي (بعد تأكيد في الشاشة): ERPNext بيرفض يمسح عميل عليه مستندات، فبنعد الفواتير والدفعات الأول
   // A permanent delete (after an on-screen confirm): ERPNext refuses a customer with linked documents, so invoices and
   // payments are counted first

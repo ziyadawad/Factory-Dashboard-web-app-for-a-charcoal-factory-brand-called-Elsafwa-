@@ -92,6 +92,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_dup_row (customer_id text PRIMARY KEY, decision text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS customer_basket_state (
      customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
+  `ALTER TABLE customer_basket_state ADD COLUMN IF NOT EXISTS tabs text NOT NULL DEFAULT ''`,
 ];
 const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
 
@@ -134,7 +135,7 @@ export function makeStore(query: Query) {
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),
         q(`SELECT customer_id, reviewed_by, reviewed_at FROM customer_reviewed`),
         q(`SELECT customer_id, problem, ok_by, ok_at FROM customer_problem_ok`),
-        q(`SELECT customer_id, state, set_by, set_at FROM customer_basket_state`),
+        q(`SELECT customer_id, state, set_by, set_at, tabs FROM customer_basket_state`),
         q(`SELECT group_key FROM customer_dup_ok`),
         q(`SELECT customer_id, decision FROM customer_dup_row`),
       ]);
@@ -142,8 +143,11 @@ export function makeStore(query: Query) {
         dupRows: dr.map((x) => ({ id: text(x.customer_id), decision: text(x.decision) })),
         dupOk: dk.map((x) => text(x.group_key)),
         states: st
-          .filter((x) => x.state === "keep" || x.state === "delete")
-          .map((x) => ({ id: text(x.customer_id), state: x.state as BasketState["state"], by: text(x.set_by), at: iso(x.set_at) })),
+          .filter((x) => x.state === "keep" || x.state === "delete" || x.state === "hold")
+          .map((x) => ({
+            id: text(x.customer_id), state: x.state as BasketState["state"], by: text(x.set_by), at: iso(x.set_at),
+            ...(text(x.tabs) ? { tabs: text(x.tabs).split(",") as BasketState["tabs"] } : {}),
+          })),
         acks: a.map((x) => ({ id: text(x.customer_id), problem: text(x.problem), by: text(x.ok_by), at: iso(x.ok_at) })),
         basket: b.map((x) => ({ id: text(x.customer_id), route: text(x.route), reason: text(x.reason), by: text(x.moved_by), at: iso(x.moved_at) })),
         reviewed: r.map((x) => ({ id: text(x.customer_id), by: text(x.reviewed_by), at: iso(x.reviewed_at) })),
@@ -225,6 +229,20 @@ export function makeStore(query: Query) {
         await q(`DELETE FROM ${t} WHERE customer_id = $1`, [drop]);
     },
     // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says
+    // 🛠️ اللي ناقصه بيانات بيتمسك في المراجعة (hold) لحد «↩ استرجاع»؛ عمره ما بيغطي على keep / delete
+    // Customers missing data are held in review until «↩ استرجاع»; never over a keep / delete mark
+    async holdMissing(entries: { id: string; tabs: string[] }[]) {
+      for (let i = 0; i < entries.length; i += 300) {
+        const chunk = entries.slice(i, i + 300).map((e) => ({ customer_id: e.id, tabs: e.tabs.join(",") }));
+        await q(
+          `INSERT INTO customer_basket_state (customer_id, state, set_by, tabs)
+           SELECT x.customer_id, 'hold', 'المراجعة', x.tabs FROM jsonb_to_recordset($1::jsonb) AS x(customer_id text, tabs text)
+           ON CONFLICT (customer_id) DO UPDATE SET tabs = (SELECT string_agg(DISTINCT t, ',') FROM unnest(string_to_array(customer_basket_state.tabs || ',' || EXCLUDED.tabs, ',')) t WHERE t <> '')
+           WHERE customer_basket_state.state = 'hold'`,
+          [JSON.stringify(chunk)]
+        );
+      }
+    },
     async setBasketState(ids: string[], state: BasketState["state"] | null, by: string) {
       if (ids.length === 0) return;
       if (state === null) {

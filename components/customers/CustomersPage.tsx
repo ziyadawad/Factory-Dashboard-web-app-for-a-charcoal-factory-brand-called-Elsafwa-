@@ -24,6 +24,7 @@ import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import SheetCoverage from "./SheetCoverage";
+import GlobalSearch from "./GlobalSearch";
 import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
@@ -1160,6 +1161,7 @@ export default function CustomersPage() {
     keepPreviousData: true,
   });
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
+  const basketIdsRef = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("top");
   const [localNotes, setLocalNotes] = useState<Record<string, CustomerNote | null>>({});
@@ -1189,6 +1191,18 @@ export default function CustomersPage() {
     window.history.pushState({ customer: true }, "", navUrl(target));
     setNav(target);
   }, []);
+  // 🔎 من البحث: يروح لمكان العميل (خطه، أو «🛠️ المراجعة» لو هو فيها، أو الموزعين / عملاء المصنع) ويفتح تفاصيله
+  // From the search: go where the customer is (his route, or the review if he is in it, or distributors / factory) and open him
+  const jumpToCustomer = useCallback(
+    (r: CustomerRow) => {
+      const route = !r.isDistributor && !isMisfit(r) && r.repId ? r.repId : null;
+      if (route) go({ route, view: basketIdsRef.current.has(r.id) ? "basket" : null });
+      else go({ view: r.isDistributor ? "distributors" : "misfits" });
+      openCustomer(r.id);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [go]
+  );
   const closeCustomer = useCallback(() => {
     if ((window.history.state as { customer?: boolean } | null)?.customer) window.history.back();
     else {
@@ -1215,6 +1229,7 @@ export default function CustomersPage() {
   const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
   // 🗑️ السلة بتتحسب من الداتا (lib/customer-basket.ts) + «↩ استرجاع» / «❌ للحذف» بالإيد - the basket is computed + manual marks
   const marks = useMemo(() => new Map<string, BasketMark>((basketData?.states ?? []).map((x) => [x.id, x.state])), [basketData]);
+  const heldTabs = useMemo(() => new Map((basketData?.states ?? []).filter((x) => x.state === "hold").map((x) => [x.id, x.tabs ?? []])), [basketData]);
   // ✓ تمام لكل مشكلة (الـ ✓ القديم على العميل كله مبقاش بيحل حاجة) - ✓ تمام per problem (the old whole-customer ✓ solves nothing now)
   const reviewed = useMemo(() => {
     const m: Acks = new Map();
@@ -1248,12 +1263,13 @@ export default function CustomersPage() {
   const basketTabs = useMemo(() => {
     const m = new Map<string, BasketTab[]>();
     for (const r of rawAll) {
-      const tabs = basketTabsOf(r, marks.get(r.id), stoppedDays, !r.isDistributor && !isMisfit(r) && !!r.repId);
+      const tabs = basketTabsOf(r, marks.get(r.id), stoppedDays, !r.isDistributor && !isMisfit(r) && !!r.repId, heldTabs.get(r.id));
       if (tabs.length) m.set(r.id, tabs);
     }
     return m;
-  }, [rawAll, marks, stoppedDays]);
+  }, [rawAll, marks, stoppedDays, heldTabs]);
   const basketIds = useMemo(() => new Set(Array.from(basketTabs.keys())), [basketTabs]);
+  basketIdsRef.current = basketIds;
   const basketRows = useMemo(() => rawAll.filter((r) => basketTabs.has(r.id)), [rawAll, basketTabs]);
   // الخط بتاع عميل السلة ("" = مش في خط: موزع / عملاء المصنع اللي اتعلّم عليهم «❌ للحذف») - a basket customer's route
   const basketRouteOf = useCallback((r: CustomerRow) => (!r.isDistributor && !isMisfit(r) && r.repId ? r.repId : ""), []);
@@ -1466,6 +1482,45 @@ export default function CustomersPage() {
   const keepInRoute = useCallback((ids: string[]) => void setMark(ids, "keep", "keep"), [setMark]);
   // 👥 «✓ محلات مختلفة» / «🔀 دمج» (بعد تأكيد) - different shops / merge (after a confirm)
   const dupOk = useCallback((groupKey: string) => void postBasket({ action: "dupOk", groupKey, on: true, by: reviewerName() }), [postBasket]);
+  // عدد المستندات المربوطة بكل عميل (قراية بس، قبل الدمج / الحذف) - each customer's linked documents (read-only)
+  const linkedOf = useCallback(async (ids: string[]): Promise<Record<string, Record<string, number>>> => {
+    const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "linked", ids }) });
+    const out = (await res.json().catch(() => ({}))) as { linked?: Record<string, Record<string, number>> };
+    return out.linked ?? {};
+  }, []);
+  // 🔀 دمج كذا عميل في ⭐ (ورا بعض) - merge several customers into ⭐ (one after another)
+  const mergeMany = useCallback(
+    async (keep: CustomerRow, drops: CustomerRow[]) => {
+      let ok = 0;
+      for (const d of drops) if (await postBasket({ action: "merge", keep: keep.id, drop: d.id, by: reviewerName() })) ok += 1;
+      setSyncToast({ tone: ok === drops.length ? "ok" : "err", text: `🔀 اتدمج ${formatNumber(ok)} من ${formatNumber(drops.length)} في «${keep.name}»`, at: Date.now() });
+      void mutate();
+    },
+    [postBasket, mutate]
+  );
+  // ❌ للحذف للمحددين: اللي مفيش عليه حركات = «هيتحذفوا»، اللي عليه = «مينفعش يتحذف — عليه X فاتورة» و«اقفله» بدل كده
+  // To delete: no transactions = the "to delete" tab; with transactions = "can't be deleted — has X invoices" and «اقفله» instead
+  const dupDelete = useCallback(
+    async (list: CustomerRow[]) => {
+      if (list.length === 0) return;
+      const linked = await linkedOf(list.map((r) => r.id));
+      const DOC: Record<string, string> = { "Sales Invoice": "فاتورة", "Payment Entry": "دفعة", "Journal Entry": "قيد", "Delivery Note": "إذن تسليم", "Sales Order": "أمر بيع" };
+      const busy = list.filter((r) => Object.keys(linked[r.id] ?? {}).length);
+      const free = list.filter((r) => !busy.includes(r));
+      const desc = (r: CustomerRow) => Object.entries(linked[r.id] ?? {}).map(([d, n]) => `${n} ${DOC[d] ?? d}`).join("، ");
+      if (free.length && window.confirm(`❌ للحذف (تاب «هيتحذفوا»):\n${free.map((r) => `• ${r.name} — ${r.area ?? "من غير منطقة"}`).join("\n")}`)) await toBasket(free.map((r) => r.id));
+      if (busy.length) {
+        const ask = `مينفعش يتحذفوا — عليهم حركات:\n${busy.map((r) => `• ${r.name}: عليه ${desc(r)}`).join("\n")}\n\nاقفلهم بدل كده؟ (Disabled: بيختفوا من البيع والداشبورد، والفواتير بتفضل)`;
+        if (window.confirm(ask)) {
+          let ok = 0;
+          for (const r of busy) if (await postBasket({ action: "disable", id: r.id, by: reviewerName() })) ok += 1;
+          setSyncToast({ tone: ok === busy.length ? "ok" : "err", text: `🔒 اتقفل ${formatNumber(ok)} عميل في ERPNext`, at: Date.now() });
+          void mutate();
+        }
+      }
+    },
+    [linkedOf, toBasket, postBasket, mutate]
+  );
   // 👥 قرار لصف (على طول + ↶ تراجع): محل مختلف / محتاج مراجعة / ⭐ الأساسي - a per-row decision (at once + undo)
   const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void; at: number } | null>(null);
   useEffect(() => {
@@ -1520,6 +1575,21 @@ export default function CustomersPage() {
   );
   // ===== التعديلات: بتتكتب في ERPNext على طول، واللي فشل بيفضل مستني - edits: written at once; a failure stays pending =====
   const [draftBusy, setDraftBusy] = useState(false);
+  // ✏️ التعديلات اللي لسه متحفظتش (في المتصفح بس لحد «💾 حفظ») - edits not saved yet (browser only until «💾 حفظ»)
+  const [staged, setStaged] = useState<Map<string, DraftFields>>(new Map());
+  const stagedRef = useRef(staged);
+  stagedRef.current = staged;
+  // تحذير قبل ما تقفل الصفحة وفيه تعديلات متحفظتش - warn before leaving with unsaved edits
+  useEffect(() => {
+    if (staged.size === 0) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [staged]);
+  const [savingAll, setSavingAll] = useState(false);
   const draftApi: DraftApi = useMemo(() => {
     const areas = Array.from(new Set([...(data?.territories ?? []), ...(data?.customers ?? []).map((r) => r.area).filter((a): a is string => !!a)])).sort((a, b) =>
       a.localeCompare(b, "ar")
@@ -1528,6 +1598,36 @@ export default function CustomersPage() {
       map: new Map((basketData?.drafts ?? []).map((d) => [d.id, d])),
       areas,
       enabled: !!basketData?.enabled,
+      staged,
+      stage: (id: string, fields: DraftFields) =>
+        setStaged((was) => {
+          const next = new Map(was);
+          next.set(id, { ...(was.get(id) ?? {}), ...fields });
+          return next;
+        }),
+      discard: (id: string, key?: keyof DraftFields) =>
+        setStaged((was) => {
+          const next = new Map(was);
+          const f = { ...(was.get(id) ?? {}) };
+          if (key) delete f[key];
+          if (!key || Object.keys(f).length === 0) next.delete(id);
+          else next.set(id, f);
+          return next;
+        }),
+      // 💾 حفظ: تعديلات العميل ده بتتكتب في ERPNext (وتطلع "✓ اتسجل") - save: this customer's edits are written to ERPNext
+      commit: async (id: string) => {
+        const fields = stagedRef.current.get(id);
+        if (!fields) return true;
+        if (basketIds.has(id)) lastBasketEdit.current = Date.now();
+        const ok = await postBasket({ action: "draft", id, fields, by: reviewerName() });
+        if (ok)
+          setStaged((was) => {
+            const next = new Map(was);
+            next.delete(id);
+            return next;
+          });
+        return ok;
+      },
       save: (id: string, fields: DraftFields) => {
         if (basketIds.has(id)) lastBasketEdit.current = Date.now();
         return postBasket({ action: "draft", id, fields, by: reviewerName() });
@@ -1538,7 +1638,7 @@ export default function CustomersPage() {
       },
       undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
-  }, [data, basketData, postBasket, basketIds]);
+  }, [data, basketData, postBasket, basketIds, staged]);
   // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
   const moveApi: MoveApi = useMemo(() => {
     const label = (k: string) =>
@@ -2002,7 +2102,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-<RouteBasket rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(box === "factory" ? null : box)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} />
+<RouteBasket rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(box === "factory" ? null : box)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
           </div>
         )}
       </>
@@ -2230,7 +2330,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-<RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(routeRep.id)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} />
+<RouteBasket rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(routeRep.id)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2461,7 +2561,7 @@ export default function CustomersPage() {
             />
           )}
           {view === "basket" && (
-            <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} dups={dupsOf(rf)} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} />
+            <RouteBasket rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openCustomer} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} dups={dupsOf(rf)} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
           )}
           {view === "coverage" && <SheetCoverage route={null} routeName={(id) => (id ? routeNames.get(id) ?? id : "من غير خط")} onOpen={openCustomer} save={draftApi.save} by={reviewerName} />}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}
@@ -2492,6 +2592,8 @@ export default function CustomersPage() {
         page={{ id: "customers", title: pillTitle }}
         actions={
           <div className="flex items-center gap-2">
+            {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
+            {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
             {data && <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>}
             <button
               type="button"
@@ -2536,6 +2638,35 @@ export default function CustomersPage() {
               ✕
             </button>
           )}
+        </div>
+      )}
+      {/* ✏️ شريط التعديلات اللي متحفظتش - the unsaved edits bar */}
+      {staged.size > 0 && (
+        <div role="status" className="fixed bottom-28 left-1/2 -translate-x-1/2 z-[86] flex items-center gap-3 rounded-2xl border border-statusAmber/70 bg-card px-4 py-2 shadow-2xl">
+          <span className="text-[15px] font-extrabold text-statusAmber">✏️ {formatNumber(staged.size)} عميل متعدّل ومتحفظش</span>
+          <button
+            type="button"
+            disabled={savingAll}
+            onClick={async () => {
+              setSavingAll(true);
+              try {
+                for (const id of Array.from(stagedRef.current.keys())) await draftApi.commit(id);
+              } finally {
+                setSavingAll(false);
+              }
+            }}
+            className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[14px] font-extrabold disabled:opacity-50"
+          >
+            {savingAll ? "جاري الحفظ..." : staged.size > 1 ? "💾 حفظ الكل" : "💾 حفظ"}
+          </button>
+          <button
+            type="button"
+            disabled={savingAll}
+            onClick={() => window.confirm(`هتلغي تعديلات ${formatNumber(staged.size)} عميل؟`) && setStaged(new Map())}
+            className="px-3 py-1 rounded-xl border border-cardBorder text-gray-300 text-[14px] font-bold hover:bg-white/5"
+          >
+            إلغاء الكل
+          </button>
         </div>
       )}
       {undoToast && (

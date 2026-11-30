@@ -57,6 +57,11 @@ export type DraftApi = {
   map: Map<string, DraftEntry>;
   areas: string[]; // المناطق الموجودة (Territory + اللي في الداتا) - existing areas
   enabled: boolean;
+  // ✏️ التعديل مش بيتحفظ لوحده: بيتحط هنا (أصفر) لحد «💾 حفظ» - an edit is not saved by itself: staged here (amber) until «💾 حفظ»
+  staged: Map<string, DraftFields>;
+  stage: (id: string, fields: DraftFields) => void;
+  commit: (id: string) => Promise<boolean>; // 💾 حفظ تعديلات العميل ده في ERPNext - save this customer's staged edits
+  discard: (id: string, key?: FieldKey) => void; // إلغاء - discard
   save: (id: string, fields: DraftFields) => Promise<boolean>;
   saveMany: (ids: string[], fields: DraftFields) => Promise<boolean>; // نفس التعديل لكذا عميل - the same edit for many
   undo: (id: string) => void;
@@ -139,7 +144,10 @@ function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = 
 function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; api: DraftApi; clamp?: boolean }) {
   const draft = api.map.get(r.id);
   const drafted = draft?.fields[k];
-  const shown = drafted ?? currentOf(r, k);
+  // ✏️ تعديل لسه متحفظش (أصفر + 💾 / ✕) - an edit not saved yet (amber + 💾 / ✕)
+  const staged = api.staged.get(r.id)?.[k];
+  const saved = drafted ?? currentOf(r, k);
+  const shown = staged ?? saved;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(shown);
   const [err, setErr] = useState("");
@@ -151,14 +159,10 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
       return;
     }
     done.current = true;
-    if (v.trim() !== shown.trim()) {
-      // الرجوع للقيمة اللي في ERPNext = شيل التعديل ده - going back to the ERPNext value = drop this edit
-      const same = v.trim() === currentOf(r, k).trim();
-      if (!(await api.save(r.id, { [k]: same ? "" : v.trim() } as DraftFields))) {
-        done.current = false;
-        return;
-      }
-    }
+    // مش بيتكتب في ERPNext هنا: بيتحط مستني «💾 حفظ» (ولو رجع زي ما كان = التعديل بيتشال)
+    // Not written to ERPNext here: staged until «💾 حفظ» (back to what it was = the edit is dropped)
+    if (v.trim() === saved.trim()) api.discard(r.id, k);
+    else api.stage(r.id, { [k]: v.trim() } as DraftFields);
     setEditing(false);
   };
   if (editing) {
@@ -180,7 +184,7 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
   const fromSheet = drafted !== undefined && !!draft?.sheet?.includes(k);
   const edited = drafted !== undefined && !fromSheet;
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0 ${staged !== undefined ? "rounded-lg bg-statusAmber/15 ring-1 ring-statusAmber/60 px-1" : ""}`}>
     <div className="flex items-center justify-center gap-1 min-w-0">
       <button
         type="button"
@@ -201,14 +205,24 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
                 : "اضغط عشان تعدّل"
         }
         className={`min-w-0 max-w-full text-start leading-snug hover:underline decoration-dotted underline-offset-4 ${clamp ? "line-clamp-2 break-words" : "truncate"} ${
-          fromSheet ? "text-sky-300" : edited ? "text-statusAmber font-bold" : shown ? "text-gray-300" : "text-statusRed"
+          staged !== undefined ? "text-statusAmber font-extrabold" : fromSheet ? "text-sky-300" : edited ? "text-statusAmber font-bold" : shown ? "text-gray-300" : "text-statusRed"
         } ${k === "mobile" ? "font-numbers" : ""}`}
         dir={k === "mobile" && shown ? "ltr" : undefined}
       >
         {fromSheet && <span className="me-1 text-[11px] opacity-80">📄</span>}
         {shown || "—"}
       </button>
-      {edited && (
+      {staged !== undefined && (
+        <>
+          <button type="button" onClick={() => void api.commit(r.id)} className="shrink-0 text-[13px] leading-none" title="💾 حفظ في ERPNext" aria-label="حفظ">
+            💾
+          </button>
+          <button type="button" onClick={() => api.discard(r.id, k)} className="shrink-0 text-[12px] text-gray-400 hover:text-white leading-none" title={`إلغاء (يرجع ${saved || "فاضي"})`} aria-label="إلغاء">
+            ✕
+          </button>
+        </>
+      )}
+      {staged === undefined && edited && (
         <button
           type="button"
           onClick={() => void api.save(r.id, { [k]: "" } as DraftFields)}
@@ -1539,13 +1553,13 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 // Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
 // «↩ استرجاع» = forced back to the route, «❌ للحذف» = the "to delete" tab, «🗑️ حذف» there = disable in ERPNext after a confirm
 const TAB_HINT: Record<BasketTab, string> = {
-  mobile: "اكتب الموبايل في الخانة — بيتكتب في ERPNext على طول، ولما بياناته تكمل بيرجع لمنطقته",
-  area: "اختار / اكتب المنطقة (مش المحافظة) — بيتكتب في ERPNext على طول",
-  address: "اكتب العنوان — بيتكتب في ERPNext على طول",
+  mobile: "اكتب الموبايل في الخانة و«💾 حفظ» — بيفضل هنا لحد ما تضغط «↩ استرجاع»",
+  area: "اختار / اكتب المنطقة (مش المحافظة) و«💾 حفظ» — بيفضل هنا لحد «↩ استرجاع»",
+  address: "اكتب العنوان و«💾 حفظ» — بيفضل هنا لحد «↩ استرجاع»",
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
   delete: "قايمة اللي هتحذفهم بنفسك من ERPNext (الداشبورد مش بيمسح). «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
-export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow }: {
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow, reps, onDupDelete, onMergeMany, linkedOf }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
   tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
@@ -1563,12 +1577,60 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   onMerge?: (keep: CustomerRow, drop: CustomerRow) => void; // 🔀 دمج (بعد تأكيد) - merge (after a confirm)
   dupDecisions?: Map<string, string>; // قرار كل صف: distinct / review / main - each row's decision
   onDupRow?: (ids: string[], decision: "distinct" | "review" | "main" | "", group: string[]) => void;
+  reps?: Map<string, CustomersRep>; // المندوب على كل صف (صورة واسم) - the rep on every row (photo and name)
+  onDupDelete?: (rows: CustomerRow[]) => void; // ❌ للحذف للمحددين (بيتأكد من الحركات الأول) - to delete (checks transactions first)
+  onMergeMany?: (keep: CustomerRow, drops: CustomerRow[]) => Promise<void>; // 🔀 دمج المحددين في ⭐ - merge the selected into ⭐
+  linkedOf?: (ids: string[]) => Promise<Record<string, Record<string, number>>>; // عدد المستندات المربوطة (قراية بس) - linked documents (read-only)
 }) {
   const counts = BASKET_TABS.map((t) => ({ ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length }));
   const [picked, setPicked] = useState<BasketTab | "dups" | null>(null);
   const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
   // قايمة القرارات المفتوحة لصف - the open decisions menu of a row
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  // ☑️ تحديد صفوف الأسماء المتكررة (جوه وبين المجموعات، Shift = من لحد) - selecting repeated-name rows (within and across groups, Shift = a range)
+  const [dupSel, setDupSel] = useState<Set<string>>(new Set());
+  const lastPick = useRef<number | null>(null);
+  const dupFlat = useMemo(() => dups.flat(), [dups]);
+  useEffect(() => {
+    // اللي اختفى من المجموعات بيطلع من التحديد - rows gone from the groups leave the selection
+    const live = new Set(dupFlat.map((r) => r.id));
+    setDupSel((was) => (Array.from(was).every((id) => live.has(id)) ? was : new Set(Array.from(was).filter((id) => live.has(id)))));
+  }, [dupFlat]);
+  const toggleDup = (id: string, shift: boolean) => {
+    const idx = dupFlat.findIndex((r) => r.id === id);
+    // بداية المدى لازم تتاخد قبل ما تتغير (الـ setter بيشتغل بعدين) - read the range start before it changes (the setter runs later)
+    const from = lastPick.current;
+    setDupSel((was) => {
+      const next = new Set(was);
+      const on = !was.has(id);
+      if (shift && from !== null) {
+        const [a, b] = [Math.min(from, idx), Math.max(from, idx)];
+        for (let i = a; i <= b; i++) {
+          if (on) next.add(dupFlat[i].id);
+          else next.delete(dupFlat[i].id);
+        }
+      } else if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    lastPick.current = idx;
+  };
+  const selRows = dupFlat.filter((r) => dupSel.has(r.id));
+  const namesList = (list: CustomerRow[]) => list.map((r) => `• ${r.name} — ${r.area ?? "من غير منطقة"}${r.repId && reps?.get(r.repId) ? ` (${reps.get(r.repId)!.name})` : ""}`).join("\n");
+  const [mergeOpen, setMergeOpen] = useState(false);
+  // المندوب على الصف: لافتة الخط + الصورة + الاسم - the rep on a row: route sign + photo + name
+  const repCell = (r: CustomerRow) => {
+    const rep = r.repId ? reps?.get(r.repId) : undefined;
+    return (
+      <span className="inline-flex items-center gap-1.5 min-w-0">
+        <span className="shrink-0 rounded-md px-1.5 text-[12px] font-extrabold text-white" style={{ background: rep?.color ?? "#4B5563" }}>
+          {r.isDistributor ? "موزع" : (routeName?.(r) || "المصنع")}
+        </span>
+        {rep && <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={24} />}
+        <span className="truncate text-[13px] font-bold text-gray-200">{rep?.name ?? "من غير مندوب"}</span>
+      </span>
+    );
+  };
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
@@ -1659,9 +1721,25 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                     <table className="rv-table border-separate border-spacing-0 leading-[1.9]">
                       <thead>
                         <tr>
-                          <th className={th} style={{ width: 70 }}>الأساسي</th>
+                          <th className={th} style={{ width: 34 }}>
+                            <input
+                              type="checkbox"
+                              aria-label="حدد المجموعة"
+                              checked={g.every((r) => dupSel.has(r.id))}
+                              onChange={(e) => setDupSel((was) => {
+                                const next = new Set(was);
+                                for (const r of g) {
+                                  if (e.target.checked) next.add(r.id);
+                                  else next.delete(r.id);
+                                }
+                                return next;
+                              })}
+                              className="accent-brandOrange w-4 h-4"
+                            />
+                          </th>
+                          <th className={th} style={{ width: 60 }}>الأساسي</th>
                           <th className={`${th} text-start`}>الاسم في ERPNext</th>
-                          {routeName && <th className={th} style={{ width: 70 }}>الخط</th>}
+                          <th className={th} style={{ width: 210 }}>الخط والمندوب</th>
                           <th className={th} style={{ width: 130 }}>📍 المنطقة</th>
                           <th className={th} style={{ width: 120 }}>☎️ الموبايل</th>
                           <th className={th} style={{ width: "20%" }}>🏠 العنوان</th>
@@ -1674,7 +1752,17 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                         {g.map((r) => {
                           const isKeep = r.id === keepId;
                           return (
-                            <tr key={r.id} className={isKeep ? "bg-statusGreen/10" : "hover:bg-white/5"}>
+                            <tr key={r.id} className={dupSel.has(r.id) ? "bg-brandOrange/15" : isKeep ? "bg-statusGreen/10" : "hover:bg-white/5"}>
+                              <td className={td}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`حدد ${r.name}`}
+                                  checked={dupSel.has(r.id)}
+                                  onChange={() => undefined}
+                                  onClick={(e) => toggleDup(r.id, e.shiftKey)}
+                                  className="accent-brandOrange w-4 h-4"
+                                />
+                              </td>
                               <td className={td}>
                                 <button
                                   type="button"
@@ -1694,7 +1782,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                                   <span className="ms-1 inline-block rounded-full border border-statusAmber/60 bg-statusAmber/15 px-2 text-[11px] font-extrabold text-statusAmber align-middle">محتاج مراجعة</span>
                                 )}
                               </td>
-                              {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(r) || "—"}</td>}
+                              <td className={`${td} text-start`}>{repCell(r)}</td>
                               <td className={`${td} text-gray-300`}>{r.area ?? "—"}</td>
                               <td className={`${td} text-gray-300 font-numbers`} dir="ltr">{r.mobile ?? "—"}</td>
                               <td className={`${td} text-gray-300`} title={r.address ?? ""}>{r.addr?.line1 || r.address || "—"}</td>
@@ -1783,6 +1871,11 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                       {r.name}
                     </button>
                     {missingChips(r) && <span className="block text-[11px] text-gray-500" title="ناقصه كمان">ناقص كمان: {missingChips(r)}</span>}
+                    {((tab === "mobile" && r.mobile) || (tab === "area" && r.areaKey) || (tab === "address" && (r.address || r.gps))) && (
+                      <span className="mt-0.5 inline-block rounded-full border border-statusGreen/60 bg-statusGreen/15 px-2 text-[11px] font-extrabold text-statusGreen" title="البيانات اتملت — اضغط «↩ استرجاع» عشان يرجع لمنطقته">
+                        ✓ اتملا — ↩ استرجاع
+                      </span>
+                    )}
                     <MovedBadge r={r} api={moves} />
                   </td>
                   {routeName && <td className={`${td} text-gray-200 font-bold`}>{routeName(r) || "—"}</td>}
@@ -1805,6 +1898,17 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                   </td>
                   <td className={td}>
                     <div className="flex items-center gap-1 justify-end">
+                      {/* ✏️ تعديلات الصف ده لسه متحفظتش - this row's edits are not saved yet */}
+                      {drafts.staged.has(r.id) && (
+                        <>
+                          <button type="button" onClick={() => void drafts.commit(r.id)} className={`${act} border-statusAmber/70 bg-statusAmber/15 text-statusAmber hover:bg-statusAmber/25`}>
+                            💾 حفظ
+                          </button>
+                          <button type="button" onClick={() => drafts.discard(r.id)} className={`${act} border-cardBorder text-gray-300 hover:bg-white/5`}>
+                            إلغاء
+                          </button>
+                        </>
+                      )}
                       {del ? (
                         <>
                           <button type="button" disabled={!enabled} onClick={() => onUnstate([r.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`} title="يرجع زي ما الداتا بتقول">
@@ -1834,6 +1938,70 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
           </table>
         )}
       </div>
+      {/* ☑️ شريط المحددين في الأسماء المتكررة - the selected repeated-name rows bar */}
+      {tab === "dups" && selRows.length > 0 && (
+        <div className="shrink-0 sticky bottom-0 z-[3] flex flex-wrap items-center gap-2 rounded-2xl border border-brandOrange/60 bg-card px-3 py-2 shadow-2xl">
+          <span className="text-[14px] font-extrabold text-white">☑️ {formatNumber(selRows.length)} محددين</span>
+          {cfg.allowDestructive && (
+            <button type="button" disabled={!enabled || selRows.length < 2} onClick={() => setMergeOpen(true)} className={`${bulkBtn} border-statusAmber/60 text-statusAmber hover:bg-statusAmber/10`}>
+              🔀 دول نفس العميل — ادمجهم
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => {
+              if (!window.confirm(`✓ محلات مختلفة (بيطلعوا من المجموعات):\n${namesList(selRows)}`)) return;
+              onDupRow?.(selRows.map((r) => r.id), "distinct", dupFlat.map((r) => r.id));
+              setDupSel(new Set());
+            }}
+            className={`${bulkBtn} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}
+          >
+            ✓ محلات مختلفة
+          </button>
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => {
+              onDupDelete?.(selRows);
+              setDupSel(new Set());
+            }}
+            className={`${bulkBtn} border-statusRed/50 text-statusRed hover:bg-statusRed/10`}
+          >
+            ❌ للحذف
+          </button>
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => {
+              if (!window.confirm(`🛠️ محتاج مراجعة:\n${namesList(selRows)}`)) return;
+              onDupRow?.(selRows.map((r) => r.id), "review", dupFlat.map((r) => r.id));
+              setDupSel(new Set());
+            }}
+            className={`${bulkBtn} border-statusAmber/50 text-statusAmber hover:bg-statusAmber/10`}
+          >
+            🛠️ محتاج مراجعة
+          </button>
+          <button type="button" onClick={() => setDupSel(new Set())} className="ms-auto text-[13px] text-gray-400 hover:text-white">
+            ✕ شيل التحديد
+          </button>
+        </div>
+      )}
+      {mergeOpen && onMergeMany && (
+        <MergeDialog
+          rows={selRows}
+          reps={reps}
+          routeName={routeName}
+          linkedOf={linkedOf}
+          defaultKeep={selRows.find((r) => dupDecisions?.get(r.id) === "main")?.id ?? selRows.slice().sort((a, b) => b.all.invoices - a.all.invoices)[0]?.id}
+          onClose={() => setMergeOpen(false)}
+          onConfirm={async (keep, drops) => {
+            await onMergeMany(keep, drops);
+            setMergeOpen(false);
+            setDupSel(new Set());
+          }}
+        />
+      )}
       <BulkBar count={tab === "dups" ? 0 : ids.length} onClear={sel.clear}>
         {del ? (
           <button
@@ -1876,6 +2044,22 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             </button>
           </>
         )}
+        {/* ✏️ حفظ الكل للتعديلات المتحفظتش - save all staged edits */}
+        {Array.from(drafts.staged.keys()).length > 0 && (
+          <button
+            type="button"
+            disabled={!drafts.enabled}
+            onClick={async () => {
+              const stagedIds = Array.from(drafts.staged.keys());
+              let ok = 0;
+              for (const id of stagedIds) if (await drafts.commit(id)) ok += 1;
+              if (ok === stagedIds.length) sel.clear();
+            }}
+            className={`${bulkBtn} border-statusAmber/70 bg-statusAmber/15 text-statusAmber hover:bg-statusAmber/25`}
+          >
+            💾 حفظ الكل ({formatNumber(Array.from(drafts.staged.keys()).length)})
+          </button>
+        )}
         {moves && (
           <MoveButton
             ids={ids}
@@ -1899,6 +2083,97 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
         />
       </BulkBar>
     </div>
+  );
+}
+
+// ===== 🔀 دمج: تختار ⭐ وبتشوف بالظبط هيحصل إيه، وعدد المستندات المربوطة بكل واحد قبل التأكيد =====
+// Merge: pick ⭐ and see exactly what will happen, with each one's linked documents count, before confirming
+const DOC_AR: Record<string, string> = { "Sales Invoice": "فاتورة", "Payment Entry": "دفعة", "Journal Entry": "قيد", "Delivery Note": "إذن تسليم", "Sales Order": "أمر بيع" };
+function MergeDialog({ rows, reps, routeName, linkedOf, defaultKeep, onClose, onConfirm }: {
+  rows: CustomerRow[];
+  reps?: Map<string, CustomersRep>;
+  routeName?: (r: CustomerRow) => string;
+  linkedOf?: (ids: string[]) => Promise<Record<string, Record<string, number>>>;
+  defaultKeep?: string;
+  onClose: () => void;
+  onConfirm: (keep: CustomerRow, drops: CustomerRow[]) => Promise<void>;
+}) {
+  const [keepId, setKeepId] = useState(defaultKeep ?? rows[0]?.id);
+  const [linked, setLinked] = useState<Record<string, Record<string, number>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let off = false;
+    linkedOf?.(rows.map((r) => r.id)).then((x) => !off && setLinked(x)).catch(() => !off && setLinked({}));
+    return () => {
+      off = true;
+    };
+  }, [rows, linkedOf]);
+  const keep = rows.find((r) => r.id === keepId) ?? rows[0];
+  const drops = rows.filter((r) => r.id !== keep.id);
+  const docs = (id: string) => {
+    const l = linked?.[id];
+    if (!linked) return "…";
+    const parts = Object.entries(l ?? {}).map(([d, n]) => `${formatNumber(n)} ${DOC_AR[d] ?? d}`);
+    return parts.length ? parts.join("، ") : "مفيش مستندات";
+  };
+  const fills = (d: CustomerRow) =>
+    [!keep.mobile && d.mobile ? "الموبايل" : "", !keep.areaKey && d.area ? "المنطقة" : "", !(keep.addr?.line1 || keep.address) && (d.addr?.line1 || d.address) ? "العنوان" : ""].filter(Boolean);
+  return createPortal(
+    <div className="fixed inset-0 z-[96] flex items-center justify-center bg-black/70 p-4" dir="rtl" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="w-[min(760px,96vw)] max-h-[90vh] overflow-y-auto rounded-2xl border border-cardBorder bg-card p-4 shadow-2xl">
+        <h3 className="text-[19px] font-extrabold text-white">🔀 دول نفس العميل — ادمجهم</h3>
+        <p className="text-[13px] text-gray-400 mt-1">اختار الأساسي ⭐ (اللي هيفضل). الدمج بيحصل في ERPNext بـ Rename + Merge: الفواتير والدفعات بتتنقل للأساسي زي ما هي، من غير ما حاجة تتلغي.</p>
+        <div className="mt-3 flex flex-col gap-1.5">
+          {rows.map((r) => {
+            const rep = r.repId ? reps?.get(r.repId) : undefined;
+            return (
+              <label key={r.id} className={`flex items-center gap-2 rounded-xl border px-2 py-1.5 cursor-pointer ${r.id === keep.id ? "border-brandYellow/70 bg-brandYellow/10" : "border-cardBorder hover:bg-white/5"}`}>
+                <input type="radio" name="keep" checked={r.id === keep.id} onChange={() => setKeepId(r.id)} className="accent-brandOrange" />
+                <span className="text-[18px] leading-none">{r.id === keep.id ? "⭐" : "·"}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate text-[14px] font-bold text-white">{r.name}</span>
+                  <span className="block truncate text-[12px] text-gray-400">
+                    {routeName?.(r) || "المصنع"} · {rep?.name ?? "من غير مندوب"} · {r.area ?? "من غير منطقة"} · {r.mobile ?? "من غير موبايل"}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[12px] font-bold text-gray-300">{docs(r.id)}</span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="mt-3 rounded-xl border border-statusAmber/50 bg-statusAmber/10 p-3 text-[13px] text-gray-100 leading-[1.9]">
+          <p className="font-extrabold text-statusAmber">اللي هيحصل بالظبط:</p>
+          {drops.map((d) => (
+            <p key={d.id}>
+              • «{d.name}»: {fills(d).length ? `${fills(d).join(" و")} بيتنسخ لـ «${keep.name}»، ` : ""}
+              {linked ? `${docs(d.id)} بيتنقلوا لـ «${keep.name}» (من غير إلغاء)` : "المستندات بتتنقل…"}، وبعدين «{d.name}» بيتشال من ERPNext.
+            </p>
+          ))}
+          <p className="text-gray-400 mt-1">⚠ الدمج مالوش رجوع من الداشبورد. ERPNext بيكتب اسم الأساسي على المستندات المنقولة.</p>
+        </div>
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button type="button" disabled={busy} onClick={onClose} className="px-4 py-1.5 rounded-xl border border-cardBorder text-gray-200 font-bold hover:bg-white/5">
+            إلغاء
+          </button>
+          <button
+            type="button"
+            disabled={busy || !linked || drops.length === 0}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onConfirm(keep, drops);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="px-4 py-1.5 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold disabled:opacity-50"
+          >
+            {busy ? "جاري الدمج..." : `🔀 ادمج ${formatNumber(drops.length)} في ⭐ «${keep.name}»`}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 
