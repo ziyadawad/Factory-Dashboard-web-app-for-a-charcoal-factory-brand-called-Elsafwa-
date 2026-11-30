@@ -841,11 +841,14 @@ export const dashboardConfig = {
     },
     // ===== عجلة المناطق في صفحة الخط - the areas wheel on a route page =====
     wheel: {
-      minCustomers: 3, // منطقة فيها أقل من كده = بتدخل شريحة "مناطق صغيرة" - fewer customers = grouped into "مناطق صغيرة"
+      minCustomers: 2, // منطقة فيها عميل واحد بس = بتدخل شريحة "مناطق صغيرة" (الباقي كل منطقة شريحة) - a 1-customer area goes into "small areas"
       // ألوان النشاط دي للقايمة جنب العجلة بس (العجلة بلون الخط) - these activity colors are for the list beside the wheel only
       greenActiveShare: 0.4, // نسبة النشطين من كده وفوق = أخضر - an active share from this up = green
       amberLiveShare: 0.4, // (نشط + مش نشط) من كده وفوق = كهرماني، وأقل = أحمر - (active + not active) from this up = amber, else red
       spinSeconds: 60, // لفة كاملة - one full turn
+      // العجلة بتلف؟ false = ثابتة، والكلام اللي برّه في عمودين جنبها (لو بتلف الكلام اللي برّه بيستخبى، والمفتاح تحتها بيكفي)
+      // Does the wheel spin? false = still, with the outside labels in two columns beside it (spinning hides the outside labels)
+      spin: false,
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,
@@ -858,6 +861,9 @@ export const dashboardConfig = {
       "القاهرة", "الجيزة", "القليوبية", "الشرقية", "الإسكندرية", "المنوفية", "الغربية", "الدقهلية", "البحيرة", "كفر الشيخ", "دمياط",
       "بورسعيد", "الإسماعيلية", "السويس", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "مطروح",
     ] as string[],
+    // محافظات بتتعد "منطقة" لو مفيش منطقة أدق (Territory أو مدينة العنوان = المحافظة نفسها): بتظهر شريحة باسمها في العجلة
+    // Governorates that count as the area when nothing finer exists (Territory or address city = the governorate itself)
+    governorateAsArea: ["الشرقية"] as string[],
     // زرار "🛠️ مراجعة وتصحيح" في هيدر كل خط (بعدده). false = يستخبى لما المراجعة تخلص - the review button in each route header
     showReview: true,
     // أسباب النقل للسلة (السلة بتخبي العميل من الداشبورد بس، ERPNext مش بيتغير) - reasons for moving to the basket (dashboard only)

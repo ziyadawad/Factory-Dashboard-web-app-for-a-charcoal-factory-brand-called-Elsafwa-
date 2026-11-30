@@ -9,7 +9,7 @@ import { loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
-import { isGovernorate, moveRow } from "./customer-insights";
+import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
 import { aliasText } from "./rep-alias";
 
@@ -215,7 +215,12 @@ async function loadModel(): Promise<Model> {
     // المنطقة = Territory، ولو هو محافظة (أو فاضي) = مدينة العنوان، ولو هي كمان محافظة = من غير منطقة (المحافظة في عمودها)
     // The area = the Territory; a governorate (or empty) one falls back to the address city; a governorate city = no area
     const city = a?.city?.trim() || null;
-    const area = (territory && !isGovernorate(territory) ? territory : null) || (city && !isGovernorate(city) ? city : null);
+    // ...ولو مفيش أدق: المحافظة نفسها لو هي من customers.governorateAsArea (زي "الشرقية") - else the governorate itself when listed
+    const area =
+      (territory && !isGovernorate(territory) ? territory : null) ||
+      (city && !isGovernorate(city) ? city : null) ||
+      (territory && govAsArea(territory) ? territory : null) ||
+      (city && govAsArea(city) ? city : null);
     const areaKey = area ? normalizeArabic(area) : "";
     if (areaKey) {
       const spell = areaSpellings.get(areaKey) ?? new Map<string, number>();
@@ -488,7 +493,8 @@ export function patchCustomer(id: string, p: CustomerPatch) {
   }
   const territory = row.territory && !GENERIC_TERRITORY.has(row.territory) && !isGovernorate(row.territory) ? row.territory : null;
   const city = row.addr?.city && !isGovernorate(row.addr.city) ? row.addr.city : null;
-  row.area = territory || city;
+  const gov = [row.territory, row.addr?.city].find((v) => v && govAsArea(v)) ?? null;
+  row.area = territory || city || gov;
   row.areaKey = row.area ? normalizeArabic(row.area) : "";
 }
 // عميل جديد اتعمل في ERPNext: التحميل الجاي من الأول - a new ERPNext customer: the next load starts from scratch

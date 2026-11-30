@@ -9,6 +9,9 @@ const T = dashboardConfig.customers.insights;
 const govKey = (v: string) => normalizeArabic(v).replace(/^محافظه/, "").replace(/^ال/, "");
 const GOVERNORATES = new Set(dashboardConfig.customers.governorates.map(govKey));
 export const isGovernorate = (v: string | null | undefined) => !!v && GOVERNORATES.has(govKey(v));
+// المحافظة اللي بتتعد منطقة لو مفيش أدق منها (customers.governorateAsArea) - a governorate that counts as the area when nothing finer exists
+const GOV_AS_AREA = new Set(dashboardConfig.customers.governorateAsArea.map(govKey));
+export const govAsArea = (v: string | null | undefined) => !!v && GOV_AS_AREA.has(govKey(v));
 export const NO_REP = "__none__";
 export const DISTRIBUTORS = "__dist__"; // رابط لصفحة الموزعين - a link to the distributors page
 
