@@ -2189,6 +2189,7 @@ export default function CustomersPage() {
               {nav.area === null && !query.trim() ? (
                 // ===== عجلة المناطق - the areas wheel =====
                 <AreasWheel
+                  glow={routeRep.color}
                   slices={areaSlices(wheelRows, smallKeys)}
                   center={
                     <>

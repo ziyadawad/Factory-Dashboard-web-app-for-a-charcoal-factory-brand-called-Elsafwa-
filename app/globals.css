@@ -940,3 +940,16 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .rv-label { display: none; }
   .rv-act { width: 212px; }
 }
+
+/* عجلة المناطق: الإضاءة اللي وراها بتتنفس (6 ثواني) - the areas wheel: the glow behind it breathes (6 s) */
+.areas-glow {
+  opacity: 0.25;
+  animation: aw-breathe 6s ease-in-out infinite alternate;
+}
+@keyframes aw-breathe {
+  from { opacity: 0.18; }
+  to { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .areas-glow { animation: none; }
+}

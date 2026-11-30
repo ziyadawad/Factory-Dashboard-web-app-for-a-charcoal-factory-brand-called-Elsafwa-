@@ -845,10 +845,8 @@ export const dashboardConfig = {
       // ألوان النشاط دي للقايمة جنب العجلة بس (العجلة بلون الخط) - these activity colors are for the list beside the wheel only
       greenActiveShare: 0.4, // نسبة النشطين من كده وفوق = أخضر - an active share from this up = green
       amberLiveShare: 0.4, // (نشط + مش نشط) من كده وفوق = كهرماني، وأقل = أحمر - (active + not active) from this up = amber, else red
-      spinSeconds: 60, // لفة كاملة - one full turn
-      // العجلة بتلف؟ false = ثابتة، والكلام اللي برّه في عمودين جنبها (لو بتلف الكلام اللي برّه بيستخبى، والمفتاح تحتها بيكفي)
-      // Does the wheel spin? false = still, with the outside labels in two columns beside it (spinning hides the outside labels)
-      spin: false,
+      spinSeconds: 90, // لفة كاملة (بتقف لما الماوس عليها، ومن غير لف لو الجهاز على "قلل الحركة") - one full turn
+      spin: true, // false = العجلة ثابتة - a still wheel
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,
