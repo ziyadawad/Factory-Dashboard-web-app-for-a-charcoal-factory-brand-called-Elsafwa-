@@ -108,7 +108,8 @@ async function erpRequest<T>(path: string, url: URL, init: RequestInit): Promise
 // Address / Contact / Territory (for those fields), and the production records (Kiln Exit / Trolley). Anything else
 // (cancel / submit / delete / rename / merge / save / another insert) fails before reaching ERPNext
 const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
-const FORBIDDEN_FIELDS = new Set(["disabled", "docstatus", "name", "amended_from", "is_cancelled"]);
+// customer_group: لما بيتغير ERPNext بينسخه على كل فواتير العميل (حتى الملغية) - ERPNext copies it onto all of the customer's invoices
+const FORBIDDEN_FIELDS = new Set(["disabled", "docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
 const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley"]);
 // الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
 const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get)$/;

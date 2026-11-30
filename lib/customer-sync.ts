@@ -182,14 +182,11 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
     }
   }
   // ----- النوع ← Customer Group - the type → the Customer Group -----
+  // 🔒 Customer Group عمره ما بيتغير من الداشبورد: ERPNext بينسخ المجموعة الجديدة على كل فواتير العميل (حتى الملغية)
+  // 🔒 The Customer Group is never changed from the dashboard: ERPNext copies a new group onto all of the customer's invoices
   if (fields.segment) {
     const g = groupFor()[fields.segment as "جملة" | "قطاعي"];
-    if (!g) fail(["segment"], `مفيش Customer Group مربوطة بـ "${fields.segment}"`);
-    else if ((cust.customer_group ?? "") !== g) {
-      cu.customer_group = g;
-      custKeys.add("segment");
-      chg("segment", "segment", cust.customer_group ?? "", g);
-    }
+    if ((cust.customer_group ?? "") !== g) fail(["segment"], "🔒 Customer Group مقفول: لما بيتغير، ERPNext بينسخه على كل فواتير العميل (حتى الملغية) — بيتغير من ERPNext بس");
   }
   // ----- المندوب ← Sales Team + التثبيت - the rep → the Sales Team + the pin -----
   let pin: string | undefined;
@@ -204,12 +201,8 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
         chg("rep", "Sales Team", team.map((t) => t.sales_person).join("، "), "—");
       }
     } else if (rep === MOVE_DIST) {
-      const g = cfg.distributorGroups.find((x) => ctx.groups.has(x));
-      if (g && cust.customer_group !== g) {
-        cu.customer_group = g;
-        custKeys.add("rep");
-        chg("rep", "Customer Group", cust.customer_group ?? "", g);
-      } else if (!g) notes.push(`مجموعة الموزعين (${cfg.distributorGroups.join("، ")}) مش موجودة في ERPNext — اتثبت في الداشبورد بس`);
+      // موزع = في الداشبورد بس (مجموعة العميل مقفولة) - a distributor = dashboard only (the customer group is locked)
+      notes.push("اتثبت موزع في الداشبورد بس (مجموعة العميل بتتغير من ERPNext)");
     } else {
       const sp = ctx.salesPersons.get(rep);
       if (!sp) notes.push(`${repLabel(rep)} ملوش Sales Person في ERPNext — اتثبت في الداشبورد بس`);
@@ -323,15 +316,11 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
   // ----- حفظ العميل مرة واحدة - one customer save -----
   let saveFailed = false;
   if (Object.keys(cu).length) {
-    // مجموعته الحالية رئيسية (زي "عملاء مصنع التعبئة") = ERPNext مش بيحفظه: بتتغير للفرعية بتاعة نوعه (جملة / قطاعي)
-    // His current group is a group node: ERPNext won't save him, so it becomes the child group of his type
-    if (cu.customer_group === undefined && cust.customer_group && ctx.groupNodes.has(cust.customer_group)) {
-      const g = segment ? groupFor()[segment] : undefined;
-      if (g && ctx.groups.has(g)) {
-        cu.customer_group = g;
-        chg("segment", "Customer Group", cust.customer_group, `${g} (كانت مجموعة رئيسية ERPNext مش بيقبلها)`);
-      }
-    }
+    // 🔒 كان هنا "تصليح" المجموعة الرئيسية (عملاء مصنع التعبئة ← تجزئة / كبار العملاء) — اتشال: ERPNext كان بينسخ المجموعة
+    // على كل فواتير العميل. عميل في مجموعة رئيسية: حفظه بيفشل برسالة ERPNext وبيفضل مستني (العنوان / الـ Contact بيتكتبوا عادي)
+    // 🔒 The group-node "fix" used to live here; removed: ERPNext copied the group onto all of the customer's invoices. A customer in
+    // a group node now fails to save with ERPNext's message and stays pending (his Address / Contact are still written)
+    void segment;
     try {
       await setValue("Customer", id, cu);
       if (typeof cu.territory === "string") patch.territory = cu.territory;
