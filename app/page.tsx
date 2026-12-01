@@ -32,7 +32,7 @@ import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
 import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
 import { DashboardData, ProductionData, SalesReps } from "@/lib/types";
 import { useSelectedMonth } from "@/lib/use-selected-month";
-import MonthPicker from "@/components/customers/MonthPicker";
+import MonthPickerOverlay from "@/components/customers/MonthPickerOverlay";
 import { OfflineCard } from "@/components/OfflineBadge";
 import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -109,6 +109,8 @@ export default function Dashboard() {
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   // منتقي الشهر مفتوح = التقليب واقف (لو مش متثبتة) - picker open = rotation paused (unless pinned)
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  // مرجع ستاك لينكات المناديب — منتقي الشهر بيتوسط تحته جوه الهيدر - ref of the rep links stack the picker centers under
+  const salesLinksRef = useRef<HTMLDivElement>(null);
   // مبيعات المناديب للشهر المختار: بتتسأل بس وصفحة المبيعات ظاهرة (نفس تحديث الداشبورد)
   // Reps sales for the picked month: fetched only while the sales page is shown (same cadence as the dashboard)
   const { data: salesMonth, isValidating: salesMonthLoading } = usePolling<SalesReps | null>(
@@ -611,7 +613,7 @@ export default function Dashboard() {
                 The production page: the operator button with the month summary under it (stacked, so the clock stays visible) */}
             {/* صفحة المناديب: "📱 أبلكيشن المناديب" (QR) وتحته "👥 العملاء" (صفحة /customers كاملة) - the rep app QR, with the customers page under it */}
             {pageId === "sales" && (
-              <div className="flex flex-col items-stretch gap-1">
+              <div ref={salesLinksRef} className="flex flex-col items-stretch gap-1">
                 <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />
                 {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
                 <Link
@@ -622,12 +624,8 @@ export default function Dashboard() {
                 >
                   👥 العملاء
                 </Link>
-              </div>
-            )}
-            {/* منتقي الشهر overlay absolute تحت الشمال (تحت أزرار الصفحات): بره الـ flow فمش بيحرك حاجة - overlay picker, moves nothing */}
-            {pageId === "sales" && (
-              <div className="absolute bottom-0 left-6 translate-y-1/2 z-30">
-                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} />
+                {/* منتقي الشهر overlay متوسطة تحت ستاك اللينكات وجوه الهيدر - picker overlay centered under the links, inside the header */}
+                <MonthPickerOverlay anchorRef={salesLinksRef} value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} />
               </div>
             )}
             {pageId === "production" && (

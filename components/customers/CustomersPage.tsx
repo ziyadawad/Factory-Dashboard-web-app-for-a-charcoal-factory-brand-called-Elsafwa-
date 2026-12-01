@@ -26,7 +26,7 @@ import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import SheetCoverage from "./SheetCoverage";
 import GlobalSearch from "./GlobalSearch";
-import MonthPicker from "./MonthPicker";
+import MonthPickerOverlay from "./MonthPickerOverlay";
 import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
@@ -1163,6 +1163,8 @@ function CustomersSkeleton() {
 
 export default function CustomersPage() {
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
+  // مرجع مجموعة "آخر تحديث" + زرار التحديث — منتقي الشهر بيتوسط تحتها - ref of the "last updated" + refresh group the picker centers under
+  const refreshAnchorRef = useRef<HTMLDivElement>(null);
 
   const { data, error, isLoading, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
     refreshInterval: REFRESH_MS,
@@ -2613,23 +2615,23 @@ export default function CustomersPage() {
             <div className="flex items-center gap-2">
               {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
               {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
-              {data && <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>}
-              <button
-                type="button"
-                onClick={() => mutate()}
-                className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
-                title="تحديث"
-                aria-label="تحديث"
-              >
-                <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
-              </button>
+              {/* مجموعة "آخر تحديث" + التحديث: منتقي الشهر overlay متوسطة تحتها وجوه الهيدر - the refresh group; the picker overlays centered under it, inside the header */}
+              {data && (
+                <div ref={refreshAnchorRef} className="flex items-center gap-2">
+                  <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
+                  <button
+                    type="button"
+                    onClick={() => mutate()}
+                    className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
+                    title="تحديث"
+                    aria-label="تحديث"
+                  >
+                    <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
+                  </button>
+                  <MonthPickerOverlay anchorRef={refreshAnchorRef} value={selectedMonth} onChange={setSelectedMonth} />
+                </div>
+              )}
             </div>
-            {/* منتقي الشهر overlay absolute: خارج الـ flow فمش بيحرك أي حاجة في الهيدر - the picker is an overlay, moves nothing */}
-            {data && (
-              <div className="absolute bottom-0 left-6 translate-y-1/2 z-30">
-                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
-              </div>
-            )}
           </>
         }
       />

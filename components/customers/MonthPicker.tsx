@@ -14,14 +14,15 @@ const AR_MONTHS = [
 const POPOVER_W = 256;
 const POPOVER_H = 320;
 
-interface MonthPickerProps {
+export interface MonthPickerProps {
   value: string; // YYYY-MM format
   onChange: (month: string) => void;
   className?: string;
   onOpenChange?: (open: boolean) => void; // عشان التقليب يوقف وهو مفتوح - lets the carousel pause while open
+  compact?: boolean; // نسخة أصغر (~20px) لما المساحة ضيقة - smaller variant when space is tight
 }
 
-export default function MonthPicker({ value, onChange, className = "", onOpenChange }: MonthPickerProps) {
+export default function MonthPicker({ value, onChange, className = "", onOpenChange, compact = false }: MonthPickerProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -94,13 +95,15 @@ export default function MonthPicker({ value, onChange, className = "", onOpenCha
         type="button"
         onClick={toggle}
         title={!isCurrentMonth ? `عرض بيانات: ${displayValue}` : undefined}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[12px] font-bold leading-5 transition-colors whitespace-nowrap ${
+        className={`flex items-center gap-1 rounded-lg border font-bold whitespace-nowrap transition-colors ${
+          compact ? "px-1.5 py-0 text-[11px] leading-4" : "px-2 py-0.5 text-[12px] leading-5"
+        } ${
           isCurrentMonth
             ? "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
             : "border-brandOrange/60 bg-brandOrange/15 text-brandOrange"
         }`}
       >
-        <Calendar size={13} className="text-brandOrange" />
+        <Calendar size={compact ? 12 : 13} className="text-brandOrange" />
         <span>{displayValue}</span>
       </button>
 
