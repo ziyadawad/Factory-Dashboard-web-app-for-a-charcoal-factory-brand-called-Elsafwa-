@@ -622,8 +622,12 @@ export default function Dashboard() {
                 >
                   👥 العملاء
                 </Link>
-                {/* منتقي الشهر تحت اللينكين (نفس منتقي صفحة العملاء) - the month picker under the links (same picker as customers) */}
-                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} className="flex justify-center" />
+              </div>
+            )}
+            {/* منتقي الشهر overlay absolute تحت الشمال (تحت أزرار الصفحات): بره الـ flow فمش بيحرك حاجة - overlay picker, moves nothing */}
+            {pageId === "sales" && (
+              <div className="absolute bottom-0 left-6 translate-y-1/2 z-30">
+                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} />
               </div>
             )}
             {pageId === "production" && (

@@ -2609,29 +2609,28 @@ export default function CustomersPage() {
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
         actions={
-          // عمود واحد بيصغّر مع الشاشة: البحث بيستنى، وتحت 1280 "آخر تحديث" بيستخبى والأيقونة تفضل
-          // One shrinking column: the search flexes, and under 1280px the "آخر تحديث" text hides (icon stays)
-          <div className="flex items-center gap-2 min-w-0">
-            {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
-            {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
+          <>
+            <div className="flex items-center gap-2">
+              {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
+              {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
+              {data && <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>}
+              <button
+                type="button"
+                onClick={() => mutate()}
+                className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
+                title="تحديث"
+                aria-label="تحديث"
+              >
+                <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+            {/* منتقي الشهر overlay absolute: خارج الـ flow فمش بيحرك أي حاجة في الهيدر - the picker is an overlay, moves nothing */}
             {data && (
-              <div className="flex flex-col items-end gap-1 shrink-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-gray-400 text-[13px] whitespace-nowrap max-[1279px]:hidden">آخر تحديث {formatTime12(data.updatedAt)}</span>
-                  <button
-                    type="button"
-                    onClick={() => mutate()}
-                    className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
-                    title="تحديث"
-                    aria-label="تحديث"
-                  >
-                    <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
-                  </button>
-                </div>
+              <div className="absolute bottom-0 left-6 translate-y-1/2 z-30">
                 <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
               </div>
             )}
-          </div>
+          </>
         }
       />
 

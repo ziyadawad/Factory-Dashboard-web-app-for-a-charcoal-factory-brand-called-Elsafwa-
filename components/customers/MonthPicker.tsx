@@ -93,15 +93,15 @@ export default function MonthPicker({ value, onChange, className = "", onOpenCha
         ref={buttonRef}
         type="button"
         onClick={toggle}
-        className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-cardBorder bg-card text-gray-200 hover:bg-white/5 text-[12px] font-bold leading-6 transition-colors whitespace-nowrap"
+        title={!isCurrentMonth ? `عرض بيانات: ${displayValue}` : undefined}
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[12px] font-bold leading-5 transition-colors whitespace-nowrap ${
+          isCurrentMonth
+            ? "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
+            : "border-brandOrange/60 bg-brandOrange/15 text-brandOrange"
+        }`}
       >
         <Calendar size={13} className="text-brandOrange" />
         <span>{displayValue}</span>
-        {!isCurrentMonth && (
-          <span className="px-1.5 py-0.5 rounded-full bg-brandOrange/20 text-brandOrange text-[10px] font-bold whitespace-nowrap">
-            عرض بيانات: {displayValue}
-          </span>
-        )}
       </button>
 
       {open && pos && typeof document !== "undefined" && createPortal(

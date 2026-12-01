@@ -176,35 +176,10 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   const PageIcon = page ? PAGE_ICONS[page.id] : undefined;
 
   return (
-    // 3 أعمدة (يمين | النص | الشمال): الحبة عنصر حقيقي في النص فمفيش حاجة بتتغطى مهما كبرت الجنبين
-    // 3 columns (right | center | left): the pill is a real flow item so nothing can ever cover it
-    <header className="relative shrink-0 bg-card border-b border-cardBorder px-6 py-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center">
-      <div className="flex items-center gap-6 justify-self-start min-w-0">
-        <img
-          src="/logo.png"
-          alt="الصفوة"
-          style={{ width: sizes.logoHeight, height: sizes.logoHeight }}
-        />
-        <div className="min-w-0">
-          <h1
-            className="font-bold text-white whitespace-nowrap"
-            style={{ fontSize: `${sizes.titleFontSize}px` }}
-          >
-            لوحة متابعة المصنع
-          </h1>
-          <p
-            className="text-gray-400 whitespace-nowrap"
-            style={{ fontSize: `${sizes.subtitleFontSize}px` }}
-          >
-            الصفوة
-          </p>
-        </div>
-      </div>
-
+    <header className="relative shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
-      <div className="justify-self-center pointer-events-none flex items-center">
-        {page && (
-          <div className="flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 max-[1279px]:px-4">
+      {page && (
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
           {PageIcon && <PageIcon className="text-brandOrange shrink-0" size={sizes.pageTitleIconSize} />}
           <div className="flex flex-col items-center">
             <span
@@ -236,18 +211,39 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             <span className="rounded-full bg-brandOrange/15 px-2 py-0.5 text-[13px] font-bold text-brandOrange whitespace-nowrap">📌 متثبتة</span>
           )}
         </div>
-        )}
+      )}
+
+      <div className="flex items-center gap-6">
+        <img
+          src="/logo.png"
+          alt="الصفوة"
+          style={{ width: sizes.logoHeight, height: sizes.logoHeight }}
+        />
+        <div>
+          <h1
+            className="font-bold text-white"
+            style={{ fontSize: `${sizes.titleFontSize}px` }}
+          >
+            لوحة متابعة المصنع
+          </h1>
+          <p
+            className="text-gray-400"
+            style={{ fontSize: `${sizes.subtitleFontSize}px` }}
+          >
+            الصفوة
+          </p>
+        </div>
       </div>
 
-      <div className="flex items-center gap-8 min-w-0 justify-self-end">
-        <div className="text-left whitespace-nowrap shrink-0">
+      <div className="flex items-center gap-8">
+        <div className="text-left">
           <p
             className="font-bold text-white tabular-nums"
             style={{ fontSize: `${sizes.clockFontSize}px` }}
           >
             {currentTime}
           </p>
-          <p className="text-gray-400 text-sm whitespace-nowrap">{currentDate}</p>
+          <p className="text-gray-400 text-sm">{currentDate}</p>
         </div>
 
         {/* بيظهر بس لو البيانات فشلت تتجاب - shown only when the data fetch fails */}
