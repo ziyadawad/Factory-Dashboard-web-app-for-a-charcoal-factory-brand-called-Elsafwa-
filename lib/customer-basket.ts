@@ -7,7 +7,7 @@
 // "inactive". By hand: «↩ استرجاع» = forced back into the route; «❌ للحذف» = the "to delete" tab (delete = disable in ERPNext)
 import type { CustomerRow } from "./customer-types";
 
-export type BasketTab = "mobile" | "area" | "address" | "inactive" | "delete";
+export type BasketTab = "mobile" | "area" | "address" | "inactive" | "delete" | "incomplete";
 // hold = دخل المراجعة عشان بيانات ناقصة: بيفضل فيها (حتى لو اتملت) لحد «↩ استرجاع» - entered review for missing data: stays until «↩ استرجاع»
 export type BasketMark = "keep" | "delete" | "hold";
 // tabs = التابات اللي كان فيها وقت ما اتمسك (hold بس) - the tabs he was in when held (hold only)
@@ -15,6 +15,7 @@ export type BasketState = { id: string; state: BasketMark; by: string; at: strin
 export const MISSING_TABS: BasketTab[] = ["mobile", "area", "address"];
 
 export const BASKET_TABS: { key: BasketTab; icon: string; label: string }[] = [
+  { key: "incomplete", icon: "📝", label: "مجمعة" },
   { key: "mobile", icon: "☎️", label: "من غير موبايل" },
   { key: "area", icon: "📍", label: "من غير منطقة" },
   { key: "address", icon: "🏠", label: "من غير عنوان" },
@@ -37,4 +38,10 @@ export function basketTabsOf(r: CustomerRow, mark: BasketMark | undefined, stopp
   if (mark === "hold") for (const t of heldTabs) if (MISSING_TABS.includes(t) && !out.includes(t)) out.push(t);
   if (out.length === 0 && (r.daysSince === null || r.daysSince > stoppedDays)) out.push("inactive");
   return out;
+}
+
+// Check if customer is in the "incomplete" tab (missing any of mobile/area/address)
+export function isIncomplete(r: CustomerRow, mark: BasketMark | undefined, inRoute: boolean): boolean {
+  if (mark === "delete" || mark === "keep" || !inRoute) return false;
+  return !r.mobile || !r.areaKey || !hasAddress(r);
 }

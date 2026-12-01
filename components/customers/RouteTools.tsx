@@ -14,6 +14,8 @@ import { BASKET_TABS, type BasketTab } from "@/lib/customer-basket";
 import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
 import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
+import AreaCombobox from "./AreaCombobox";
+import GovernorateSelect from "./GovernorateSelect";
 
 const cfg = dashboardConfig.customers;
 const REVIEWER_KEY = "elsafwa:reviewer";
@@ -67,7 +69,6 @@ export type DraftApi = {
   undo: (id: string) => void;
 };
 type FieldKey = keyof DraftFields;
-const NEW_AREA = "__new__";
 export const mobileOk = (v: string) => v === "" || /^01\d{9}$/.test(v);
 const digitsOnly = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
 const currentOf = (r: CustomerRow, k: FieldKey): string =>
@@ -83,12 +84,11 @@ const currentOf = (r: CustomerRow, k: FieldKey): string =>
             ? r.repId ?? ""
             : r.segment;
 
-// مدخل حقل واحد: موبايل / منطقة (قايمة + "منطقة جديدة") / عنوان / جملة-قطاعي - one field input
+// مدخل حقل واحد: موبايل / منطقة (combobox + create-new) / عنوان / محافظة (dropdown) / جملة-قطاعي - one field input
 // onCommit = حفظ تلقائي: المدخل لما يسيبه أو Enter، والقايمة أول ما تتغير - auto-save: inputs on blur / Enter, selects on change
 function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = false }: {
   k: FieldKey; value: string; areas: string[]; onChange: (v: string) => void; onEnter?: () => void; onCommit?: (v: string) => void; autoFocus?: boolean;
 }) {
-  const [newArea, setNewArea] = useState(k === "area" && !!value && !areas.includes(value));
   const base = "w-full min-w-[120px] px-2 py-0.5 rounded-lg border bg-background text-white text-[13px] outline-none focus:border-brandOrange";
   const key = (e: React.KeyboardEvent) => {
     if (e.key !== "Enter") return;
@@ -103,22 +103,38 @@ function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = 
       </select>
     );
   }
-  if (k === "area" && !newArea) {
+  if (k === "area") {
     return (
-      <select
-        autoFocus={autoFocus}
+      <AreaCombobox
         value={value}
-        onChange={(e) => (e.target.value === NEW_AREA ? (setNewArea(true), onChange("")) : (onChange(e.target.value), onCommit?.(e.target.value)))}
-        className={`${base} border-cardBorder`}
-      >
-        <option value="">— اختار المنطقة —</option>
-        {areas.map((a) => (
-          <option key={a} value={a}>
-            {a}
-          </option>
-        ))}
-        <option value={NEW_AREA}>➕ منطقة جديدة</option>
-      </select>
+        areas={areas}
+        onChange={(v) => {
+          onChange(v);
+          onCommit?.(v);
+        }}
+        onCreate={(newArea) => {
+          // New area will be saved as draft and synced to ERPNext Territory
+          onChange(newArea);
+          onCommit?.(newArea);
+        }}
+        placeholder="— اختار المنطقة —"
+        autoFocus={autoFocus}
+        className={base}
+      />
+    );
+  }
+  if (k === "governorate") {
+    return (
+      <GovernorateSelect
+        value={value}
+        onChange={(v) => {
+          onChange(v);
+          onCommit?.(v);
+        }}
+        placeholder="اختر المحافظة"
+        autoFocus={autoFocus}
+        className={base}
+      />
     );
   }
   const bad = k === "mobile" && !mobileOk(value);
@@ -128,7 +144,7 @@ function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = 
       dir={k === "mobile" ? "ltr" : undefined}
       inputMode={k === "mobile" ? "numeric" : undefined}
       value={value}
-      placeholder={k === "mobile" ? "01xxxxxxxxx" : k === "area" ? "اسم المنطقة الجديدة" : k === "governorate" ? "المحافظة" : "العنوان بالتفصيل"}
+      placeholder={k === "mobile" ? "01xxxxxxxxx" : "العنوان بالتفصيل"}
       onChange={(e) => onChange(k === "mobile" ? digitsOnly(e.target.value).slice(0, 11) : e.target.value)}
       onKeyDown={key}
       onBlur={(e) => onCommit?.(e.target.value)}
@@ -252,23 +268,56 @@ function EditCell({ r, k, api, clamp, className = "" }: { r: CustomerRow; k: Fie
 }
 
 // "✏️ تعديل": فورم صغير بكل الحقول تحت الصف، وكل حقل بيتحفظ لوحده - every field under the row, each saving by itself
-function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; cols: number; onClose: () => void }) {
+function EditRow({ r, api, cols, rows, onClose, onNext }: { r: CustomerRow; api: DraftApi; cols: number; rows: CustomerRow[]; onClose: () => void; onNext?: () => void }) {
   const d = api.map.get(r.id)?.fields ?? {};
   const init = (k: FieldKey) => d[k] ?? currentOf(r, k);
   const [vals, setVals] = useState<Partial<Record<FieldKey, string>>>({
     mobile: init("mobile"), area: init("area"), address: init("address"), governorate: init("governorate"), segment: init("segment"),
   });
   const [err, setErr] = useState("");
+  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const commit = async (k: FieldKey, v: string) => {
     if (k === "mobile" && !mobileOk(v)) return setErr("الموبايل لازم 11 رقم ويبدأ بـ 01");
     const now = (api.map.get(r.id)?.fields[k] ?? currentOf(r, k)).trim();
     if (v.trim() === now) return;
     await api.save(r.id, { [k]: v.trim() === currentOf(r, k).trim() ? "" : v.trim() } as DraftFields);
   };
+  const saveAll = async () => {
+    setErr("");
+    setDuplicateWarning(null);
+    if (vals.mobile && !mobileOk(vals.mobile)) {
+      setErr("الموبايل لازم 11 رقم ويبدأ بـ 01");
+      return false;
+    }
+    // Check for duplicate mobile (against current rows)
+    if (vals.mobile && vals.mobile !== r.mobile) {
+      const normalizedInput = vals.mobile.replace(/\D/g, "");
+      const duplicate = rows.find((other) => other.id !== r.id && other.mobile && other.mobile.replace(/\D/g, "") === normalizedInput);
+      if (duplicate) {
+        setDuplicateWarning(`هذا الرقم موجود عند "${duplicate.name}" — ممكن يكون نفس العميل`);
+      }
+    }
+    const fields: DraftFields = {};
+    if (vals.mobile !== currentOf(r, "mobile")) fields.mobile = vals.mobile;
+    if (vals.area !== currentOf(r, "area")) fields.area = vals.area;
+    if (vals.address !== currentOf(r, "address")) fields.address = vals.address;
+    if (vals.governorate !== currentOf(r, "governorate")) fields.governorate = vals.governorate;
+    if (vals.segment !== currentOf(r, "segment")) fields.segment = vals.segment as "جملة" | "قطاعي";
+    if (Object.keys(fields).length === 0) {
+      onClose();
+      return true;
+    }
+    const ok = await api.save(r.id, fields);
+    if (ok) {
+      if (onNext) onNext();
+      else onClose();
+    }
+    return ok;
+  };
   const label = (t: string, k: FieldKey) => (
     <label className="flex flex-col gap-0.5 min-w-[150px] flex-1">
       <span className="text-[12px] text-gray-400 font-bold">{t}</span>
-      <FieldInput k={k} value={vals[k] ?? ""} areas={api.areas} onChange={(v) => (setVals((s) => ({ ...s, [k]: v })), setErr(""))} onCommit={(v) => commit(k, v)} />
+      <FieldInput k={k} value={vals[k] ?? ""} areas={api.areas} onChange={(v) => (setVals((s) => ({ ...s, [k]: v })), setErr(""), setDuplicateWarning(null))} onCommit={(v) => commit(k, v)} />
     </label>
   );
   return (
@@ -281,10 +330,19 @@ function EditRow({ r, api, cols, onClose }: { r: CustomerRow; api: DraftApi; col
           {label("🏠 العنوان", "address")}
           {label("🗺️ المحافظة", "governorate")}
           {label("النوع", "segment")}
+          <button type="button" onClick={() => saveAll()} className="px-3 py-1 rounded-xl border border-statusGreen/60 bg-statusGreen/15 text-statusGreen font-bold hover:bg-statusGreen/25">
+            💾 حفظ
+          </button>
+          {onNext && (
+            <button type="button" onClick={() => saveAll()} className="px-3 py-1 rounded-xl border border-brandOrange/60 bg-brandOrange/15 text-brandOrange font-bold hover:bg-brandOrange/25">
+              💾 حفظ والتالي
+            </button>
+          )}
           <button type="button" onClick={onClose} className="px-3 py-1 rounded-xl border border-cardBorder text-gray-300">
-            تم ✓
+            إلغاء
           </button>
           {err && <span className="text-[12px] text-statusRed font-bold">{err}</span>}
+          {duplicateWarning && <span className="text-[12px] text-statusAmber font-bold">{duplicateWarning}</span>}
         </div>
       </td>
     </tr>
@@ -1292,7 +1350,15 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
                                   </td>
                                 </tr>
                               )}
-                              {formFor === r.id && <EditRow r={r} api={drafts} cols={allCols} onClose={() => setFormFor(null)} />}
+                              {formFor === r.id && <EditRow r={r} api={drafts} cols={allCols} rows={rows} onClose={() => setFormFor(null)} onNext={() => {
+                                const idx = rows.findIndex((row) => row.id === r.id);
+                                const next = rows[idx + 1];
+                                if (next) {
+                                  setFormFor(next.id);
+                                } else {
+                                  setFormFor(null);
+                                }
+                              }} />}
                             </Fragment>
                           );
                         })}
@@ -1553,6 +1619,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 // Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
 // «↩ استرجاع» = forced back to the route, «❌ للحذف» = the "to delete" tab, «🗑️ حذف» there = disable in ERPNext after a confirm
 const TAB_HINT: Record<BasketTab, string> = {
+  incomplete: "ناقص موبايل أو منطقة أو عنوان — اضغط على العميل علشان تكمل البيانات",
   mobile: "اكتب الموبايل في الخانة و«💾 حفظ» — بيفضل هنا لحد ما تضغط «↩ استرجاع»",
   area: "اختار / اكتب المنطقة (مش المحافظة) و«💾 حفظ» — بيفضل هنا لحد «↩ استرجاع»",
   address: "اكتب العنوان و«💾 حفظ» — بيفضل هنا لحد «↩ استرجاع»",
@@ -1582,9 +1649,19 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   onMergeMany?: (keep: CustomerRow, drops: CustomerRow[]) => Promise<void>; // 🔀 دمج المحددين في ⭐ - merge the selected into ⭐
   linkedOf?: (ids: string[]) => Promise<Record<string, Record<string, number>>>; // عدد المستندات المربوطة (قراية بس) - linked documents (read-only)
 }) {
-  const counts = BASKET_TABS.map((t) => ({ ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length }));
+  const counts = BASKET_TABS.map((t) => {
+    if (t.key === "incomplete") {
+      // Count customers missing ANY of mobile/area/address (union, not sum)
+      // Use tabsOf to determine incomplete status
+      return { ...t, n: rows.filter((r) => {
+        const tabs = tabsOf.get(r.id) ?? [];
+        return tabs.some((k) => k === "mobile" || k === "area" || k === "address");
+      }).length };
+    }
+    return { ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length };
+  });
   const [picked, setPicked] = useState<BasketTab | "dups" | null>(null);
-  const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "mobile";
+  const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "incomplete";
   // قايمة القرارات المفتوحة لصف - the open decisions menu of a row
   const [menuFor, setMenuFor] = useState<string | null>(null);
   // ☑️ تحديد صفوف الأسماء المتكررة (جوه وبين المجموعات، Shift = من لحد) - selecting repeated-name rows (within and across groups, Shift = a range)
@@ -1634,7 +1711,14 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
-    .filter((r) => tab !== "dups" && tabsOf.get(r.id)?.includes(tab))
+    .filter((r) => {
+      if (tab === "dups") return false;
+      if (tab === "incomplete") {
+        const tabs = tabsOf.get(r.id) ?? [];
+        return tabs.some((k) => k === "mobile" || k === "area" || k === "address");
+      }
+      return tabsOf.get(r.id)?.includes(tab);
+    })
     .sort((a, b) => (a.daysSince ?? 1e9) - (b.daysSince ?? 1e9) || a.name.localeCompare(b.name, "ar"));
   const list = filterRows(tabRows, filters);
   const sel = useRowSelection(list.map((r) => r.id));
@@ -1643,8 +1727,17 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   const th = "px-1.5 py-1.5 text-center font-semibold text-gray-400 border-b border-cardBorder truncate";
   const td = "px-1.5 py-1 border-b border-cardBorder/60 text-center truncate";
   const act = "px-2 py-0.5 rounded-lg border text-[13px] font-bold whitespace-nowrap disabled:opacity-40";
-  const missingChips = (r: CustomerRow) =>
-    (tabsOf.get(r.id) ?? []).filter((k) => k !== tab && k !== "inactive" && k !== "delete").map((k) => BASKET_TABS.find((t) => t.key === k)!.icon).join(" ");
+  const missingChips = (r: CustomerRow) => {
+    const tabs = tabsOf.get(r.id) ?? [];
+    return tabs.filter((k) => k !== tab && k !== "inactive" && k !== "delete" && k !== "incomplete").map((k) => BASKET_TABS.find((t) => t.key === k)!.icon).join(" ");
+  };
+  const missingBadges = (r: CustomerRow) => {
+    const tabs = tabsOf.get(r.id) ?? [];
+    return tabs.filter((k) => k !== "inactive" && k !== "delete" && k !== "incomplete").map((k) => {
+      const t = BASKET_TABS.find((tab) => tab.key === k);
+      return t ? { key: k, icon: t.icon, label: t.label } : null;
+    }).filter(Boolean);
+  };
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
       <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
@@ -1664,8 +1757,10 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                 on
                   ? c.key === "delete"
                     ? "border-statusRed bg-statusRed/30 text-white"
-                    : "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white"
-                  : `${c.key === "delete" ? "border-statusRed/40" : "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
+                    : c.key === "incomplete"
+                      ? "border-purple-400 bg-purple-500/40 text-white"
+                      : "border-brandOrange bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white"
+                  : `${c.key === "delete" ? "border-statusRed/40" : c.key === "incomplete" ? "border-purple-400/40" : "border-cardBorder"} bg-card text-gray-200 hover:bg-white/5`
               }`}
             >
               {c.icon} {c.label} <span className={`font-numbers ${on ? "text-white" : c.key === "delete" ? "text-statusRed" : "text-brandOrange"}`}>{formatNumber(c.n)}</span>
@@ -1870,6 +1965,13 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                     <button type="button" onClick={() => onOpen(r.id)} title={r.name} className="text-white font-semibold hover:underline text-start leading-snug line-clamp-2 break-words">
                       {r.name}
                     </button>
+                    <div className="flex flex-wrap gap-1 mt-0.5">
+                      {missingBadges(r).map((b) => (
+                        <span key={b!.key} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border border-statusAmber/60 bg-statusAmber/15 text-[11px] font-bold text-statusAmber" title={b!.label}>
+                          {b!.icon}
+                        </span>
+                      ))}
+                    </div>
                     {missingChips(r) && <span className="block text-[11px] text-gray-500" title="ناقصه كمان">ناقص كمان: {missingChips(r)}</span>}
                     {((tab === "mobile" && r.mobile) || (tab === "area" && r.areaKey) || (tab === "address" && (r.address || r.gps))) && (
                       <span className="mt-0.5 inline-block rounded-full border border-statusGreen/60 bg-statusGreen/15 px-2 text-[11px] font-extrabold text-statusGreen" title="البيانات اتملت — اضغط «↩ استرجاع» عشان يرجع لمنطقته">
