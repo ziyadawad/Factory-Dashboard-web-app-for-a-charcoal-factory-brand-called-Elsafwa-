@@ -1464,6 +1464,7 @@ export default function CustomersPage() {
       );
       const ok = await postBasket({ action, ids, by });
       if (!ok) mutateBasket(); // رجّع الحقيقة - back to the truth
+      else mutateBasket(); // sync with server response to ensure consistency
       return ok;
     },
     [postBasket, mutateBasket]
@@ -1481,7 +1482,13 @@ export default function CustomersPage() {
   );
   const keepInRoute = useCallback((ids: string[]) => void setMark(ids, "keep", "keep"), [setMark]);
   // 👥 «✓ محلات مختلفة» / «🔀 دمج» (بعد تأكيد) - different shops / merge (after a confirm)
-  const dupOk = useCallback((groupKey: string) => void postBasket({ action: "dupOk", groupKey, on: true, by: reviewerName() }), [postBasket]);
+  const dupOk = useCallback(
+    async (groupKey: string) => {
+      const ok = await postBasket({ action: "dupOk", groupKey, on: true, by: reviewerName() });
+      if (ok) mutateBasket(); // sync basket state after confirming distinct shops
+    },
+    [postBasket, mutateBasket]
+  );
   // عدد المستندات المربوطة بكل عميل (قراية بس، قبل الدمج / الحذف) - each customer's linked documents (read-only)
   const linkedOf = useCallback(async (ids: string[]): Promise<Record<string, Record<string, number>>> => {
     const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "linked", ids }) });
@@ -1495,8 +1502,9 @@ export default function CustomersPage() {
       for (const d of drops) if (await postBasket({ action: "merge", keep: keep.id, drop: d.id, by: reviewerName() })) ok += 1;
       setSyncToast({ tone: ok === drops.length ? "ok" : "err", text: `🔀 اتدمج ${formatNumber(ok)} من ${formatNumber(drops.length)} في «${keep.name}»`, at: Date.now() });
       void mutate();
+      void mutateBasket(); // sync basket state after merge
     },
-    [postBasket, mutate]
+    [postBasket, mutate, mutateBasket]
   );
   // ❌ للحذف للمحددين: اللي مفيش عليه حركات = «هيتحذفوا»، اللي عليه = «مينفعش يتحذف — عليه X فاتورة» و«اقفله» بدل كده
   // To delete: no transactions = the "to delete" tab; with transactions = "can't be deleted — has X invoices" and «اقفله» instead
@@ -1548,6 +1556,7 @@ export default function CustomersPage() {
         mutateBasket();
         return;
       }
+      mutateBasket(); // sync with server response to ensure consistency
       if (silent) return;
       const TEXT: Record<string, string> = { distinct: "✓ محل مختلف — طلع من المجموعة", review: "🛠️ محتاج مراجعة", main: "⭐ بقى الأساسي", "": "↩ اترجّع" };
       const prevMain = Array.from(before.entries()).find(([id, v]) => v === "main" && !ids.includes(id))?.[0];
