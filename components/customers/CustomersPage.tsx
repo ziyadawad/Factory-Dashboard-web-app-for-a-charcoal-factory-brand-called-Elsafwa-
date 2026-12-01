@@ -25,6 +25,7 @@ import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import SheetCoverage from "./SheetCoverage";
 import GlobalSearch from "./GlobalSearch";
+import MonthPicker from "./MonthPicker";
 import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
@@ -35,6 +36,9 @@ import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/li
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
+
+// Month helper - returns current month in YYYY-MM format
+const getCurrentMonth = () => new Date().toISOString().slice(0, 7);
 
 type Status = CustomerStatus;
 type Sort = "top" | "recent" | "debt" | "oldest";
@@ -1155,7 +1159,17 @@ function CustomersSkeleton() {
 }
 
 export default function CustomersPage() {
-  const { data, error, isLoading, mutate } = useSWR<CustomersData>("/api/customers", fetcher, {
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    // Try to get month from URL, fallback to current month
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const month = params.get("month");
+      if (month && /^\d{4}-\d{2}$/.test(month)) return month;
+    }
+    return getCurrentMonth();
+  });
+
+  const { data, error, isLoading, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
     refreshInterval: REFRESH_MS,
     revalidateOnFocus: false,
     keepPreviousData: true,
@@ -2603,6 +2617,13 @@ export default function CustomersPage() {
           <div className="flex items-center gap-2">
             {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
             {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
+            {data && <MonthPicker value={selectedMonth} onChange={(month) => {
+              setSelectedMonth(month);
+              // Update URL with month parameter
+              const params = new URLSearchParams(window.location.search);
+              params.set("month", month);
+              window.history.replaceState(null, "", `?${params.toString()}`);
+            }} />}
             {data && <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>}
             <button
               type="button"

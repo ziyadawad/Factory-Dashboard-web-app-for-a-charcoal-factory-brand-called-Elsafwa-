@@ -104,9 +104,10 @@ function typeOf(c: CustomerDoc): string | null {
   return group && !/^all customer groups$/i.test(group) && group !== "كل مجموعات العملاء" ? group : null;
 }
 
-async function loadModel(): Promise<Model> {
+async function loadModel(selectedMonth?: string): Promise<Model> {
   const today = erpToday();
-  const month = today.slice(0, 7);
+  const currentMonth = today.slice(0, 7);
+  const month = selectedMonth || currentMonth;
   const child = "`tabSales Invoice Item`";
   const [customers, addresses, headers, lines, unlinked, territoryRows] = await Promise.all([
     list<CustomerDoc>({
@@ -370,9 +371,9 @@ async function loadModel(): Promise<Model> {
 // ===== الكاش (طلب واحد في نفس الوقت) - the cache (one load at a time) =====
 let cache: { at: number; model: Model } | null = null;
 let loading: Promise<Model> | null = null;
-async function model(): Promise<Model> {
+async function model(selectedMonth?: string): Promise<Model> {
   if (cache && Date.now() - cache.at < cfg.cacheMinutes * 60_000) return cache.model;
-  loading ??= loadModel()
+  loading ??= loadModel(selectedMonth)
     .then((m) => {
       cache = { at: Date.now(), model: m };
       return m;
@@ -448,8 +449,8 @@ async function withPins(rows: CustomerRow[], invoicesBy: Map<string, Invoice[]>)
 }
 
 // ===== اللي بيتبعت - what is served =====
-export async function customersData(): Promise<CustomersData> {
-  const [m, notes] = await Promise.all([model(), allNotes()]);
+export async function customersData(selectedMonth?: string): Promise<CustomersData> {
+  const [m, notes] = await Promise.all([model(selectedMonth), allNotes()]);
   return { ...m.data, customers: await withPins(m.data.customers, m.invoicesBy), notes, notesEnabled: notesEnabled() };
 }
 
