@@ -4,7 +4,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { addDays, attendanceDetails, cashWeekOf, cashWeekStarts, rangeStartOf, weekStartOf } from "./attendance-details";
 import { AttendanceSectionKey, outsideMode } from "./data-source";
-import { ErpError, erpDocUrl, erpPost } from "./erp";
+import { ErpError, erpDocUrl, erpPost, erpToday } from "./erp";
 import { advanceDues, openLoans } from "./advance-due";
 import { normalizeText } from "./dup-fingerprint";
 import {
@@ -127,8 +127,9 @@ function lastDayOf(month: string): string {
   return `${month}-${String(new Date(Date.UTC(year, m, 0)).getUTCDate()).padStart(2, "0")}`;
 }
 
-async function load(key: AttendanceSectionKey): Promise<SectionSalaries> {
-  const attendance = await attendanceDetails(key);
+// month = الشهر المختار من منتقي الحضور (النهارده = asOf آخر الشهر للشهور الفائتة) - the panel picker's month
+async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Promise<SectionSalaries> {
+  const attendance = await attendanceDetails(key, pickedMonth);
   const { today, month } = attendance;
   const monthStart = `${month}-01`;
   const ids = attendance.people.map((p) => p.id);
@@ -619,13 +620,14 @@ async function load(key: AttendanceSectionKey): Promise<SectionSalaries> {
   };
 }
 
-// كاش في ذاكرة السيرفر بس لكل قسم - server memory cache per section (never the CDN)
+// كاش في ذاكرة السيرفر بس لكل قسم × شهر - server memory cache per section × month (never the CDN)
 const cache = new Map<string, { at: number; value: SectionSalaries }>();
 
-export async function sectionSalaries(key: AttendanceSectionKey): Promise<SectionSalaries> {
-  const hit = cache.get(key);
+export async function sectionSalaries(key: AttendanceSectionKey, pickedMonth?: string | null): Promise<SectionSalaries> {
+  const cacheKey = `${key}|${pickedMonth ?? ""}|${erpToday()}`;
+  const hit = cache.get(cacheKey);
   if (config.cacheSeconds > 0 && hit && Date.now() - hit.at < config.cacheSeconds * 1000) return hit.value;
-  const value = await load(key);
-  cache.set(key, { at: Date.now(), value });
+  const value = await load(key, pickedMonth);
+  cache.set(cacheKey, { at: Date.now(), value });
   return value;
 }

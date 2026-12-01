@@ -57,9 +57,9 @@ const MONTHLY_COLUMNS: (Col & { pick?: (r: Row) => number | string; total?: bool
 // كشف المرتبات: كل الشهريين (كل الأقسام + خارج البصمة، من غير عمال اليومية)، الملخص الأول وبعده شيت لكل مصنع/قسم
 // The salary sheet: every monthly employee (all sections + outside the biometric, no daily workers),
 // the summary first, then one sheet per factory / section
-export async function monthlySalaryWorkbook(): Promise<{ buffer: ArrayBuffer; fileName: string; preview: string[][] }> {
+export async function monthlySalaryWorkbook(pickedMonth?: string | null): Promise<{ buffer: ArrayBuffer; fileName: string; preview: string[][] }> {
   const keys = Array.from(new Set(SHEETS.flatMap((s) => s.keys)));
-  const loaded = await Promise.all(keys.map(async (key) => [key, await Promise.all([attendanceDetails(key), sectionSalaries(key)])] as const));
+  const loaded = await Promise.all(keys.map(async (key) => [key, await Promise.all([attendanceDetails(key, pickedMonth), sectionSalaries(key, pickedMonth)])] as const));
   const byKey = new Map(loaded);
   const month = loaded[0]?.[1][1].month ?? "";
   const [year, m] = month.split("-").map(Number);
@@ -174,8 +174,8 @@ function dayMark(status: string, worked: number, isToday: boolean): string {
 }
 
 // كشف اليومية: الأسبوع ده (السبت → الجمعة، نفس عمود "مستحق هذا الأسبوع") - the daily sheet for this cash week
-export async function dailyWeekWorkbook(): Promise<{ buffer: ArrayBuffer; fileName: string; preview: string[][] }> {
-  const [details, salaries] = await Promise.all([attendanceDetails("daily"), sectionSalaries("daily")]);
+export async function dailyWeekWorkbook(pickedMonth?: string | null): Promise<{ buffer: ArrayBuffer; fileName: string; preview: string[][] }> {
+  const [details, salaries] = await Promise.all([attendanceDetails("daily", pickedMonth), sectionSalaries("daily", pickedMonth)]);
   const week = cashWeekOf(salaries.today);
   const dates = Array.from({ length: 7 }, (_, i) => addDays(week.start, i));
   const salaryOf = new Map(salaries.people.map((p) => [p.id, p]));

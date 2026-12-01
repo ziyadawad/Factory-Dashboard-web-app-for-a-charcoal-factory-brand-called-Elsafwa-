@@ -2,6 +2,7 @@
 // قراية بس من ERPNext (Sales Invoice المعتمدة) - read-only from ERPNext (submitted Sales Invoices)
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
+import { isMonth, monthBoundsOf } from "./month";
 import { fullNames } from "./account-details";
 import { aliasText } from "./rep-alias";
 import {
@@ -95,18 +96,17 @@ async function getList<T>(body: Record<string, unknown>): Promise<T[]> {
 
 type RepRow = { posting_date: string; warehouse: string; item_code: string; qty: number };
 
-// طلب واحد متجمع: باكتات كل يوم × مخزن عربية × صنف من أول الشهر اللي فات لحد النهارده
+// طلب واحد متجمع: باكتات كل يوم × مخزن عربية × صنف من أول الشهر اللي فات لحد آخر اليوم المطلوب
 // (stock_qty في المرتجع بالسالب فبيتطرح لوحده)
-// One grouped request: stock qty per day × van warehouse × item from last month's start to today
+// One grouped request: stock qty per day × van warehouse × item from last month's start to the range end
 // (return lines have a negative stock_qty, so they subtract by themselves)
-async function loadRepRows(today: string): Promise<RepRow[]> {
-  const { prevMonthStart } = monthBounds(today);
+async function loadRepRows(from: string, to: string): Promise<RepRow[]> {
   const child = "`tabSales Invoice Item`";
   return getList<RepRow>({
     filters: [
       ["docstatus", "=", 1],
-      ["posting_date", ">=", prevMonthStart],
-      ["posting_date", "<=", today],
+      ["posting_date", ">=", from],
+      ["posting_date", "<=", to],
       ["Sales Invoice Item", "warehouse", "in", sales.reps.map((r) => r.warehouse)],
       ["Sales Invoice Item", "item_code", "in", Array.from(productOfItem().keys())],
     ],
@@ -120,8 +120,8 @@ async function loadRepRows(today: string): Promise<RepRow[]> {
   });
 }
 
-export function repsFrom(rows: RepRow[], today: string, debts: Map<string, RepDebt> | null = null): Omit<SalesReps, "offline"> {
-  const { month, prevMonth } = monthBounds(today);
+// month / prevMonth للشهر المختار ("الشهر اللي فات" نسبي ليه) - the picked month and its previous month
+export function repsFrom(rows: RepRow[], month: string, prevMonth: string, debts: Map<string, RepDebt> | null = null): Omit<SalesReps, "offline"> {
   const products = productOfItem();
   const cartonIndex = cartonOfItem();
   const reps: RepSales[] = sales.reps.map((rep) => {
@@ -530,14 +530,14 @@ function cachedSection<T extends { month: string }>(key: string, load: (today: s
   };
 }
 
-// خصومات الشهر لكل عربية (الخصم الإضافي على الفواتير المعتمدة) - this month's discounts per van (additional discount)
-async function loadRepDiscounts(today: string): Promise<Map<string, number>> {
+// خصومات فترة على فواتير المناديب المعتمدة - discounts on the reps' submitted invoices in a range
+async function loadRepDiscounts(from: string, to: string): Promise<Map<string, number>> {
   const child = "`tabSales Invoice Item`";
   const rows = await getList<{ name: string; warehouse: string; discount_amount: number }>({
     filters: [
       ["docstatus", "=", 1],
-      ["posting_date", ">=", `${today.slice(0, 7)}-01`],
-      ["posting_date", "<=", today],
+      ["posting_date", ">=", from],
+      ["posting_date", "<=", to],
       ["discount_amount", "!=", 0],
       ["Sales Invoice Item", "warehouse", "in", sales.reps.map((r) => r.warehouse)],
     ],
@@ -550,18 +550,63 @@ async function loadRepDiscounts(today: string): Promise<Map<string, number>> {
 }
 
 export const salesRepsSection = cachedSection("sales reps", async (today) => {
+  const { month, prevMonth, prevMonthStart } = monthBounds(today);
   const [rows, debts, discounts] = await Promise.all([
-    loadRepRows(today),
+    loadRepRows(prevMonthStart, today),
     repDebtsOrNull(today),
-    loadRepDiscounts(today).catch((error) => {
+    loadRepDiscounts(`${month}-01`, today).catch((error) => {
       console.error("[erp] rep discounts failed:", error instanceof Error ? error.message : error);
       return null;
     }),
   ]);
-  const result = repsFrom(rows, today, debts);
+  const result = repsFrom(rows, month, prevMonth, debts);
   result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
   return result;
 });
+
+// ===== مبيعات المناديب لشهر مختار (منتقي الشهر في الهيدر) - reps sales for a picked month (the header picker) =====
+// نفس حساب الشهر الحالي بالظبط، بس للشهر المختار: "الشهر اللي فات" نسبي ليه، والمديونية دايماً لحد النهارده
+// Exactly the current month's math, for the picked month: "last month" is relative to it, debt stays as of today
+// كاش 60 ثانية لكل شهر + آخر نتيجة نجحت لكل شهر (زي cachedSection) - 60 s cache per month + last good per month
+const repsMonthGood = new Map<string, { at: number; today: string; value: Omit<SalesReps, "offline"> }>();
+const repsMonthInFlight = new Map<string, Promise<SalesReps | null>>();
+
+export async function salesRepsForMonth(month: string): Promise<SalesReps | null> {
+  const today = erpToday();
+  const current = today.slice(0, 7);
+  const safe = isMonth(month) && month <= current ? month : current;
+  const key = `${safe}|${today}`;
+  const hit = repsMonthGood.get(safe);
+  if (hit && hit.today === today && Date.now() - hit.at < sales.cacheSeconds * 1000) {
+    return { ...hit.value, offline: false };
+  }
+  let pending = repsMonthInFlight.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const bounds = monthBoundsOf(safe, today);
+      const [rows, debts, discounts] = await Promise.all([
+        loadRepRows(bounds.prevMonthStart, bounds.monthEnd),
+        repDebtsOrNull(today),
+        loadRepDiscounts(bounds.monthStart, bounds.monthEnd).catch((error) => {
+          console.error("[erp] rep discounts failed:", error instanceof Error ? error.message : error);
+          return null;
+        }),
+      ]);
+      const result = repsFrom(rows, safe, bounds.prevMonth, debts);
+      result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
+      repsMonthGood.set(safe, { at: Date.now(), today, value: result });
+      return { ...result, offline: false };
+    })()
+      .catch((error) => {
+        console.error("[erp] sales reps month failed:", error instanceof Error ? error.message : error);
+        const fallback = repsMonthGood.get(safe);
+        return fallback && fallback.today === today ? { ...fallback.value, offline: true } : null;
+      })
+      .finally(() => repsMonthInFlight.delete(key));
+    repsMonthInFlight.set(key, pending);
+  }
+  return pending;
+}
 export const distributorsSection = cachedSection("distributors", async (today) =>
   distributorsFrom(await loadDistributorRows(today), today)
 );

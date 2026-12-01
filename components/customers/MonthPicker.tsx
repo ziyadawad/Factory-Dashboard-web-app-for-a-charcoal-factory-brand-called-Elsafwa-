@@ -1,81 +1,120 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { currentMonth, isMonth } from "@/lib/month";
 
 const AR_MONTHS = [
   "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
   "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
 ];
 
+// حجم الـ popover التقريبي (عشان يختار يفتح لفوق لو مفيش مكان تحت) - approximate popover size
+const POPOVER_W = 256;
+const POPOVER_H = 320;
+
 interface MonthPickerProps {
   value: string; // YYYY-MM format
   onChange: (month: string) => void;
   className?: string;
+  onOpenChange?: (open: boolean) => void; // عشان التقليب يوقف وهو مفتوح - lets the carousel pause while open
 }
 
-export default function MonthPicker({ value, onChange, className = "" }: MonthPickerProps) {
+export default function MonthPicker({ value, onChange, className = "", onOpenChange }: MonthPickerProps) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
-  const isCurrentMonth = value === currentMonth;
+  const todayMonth = currentMonth();
+  const isCurrentMonth = value === todayMonth;
 
   const [selYear, selMonth] = value.split("-").map(Number);
   const [viewYear, setViewYear] = useState(selYear);
   const displayValue = `${AR_MONTHS[selMonth - 1]} ${selYear}`;
 
-  // Close on click outside
+  const setOpenState = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+
+  // مكان الـ popover: fixed على الـ viewport (portal، عشان ميتقصش في المودال أو أول الجدول) ومحاذى للحرف الأول (يمين في RTL)
+  // The popover's spot: fixed on the viewport (portal, never clipped by the modal or the table top), aligned to the start edge
+  const toggle = () => {
+    if (!open && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      const left = Math.max(8, Math.min(rect.right - POPOVER_W, window.innerWidth - POPOVER_W - 8));
+      const below = rect.bottom + 6 + POPOVER_H <= window.innerHeight;
+      const top = below ? rect.bottom + 6 : Math.max(8, rect.top - POPOVER_H - 6);
+      setPos({ top, left });
+      setViewYear(selYear);
+    }
+    setOpenState(!open);
+  };
+
+  // Close on click outside (الـ popover في portal فمحتاج يتفحص لوحده) - click outside closes it (portal needs its own check)
   useEffect(() => {
+    if (!open) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (boxRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpenState(false);
     };
+    const close = () => setOpenState(false);
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const handleMonthClick = (m: number) => {
     const newMonth = `${viewYear}-${String(m).padStart(2, "0")}`;
     // Don't allow future months
-    if (newMonth > currentMonth) return;
+    if (newMonth > todayMonth) return;
     onChange(newMonth);
-    setOpen(false);
-  };
-
-  const handleYearChange = (delta: number) => {
-    setViewYear((prev) => prev + delta);
+    setOpenState(false);
   };
 
   const handleReset = () => {
-    onChange(currentMonth);
-    setOpen(false);
+    onChange(todayMonth);
+    setOpenState(false);
   };
 
   return (
-    <div ref={containerRef} className={`relative ${className}`}>
+    <div ref={boxRef} className={`relative ${className}`}>
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-cardBorder bg-card text-gray-200 hover:bg-white/5 text-[13px] font-bold transition-colors"
+        onClick={toggle}
+        className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-cardBorder bg-card text-gray-200 hover:bg-white/5 text-[12px] font-bold leading-6 transition-colors whitespace-nowrap"
       >
-        <Calendar size={14} className="text-brandOrange" />
+        <Calendar size={13} className="text-brandOrange" />
         <span>{displayValue}</span>
         {!isCurrentMonth && (
-          <span className="px-1.5 py-0.5 rounded-full bg-brandOrange/20 text-brandOrange text-[11px] font-bold">
-            عرض بيانات
+          <span className="px-1.5 py-0.5 rounded-full bg-brandOrange/20 text-brandOrange text-[10px] font-bold whitespace-nowrap">
+            عرض بيانات: {displayValue}
           </span>
         )}
       </button>
 
-      {open && (
-        <div className="absolute z-50 top-full mt-1 start-0 w-64 rounded-xl border border-cardBorder bg-card shadow-xl p-3">
+      {open && pos && typeof document !== "undefined" && createPortal(
+        <div
+          ref={popoverRef}
+          className="fixed z-[70] w-64 rounded-xl border border-cardBorder bg-card shadow-2xl p-3"
+          style={{ top: pos.top, left: pos.left }}
+        >
           {/* Year navigation */}
           <div className="flex items-center justify-between mb-3">
             <button
               type="button"
-              onClick={() => handleYearChange(-1)}
+              onClick={() => setViewYear((prev) => prev - 1)}
               className="p-1 rounded-lg hover:bg-white/5 text-gray-300"
             >
               <ChevronRight size={16} />
@@ -83,9 +122,9 @@ export default function MonthPicker({ value, onChange, className = "" }: MonthPi
             <span className="text-white font-bold">{viewYear}</span>
             <button
               type="button"
-              onClick={() => handleYearChange(1)}
+              onClick={() => setViewYear((prev) => prev + 1)}
               className="p-1 rounded-lg hover:bg-white/5 text-gray-300"
-              disabled={viewYear >= new Date().getFullYear()}
+              disabled={viewYear >= Number(todayMonth.slice(0, 4))}
             >
               <ChevronLeft size={16} />
             </button>
@@ -96,9 +135,9 @@ export default function MonthPicker({ value, onChange, className = "" }: MonthPi
             {AR_MONTHS.map((monthName, idx) => {
               const monthNum = idx + 1;
               const monthStr = `${viewYear}-${String(monthNum).padStart(2, "0")}`;
-              const isFuture = monthStr > currentMonth;
+              const isFuture = !isMonth(monthStr) || monthStr > todayMonth;
               const isSelected = value === monthStr;
-              const isCurrent = currentMonth === monthStr;
+              const isCurrent = todayMonth === monthStr;
 
               return (
                 <button
@@ -132,7 +171,8 @@ export default function MonthPicker({ value, onChange, className = "" }: MonthPi
               الشهر الحالي
             </button>
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

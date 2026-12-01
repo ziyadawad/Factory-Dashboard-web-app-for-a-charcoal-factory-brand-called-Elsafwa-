@@ -52,7 +52,7 @@ export default function GlobalSearch({ rows, reps, routeName, inReview, onPick }
     onPick(r);
   };
   return (
-    <div ref={box} className="relative w-[280px] max-[1599px]:w-[220px]">
+    <div ref={box} className="relative flex-[1_1_140px] min-w-[120px] max-w-[260px]">
       <Search size={16} className="absolute top-1/2 -translate-y-1/2 start-2.5 text-gray-500 pointer-events-none" />
       <input
         value={q}

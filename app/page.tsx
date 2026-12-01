@@ -30,7 +30,9 @@ import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
 import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
 import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
-import { DashboardData, ProductionData } from "@/lib/types";
+import { DashboardData, ProductionData, SalesReps } from "@/lib/types";
+import { useSelectedMonth } from "@/lib/use-selected-month";
+import MonthPicker from "@/components/customers/MonthPicker";
 import { OfflineCard } from "@/components/OfflineBadge";
 import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -102,6 +104,20 @@ export default function Dashboard() {
 
   // كل كارت بيحتفظ بآخر قيمة نجحت لوحده - every card keeps its own last good value
   const { view: data, cards } = useLastGood(serverData);
+
+  // الشهر المختار (مشترك مع صفحة العملاء و?month= في اللينك) - the picked month (shared with customers, kept in ?month=)
+  const [selectedMonth, setSelectedMonth] = useSelectedMonth();
+  // منتقي الشهر مفتوح = التقليب واقف (لو مش متثبتة) - picker open = rotation paused (unless pinned)
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  // مبيعات المناديب للشهر المختار: بتتسأل بس وصفحة المبيعات ظاهرة (نفس تحديث الداشبورد)
+  // Reps sales for the picked month: fetched only while the sales page is shown (same cadence as the dashboard)
+  const { data: salesMonth, isValidating: salesMonthLoading } = usePolling<SalesReps | null>(
+    `/api/sales/reps?month=${selectedMonth}`,
+    fetcher,
+    REFRESH_MS,
+    pageId === "sales",
+    { keepPreviousData: true, revalidateOnReconnect: true, refreshWhenOffline: true }
+  );
 
   // الإنتاج والأفران: طلب لوحده كل production.refreshSeconds وصفحة الإنتاج ظاهرة بس (أو تفاصيلها مفتوحة)، ولو فشل بتفضل آخر داتا مع "غير متصل"
   // Production: its own request every production.refreshSeconds, only while its page is shown (or its panel is open);
@@ -350,10 +366,10 @@ export default function Dashboard() {
     const seconds = PAGES[pageIndex]?.durationSeconds;
     const next = nextInRotation(pageIndex);
     // التنبيه شغال = التقليب واقف، ولما يخلص العداد بيبدأ من الأول - alert on = rotation held; afterwards the timer restarts
-    if (paused || pinned || alertOn || waOn || !autoRotate || next === pageIndex || !(seconds > 0)) return;
+    if (paused || pinned || alertOn || waOn || monthPickerOpen || !autoRotate || next === pageIndex || !(seconds > 0)) return;
     const timer = setTimeout(() => changePage(next, 1), seconds * 1000);
     return () => clearTimeout(timer);
-  }, [pageIndex, switchCount, paused, pinned, alertOn, waOn, autoRotate, changePage]);
+  }, [pageIndex, switchCount, paused, pinned, alertOn, waOn, monthPickerOpen, autoRotate, changePage]);
 
   // حركة التقليب: الجديدة بتدخل من تحت (الجاية) أو من فوق (اللي فاتت)، والقديمة بتخرج عكسها وهي بتختفي.
   // "حركة أقل" في الجهاز: من غير حركة، ظهور تدريجي بس
@@ -485,8 +501,20 @@ export default function Dashboard() {
         );
       case "stock":
         return <StockSection data={data.stock} className="h-full min-h-0" onOpenItem={setStockItem} />;
-      case "sales":
-        return <SalesRepsSection data={data.sales ?? null} onDetailsChange={setSalesDetailsOpen} />;
+      case "sales": {
+        // بيانات الشهر المختار (أو آخر شهر وصل وهو بيتحمّل — بيبهت شوية لحد ما يجي)
+        // The picked month's data (or the last arrived month while loading — dimmed until it lands)
+        const view = salesMonth ?? (data.sales && data.sales.month === selectedMonth ? data.sales : null);
+        const stale = !!view && view.month !== selectedMonth;
+        return (
+          <SalesRepsSection
+            data={view}
+            month={selectedMonth}
+            stale={stale || (!!salesMonthLoading && !view)}
+            onDetailsChange={setSalesDetailsOpen}
+          />
+        );
+      }
       case "distributors":
         return <DistributorsSection data={data.distributors ?? null} />;
       case "wallets":
@@ -587,13 +615,15 @@ export default function Dashboard() {
                 <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />
                 {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
                 <Link
-                  href="/customers"
+                  href={`/customers?month=${selectedMonth}`}
                   prefetch
                   className="px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
                   title="قاعدة بيانات العملاء بالمندوب والمنطقة"
                 >
                   👥 العملاء
                 </Link>
+                {/* منتقي الشهر تحت اللينكين (نفس منتقي صفحة العملاء) - the month picker under the links (same picker as customers) */}
+                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} className="flex justify-center" />
               </div>
             )}
             {pageId === "production" && (

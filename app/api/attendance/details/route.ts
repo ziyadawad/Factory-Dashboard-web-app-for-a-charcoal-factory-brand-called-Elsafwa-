@@ -7,14 +7,14 @@ export const maxDuration = 30;
 
 // تفاصيل قسم حضور: بتتسأل بس لما اللوحة تتفتح، وكاش 60 ثانية على السيرفر (قراية بس من ERPNext)
 // An attendance section's details: requested only when the panel opens; 60 s server cache (read-only)
-// GET /api/attendance/details?section=management|production|workshop|operators|packing|daily|drivers|reps|guards
+// GET /api/attendance/details?section=management|production|workshop|operators|packing|daily|drivers|reps|guards[&month=YYYY-MM]
 export async function GET(request: NextRequest) {
   const section = request.nextUrl.searchParams.get("section") ?? "";
   if (!isAttendanceSection(section)) {
     return NextResponse.json({ error: "unknown section" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
   try {
-    return NextResponse.json(await attendanceDetails(section), {
+    return NextResponse.json(await attendanceDetails(section, request.nextUrl.searchParams.get("month")), {
       headers: cdnCache(),
     });
   } catch (error) {

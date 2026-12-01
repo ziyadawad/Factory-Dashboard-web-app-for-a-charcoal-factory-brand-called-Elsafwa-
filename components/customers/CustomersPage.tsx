@@ -15,6 +15,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "@/lib/arabic";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { useRepAttendance } from "@/lib/useRepAttendance";
+import { useSelectedMonth } from "@/lib/use-selected-month";
 import type { RepPresence } from "@/lib/types";
 import {
   buildInsights, DISTRIBUTORS, isLost, isMisfit, moveRow, routeKeyOf, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
@@ -37,8 +38,7 @@ import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/li
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
 
-// Month helper - returns current month in YYYY-MM format
-const getCurrentMonth = () => new Date().toISOString().slice(0, 7);
+// الشهر المختار مشترك مع الداشبورد (نفس المتجر و?month=) - the selected month is shared with the dashboard
 
 type Status = CustomerStatus;
 type Sort = "top" | "recent" | "debt" | "oldest";
@@ -473,6 +473,9 @@ function navUrl(nav: Nav): string {
   if (nav.area !== null) p.set("area", nav.area);
   if (nav.status) p.set("status", nav.status);
   if (nav.customer) p.set("customer", nav.customer);
+  // ?month= مشترك مع باقي الصفحات وبيتكتب في اللينك على طول - shared ?month= stays in the URL
+  const month = new URLSearchParams(window.location.search).get("month");
+  if (month) p.set("month", month);
   const q = p.toString();
   return `${window.location.pathname}${q ? `?${q}` : ""}`;
 }
@@ -1159,15 +1162,7 @@ function CustomersSkeleton() {
 }
 
 export default function CustomersPage() {
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    // Try to get month from URL, fallback to current month
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const month = params.get("month");
-      if (month && /^\d{4}-\d{2}$/.test(month)) return month;
-    }
-    return getCurrentMonth();
-  });
+  const [selectedMonth, setSelectedMonth] = useSelectedMonth();
 
   const { data, error, isLoading, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
     refreshInterval: REFRESH_MS,
@@ -2614,26 +2609,28 @@ export default function CustomersPage() {
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
         actions={
-          <div className="flex items-center gap-2">
+          // عمود واحد بيصغّر مع الشاشة: البحث بيستنى، وتحت 1280 "آخر تحديث" بيستخبى والأيقونة تفضل
+          // One shrinking column: the search flexes, and under 1280px the "آخر تحديث" text hides (icon stays)
+          <div className="flex items-center gap-2 min-w-0">
             {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
             {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
-            {data && <MonthPicker value={selectedMonth} onChange={(month) => {
-              setSelectedMonth(month);
-              // Update URL with month parameter
-              const params = new URLSearchParams(window.location.search);
-              params.set("month", month);
-              window.history.replaceState(null, "", `?${params.toString()}`);
-            }} />}
-            {data && <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>}
-            <button
-              type="button"
-              onClick={() => mutate()}
-              className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
-              title="تحديث"
-              aria-label="تحديث"
-            >
-              <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
-            </button>
+            {data && (
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-gray-400 text-[13px] whitespace-nowrap max-[1279px]:hidden">آخر تحديث {formatTime12(data.updatedAt)}</span>
+                  <button
+                    type="button"
+                    onClick={() => mutate()}
+                    className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
+                    title="تحديث"
+                    aria-label="تحديث"
+                  >
+                    <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
+                  </button>
+                </div>
+                <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
+              </div>
+            )}
           </div>
         }
       />

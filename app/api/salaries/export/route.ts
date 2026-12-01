@@ -7,12 +7,12 @@ export const maxDuration = 60;
 
 // كشف المرتبات Excel لكل الشهريين (كل الأقسام + خارج البصمة) - محمي بكوكي الدخول، وممنوع تسجيل أي مبلغ
 // The monthly salary sheet for every monthly employee - behind the login cookie; amounts are never logged
-// GET /api/salaries/export
+// GET /api/salaries/export[?month=YYYY-MM]
 export async function GET(request: NextRequest) {
   const denied = salaryAuthError(request);
   if (denied) return denied;
   try {
-    const { buffer, fileName } = await monthlySalaryWorkbook();
+    const { buffer, fileName } = await monthlySalaryWorkbook(request.nextUrl.searchParams.get("month"));
     return xlsxResponse(buffer, fileName);
   } catch (error) {
     console.error("[erp] salary export failed:", error instanceof Error ? error.message : "unknown error");

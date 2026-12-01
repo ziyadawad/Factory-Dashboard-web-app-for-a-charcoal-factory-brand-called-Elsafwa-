@@ -10,6 +10,7 @@ import RepDetailsPanel from "./RepDetailsPanel";
 import RepAvatar from "./RepAvatar";
 import { useCallback, useEffect, useState } from "react";
 import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } from "./SalesCommon";
+import { currentMonth } from "@/lib/month";
 
 type Sizes = Omit<typeof dashboardConfig.sizes.salesPage, "compact">;
 
@@ -69,7 +70,7 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
 
 // المديونية برّه (نفس شكل خانة آخر يوم بيع): أخضر لو صفر، برتقاني لو فيه، أحمر لو فيه فاتورة أقدم من debtWarningDays
 // Outstanding debt (same style as the last selling day box): green at 0, orange above, red past debtWarningDays
-function DebtBox({ debt, sizes }: { debt: RepDebtSummary | null; sizes: Sizes }) {
+function DebtBox({ debt, sizes, asOfNow }: { debt: RepDebtSummary | null; sizes: Sizes; asOfNow?: boolean }) {
   const color = !debt ? "text-gray-500" : debt.amount <= 0 ? "text-statusGreen" : debt.overdue ? "text-statusRed" : "text-brandOrange";
   return (
     // سطر واحد عشان الكارت ميطولش ويخبط في سطر التارجت - one line so the card row never grows into the target line
@@ -86,6 +87,7 @@ function DebtBox({ debt, sizes }: { debt: RepDebtSummary | null; sizes: Sizes })
           </span>
           <span className="ms-auto ps-1 text-gray-400">
             عند <Num value={debt.customers} className="text-gray-200 font-bold" /> عميل
+            {asOfNow && <span className="text-gray-500 text-[11px]"> (حتى الآن)</span>}
           </span>
         </>
       ) : (
@@ -101,7 +103,7 @@ const REP_META = new Map(
 );
 
 // كارت مندوب - one rep's card
-function RepCard({ rep, offline, sizes, onOpen }: { rep: RepSales; offline: boolean; sizes: Sizes; onOpen: () => void }) {
+function RepCard({ rep, offline, sizes, month, pastMonth, onOpen }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
@@ -159,15 +161,15 @@ function RepCard({ rep, offline, sizes, onOpen }: { rep: RepSales; offline: bool
       </div>
 
       {empty ? (
-        // لسه مفيش بيع الشهر ده (أول الشهر) - no sales yet this month
+        // لسه مفيش بيع (الشهر الحالي) أو الشهر المختار فاضي - no sales yet (current month) or the picked month is empty
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-cardBorder">
           <p className="text-gray-300 font-bold leading-[1.75]" style={{ fontSize: sizes.lastDayNumberFontSize + 4 }}>
-            لسه مفيش بيع الشهر ده
+            {month === currentMonth() ? "لسه مفيش بيع الشهر ده" : `مفيش بيع في ${monthName(month)}`}
           </p>
           <p className="text-gray-500" style={{ fontSize: sizes.infoFontSize }}>
             الشهر اللي فات: <Num value={rep.lastMonthPackets} className="text-gray-300 font-bold" /> باكت
           </p>
-          <DebtBox debt={rep.debt} sizes={sizes} />
+          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} />
         </div>
       ) : (
         <>
@@ -202,7 +204,7 @@ function RepCard({ rep, offline, sizes, onOpen }: { rep: RepSales; offline: bool
                   <span className="text-gray-400">باكت</span>
                 </p>
               </div>
-              <DebtBox debt={rep.debt} sizes={sizes} />
+              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} />
             </div>
           </div>
 
@@ -250,8 +252,10 @@ function RepCard({ rep, offline, sizes, onOpen }: { rep: RepSales; offline: bool
   );
 }
 
-export default function SalesRepsSection({ data, onDetailsChange }: {
+export default function SalesRepsSection({ data, month, stale, onDetailsChange }: {
   data: SalesReps | null;
+  month?: string; // الشهر المختار من منتقي الهيدر (للنصوص الفاضية وملاحظة المديونية) - the header picker's month
+  stale?: boolean; // داتا شهر قديم لسه بتتحمّل - showing the previous month while the new one loads
   onDetailsChange?: (open: boolean) => void; // عشان التقليب يقف واللوحة مفتوحة - pauses the rotation while open
 }) {
   const { compact, ...normal } = dashboardConfig.sizes.salesPage;
@@ -272,9 +276,11 @@ export default function SalesRepsSection({ data, onDetailsChange }: {
   }
 
   const percent = data.totalTarget > 0 ? Math.round((data.totalPackets / data.totalTarget) * 100) : 0;
+  // المديونية رصيد لحد النهارده دايماً - the debt is always a balance as of today
+  const pastMonth = (month ?? data.month) !== currentMonth();
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4">
+    <div className={`h-full min-h-0 flex flex-col gap-4 transition-opacity duration-300 ${stale ? "opacity-50" : ""}`}>
       <SummaryStrip height={sizes.summaryHeight}>
         <div className="p-2 rounded-xl bg-brandOrange/15 text-brandOrange">
           <Truck size={26} />
@@ -291,6 +297,7 @@ export default function SalesRepsSection({ data, onDetailsChange }: {
             إجمالي المديونية:{" "}
             <Num value={Math.round(data.totalDebt)} className="font-extrabold text-brandOrange" style={{ fontSize: sizes.summaryNumberFontSize * 0.75 }} />
             <span className="text-gray-400"> ج.م</span>
+            {pastMonth && <span className="text-gray-500 text-sm font-semibold"> (حتى الآن)</span>}
           </p>
         )}
         <div className="flex-1 min-w-[120px] h-3 rounded-full bg-background border border-cardBorder overflow-hidden">
@@ -310,7 +317,7 @@ export default function SalesRepsSection({ data, onDetailsChange }: {
       {/* 4 كروت 2×2 - 4 equal cards */}
       <div ref={ref} className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
         {data.reps.map((rep) => (
-          <RepCard key={rep.name} rep={rep} offline={data.offline} sizes={sizes} onOpen={() => setOpenRep(rep.name)} />
+          <RepCard key={rep.name} rep={rep} offline={data.offline} sizes={sizes} month={month ?? data.month} pastMonth={pastMonth} onOpen={() => setOpenRep(rep.name)} />
         ))}
       </div>
 

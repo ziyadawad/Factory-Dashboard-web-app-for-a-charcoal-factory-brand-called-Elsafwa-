@@ -7,12 +7,12 @@ export const maxDuration = 60;
 
 // كشف اليومية Excel للأسبوع ده (السبت → الجمعة) - محمي بكوكي الدخول، وممنوع تسجيل أي مبلغ
 // The daily workers' sheet for this week (Saturday → Friday) - behind the login cookie; amounts are never logged
-// GET /api/salaries/export-daily
+// GET /api/salaries/export-daily[?month=YYYY-MM]
 export async function GET(request: NextRequest) {
   const denied = salaryAuthError(request);
   if (denied) return denied;
   try {
-    const { buffer, fileName } = await dailyWeekWorkbook();
+    const { buffer, fileName } = await dailyWeekWorkbook(request.nextUrl.searchParams.get("month"));
     return xlsxResponse(buffer, fileName);
   } catch (error) {
     console.error("[erp] daily export failed:", error instanceof Error ? error.message : "unknown error");

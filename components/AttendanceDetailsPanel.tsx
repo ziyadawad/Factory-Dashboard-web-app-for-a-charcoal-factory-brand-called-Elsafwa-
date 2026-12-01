@@ -22,7 +22,9 @@ import {
 } from "@/lib/types";
 import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
 import { useIdleClose } from "@/lib/useIdleClose";
-import { monthName } from "./SalesCommon";
+import { useSelectedMonth } from "@/lib/use-selected-month";
+import { currentMonth } from "@/lib/month";
+import MonthPicker from "./customers/MonthPicker";
 import AdvanceDueBox from "./AdvanceDueBox";
 import { exportPdf, exportPng } from "./AttendanceReport";
 
@@ -1419,10 +1421,13 @@ function ExportButton({ url, label, tone }: { url: string; label: string; tone: 
 // لوحة تفاصيل قسم حضور: قايمة الموظفين، والضغط على اسم يفتح تفاصيله
 // An attendance section's panel: the employee list; clicking a name opens that employee
 export default function AttendanceDetailsPanel({ section, onClose }: { section: string; onClose: () => void }) {
-  const { data, error } = useSWR<AttendanceDetails>(`/api/attendance/details?section=${encodeURIComponent(section)}`, fetcher, {
+  // الشهر المختار مشترك مع الداشبورد وهيدر العملاء (نفس المتجر و?month=) - shared picked month (same store + ?month=)
+  const [selectedMonth, setSelectedMonth] = useSelectedMonth();
+  const { data, error } = useSWR<AttendanceDetails>(`/api/attendance/details?section=${encodeURIComponent(section)}&month=${selectedMonth}`, fetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
+    keepPreviousData: true,
   });
   const [employeeId, setEmployeeId] = useState<string | null>(null);
   useIdleClose(onClose);
@@ -1432,11 +1437,15 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
   const [showSalary, setShowSalary] = useState(false);
   const [salaryState, setSalaryState] = useState<SalaryState>({ data: null, error: false });
   const salaryLoaded = salaryState.data !== null;
+  // تغيير الشهر = المرتبات بتتعاد (الموظف المختار بيفضل) - a month change reloads salaries (the picked employee stays)
+  useEffect(() => {
+    setSalaryState({ data: null, error: false });
+  }, [selectedMonth]);
   useEffect(() => {
     if (!showSalary || salaryLoaded) return;
     let cancelled = false;
     setSalaryState({ data: null, error: false });
-    fetch(`/api/salaries?section=${encodeURIComponent(section)}`, { cache: "no-store", credentials: "same-origin" })
+    fetch(`/api/salaries?section=${encodeURIComponent(section)}&month=${selectedMonth}`, { cache: "no-store", credentials: "same-origin" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<SectionSalaries>;
@@ -1446,12 +1455,12 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
     return () => {
       cancelled = true;
     };
-  }, [showSalary, salaryLoaded, section]);
+  }, [showSalary, salaryLoaded, section, selectedMonth]);
   const toggleSalary = () => setShowSalary((v) => !v);
   // للتقرير: المرتبات اللي اتجابت، أو تتجاب دلوقتي من غير ما تتخزن - for the report: the loaded salaries, or fetched now
   const loadSalaries = async (): Promise<SectionSalaries> => {
     if (salaryState.data) return salaryState.data;
-    const res = await fetch(`/api/salaries?section=${encodeURIComponent(section)}`, { cache: "no-store", credentials: "same-origin" });
+    const res = await fetch(`/api/salaries?section=${encodeURIComponent(section)}&month=${selectedMonth}`, { cache: "no-store", credentials: "same-origin" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -1471,7 +1480,8 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
           <h2 className="font-extrabold text-white text-[26px] leading-[1.6] whitespace-nowrap">
             حضور {data?.section.label ?? ""}
           </h2>
-          {data && <span className="text-gray-400 text-lg whitespace-nowrap">شهر {monthName(data.month)}</span>}
+          {/* منتقي الشهر مكان "شهر …" القديم (نفس المكان والحجم) - the month picker where the old "شهر …" subtitle was */}
+          <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
           <div className="ms-auto flex items-center gap-3 whitespace-nowrap">
             {data && (
               <>
@@ -1493,7 +1503,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                   <ReportMenu
                     people={data.people}
                     month={data.month}
-                    openToday={section === "daily" ? data.today : null}
+                    openToday={section === "daily" && data.month === currentMonth() ? data.today : null}
                     title={data.section.label}
                     loadSalaries={loadSalaries}
                     className={pill}
@@ -1502,10 +1512,10 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                 {/* تصدير الكشوف (بيظهر مع المرتبات بس) - sheet exports (only with the salaries on) */}
                 {/* كشف المرتبات (كل الشهريين) في لوحة "خارج البصمة" بس - the full salary sheet, only in the outside panel */}
                 {showSalary && section === "outside" && (
-                  <ExportButton url="/api/salaries/export" label="كشف المرتبات (Excel)" tone="green" />
+                  <ExportButton url={`/api/salaries/export?month=${selectedMonth}`} label="كشف المرتبات (Excel)" tone="green" />
                 )}
                 {showSalary && section === "daily" && (
-                  <ExportButton url="/api/salaries/export-daily" label="كشف اليومية (Excel)" tone="amber" />
+                  <ExportButton url={`/api/salaries/export-daily?month=${selectedMonth}`} label="كشف اليومية (Excel)" tone="amber" />
                 )}
               </>
             )}
@@ -1534,7 +1544,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
               onToggleSalary={toggleSalary}
               salary={salaryState.data?.people.find((p) => p.id === person.id)}
               salaryState={salaryState}
-              openToday={section === "daily" ? data.today : null}
+              openToday={section === "daily" && data.month === currentMonth() ? data.today : null}
               month={data.month}
               loadSalaries={loadSalaries}
             />

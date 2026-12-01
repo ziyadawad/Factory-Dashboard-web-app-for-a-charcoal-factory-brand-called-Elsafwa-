@@ -3,6 +3,7 @@
 // قراية بس من ERPNext - read-only from ERPNext
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpGet, erpToday } from "./erp";
+import { isMonth, monthBoundsOf } from "./month";
 import { AttendanceSectionKey, TodayAttendanceRows, displayNameOf, employeeStatuses, outsideMode, outsideStatus, splitBySection } from "./data-source";
 import { toEnglishDigits } from "./format";
 import { AttendanceDetails, DayStatus, EmployeeAttendance, EmployeeDay } from "./types";
@@ -39,9 +40,10 @@ export function cashWeekStarts(today: string): string[] {
 }
 
 // أول يوم محتاجينه: أول الشهر، أو أول أسبوعه، أو أول الأسبوع اللي فات (للقبض) - the first day needed
-export function rangeStartOf(today: string): string {
-  const monthStart = `${today.slice(0, 7)}-01`;
-  return [monthStart, weekStartOf(monthStart), addDays(weekStartOf(today), -7)].sort()[0];
+// month = الشهر المختار (لو مختلف عن شهر day) - the picked month (when different from day's month)
+export function rangeStartOf(day: string, month: string = day.slice(0, 7)): string {
+  const monthStart = `${month}-01`;
+  return [monthStart, weekStartOf(monthStart), addDays(weekStartOf(day), -7)].sort()[0];
 }
 
 type EmployeeRow = TodayAttendanceRows["employees"][number] & { date_of_joining: string | null; holiday_list: string | null };
@@ -49,7 +51,9 @@ type AttendanceRow = { employee: string; employee_name: string | null; status: s
 type CheckinRow = { employee: string; time: string; log_type: string | null };
 
 type MonthRows = {
-  today: string;
+  today: string; // النهارده الحقيقي (قاعدة نص اليوم) - the real today (half-day rule)
+  asOf: string; // آخر يوم متقيّم في الشهر المختار (النهارده أو آخر الشهر) - last evaluated day of the picked month
+  month: string; // الشهر المختار YYYY-MM - the picked month
   employees: EmployeeRow[];
   attendance: AttendanceRow[];
   checkins: CheckinRow[];
@@ -81,10 +85,12 @@ async function loadHolidays(names: string[]): Promise<Map<string, Set<string>> |
   }
 }
 
-async function loadMonth(today: string): Promise<MonthRows> {
+// month = الشهر المختار؛ asOf = آخر يوم فيه (النهارده لو الحالي، آخر الشهر لو فات) - the picked month; asOf its last day
+async function loadMonth(month: string, today: string): Promise<MonthRows> {
   const { trackingStartDate } = dashboardConfig.attendance;
+  const asOf = monthBoundsOf(month, today).monthEnd;
   // من أول الأسبوع اللي فيه أول الشهر (أو الأسبوع اللي فات) عشان أسابيع اليومية - from the first daily-pay week
-  const rangeStart = rangeStartOf(today);
+  const rangeStart = rangeStartOf(asOf, month);
   const from = trackingStartDate > rangeStart ? trackingStartDate : rangeStart;
   const [employees, attendance, checkins, companies] = await Promise.all([
     list<EmployeeRow>("Employee", {
@@ -92,11 +98,11 @@ async function loadMonth(today: string): Promise<MonthRows> {
       fields: ["name", "employee_name", "attendance_device_id", "department", "designation", "branch", "ctc", "date_of_joining", "holiday_list", "bio"],
     }),
     list<AttendanceRow>("Attendance", {
-      filters: [["attendance_date", ">=", rangeStart], ["attendance_date", "<=", today], ["docstatus", "=", 1]],
+      filters: [["attendance_date", ">=", rangeStart], ["attendance_date", "<=", asOf], ["docstatus", "=", 1]],
       fields: ["employee", "employee_name", "status", "attendance_date"],
     }),
     list<CheckinRow>("Employee Checkin", {
-      filters: [["time", ">=", `${from} 00:00:00`], ["time", "<=", `${today} 23:59:59`]],
+      filters: [["time", ">=", `${from} 00:00:00`], ["time", "<=", `${asOf} 23:59:59`]],
       fields: ["employee", "time", "log_type"],
       order_by: "time asc",
     }),
@@ -107,7 +113,7 @@ async function loadMonth(today: string): Promise<MonthRows> {
     new Set([defaultHolidayList, ...employees.map((e) => e.holiday_list)].filter((n): n is string => !!n))
   );
   const holidays = await loadHolidays(names);
-  return { today, employees, attendance, checkins, holidays, defaultHolidayList };
+  return { today, asOf, month, employees, attendance, checkins, holidays, defaultHolidayList };
 }
 
 // الوقت في ERPNext بتوقيت مصر - ERPNext times are Africa/Cairo
@@ -115,16 +121,20 @@ const dayOf = (time: string) => String(time).slice(0, 10);
 const punchOf = (time: string) => String(time).slice(11, 16);
 
 // أيام الشهر من 1 لآخره - every date of the month
-function monthDates(today: string): string[] {
-  const [year, month] = today.split("-").map(Number);
-  const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return Array.from({ length: count }, (_, i) => `${today.slice(0, 7)}-${String(i + 1).padStart(2, "0")}`);
+function monthDates(month: string): string[] {
+  const [year, m] = month.split("-").map(Number);
+  const count = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
 }
 
 export const weekdayOf = (date: string) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
 
 function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
-  const { today } = rows;
+  // today = آخر يوم متقيّم في الشهر المختار (النهارده أو آخر الشهر)؛ realToday = النهارده الحقيقي لنص اليوم
+  // today = the picked month's last evaluated day (today or month end); realToday = the real today for half-days
+  const today = rows.asOf;
+  const realToday = rows.today;
+  const month = rows.month;
   const config = dashboardConfig.attendance;
   const weeklyOff = new Set(config.weeklyOff);
 
@@ -160,10 +170,10 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
 
   const byId = new Map(rows.employees.map((e) => [e.name, e]));
   const attendanceNames = new Map(rows.attendance.map((a) => [a.employee, a.employee_name]));
-  const dates = monthDates(today);
+  const dates = monthDates(month);
   // الأيام اللي قبل أول الشهر في أسابيع اليومية - the days before the month in the daily-pay weeks
   const leadDates: string[] = [];
-  for (let d = rangeStartOf(today); d < dates[0]; d = addDays(d, 1)) leadDates.push(d);
+  for (let d = rangeStartOf(today, month); d < dates[0]; d = addDays(d, 1)) leadDates.push(d);
 
   const result: EmployeeAttendance[] = people.map((person) => {
     const employee = byId.get(person.id);
@@ -193,7 +203,7 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
       const half =
         status === "present" &&
         halfDay.enabled &&
-        date < today &&
+        date < realToday &&
         (halfMarked.has(k) || (punchCount.get(k) === 1 && !!punch && punch < halfDay.singlePunchBefore));
       // جمعة اشتغلها: بصمة أو Attendance حاضر يوم الإجازة الأسبوعية (مش لـ "fixed")، ونص اليوم بنفس القاعدة
       // A worked Friday: a punch or a Present Attendance on the weekly day off (never "fixed"); half by the same rule
@@ -201,7 +211,7 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
       const offHalf =
         offWorked &&
         halfDay.enabled &&
-        date < today &&
+        date < realToday &&
         (halfMarked.has(k) || (punchCount.get(k) === 1 && !!punch && punch < halfDay.singlePunchBefore));
       return {
         date,
@@ -250,7 +260,7 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
   const present = people.filter((p) => p.status === "present").length;
   const leave = people.filter((p) => p.status === "leave").length;
   return {
-    month: today.slice(0, 7),
+    month,
     today,
     section: { key, label: config.sections[key].label, present, leave, absent: people.length - present - leave },
     trackingStartDate: config.trackingStartDate,
@@ -275,21 +285,29 @@ function erpOrigin(): string | null {
 export const isAttendanceSection = (key: string): key is AttendanceSectionKey =>
   Object.prototype.hasOwnProperty.call(dashboardConfig.attendance.sections, key);
 
-// طلب واحد لكل الأقسام، كاش 60 ثانية - one ERPNext round for every section, cached 60 s
-let cached: { at: number; rows: MonthRows } | null = null;
-let inFlight: Promise<MonthRows> | null = null;
+// طلب واحد لكل قسم × شهر، كاش 60 ثانية - one ERPNext round per section × month, 60 s cache
+const cache = new Map<string, { at: number; rows: MonthRows }>();
+const inFlight = new Map<string, Promise<MonthRows>>();
 
-export async function attendanceDetails(key: AttendanceSectionKey): Promise<AttendanceDetails> {
+// month = الشهر المختار (من غيره أو غلط = الحالي؛ المستقبل مش مسموح) - the picked month (none/invalid/future = current)
+export async function attendanceDetails(key: AttendanceSectionKey, month?: string | null): Promise<AttendanceDetails> {
   const today = erpToday();
-  let rows = cached && cached.rows.today === today && Date.now() - cached.at < CACHE_MS ? cached.rows : null;
-  if (!rows) {
-    inFlight ??= loadMonth(today)
-      .then((loaded) => {
-        cached = { at: Date.now(), rows: loaded };
-        return loaded;
-      })
-      .finally(() => (inFlight = null));
-    rows = await inFlight;
+  const current = today.slice(0, 7);
+  const selected = isMonth(month) && month <= current ? month : current;
+  const cacheKey = `${selected}|${today}`;
+  let rows = cache.get(cacheKey);
+  if (!rows || Date.now() - rows.at >= CACHE_MS) {
+    let pending = inFlight.get(cacheKey);
+    if (!pending) {
+      pending = loadMonth(selected, today)
+        .then((loaded) => {
+          cache.set(cacheKey, { at: Date.now(), rows: loaded });
+          return loaded;
+        })
+        .finally(() => inFlight.delete(cacheKey));
+      inFlight.set(cacheKey, pending);
+    }
+    rows = { at: Date.now(), rows: await pending };
   }
-  return build(rows, key);
+  return build(rows.rows, key);
 }
