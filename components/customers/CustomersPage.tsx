@@ -1165,6 +1165,8 @@ export default function CustomersPage() {
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   // مرجع مجموعة "آخر تحديث" + زرار التحديث — منتقي الشهر بيتوسط تحتها - ref of the "last updated" + refresh group the picker centers under
   const refreshAnchorRef = useRef<HTMLDivElement>(null);
+  // مرجع نص "آخر تحديث" نفسه — توسيط الشريحة أفقيًا على النص بالظبط - ref of the "last updated" text itself; the chip centers on the text exactly
+  const refreshTextRef = useRef<HTMLSpanElement>(null);
 
   const { data, error, isLoading, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
     refreshInterval: REFRESH_MS,
@@ -2618,7 +2620,7 @@ export default function CustomersPage() {
               {/* مجموعة "آخر تحديث" + التحديث: منتقي الشهر overlay متوسطة تحتها وجوه الهيدر - the refresh group; the picker overlays centered under it, inside the header */}
               {data && (
                 <div ref={refreshAnchorRef} className="flex items-center gap-2">
-                  <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
+                  <span ref={refreshTextRef} className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
                   <button
                     type="button"
                     onClick={() => mutate()}
@@ -2628,7 +2630,7 @@ export default function CustomersPage() {
                   >
                     <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
                   </button>
-                  <MonthPickerOverlay anchorRef={refreshAnchorRef} value={selectedMonth} onChange={setSelectedMonth} />
+                  <MonthPickerOverlay anchorRef={refreshAnchorRef} centerRef={refreshTextRef} value={selectedMonth} onChange={setSelectedMonth} />
                 </div>
               )}
             </div>

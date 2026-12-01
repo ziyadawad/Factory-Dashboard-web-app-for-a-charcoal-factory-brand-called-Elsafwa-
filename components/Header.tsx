@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, ReactNode } from "react";
+import { useState, useEffect, ReactNode, RefObject } from "react";
 import { Factory, HandHeart, House, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { DATE_LOCALE } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -23,6 +23,8 @@ interface HeaderProps {
   pageTitles?: string[];
   // أزرار خاصة بالصفحة الحالية (جنب ملء الشاشة) - buttons for the current page (next to fullscreen)
   actions?: ReactNode;
+  // مرجع اختياري لزرار ملء الشاشة (لقياس عناصر تانية) - optional ref to the fullscreen button (for measuring other elements)
+  fullscreenButtonRef?: RefObject<HTMLButtonElement>;
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -88,7 +90,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, onPageChange, pageTitles, actions }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, onPageChange, pageTitles, actions, fullscreenButtonRef }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -258,6 +260,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button
+          ref={fullscreenButtonRef}
           onClick={toggleFullscreen}
           className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
           title={isFullscreen ? "خروج من ملء الشاشة (F)" : "ملء الشاشة (F)"}
