@@ -25,6 +25,8 @@ interface HeaderProps {
   actions?: ReactNode;
   // مرجع اختياري لزرار ملء الشاشة (لقياس عناصر تانية) - optional ref to the fullscreen button (for measuring other elements)
   fullscreenButtonRef?: RefObject<HTMLButtonElement>;
+  // حاجة جنب حبة اسم الصفحة من اليمين (ناحية اللوجو) من غير ما تحرّك الحبة - something just right of the page pill (toward the logo), the pill stays put
+  besidePill?: ReactNode;
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -90,7 +92,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, onPageChange, pageTitles, actions, fullscreenButtonRef }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -212,6 +214,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           {pinned && (
             <span className="rounded-full bg-brandOrange/15 px-2 py-0.5 text-[13px] font-bold text-brandOrange whitespace-nowrap">📌 متثبتة</span>
           )}
+          {besidePill && <div className="absolute left-full top-1/2 -translate-y-1/2 ml-4 pointer-events-auto">{besidePill}</div>}
         </div>
       )}
 

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { currentMonth, isMonth } from "@/lib/month";
 
 const AR_MONTHS = [
@@ -20,9 +20,12 @@ export interface MonthPickerProps {
   className?: string;
   onOpenChange?: (open: boolean) => void; // عشان التقليب يوقف وهو مفتوح - lets the carousel pause while open
   compact?: boolean; // نسخة أصغر (~20px) لما المساحة ضيقة - smaller variant when space is tight
+  // "header" = جوه الهيدر بنفس ارتفاع أزرار الهيدر (38px) - inside the header at the header buttons' height (38px)
+  variant?: "chip" | "header";
+  loading?: boolean; // الشهر الجديد لسه بيتحمل - the new month is still loading
 }
 
-export default function MonthPicker({ value, onChange, className = "", onOpenChange, compact = false }: MonthPickerProps) {
+export default function MonthPicker({ value, onChange, className = "", onOpenChange, compact = false, variant = "chip", loading = false }: MonthPickerProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -90,6 +93,23 @@ export default function MonthPicker({ value, onChange, className = "", onOpenCha
 
   return (
     <div ref={boxRef} className={`relative ${className}`}>
+      {variant === "header" ? (
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={toggle}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          title={isCurrentMonth ? "اختار شهر" : `عرض بيانات: ${displayValue}`}
+          className={`h-[38px] flex items-center gap-2 px-3 max-[1599px]:gap-1.5 max-[1599px]:px-2.5 max-[1599px]:text-[14px] rounded-xl border text-[15px] font-bold whitespace-nowrap transition-colors ${
+            isCurrentMonth ? "border-cardBorder bg-background text-gray-200 hover:bg-cardBorder" : "border-brandOrange/60 bg-brandOrange/15 text-brandOrange hover:bg-brandOrange/25"
+          } ${open ? "ring-1 ring-brandOrange/60" : ""}`}
+        >
+          <Calendar size={17} className={`text-brandOrange shrink-0 ${loading ? "animate-pulse" : ""}`} />
+          <span>{displayValue}</span>
+          <ChevronDown size={15} className={`shrink-0 text-gray-400 max-[1599px]:hidden transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      ) : (
       <button
         ref={buttonRef}
         type="button"
@@ -106,6 +126,7 @@ export default function MonthPicker({ value, onChange, className = "", onOpenCha
         <Calendar size={compact ? 12 : 13} className="text-brandOrange" />
         <span>{displayValue}</span>
       </button>
+      )}
 
       {open && pos && typeof document !== "undefined" && createPortal(
         <div

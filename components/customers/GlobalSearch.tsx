@@ -78,7 +78,7 @@ export default function GlobalSearch({ rows, reps, routeName, inReview, onPick }
         </button>
       )}
       {open && q.trim().length >= 2 && (
-        <div role="listbox" className="absolute z-[95] top-full mt-1 end-0 w-[420px] max-h-[60vh] overflow-y-auto rounded-xl border border-cardBorder bg-card shadow-2xl p-1">
+        <div role="listbox" className="absolute z-[95] top-full mt-1 start-0 w-[420px] max-h-[60vh] overflow-y-auto rounded-xl border border-cardBorder bg-card shadow-2xl p-1">
           {hits.length === 0 ? (
             <p className="px-3 py-3 text-[13px] text-gray-400">مفيش عميل بالاسم / الرقم ده</p>
           ) : (

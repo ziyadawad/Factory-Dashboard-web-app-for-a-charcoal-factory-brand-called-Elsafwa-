@@ -8,7 +8,7 @@
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { preload } from "swr";
 import Link from "next/link";
 import { ArrowRight, Download, MapPin, Phone, RefreshCw, Search, Users } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -26,7 +26,7 @@ import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import SheetCoverage from "./SheetCoverage";
 import GlobalSearch from "./GlobalSearch";
-import MonthPickerOverlay from "./MonthPickerOverlay";
+import MonthPicker from "./MonthPicker";
 import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
@@ -1163,16 +1163,23 @@ function CustomersSkeleton() {
 
 export default function CustomersPage() {
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
-  // مرجع مجموعة "آخر تحديث" + زرار التحديث — منتقي الشهر بيتوسط تحتها - ref of the "last updated" + refresh group the picker centers under
-  const refreshAnchorRef = useRef<HTMLDivElement>(null);
-  // مرجع نص "آخر تحديث" نفسه — توسيط الشريحة أفقيًا على النص بالظبط - ref of the "last updated" text itself; the chip centers on the text exactly
-  const refreshTextRef = useRef<HTMLSpanElement>(null);
-
-  const { data, error, isLoading, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
+  // داتا كل شهر في كاش SWR بمفتاح الشهر؛ وقت تغيير الشهر الداتا اللي قبلها بتفضل ظاهرة بشيمر لحد ما الجديدة توصل
+  // Each month's data is cached in SWR keyed by month; on a switch the previous data stays on screen (shimmer) until it lands
+  const { data, error, isLoading, isValidating, mutate } = useSWR<CustomersData>(`/api/customers?month=${selectedMonth}`, fetcher, {
     refreshInterval: REFRESH_MS,
     revalidateOnFocus: false,
     keepPreviousData: true,
+    dedupingInterval: 60_000,
   });
+  const monthLoading = !!data && data.month !== selectedMonth;
+  // الشهر اللي قبله بيتجهز في الخلفية (التنقل للشهر اللي فات بيبقى فوري) - the previous month is prefetched (going back is instant)
+  useEffect(() => {
+    if (!data || data.month !== selectedMonth) return;
+    const [y, m] = selectedMonth.split("-").map(Number);
+    const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+    const t = setTimeout(() => void preload(`/api/customers?month=${prev}`, fetcher), 1500);
+    return () => clearTimeout(t);
+  }, [data, selectedMonth]);
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
   const basketIdsRef = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
@@ -1908,6 +1915,8 @@ export default function CustomersPage() {
     </>
   );
 
+  // 🔎 بحث في كل العملاء: في سطر عنوان كل صفحة جنب «رجوع» (مش في الهيدر) - search every customer: in each page's title row next to "back"
+  const globalSearch = data ? <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} /> : null;
   let body: React.ReactNode = null;
   if (data && !nav.route && !nav.view && !nav.kpi) {
     // ===== الخطوط (الصفحة الرئيسية) - the routes landing =====
@@ -1924,6 +1933,7 @@ export default function CustomersPage() {
           >
             <ArrowRight size={16} /> رجوع
           </Link>
+          {globalSearch}
           <h1 className="text-[24px] font-extrabold text-white flex items-center gap-2">
             <Users className="text-brandOrange" size={24} /> العملاء
           </h1>
@@ -2077,6 +2087,7 @@ export default function CustomersPage() {
       <>
         <div className="shrink-0 flex flex-wrap items-center gap-3">
           <BackButton onClick={() => (box ? go({ kpi }) : go({}))} label="رجوع" />
+          {globalSearch}
           <Breadcrumb items={crumbs} />
           {box && numeric && (
             <>
@@ -2156,6 +2167,7 @@ export default function CustomersPage() {
             {/* "رجوع للخطوط" ظاهر في كل صفحات الخط، و"رجوع للخط" جوه الصفحات الفرعية - "back to routes" on every route page */}
             <BackButton onClick={() => go({})} label="رجوع للخطوط" />
             {nav.view && <BackButton onClick={() => go({ route: routeRep.id })} label="رجوع للخط" />}
+            {globalSearch}
             {/* نفس لافتة الخط والعربية بتوع كروت الخطوط، والمندوب بصورته جنبهم - the same route sign and van as the cards */}
             <h1 className="sr-only">{routeName}</h1>
             <RouteSign name={routeName} color={routeRep.color} small />
@@ -2519,6 +2531,7 @@ export default function CustomersPage() {
       <>
         <div className="shrink-0 flex flex-wrap items-center gap-3">
           <BackButton onClick={() => go({})} label="رجوع للخطوط" />
+          {globalSearch}
           <h1 className="text-[24px] font-extrabold text-white">{GLOBAL_TITLES[view]}</h1>
           {listed && <SearchSort query={query} setQuery={setQuery} sort={sort} setSort={setSort} />}
           {listed && filterChips}
@@ -2614,26 +2627,22 @@ export default function CustomersPage() {
         page={{ id: "customers", title: pillTitle }}
         actions={
           <>
-            <div className="flex items-center gap-2">
-              {/* 🔎 بحث في كل العملاء (كل صفحات العملاء) - search every customer (every customers page) */}
-              {data && <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} />}
-              {/* مجموعة "آخر تحديث" + التحديث: منتقي الشهر overlay متوسطة تحتها وجوه الهيدر - the refresh group; the picker overlays centered under it, inside the header */}
-              {data && (
-                <div ref={refreshAnchorRef} className="flex items-center gap-2">
-                  <span ref={refreshTextRef} className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
-                  <button
-                    type="button"
-                    onClick={() => mutate()}
-                    className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
-                    title="تحديث"
-                    aria-label="تحديث"
-                  >
-                    <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading ? "animate-spin" : ""}`} />
-                  </button>
-                  <MonthPickerOverlay anchorRef={refreshAnchorRef} centerRef={refreshTextRef} value={selectedMonth} onChange={setSelectedMonth} />
-                </div>
-              )}
-            </div>
+            {/* "آخر تحديث" ← منتقي الشهر (نفس ارتفاع الأزرار) ← التحديث - last updated, then the month picker (button height), then refresh */}
+            {data && (
+              <div className="flex items-center gap-3 max-[1599px]:gap-2">
+                <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
+                <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} />
+                <button
+                  type="button"
+                  onClick={() => mutate()}
+                  className="p-2 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors"
+                  title="تحديث"
+                  aria-label="تحديث"
+                >
+                  <RefreshCw className={`w-5 h-5 text-gray-300 ${isLoading || isValidating ? "animate-spin" : ""}`} />
+                </button>
+              </div>
+            )}
           </>
         }
       />
@@ -2652,7 +2661,11 @@ export default function CustomersPage() {
           )}
         </div>
       ) : (
-        <main className="relative flex-1 min-h-0 flex flex-col gap-3 p-4 overflow-y-auto">{body}</main>
+        <main className="relative flex-1 min-h-0 flex flex-col gap-3 p-4 overflow-y-auto">
+          {/* شيمر رفيع فوق وهو بيجيب الشهر الجديد (الأرقام القديمة باهتة شوية) - a thin shimmer while the new month loads (old numbers dimmed) */}
+          {monthLoading && <div aria-hidden className="month-shimmer pointer-events-none sticky top-0 z-20 -mx-4 -mt-4 mb-[-4px] h-1 shrink-0" />}
+          <div className={`contents ${monthLoading ? "[&>*]:opacity-60 [&>*]:transition-opacity" : ""}`}>{body}</div>
+        </main>
       )}
 
       {syncToast && (

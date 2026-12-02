@@ -104,10 +104,22 @@ function typeOf(c: CustomerDoc): string | null {
   return group && !/^all customer groups$/i.test(group) && group !== "كل مجموعات العملاء" ? group : null;
 }
 
-async function loadModel(selectedMonth?: string): Promise<Model> {
+// الداتا الخام من ERPNext (مش بتعتمد على الشهر): بتتجاب مرة كل cacheMinutes، وكل شهر بيتحسب منها في الذاكرة
+// The raw ERPNext data (month-independent): loaded once per cacheMinutes; every month is computed from it in memory
+type Raw = {
+  today: string;
+  loadedAt: string;
+  customers: CustomerDoc[];
+  territoryRows: { name: string; is_group: number }[];
+  invoicesBy: Map<string, Invoice[]>;
+  unlinked: Map<string, number>;
+  vanToRep: Map<string, string>;
+  addrByName: Map<string, AddressDoc>;
+  addrByCustomer: Map<string, AddressDoc>;
+};
+
+async function loadRaw(): Promise<Raw> {
   const today = erpToday();
-  const currentMonth = today.slice(0, 7);
-  const month = selectedMonth || currentMonth;
   const child = "`tabSales Invoice Item`";
   const [customers, addresses, headers, lines, unlinked, territoryRows] = await Promise.all([
     list<CustomerDoc>({
@@ -200,6 +212,12 @@ async function loadModel(selectedMonth?: string): Promise<Model> {
   const addrByCustomer = new Map<string, AddressDoc>();
   for (const a of addresses) if (!addrByCustomer.has(a.customer)) addrByCustomer.set(a.customer, a);
 
+  return { today, loadedAt: new Date().toISOString(), customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer };
+}
+
+// شهر واحد من الداتا الخام (حساب في الذاكرة بس، من غير ERPNext) - one month from the raw data (in-memory compute, no ERPNext)
+function buildModel(raw: Raw, month: string): Model {
+  const { today, customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer } = raw;
   // ===== العملاء - customers =====
   const lookbackFrom = addDays(today, -cfg.repLookbackDays);
   const threeFrom = addDays(today, -90);
@@ -361,27 +379,44 @@ async function loadModel(selectedMonth?: string): Promise<Model> {
       erpCustomerBase: erpDocUrl("Customer", ""),
       territories: territoryRows.filter((t) => !t.is_group && !GENERIC_TERRITORY.has(t.name)).map((t) => t.name),
       customers: rows,
-      updatedAt: new Date().toISOString(),
+      updatedAt: raw.loadedAt,
     },
     invoicesBy,
     unlinked,
   };
 }
 
-// ===== الكاش (طلب واحد في نفس الوقت) - the cache (one load at a time) =====
-let cache: { at: number; model: Model } | null = null;
-let loading: Promise<Model> | null = null;
-async function model(selectedMonth?: string): Promise<Model> {
-  if (cache && Date.now() - cache.at < cfg.cacheMinutes * 60_000) return cache.model;
-  loading ??= loadModel(selectedMonth)
-    .then((m) => {
-      cache = { at: Date.now(), model: m };
-      return m;
+// ===== الكاش: الخام (طلب واحد في نفس الوقت، cacheMinutes) + كل شهر محسوب لوحده =====
+// The cache: the raw data (one load at a time, cacheMinutes) + every month computed once from it
+let rawCache: { at: number; raw: Raw } | null = null;
+let rawLoading: Promise<Raw> | null = null;
+const monthModels = new Map<string, Model>(); // بتتمسح مع كل تحميل خام جديد - cleared with every new raw load
+async function raw(): Promise<Raw> {
+  if (rawCache && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
+  rawLoading ??= loadRaw()
+    .then((r) => {
+      rawCache = { at: Date.now(), raw: r };
+      monthModels.clear();
+      return r;
     })
     .finally(() => {
-      loading = null;
+      rawLoading = null;
     });
-  return loading;
+  return rawLoading;
+}
+async function model(selectedMonth?: string): Promise<Model> {
+  const r = await raw();
+  const month = selectedMonth && /^\d{4}-\d{2}$/.test(selectedMonth) ? selectedMonth : r.today.slice(0, 7);
+  let m = monthModels.get(month);
+  if (!m) {
+    m = buildModel(r, month);
+    monthModels.set(month, m);
+  }
+  return m;
+}
+function invalidate() {
+  rawCache = null;
+  monthModels.clear();
 }
 
 // ===== الملاحظات (Redis) - notes =====
@@ -456,7 +491,7 @@ export async function customersData(selectedMonth?: string): Promise<CustomersDa
 
 // تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)
 export async function reloadCustomers(): Promise<Model["data"]> {
-  cache = null;
+  invalidate();
   return (await model()).data;
 }
 
@@ -478,8 +513,12 @@ export type CustomerPatch = {
   addr?: { id: string; line1: string; city: string; state: string; phone: string };
 };
 export function patchCustomer(id: string, p: CustomerPatch) {
-  const row = cache?.model.data.customers.find((c) => c.id === id);
-  if (!row) return;
+  for (const m of Array.from(monthModels.values())) {
+    const row = m.data.customers.find((c) => c.id === id);
+    if (row) patchRow(row, p);
+  }
+}
+function patchRow(row: CustomerRow, p: CustomerPatch) {
   if (p.mobile !== undefined) row.mobile = p.mobile || null;
   if (p.territory !== undefined) row.territory = p.territory || null;
   if (p.addr) {
@@ -488,7 +527,7 @@ export function patchCustomer(id: string, p: CustomerPatch) {
   }
   if (p.group !== undefined) {
     row.group = p.group || null;
-    const seg = segmentOf(id, row.group, row.avgPackets);
+    const seg = segmentOf(row.id, row.group, row.avgPackets);
     row.segment = seg.segment;
     row.segmentSource = seg.source;
   }
@@ -500,7 +539,7 @@ export function patchCustomer(id: string, p: CustomerPatch) {
 }
 // عميل جديد اتعمل في ERPNext: التحميل الجاي من الأول - a new ERPNext customer: the next load starts from scratch
 export function invalidateCustomers() {
-  cache = null;
+  invalidate();
 }
 
 const AGING = [

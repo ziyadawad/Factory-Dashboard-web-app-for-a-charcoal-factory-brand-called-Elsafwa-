@@ -953,3 +953,15 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @media (prefers-reduced-motion: reduce) {
   .areas-glow { animation: none; }
 }
+
+/* شيمر تحميل الشهر: خط رفيع برتقاني بيتحرك - month loading shimmer: a thin moving orange line */
+.month-shimmer {
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 122, 0, 0.15) 20%, rgba(255, 170, 60, 0.95) 50%, rgba(255, 122, 0, 0.15) 80%, transparent 100%);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: month-shimmer 1.1s linear infinite;
+}
+@keyframes month-shimmer {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}

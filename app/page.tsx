@@ -32,7 +32,7 @@ import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
 import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
 import { DashboardData, ProductionData, SalesReps } from "@/lib/types";
 import { useSelectedMonth } from "@/lib/use-selected-month";
-import MonthPickerOverlay from "@/components/customers/MonthPickerOverlay";
+import MonthPicker from "@/components/customers/MonthPicker";
 import { OfflineCard } from "@/components/OfflineBadge";
 import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -109,8 +109,6 @@ export default function Dashboard() {
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   // منتقي الشهر مفتوح = التقليب واقف (لو مش متثبتة) - picker open = rotation paused (unless pinned)
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
-  // مرجع زرار ملء الشاشة — منتقي الشهر بيتوسط تحته في صفحة المناديب - ref of the fullscreen button; the picker centers under it on the sales page
-  const fullscreenBtnRef = useRef<HTMLButtonElement>(null);
   // مبيعات المناديب للشهر المختار: بتتسأل بس وصفحة المبيعات ظاهرة (نفس تحديث الداشبورد)
   // Reps sales for the picked month: fetched only while the sales page is shown (same cadence as the dashboard)
   const { data: salesMonth, isValidating: salesMonthLoading } = usePolling<SalesReps | null>(
@@ -119,6 +117,15 @@ export default function Dashboard() {
     REFRESH_MS,
     pageId === "sales",
     { keepPreviousData: true, revalidateOnReconnect: true, refreshWhenOffline: true }
+  );
+  const monthPicker = (
+    <MonthPicker
+      variant="header"
+      value={selectedMonth}
+      onChange={setSelectedMonth}
+      onOpenChange={setMonthPickerOpen}
+      loading={!!salesMonthLoading && salesMonth?.month !== selectedMonth}
+    />
   );
 
   // الإنتاج والأفران: طلب لوحده كل production.refreshSeconds وصفحة الإنتاج ظاهرة بس (أو تفاصيلها مفتوحة)، ولو فشل بتفضل آخر داتا مع "غير متصل"
@@ -609,6 +616,10 @@ export default function Dashboard() {
                 🔔 فعّل الصوت
               </button>
             )}
+            {/* منتقي الشهر: جنب الساعة بنفس ارتفاع أزرار الهيدر (زي صفحات العملاء). تحت 1800 عرض مفيش مكان جنب الساعة
+                (الساعة كانت هتتزق تحت حبة الصفحة) فبيظهر جنب الحبة من اليمين - the month picker next to the clock at button
+                height (like the customers pages); under 1800 wide there's no room there, so it sits right of the page pill */}
+            {pageId === "sales" && <div className="hidden min-[1800px]:block">{monthPicker}</div>}
             {/* صفحة الإنتاج: "📱 شاشة الأوبريتر" وتحته "📊 ملخص الشهر" (فوق بعض، عشان الساعة والتاريخ يفضلوا باينين)
                 The production page: the operator button with the month summary under it (stacked, so the clock stays visible) */}
             {/* صفحة المناديب: "📱 أبلكيشن المناديب" (QR) وتحته "👥 العملاء" (صفحة /customers كاملة) - the rep app QR, with the customers page under it */}
@@ -625,10 +636,6 @@ export default function Dashboard() {
                   👥 العملاء
                 </Link>
               </div>
-            )}
-            {/* منتقي الشهر overlay متوسطة تحت زرار ملء الشاشة (مع إزاحة شمال بسيطة) وجوه الهيدر - picker overlay centered under the fullscreen button (slight left nudge), inside the header */}
-            {pageId === "sales" && (
-              <MonthPickerOverlay anchorRef={fullscreenBtnRef} value={selectedMonth} onChange={setSelectedMonth} onOpenChange={setMonthPickerOpen} nudgeX={-12} />
             )}
             {pageId === "production" && (
               <div className="flex flex-col items-stretch gap-1">
@@ -659,7 +666,7 @@ export default function Dashboard() {
           </>
         }
         onPageChange={changePage}
-        fullscreenButtonRef={fullscreenBtnRef}
+        besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
         nav={<PageNav pages={PAGES} current={pageIndex} onChange={changePage} pinned={pinned} onTogglePin={togglePin} />}
       />
 
