@@ -19,7 +19,7 @@ export type CustomerRow = {
   gps: { lat: number; lng: number } | null;
   group: string | null; // مجموعة العميل في ERPNext - the ERPNext customer group
   segment: Segment;
-  segmentSource: "override" | "group" | "rule"; // بالإيد / من المجموعة / من متوسط الفاتورة - by hand / group / average order
+  segmentSource: "override" | "details" | "group" | "rule"; // بالإيد / من الداشبورد (تصنيف:) / من المجموعة / من متوسط الفاتورة - by hand / group / average order
   avgPackets: number; // متوسط الباكت في الفاتورة (من الأول) - average packets per invoice (all time)
   isDistributor: boolean; // موزع (customers.distributors) - a distributor
   monthProducts: number[]; // باكتات الشهر لكل منتج (بترتيب products) - this month's packets per product
@@ -69,7 +69,7 @@ export type ReviewEntry = { id: string; by: string; at: string };
 export type AckEntry = { id: string; problem: string; by: string; at: string };
 // تعديل لسه متسجلش في ERPNext (بيتكتب على طول؛ اللي فشل بيفضل هنا) - an edit not yet written to ERPNext (written at once; a failure stays)
 // governorate = المحافظة (Address → State)، rep = المندوب (الداشبورد بس) - rep is dashboard-only
-export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
+export type DraftFields = { name?: string; mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب - the fields that came from the reps' sheets
 // error = آخر كتابة في ERPNext فشلت ليه - why the last ERPNext write failed
 export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[]; error?: string };

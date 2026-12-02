@@ -87,9 +87,13 @@ function gpsOf(...texts: (string | null | undefined)[]): { lat: number; lng: num
 
 // جملة / قطاعي: بالإيد (segmentOverrides) ← مجموعة العميل (segmentRule.groups) ← متوسط الباكت في الفاتورة
 // Wholesale / retail: by hand (segmentOverrides) → the customer group (segmentRule.groups) → average packets per invoice
-function segmentOf(id: string, group: string | null, avgPackets: number): { segment: Segment; source: "override" | "group" | "rule" } {
+// النوع اللي اتحدد من الداشبورد: سطر "تصنيف: جملة" في Customer Details (مش Customer Group) - the type set from the dashboard
+export const detailsSegment = (details: string | null | undefined): Segment | null => (/تصنيف:\s*(جملة|قطاعي)/.exec(details ?? "")?.[1] as Segment | undefined) ?? null;
+function segmentOf(id: string, group: string | null, avgPackets: number, details?: string | null): { segment: Segment; source: "override" | "details" | "group" | "rule" } {
   const manual = cfg.segmentOverrides[id];
   if (manual === "جملة" || manual === "قطاعي") return { segment: manual, source: "override" };
+  const set = detailsSegment(details);
+  if (set) return { segment: set, source: "details" };
   const byGroup = group ? cfg.segmentRule.groups[group] : undefined;
   if (byGroup === "جملة" || byGroup === "قطاعي") return { segment: byGroup, source: "group" };
   return { segment: avgPackets >= cfg.segmentRule.minAvgPackets ? "جملة" : "قطاعي", source: "rule" };
@@ -323,7 +327,7 @@ function buildModel(raw: Raw, month: string): Model {
       group: c.customer_group?.trim() || null,
       ...(() => {
         const avgPackets = all.invoices > 0 ? Math.round((all.packets / all.invoices) * 10) / 10 : 0;
-        const seg = segmentOf(c.name, c.customer_group?.trim() || null, avgPackets);
+        const seg = segmentOf(c.name, c.customer_group?.trim() || null, avgPackets, c.customer_details);
         return { avgPackets, segment: seg.segment, segmentSource: seg.source };
       })(),
       isDistributor: DISTRIBUTOR_IDS.has(c.name) || (!!c.customer_group && DISTRIBUTOR_GROUPS.has(c.customer_group.trim())),
@@ -509,6 +513,8 @@ export async function customerRows(): Promise<{ rows: CustomerRow[]; data: Model
 // ===== بعد الكتابة في ERPNext: العميل بيتحدث في الكاش على طول (من غير تحميل كل الفواتير تاني) =====
 // After an ERPNext write: the customer is updated in the cache at once (without reloading every invoice)
 export type CustomerPatch = {
+  name?: string;
+  segment?: Segment;
   mobile?: string;
   territory?: string;
   group?: string;
@@ -521,6 +527,11 @@ export function patchCustomer(id: string, p: CustomerPatch) {
   }
 }
 function patchRow(row: CustomerRow, p: CustomerPatch) {
+  if (p.name) row.name = p.name;
+  if (p.segment) {
+    row.segment = p.segment;
+    row.segmentSource = "details";
+  }
   if (p.mobile !== undefined) row.mobile = p.mobile || null;
   if (p.territory !== undefined) row.territory = p.territory || null;
   if (p.addr) {
@@ -529,7 +540,7 @@ function patchRow(row: CustomerRow, p: CustomerPatch) {
   }
   if (p.group !== undefined) {
     row.group = p.group || null;
-    const seg = segmentOf(row.id, row.group, row.avgPackets);
+    const seg = row.segmentSource === "details" ? { segment: row.segment, source: "details" as const } : segmentOf(row.id, row.group, row.avgPackets);
     row.segment = seg.segment;
     row.segmentSource = seg.source;
   }

@@ -13,7 +13,8 @@ import { customerStore, type DraftEntry, type DraftFields, type SheetItem } from
 import { customerRows, invalidateCustomers, patchCustomer, type CustomerPatch } from "./customers";
 import { isGovernorate, isMisfit } from "./customer-insights";
 import { MOVE_DIST, MOVE_FACTORY, type CustomerRow, type SyncSummary } from "./customer-types";
-import { erpInsert, erpPost } from "./erp";
+import { erpInsert, erpPost, erpRenameCustomer } from "./erp";
+import { erpErrorAr } from "./erp-errors";
 import { aliasRepId } from "./rep-alias";
 
 const cfg = dashboardConfig.customers;
@@ -28,15 +29,18 @@ export type CustomerResult = {
   changes: Change[];
   notes: string[]; // حاجات اتعدّت (مفيش Sales Person...) - things skipped (no Sales Person...)
   errors: string[];
+  renamedTo?: string; // الكود الجديد بعد تغيير الاسم - the new ID after a rename
 };
 export type SyncRun = { results: CustomerResult[]; created: CustomerResult[]; summary: SyncSummary };
 
 const FIELD_AR: Record<string, string> = {
-  mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة", segment: "النوع", rep: "المندوب", city: "مدينة العنوان", customer: "العميل",
+  name: "الاسم", mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة", segment: "النوع", rep: "المندوب", city: "مدينة العنوان", customer: "العميل",
 };
 const digits = (v: unknown) => String(v ?? "").replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v === null || v === undefined ? "" : String(v));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^ERPNext \/api\/[^:]+: /, "").slice(0, 220);
+// اللي بيتحفظ ويتعرض: بالعربي الواضح - what is stored and shown: plain Arabic
+const errAr = (e: unknown) => erpErrorAr(e).slice(0, 260);
 export const repLabel = (rep: string) =>
   rep === MOVE_FACTORY ? "عملاء المصنع" : rep === MOVE_DIST ? "موزع" : cfg.routes.find((r) => r.repId === rep)?.name ?? rep;
 const valueAr = (field: string, v: string) => (field === "rep" ? (v ? repLabel(v) : "—") : v || "—");
@@ -139,6 +143,7 @@ function cleanFields(f: DraftFields): { fields: DraftFields; notes: string[] } {
 type CustomerDoc = {
   name: string;
   customer_name: string;
+  customer_details?: string | null;
   territory: string | null;
   customer_group: string | null;
   mobile_no: string | null;
@@ -152,14 +157,14 @@ type PhoneRow = { name?: string; phone: string; is_primary_mobile_no?: number; i
 // ===== عميل واحد: كل الحقول المتقررة - one customer: every decided field =====
 // done = الحقول اللي اتكتبت أو كانت متطابقة (بتتشال من المسودة)، والباقي بيفضل مستني - written / matching fields leave the draft
 // segment = جملة / قطاعي بتاع الداشبورد (لو مجموعته الحالية رئيسية) - the dashboard segment (if his current group is a group node)
-async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جملة" | "قطاعي"): Promise<{ changes: Change[]; notes: string[]; errors: string[]; done: Field[]; patch: CustomerPatch; pin?: string }> {
+async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جملة" | "قطاعي"): Promise<{ changes: Change[]; notes: string[]; errors: string[]; done: Field[]; patch: CustomerPatch; pin?: string; renamedTo?: string }> {
   const { fields, notes } = cleanFields(raw);
   const changes: Change[] = [];
   const errors: string[] = [];
   const failed = new Set<Field>();
   const fail = (keys: Field[], e: unknown) => {
     keys.forEach((k) => failed.add(k));
-    errors.push(`${keys.map((k) => FIELD_AR[k] ?? k).join(" / ")}: ${errText(e)}`);
+    errors.push(`${keys.map((k) => FIELD_AR[k] ?? k).join(" / ")}: ${errAr(e)}`);
   };
   const patch: CustomerPatch = {};
   const chg = (key: Field, field: string, from: string, to: string) => changes.push({ field, from, to, key });
@@ -181,12 +186,24 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
       fail(["area"], e);
     }
   }
-  // ----- النوع ← Customer Group - the type → the Customer Group -----
-  // 🔒 Customer Group عمره ما بيتغير من الداشبورد: ERPNext بينسخ المجموعة الجديدة على كل فواتير العميل (حتى الملغية)
-  // 🔒 The Customer Group is never changed from the dashboard: ERPNext copies a new group onto all of the customer's invoices
-  if (fields.segment) {
-    const g = groupFor()[fields.segment as "جملة" | "قطاعي"];
-    if ((cust.customer_group ?? "") !== g) fail(["segment"], "🔒 Customer Group مقفول: لما بيتغير، ERPNext بينسخه على كل فواتير العميل (حتى الملغية) — بيتغير من ERPNext بس");
+  // ----- الاسم ← customer_name (والكود بيتغير بعد الحفظ بـ rename_doc من غير دمج) - the name → customer_name (the ID is renamed after the save) -----
+  if (fields.name && fields.name !== (cust.customer_name ?? "")) {
+    cu.customer_name = fields.name;
+    custKeys.add("name");
+    chg("name", "name", cust.customer_name ?? "", fields.name);
+  }
+  // ----- النوع (جملة / قطاعي) ← سطر "تصنيف:" في Customer Details - the type → a "تصنيف:" line in the Customer Details -----
+  // 🔒 مش Customer Group: لما بيتغير ERPNext بينسخه على كل فواتير العميل (حتى الملغية). التفاصيل في العميل بس
+  // 🔒 Not the Customer Group: ERPNext copies a new group onto all of the customer's invoices. The details live on the customer only
+  if (fields.segment === "جملة" || fields.segment === "قطاعي") {
+    const details = String(cust.customer_details ?? "");
+    const next = /تصنيف:\s*(جملة|قطاعي)/.test(details) ? details.replace(/تصنيف:\s*(جملة|قطاعي)/, `تصنيف: ${fields.segment}`) : `${details ? `${details.trimEnd()}\n` : ""}تصنيف: ${fields.segment}`;
+    if (next !== details) {
+      cu.customer_details = next;
+      custKeys.add("segment");
+      chg("segment", "segment", segment ?? "", fields.segment);
+      patch.segment = fields.segment;
+    }
   }
   // ----- المندوب ← Sales Team + التثبيت - the rep → the Sales Team + the pin -----
   let pin: string | undefined;
@@ -330,10 +347,27 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
       fail(Array.from(custKeys), e);
     }
   }
+  // ✏️ الكود بيبقى الاسم الجديد (rename_doc من غير دمج). لو في عميل بالكود ده: الكود بيفضل زي ما هو والاسم اتغير
+  // The ID becomes the new name (rename_doc, no merge). If another customer has that ID: the ID stays, the name did change
+  let renamedTo: string | undefined;
+  if (!saveFailed && typeof cu.customer_name === "string" && cu.customer_name !== id) {
+    const want = cu.customer_name;
+    try {
+      const taken = await list<{ name: string }>("Customer", { filters: [["name", "=", want]], fields: ["name"] });
+      if (taken.length) notes.push(`الاسم اتغير، والكود فضل "${id}" (في عميل تاني كوده "${want}")`);
+      else {
+        renamedTo = await erpRenameCustomer(id, want);
+        changes.push({ field: "customer", from: id, to: renamedTo });
+      }
+    } catch (e) {
+      fail(["name"], e);
+    }
+  }
   const done = (Object.keys(raw) as Field[]).filter((k) => !failed.has(k));
   // التغييرات اللي على العميل نفسه بتتشال من السجل لو حفظه فشل (العنوان / الـ Contact اتكتبوا فعلا فبيفضلوا)
   // Changes on the customer itself leave the log if its save failed (the address / contact were really written, so they stay)
-  return { changes: changes.filter((c) => !c.key || !saveFailed), notes, errors, done, patch, pin: pin && !failed.has("rep") ? pin : undefined };
+  if (typeof cu.customer_name === "string" && !saveFailed) patch.name = cu.customer_name;
+  return { changes: changes.filter((c) => !c.key || !saveFailed), notes, errors, done, patch, pin: pin && !failed.has("rep") ? pin : undefined, renamedTo };
 }
 
 // ===== اللي اتقرر من المسودة - what was decided in a draft =====
@@ -428,7 +462,7 @@ export async function syncCustomers(opts: {
   }
 
   const finish = async (res: CustomerResult, out: Awaited<ReturnType<typeof applyOne>> | null, error?: unknown) => {
-    if (error) res.errors.push(errText(error));
+    if (error) res.errors.push(errAr(error));
     if (out) {
       res.changes.push(...out.changes);
       res.notes.push(...out.notes);
@@ -437,6 +471,12 @@ export async function syncCustomers(opts: {
       if (out.pin) {
         const pins = await store.pins();
         if (pins.get(res.id) !== out.pin) await store.pin(res.id, out.pin, by);
+      }
+      // الكود اتغير: كل حاجة عندنا بتنتقل للكود الجديد والتحميل الجاي من الأول - the ID changed: our records move, the next load is fresh
+      if (out.renamedTo && out.renamedTo !== res.id) {
+        await store.renamed(res.id, out.renamedTo);
+        res.renamedTo = out.renamedTo;
+        invalidateCustomers();
       }
     }
     res.status = res.errors.length ? "failed" : res.changes.length ? "written" : "matched";
@@ -457,7 +497,7 @@ export async function syncCustomers(opts: {
       out = await withRetry(() => applyOne(ctx!, d.id, fields, r?.segment));
       await store.finishDraft(d.id, out.done, out.errors.join(" · "));
     } catch (error) {
-      await store.finishDraft(d.id, [], errText(error)).catch(() => {});
+      await store.finishDraft(d.id, [], errAr(error)).catch(() => {});
       await finish(res, null, error);
       results.push(res);
       return;
@@ -493,6 +533,63 @@ export async function syncCustomers(opts: {
     errors: all.filter((r) => r.status === "failed").slice(0, 5).map((r) => `${r.name}: ${r.errors[0] ?? ""}`),
   };
   return { results, created, summary };
+}
+
+// ===== «➕ عميل جديد» من الداشبورد (خط أو موزعين): Customer جديد + الموبايل والعنوان والمنطقة والنوع والخط =====
+// «➕ New customer» from the dashboard (a route or the distributors): a new Customer + mobile, address, area, type and route.
+// نفس الاسم ونفس المنطقة أو نفس الموبايل = موجود قبل كده (مش بنعمل نسخة) - same name with the same area or mobile = already exists
+export async function createCustomer(input: DraftFields & { name: string }, by: string): Promise<CustomerResult> {
+  const store = customerStore();
+  if (!store) throw new Error("DATABASE_URL مش متظبط");
+  const name = input.name.trim();
+  const res: CustomerResult = { id: "", name, route: input.rep ?? "", status: "failed", changes: [], notes: [], errors: [] };
+  const { rows } = await customerRows();
+  const key = normalizeArabic(name);
+  const mobile = digits(input.mobile);
+  const areaKey = normalizeArabic(input.area ?? "");
+  const twin = rows.find((r) => normalizeArabic(r.name) === key && ((areaKey && r.areaKey === areaKey) || (mobile && digits(r.mobile) === mobile)));
+  if (twin) {
+    res.errors.push(`موجود قبل كده: "${twin.name}"${twin.area ? ` — ${twin.area}` : ""} (نفس الاسم و${areaKey && twin.areaKey === areaKey ? "نفس المنطقة" : "نفس الموبايل"})`);
+    return res;
+  }
+  try {
+    const ctx = await loadCtx();
+    const { fields } = cleanFields(input);
+    const territory = fields.area ? await ensureTerritory(ctx, fields.area, res.changes) : "";
+    // المجموعة وقت الإنشاء بس (لسه مفيش فواتير يتنسخ عليها) - the group at creation only (no invoices to copy onto yet)
+    const group = groupFor()[(fields.segment as "جملة" | "قطاعي") || "قطاعي"];
+    const doc = await erpInsert<{ name: string }>("Customer", {
+      customer_name: name,
+      customer_type: "Company",
+      ...(group && ctx.groups.has(group) && !ctx.groupNodes.has(group) ? { customer_group: group } : {}),
+      ...(territory ? { territory } : {}),
+    });
+    res.id = doc.name;
+    res.changes.push({ field: "customer", from: "", to: doc.name });
+    if (doc.name !== name) res.notes.push(`ERPNext عمل الكود "${doc.name}" (في عميل تاني بنفس الاسم في منطقة تانية)`);
+    const rest: DraftFields = { ...input };
+    delete rest.name;
+    const out = await withRetry(() => applyOne(ctx, doc.name, rest, (fields.segment as "جملة" | "قطاعي") || "قطاعي"));
+    res.changes.push(...out.changes);
+    res.notes.push(...out.notes);
+    res.errors.push(...out.errors);
+    if (input.rep) await store.pin(doc.name, input.rep, by);
+    // اللي فشل بيفضل مسودة بالغلط بتاعه (بيظهر في "⚠ متسجلش في السيستم") - what failed stays a draft with its error
+    const left = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "rep" && !out.done.includes(k as Field))) as DraftFields;
+    if (Object.keys(left).length) {
+      await store.setDraft(doc.name, left, by);
+      await store.finishDraft(doc.name, [], out.errors.join(" · "));
+    }
+    res.status = res.errors.length ? "failed" : "written";
+  } catch (error) {
+    res.errors.push(errAr(error));
+  }
+  invalidateCustomers();
+  const entries = [];
+  if (res.id) entries.push({ route: res.route, customerId: res.id, action: "➕ عميل جديد", detail: res.changes.map((c) => `${FIELD_AR[c.field] ?? c.field}: ${valueAr(c.field, c.to)}`).join(" · "), by });
+  if (res.errors.length) entries.push({ route: res.route, customerId: res.id, action: "⚠ متسجلش في ERPNext", detail: `${name}: ${res.errors.join(" · ")}`, by });
+  if (entries.length) await store.log(entries).catch(() => {});
+  return res;
 }
 
 // عميل جديد: نفس الاسم من صف شيت تاني لنفس الخط = هو؛ اسم موجود في ERPNext من قبل كده = محتاج «هو ده» (مش بنعمل نسخة)
@@ -571,7 +668,7 @@ async function createNew(ctx: Ctx, store: Store, item: SheetItem, by: string): P
     }
     res.status = res.errors.length ? "failed" : "written";
   } catch (error) {
-    res.errors.push(errText(error));
+    res.errors.push(errAr(error));
   }
   await log();
   return res;

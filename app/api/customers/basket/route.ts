@@ -3,9 +3,9 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
 import { customerExists, customerRows, invalidateCustomers } from "@/lib/customers";
 import { routeCustomerIds } from "@/lib/customer-drafts";
-import { syncCustomers } from "@/lib/customer-sync";
+import { createCustomer, syncCustomers } from "@/lib/customer-sync";
 import { isGovernorate, isMisfit } from "@/lib/customer-insights";
-import { basketTabsOf, MISSING_TABS } from "@/lib/customer-basket";
+import { basketTabsOf, MISSING_AR, MISSING_TABS, missingTabs } from "@/lib/customer-basket";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type SyncSummary } from "@/lib/customer-types";
@@ -73,15 +73,22 @@ export async function GET(request: NextRequest) {
       const marked = new Map(states.map((x) => [x.id, x]));
       const { rows } = await customerRows();
       const add: { id: string; tabs: string[] }[] = [];
+      const back: { id: string; tabs: string[] }[] = [];
       for (const r of rows) {
         if (r.isDistributor || isMisfit(r) || !r.repId) continue;
         const missing = basketTabsOf(r, undefined, dashboardConfig.customers.status.stoppedDays, true).filter((t) => MISSING_TABS.includes(t));
         const m = marked.get(r.id);
+        // اتعمله «↩ استرجاع» وهو لسه ناقص = بيرجع للمراجعة - restored while still incomplete = back to review
+        if (missing.length && m?.state === "keep") back.push({ id: r.id, tabs: missing });
         if (missing.length === 0 || m?.state === "keep" || m?.state === "delete") continue;
         if (m?.state === "hold" && missing.every((t) => m.tabs?.includes(t))) continue;
         add.push({ id: r.id, tabs: missing });
       }
       if (add.length) await store.holdMissing(add);
+      if (back.length) {
+        await store.unkeep(back);
+        await store.log(back.map((b) => ({ route: rows.find((r) => r.id === b.id)?.repId ?? "", customerId: b.id, action: "↩ رجع للمراجعة", detail: `اتعمله استرجاع وهو لسه ناقصه: ${b.tabs.map((t) => MISSING_AR[t] ?? t).join(" و")}`, by: "الداشبورد" }))).catch(() => {});
+      }
     } catch (error) {
       console.error("[customers] review hold failed:", error instanceof Error ? error.message : error);
     }
@@ -347,6 +354,11 @@ export async function POST(request: NextRequest) {
     if (!id || !(await customerExists(id))) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
     const raw = (body.fields ?? {}) as Record<string, unknown>;
     const fields: DraftFields = {};
+    if (typeof raw.name === "string") {
+      const name = raw.name.replace(/\s+/g, " ").trim().slice(0, 140);
+      if (!name) return NextResponse.json({ error: "الاسم مينفعش يبقى فاضي" }, { status: 400, headers: NO_STORE });
+      fields.name = name;
+    }
     if (typeof raw.mobile === "string") {
       const m = raw.mobile.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
       if (m && !/^01\d{9}$/.test(m)) return NextResponse.json({ error: "رقم الموبايل لازم 11 رقم ويبدأ بـ 01" }, { status: 400, headers: NO_STORE });
@@ -361,6 +373,34 @@ export async function POST(request: NextRequest) {
     await store.setDraft(id, fields, by);
     await logAction(store, [id], "✏️ تعديل", fieldsText(fields), by);
     return done(await writeNow([id]));
+  }
+  // ➕ عميل جديد: { action: "create", fields: { name, mobile?, area?, governorate?, address?, segment?, rep }, by }
+  // A new customer, written to ERPNext at once (Customer + Contact + Address + pin)
+  if (action === "create") {
+    const raw = (body.fields ?? {}) as Record<string, unknown>;
+    const name = typeof raw.name === "string" ? raw.name.replace(/\s+/g, " ").trim().slice(0, 140) : "";
+    if (!name) return NextResponse.json({ error: "اكتب اسم العميل" }, { status: 400, headers: NO_STORE });
+    const mobile = typeof raw.mobile === "string" ? raw.mobile.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "") : "";
+    if (mobile && !/^01\d{9}$/.test(mobile)) return NextResponse.json({ error: "رقم الموبايل لازم 11 رقم ويبدأ بـ 01" }, { status: 400, headers: NO_STORE });
+    const area = clean(raw.area, 80);
+    if (area && isGovernorate(area)) return NextResponse.json({ error: `"${area}" محافظة مش منطقة — اكتبها في خانة المحافظة` }, { status: 400, headers: NO_STORE });
+    const rep = clean(raw.rep, 60);
+    if (rep && rep !== MOVE_FACTORY && rep !== MOVE_DIST && !dashboardConfig.sales.reps.some((r) => r.id === rep))
+      return NextResponse.json({ error: "unknown route" }, { status: 400, headers: NO_STORE });
+    const res = await createCustomer(
+      {
+        name,
+        mobile,
+        area,
+        governorate: clean(raw.governorate, 60),
+        address: clean(raw.address, 140),
+        segment: raw.segment === "جملة" || raw.segment === "قطاعي" ? raw.segment : undefined,
+        rep,
+      },
+      by
+    );
+    if (!res.id) return NextResponse.json({ error: res.errors.join(" · ") || "متعملش" }, { status: 409, headers: NO_STORE });
+    return NextResponse.json({ ...(await full()), created: res }, { headers: NO_STORE });
   }
   // 🔀 نقل لخط تاني (نهائي: Sales Team في ERPNext + التثبيت عندنا): { action: "move", ids, to: repId | "__factory__" | "__dist__" | "" (= رجّعه), by }
   // Move to another route (final: the ERPNext Sales Team + our pin); to "" = drop a move that is still pending
@@ -425,8 +465,21 @@ export async function POST(request: NextRequest) {
     }
     // ===== 🗑️ السلة (بتتحسب من الداتا) - the basket (computed from the data) =====
     else if (action === "keep") {
-      await store.setBasketState(ids, "keep", by);
-      await logAction(store, ids, "↩ استرجاع للخط", "", by);
+      // «↩ استرجاع» بس للي كامل فعلا؛ اللي لسه ناقصه حاجة بيرجع لتابها - only really complete customers are restored
+      const { rows } = await customerRows();
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const stillMissing = ids.map((id) => ({ id, name: byId.get(id)?.name ?? id, tabs: byId.get(id) ? missingTabs(byId.get(id)!) : [] })).filter((x) => x.tabs.length);
+      const ok = ids.filter((id) => !stillMissing.some((x) => x.id === id));
+      if (ok.length) {
+        await store.setBasketState(ok, "keep", by);
+        await logAction(store, ok, "↩ استرجاع للخط", "", by);
+      }
+      if (stillMissing.length) {
+        await store.unkeep(stillMissing.map((x) => ({ id: x.id, tabs: x.tabs })));
+        await store.holdMissing(stillMissing.map((x) => ({ id: x.id, tabs: x.tabs })));
+        await logAction(store, stillMissing.map((x) => x.id), "↩ استرجاع اترفض", "لسه ناقصه بيانات", by);
+      }
+      return NextResponse.json({ ...(await full()), stillMissing: stillMissing.map((x) => ({ ...x, text: x.tabs.map((t) => MISSING_AR[t] ?? t).join(" و") })) }, { headers: NO_STORE });
     } else if (action === "toDelete") {
       await store.setBasketState(ids, "delete", by);
       await logAction(store, ids, "❌ للحذف", "", by);

@@ -27,13 +27,15 @@ export const hasAddress = (r: CustomerRow) => !!r.address || !!r.gps;
 // التابات اللي العميل فيها (فاضية = عميل عادي في الخط) - the tabs he is in (empty = a normal route customer)
 // inRoute = عميل جوه خط (الموزعين / عملاء المصنع / أكتر من مندوب مش بيدخلوا السلة غير بـ «❌ للحذف»)
 // heldTabs = تابات الـ hold: بيفضل فيها حتى لو البيانات اتملت (لحد «↩ استرجاع») - the held tabs: he stays even when completed
+// الخانات الناقصة (موبايل / منطقة / عنوان) - the missing fields
+export const missingTabs = (r: CustomerRow): BasketTab[] => [...(!r.mobile ? ["mobile" as const] : []), ...(!r.areaKey ? ["area" as const] : []), ...(!hasAddress(r) ? ["address" as const] : [])];
+export const MISSING_AR: Record<string, string> = { mobile: "موبايل", area: "منطقة", address: "عنوان" };
 export function basketTabsOf(r: CustomerRow, mark: BasketMark | undefined, stoppedDays: number, inRoute: boolean, heldTabs: BasketTab[] = []): BasketTab[] {
   if (mark === "delete") return ["delete"];
-  if (mark === "keep" || !inRoute) return [];
-  const out: BasketTab[] = [];
-  if (!r.mobile) out.push("mobile");
-  if (!r.areaKey) out.push("area");
-  if (!hasAddress(r)) out.push("address");
+  if (!inRoute) return [];
+  // «↩ استرجاع» بيشتغل بس لو العميل كامل فعلا؛ لو لسه ناقصه حاجة بيرجع لتابها - a restore holds only for a really complete customer
+  if (mark === "keep") return missingTabs(r);
+  const out: BasketTab[] = missingTabs(r);
   if (mark === "hold") for (const t of heldTabs) if (MISSING_TABS.includes(t) && !out.includes(t)) out.push(t);
   void stoppedDays; // الكامل اللي مشتراش بيفضل في خطه كـ "متوقف" - a complete customer with no purchase stays in his route as "stopped"
   return out;
@@ -41,6 +43,6 @@ export function basketTabsOf(r: CustomerRow, mark: BasketMark | undefined, stopp
 
 // Check if customer is in the "incomplete" tab (missing any of mobile/area/address)
 export function isIncomplete(r: CustomerRow, mark: BasketMark | undefined, inRoute: boolean): boolean {
-  if (mark === "delete" || mark === "keep" || !inRoute) return false;
+  if (mark === "delete" || !inRoute) return false;
   return !r.mobile || !r.areaKey || !hasAddress(r);
 }

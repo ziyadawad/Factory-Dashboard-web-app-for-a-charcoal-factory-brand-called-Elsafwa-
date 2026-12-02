@@ -144,7 +144,8 @@ export const TRANSACTION_DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal 
 const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // customer_group: لما بيتغير ERPNext بينسخه على كل فواتير العميل (حتى الملغية) - ERPNext copies it onto all of the customer's invoices
 const FORBIDDEN_FIELDS = new Set(["docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
-const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley"]);
+// Customer جديد (من «➕ عميل جديد»: عميل جديد مفيش عليه حركات) - a new Customer (from «➕ عميل جديد»: no transactions yet)
+const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley", "Customer"]);
 const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
 const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get)$/;
@@ -169,6 +170,8 @@ function guardWrite(path: string, init: RequestInit) {
   }
   // الدمج: Customer في Customer بس - merging: Customer into Customer only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
+  // تغيير اسم من غير دمج: من erpRenameCustomer بس - a rename without merge: through erpRenameCustomer only
+  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !body.merge && renameChecked.has(`${body.old_name}→${body.new_name}`)) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
@@ -178,6 +181,7 @@ function guardWrite(path: string, init: RequestInit) {
 const deleteChecked = new Set<string>();
 // الدمج بيعدّي من erpMergeCustomer بس - merges go through erpMergeCustomer only (which checks first)
 const mergeChecked = new Set<string>();
+const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
 
 // ===== 🔒🔒 القفل الصلب: على كل الطلبات بأي يوزر (الداشبورد والمناديب) =====
 // عمره ما يلغي / يمسح / يعمل amend / يعمل submit لمستند موجود (فاتورة، دفعة، قيد، إذن تسليم، حركة مخزن، أمر بيع)، ولا يغيّر اسم عميل
@@ -206,7 +210,8 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
   if (method === "POST" && res?.[2] && isTxn) throw new ErpWriteBlocked(`🔒 ${doctype} موجود ممنوع يتلمس`);
   if (Number(body.docstatus) === 2) throw new ErpWriteBlocked("🔒 الإلغاء (docstatus 2) ممنوع");
-  const rename = plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && mergeChecked.has(`${body.old_name}→${body.new_name}`);
+  const pair = `${body.old_name}→${body.new_name}`;
+  const rename = plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !salesUser && (mergeChecked.has(pair) || (!body.merge && renameChecked.has(pair)));
   if (!rename && BLOCKED_METHODS.test(plain) && !(plain === "/api/method/frappe.client.set_value" && !salesUser && !isTxn))
     throw new ErpWriteBlocked(`🔒 ممنوع: ${plain}`);
   if (!salesUser) return;
@@ -228,6 +233,19 @@ export async function erpMergeCustomer(drop: string, keep: string): Promise<void
     await erpPost("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: drop, new_name: keep, merge: 1 });
   } finally {
     mergeChecked.delete(key);
+  }
+}
+
+// ✏️ تغيير كود العميل لاسمه الجديد (rename_doc من غير دمج: لو في عميل بالكود ده ERPNext بيرفض، عمره ما بيدمج)
+// Rename a customer's ID to its new name (rename_doc without merge: an existing ID is refused by ERPNext, never merged)
+export async function erpRenameCustomer(oldName: string, newName: string): Promise<string> {
+  const key = `${oldName}→${newName}`;
+  renameChecked.add(key);
+  try {
+    const { message } = await erpPost<{ message: string }>("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: oldName, new_name: newName, merge: 0 });
+    return message || newName;
+  } finally {
+    renameChecked.delete(key);
   }
 }
 

@@ -13,6 +13,17 @@ import { formatNumber, formatTime12 } from "@/lib/format";
 import type { CustomerDetails, CustomerNote, CustomerRow, CustomersRep } from "@/lib/customer-types";
 import { monthName } from "../SalesCommon";
 import { fetcher, fmtDate, mapUrl, Money, N, recency, RepChip, waNumber } from "./common";
+import CustomerEditForm, { valuesOf, type EditValues } from "./CustomerEditForm";
+import type { MoveApi } from "./RouteTools";
+
+// ✏️ التعديل من اللوحة (كل الخطوط + الموزعين) - editing from the panel (every route + distributors)
+export type PanelEdit = {
+  areas: string[];
+  moves?: MoveApi;
+  routeKey: string; // الخط الحالي (مفتاح النقل) - the current route (the move key)
+  // بيرجع رسالة غلط أو null لو اتحفظ - returns an error message, or null when saved
+  onSave: (row: CustomerRow, was: EditValues, now: EditValues) => Promise<string | null>;
+};
 
 function Section({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
   return (
@@ -152,7 +163,9 @@ function Notes({ id, note, tags, enabled, onSaved }: { id: string; note: Custome
   );
 }
 
-export default function CustomerPanel({ row, reps, inactiveDays, tags, note, notesEnabled, onNoteSaved, onClose }: {
+export default function CustomerPanel({ row, reps, inactiveDays, tags, note, notesEnabled, onNoteSaved, onClose, edit, startEditing = false }: {
+  edit?: PanelEdit;
+  startEditing?: boolean; // من المراجعة: يفتح على التعديل - from review: opens in edit mode
   row: CustomerRow;
   reps: Map<string, CustomersRep>;
   inactiveDays: number;
@@ -163,6 +176,10 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
   onClose: () => void;
 }) {
   const { data, error } = useSWR<CustomerDetails>(`/api/customers/details?id=${encodeURIComponent(row.id)}`, fetcher, { revalidateOnFocus: false });
+  const [editing, setEditing] = useState(startEditing && !!edit);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const initial = edit ? valuesOf(row, edit.routeKey) : null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -191,6 +208,11 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
           <span className={`text-[13px] font-bold border rounded-full px-2 ${rc.cls}`}>آخر شرا {rc.text}</span>
           {row.isNew && <span className="text-[13px] font-bold text-sky-300 border border-sky-400/40 bg-sky-400/10 rounded-full px-2">✨ جديد</span>}
           <div className="ms-auto flex items-center gap-2">
+            {edit && !editing && (
+              <button type="button" onClick={() => setEditing(true)} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold text-[14px]">
+                ✏️ تعديل البيانات
+              </button>
+            )}
             {data && (
               <a href={data.erpUrl} target="_blank" rel="noreferrer" className={link}>
                 <ExternalLink size={15} /> ERPNext
@@ -203,6 +225,36 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-4">
+          {/* ✏️ تعديل البيانات (بيتحفظ بـ «💾 حفظ» بس) - editing (saved only with «💾 حفظ») */}
+          {edit && editing && initial && (
+            <section className="rounded-2xl border border-brandOrange/50 bg-brandOrange/[0.06] p-4">
+              <h3 className="mb-3 text-[17px] font-extrabold text-white">✏️ تعديل بيانات العميل</h3>
+              <CustomerEditForm
+                key={row.id}
+                initial={initial}
+                areas={edit.areas}
+                moves={edit.moves}
+                mode="edit"
+                busy={saving}
+                error={saveError}
+                onCancel={() => {
+                  setEditing(false);
+                  setSaveError(null);
+                }}
+                onSave={async (now) => {
+                  setSaving(true);
+                  setSaveError(null);
+                  try {
+                    const err = await edit.onSave(row, initial, now);
+                    if (err) setSaveError(err);
+                    else setEditing(false);
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </section>
+          )}
           {/* البيانات - profile */}
           <div className="flex flex-wrap items-center gap-2 text-[15px]">
             {row.mobile ? (

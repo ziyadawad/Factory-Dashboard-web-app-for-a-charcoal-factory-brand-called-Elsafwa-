@@ -19,7 +19,7 @@ export const PROBLEM_AR: Record<string, string> = {
   inactive: "مش نشط",
   conflict: "أكتر من مندوب",
 };
-const FIELD_AR: Record<string, string> = { mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة", segment: "النوع", rep: "المندوب" };
+const FIELD_AR: Record<string, string> = { name: "الاسم", mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة", segment: "النوع", rep: "المندوب" };
 export const repLabelAr = (rep: string) =>
   rep === MOVE_FACTORY ? "عملاء المصنع" : rep === MOVE_DIST ? "موزع" : cfg.routes.find((r) => r.repId === rep)?.name ?? rep;
 export const fieldsText = (fields: Record<string, unknown>) =>

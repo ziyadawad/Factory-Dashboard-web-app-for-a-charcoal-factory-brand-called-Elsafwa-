@@ -14,7 +14,7 @@ export type AckEntry = { id: string; problem: string; by: string; at: string };
 // 📜 السجل: كل حاجة اتعملت في المراجعة - the log: every review action
 export type LogEntry = { at: string; route: string; customerId: string; action: string; detail: string; by: string };
 // governorate = المحافظة (Address → State)، rep = المندوب (في الداشبورد بس: بيتثبت بعد الرفع) - rep is dashboard-only (pinned after the upload)
-export type DraftFields = { mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
+export type DraftFields = { name?: string; mobile?: string; area?: string; address?: string; segment?: "جملة" | "قطاعي"; governorate?: string; rep?: string };
 // sheet = الحقول اللي جت من شيتات المناديب (npm run customers:import-sheets) - the fields that came from the reps' sheets
 // error = آخر محاولة كتابة في ERPNext فشلت ليه (فاضي = لسه متجربش / مستني تأكيد) - why the last ERPNext write failed
 export type DraftEntry = { id: string; fields: DraftFields; by: string; at: string; mismatch?: Partial<Record<keyof DraftFields, string>>; sheet?: string[]; error?: string };
@@ -227,6 +227,20 @@ export function makeStore(query: Query) {
       await q(`UPDATE customer_sheet_records SET customer_id = $2 WHERE customer_id = $1`, [drop, keep]);
       for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_problem_ok", "customer_basket", "customer_reviewed", "customer_dup_row"])
         await q(`DELETE FROM ${t} WHERE customer_id = $1`, [drop]);
+    },
+    // ✏️ العميل اتغير كوده (rename_doc): كل حاجة عندنا بتنتقل للكود الجديد - the customer's ID changed: everything moves to the new ID
+    async renamed(from: string, to: string) {
+      if (!from || !to || from === to) return;
+      for (const t of ["customer_sheet_links", "customer_sheet_records", "customer_sheet_items", "customer_review_log"])
+        await q(`UPDATE ${t} SET customer_id = $2 WHERE customer_id = $1`, [from, to]);
+      for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_basket", "customer_reviewed", "customer_dup_row"])
+        await q(`UPDATE ${t} SET customer_id = $2 WHERE customer_id = $1 AND NOT EXISTS (SELECT 1 FROM ${t} x WHERE x.customer_id = $2)`, [from, to]);
+      await q(`UPDATE customer_problem_ok p SET customer_id = $2 WHERE customer_id = $1 AND NOT EXISTS (SELECT 1 FROM customer_problem_ok x WHERE x.customer_id = $2 AND x.problem = p.problem)`, [from, to]);
+    },
+    // «↩ استرجاع» لعميل لسه ناقصه بيانات: بيرجع للمراجعة (hold بالتابات الناقصة) - a restore of an incomplete customer: back to review (held)
+    async unkeep(entries: { id: string; tabs: string[] }[]) {
+      for (const e of entries)
+        await q(`UPDATE customer_basket_state SET state = 'hold', tabs = $2, set_at = now() WHERE customer_id = $1 AND state = 'keep'`, [e.id, e.tabs.join(",")]);
     },
     // «↩ استرجاع» (keep) / «❌ للحذف» (delete) / null = شيل العلامة (يرجع زي ما الداتا بتقول) - null = back to what the data says
     // 🛠️ اللي ناقصه بيانات بيتمسك في المراجعة (hold) لحد «↩ استرجاع»؛ عمره ما بيغطي على keep / delete

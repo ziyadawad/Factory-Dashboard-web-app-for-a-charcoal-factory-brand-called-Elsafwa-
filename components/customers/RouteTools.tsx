@@ -11,6 +11,7 @@ import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
 import type { CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
 import { BASKET_TABS, type BasketTab } from "@/lib/customer-basket";
+import { storedErrorAr } from "@/lib/erp-errors";
 import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
 import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
@@ -1618,6 +1619,13 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 // «↩ استرجاع» = يرجع للخط غصب، «❌ للحذف» = تاب "هيتحذفوا"، و«🗑️ حذف» هناك = قفله في ERPNext بعد تأكيد (عمره ما بيحصل لوحده)
 // Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
 // «↩ استرجاع» = forced back to the route, «❌ للحذف» = the "to delete" tab, «🗑️ حذف» there = disable in ERPNext after a confirm
+// تعديلات المسودة بالعربي (للتاب "⚠ متسجلش") - a draft's fields in Arabic (for the "not written" tab)
+const DRAFT_AR: Record<string, string> = { name: "الاسم", mobile: "الموبايل", area: "المنطقة", address: "العنوان", governorate: "المحافظة", segment: "النوع", rep: "الخط" };
+const draftFieldsText = (f: DraftFields) =>
+  Object.entries(f)
+    .filter(([, v]) => typeof v === "string")
+    .map(([k, v]) => `${DRAFT_AR[k] ?? k}: ${k === "rep" ? (v ? cfg.routes.find((r) => r.repId === v)?.name ?? (v === "__dist__" ? "موزع" : v === "__factory__" ? "عملاء المصنع" : v) : "زي ما كان") : v || "اتشال"}`)
+    .join(" · ") || "—";
 const TAB_HINT: Record<BasketTab, string> = {
   incomplete: "ناقص موبايل أو منطقة أو عنوان — اضغط على العميل علشان تكمل البيانات",
   mobile: "اكتب الموبايل في الخانة و«💾 حفظ» — بيفضل هنا لحد ما تضغط «↩ استرجاع»",
@@ -1626,7 +1634,7 @@ const TAB_HINT: Record<BasketTab, string> = {
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
   delete: "قايمة اللي هتحذفهم بنفسك من ERPNext (الداشبورد مش بيمسح). «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
-export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow, reps, onDupDelete, onMergeMany, linkedOf }: {
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow, reps, onDupDelete, onMergeMany, linkedOf, unsynced, onRetry, erpBase }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
   tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
@@ -1648,8 +1656,13 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   onDupDelete?: (rows: CustomerRow[]) => void; // ❌ للحذف للمحددين (بيتأكد من الحركات الأول) - to delete (checks transactions first)
   onMergeMany?: (keep: CustomerRow, drops: CustomerRow[]) => Promise<void>; // 🔀 دمج المحددين في ⭐ - merge the selected into ⭐
   linkedOf?: (ids: string[]) => Promise<Record<string, Record<string, number>>>; // عدد المستندات المربوطة (قراية بس) - linked documents (read-only)
+  // ⚠ متسجلش في السيستم: تعديلات فشلت تتكتب في ERPNext (بالغلط بالعربي) - edits that failed to reach ERPNext (with the Arabic error)
+  unsynced?: { row: CustomerRow; entry: DraftEntry }[];
+  onRetry?: (ids: string[]) => Promise<void>; // 🔁 إعادة التسجيل
+  erpBase?: string; // رابط العميل في ERPNext من غير الكود - the ERPNext customer link without the ID
 }) {
-  const counts = BASKET_TABS.map((t) => {
+  const failedList = unsynced ?? [];
+  const allCounts = BASKET_TABS.map((t) => {
     if (t.key === "incomplete") {
       // Count customers missing ANY of mobile/area/address (union, not sum)
       // Use tabsOf to determine incomplete status
@@ -1660,8 +1673,23 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
     }
     return { ...t, n: rows.filter((r) => tabsOf.get(r.id)?.includes(t.key)).length };
   });
-  const [picked, setPicked] = useState<BasketTab | "dups" | null>(null);
-  const tab: BasketTab | "dups" = picked ?? counts.find((c) => c.n > 0)?.key ?? "incomplete";
+  // التابات اللي فيها حد بس (والفاضي بيختفي، وبيرجع لوحده لما حد جديد يبقى عنده المشكلة دي) - only tabs with items
+  const counts = allCounts.filter((c) => c.n > 0);
+  const [picked, setPicked] = useState<BasketTab | "dups" | "unsynced" | null>(null);
+  const nOf = (k: BasketTab | "dups" | "unsynced") => (k === "dups" ? dups.length : k === "unsynced" ? failedList.length : counts.find((c) => c.key === k)?.n ?? 0);
+  // التاب المختار لو لسه فيه حد، وإلا أول تاب فيه حد - the picked tab while it has items, else the first non-empty one
+  const firstTab: BasketTab | "dups" | "unsynced" | null = failedList.length ? "unsynced" : counts[0]?.key ?? (dups.length ? "dups" : null);
+  const tab: BasketTab | "dups" | "unsynced" | null = picked && nOf(picked) > 0 ? picked : firstTab;
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const retry = async (ids: string[], key: string) => {
+    if (!onRetry) return;
+    setRetrying(key);
+    try {
+      await onRetry(ids);
+    } finally {
+      setRetrying(null);
+    }
+  };
   // قايمة القرارات المفتوحة لصف - the open decisions menu of a row
   const [menuFor, setMenuFor] = useState<string | null>(null);
   // ☑️ تحديد صفوف الأسماء المتكررة (جوه وبين المجموعات، Shift = من لحد) - selecting repeated-name rows (within and across groups, Shift = a range)
@@ -1712,7 +1740,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
     .filter((r) => {
-      if (tab === "dups") return false;
+      if (tab === "dups" || tab === "unsynced" || tab === null) return false;
       if (tab === "incomplete") {
         const tabs = tabsOf.get(r.id) ?? [];
         return tabs.some((k) => k === "mobile" || k === "area" || k === "address");
@@ -1741,6 +1769,23 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
       <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
+        {/* ⚠ متسجلش في السيستم (بيظهر بس لو في حاجة فشلت) - shown only when something failed */}
+        {failedList.length > 0 && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "unsynced"}
+            onClick={() => {
+              setPicked("unsynced");
+              sel.clear();
+            }}
+            className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+              tab === "unsynced" ? "border-statusRed bg-statusRed/40 text-white" : "border-statusRed/60 bg-statusRed/10 text-statusRed hover:bg-statusRed/20"
+            }`}
+          >
+            ⚠ متسجلش في السيستم <span className="font-numbers">{formatNumber(failedList.length)}</span>
+          </button>
+        )}
         {counts.map((c) => {
           const on = c.key === tab;
           return (
@@ -1767,6 +1812,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             </button>
           );
         })}
+        {dups.length > 0 && (
         <button
           type="button"
           role="tab"
@@ -1781,14 +1827,84 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
         >
           👥 أسماء متكررة <span className={`font-numbers ${tab === "dups" ? "text-white" : "text-sky-300"}`}>{formatNumber(dups.length)}</span>
         </button>
+        )}
         <p className="ms-auto text-[13px] text-gray-400">
-          {tab === "dups" ? "نفس الاسم في مناطق مختلفة: قرار لكل صف من «⋯ قرار» (ادمجه في ⭐ / محل مختلف / للحذف / محتاج مراجعة)، والمجموعة بتختفي لما صفوفها تتحسم" : TAB_HINT[tab]}
+          {tab === "dups"
+            ? "نفس الاسم ونفس المنطقة أو نفس الموبايل: قرار لكل صف من «⋯ قرار» (ادمجه في ⭐ / محل مختلف / للحذف / محتاج مراجعة)، والمجموعة بتختفي لما صفوفها تتحسم"
+            : tab === "unsynced"
+              ? "تعديلات اتحفظت عندنا بس ERPNext رفضها — الغلط مكتوب جنب كل عميل. صلّح السبب و«🔁 إعادة التسجيل»"
+              : tab
+                ? TAB_HINT[tab]
+                : ""}
           {!enabled && <span className="text-statusRed font-bold"> ⚠ DATABASE_URL مش متظبط</span>}
         </p>
       </div>
       {tabRows.length > 0 && <FilterBar rows={tabRows} value={filters} onChange={setFilters} shown={list.length} />}
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 outline-none" tabIndex={0} onKeyDown={sel.onTableKey}>
-        {tab === "dups" ? (
+        {tab === null ? (
+          <p className="text-center text-statusGreen font-bold py-12">✓ مفيش حاجة محتاجة مراجعة هنا</p>
+        ) : tab === "unsynced" ? (
+          // ===== ⚠ متسجلش في السيستم - not written to ERPNext =====
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[14px] text-gray-300">
+                <N value={failedList.length} className="text-white font-bold" /> عميل تعديلاته متسجلتش في ERPNext
+              </span>
+              <button
+                type="button"
+                disabled={!!retrying || !onRetry}
+                onClick={() => void retry(failedList.map((f) => f.row.id), "all")}
+                className="ms-auto px-3 py-1 rounded-xl border border-statusAmber/60 text-statusAmber text-[14px] font-extrabold hover:bg-statusAmber/10 disabled:opacity-40"
+              >
+                {retrying === "all" ? "جاري التسجيل..." : "🔁 إعادة تسجيل الكل"}
+              </button>
+            </div>
+            <table className="w-full border-separate border-spacing-0 text-[14px] leading-[1.9]">
+              <thead>
+                <tr>
+                  <th className={`${th} text-start`}>العميل</th>
+                  {routeName && <th className={th}>الخط</th>}
+                  <th className={`${th} text-start`}>اللي متسجلش</th>
+                  <th className={`${th} text-start`}>السبب</th>
+                  <th className={th}>إمتى</th>
+                  <th className={th} />
+                </tr>
+              </thead>
+              <tbody>
+                {failedList.map(({ row, entry }) => (
+                  <tr key={row.id} className="align-top">
+                    <td className={`${td} text-start`}>
+                      <button type="button" onClick={() => onOpen(row.id)} className="font-bold text-white hover:underline text-start">
+                        {row.name}
+                      </button>
+                    </td>
+                    {routeName && <td className={td}>{routeName(row) || "—"}</td>}
+                    <td className={`${td} text-start whitespace-normal text-gray-200`}>{draftFieldsText(entry.fields)}</td>
+                    <td className={`${td} text-start whitespace-normal text-statusRed font-bold`}>⚠ {storedErrorAr(entry.error ?? "")}</td>
+                    <td className={`${td} text-gray-400 text-[12px]`}>{entry.at ? `${fmtDate(entry.at.slice(0, 10))} ${formatTime12(entry.at)}` : "—"}</td>
+                    <td className={`${td} whitespace-nowrap`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!!retrying || !onRetry}
+                          onClick={() => void retry([row.id], row.id)}
+                          className="px-2 py-0.5 rounded-lg border border-statusAmber/60 text-statusAmber text-[13px] font-bold hover:bg-statusAmber/10 disabled:opacity-40"
+                        >
+                          {retrying === row.id ? "..." : "🔁 إعادة التسجيل"}
+                        </button>
+                        {erpBase && (
+                          <a href={`${erpBase}${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer" className="px-2 py-0.5 rounded-lg border border-cardBorder text-gray-300 text-[13px] font-bold hover:bg-white/5">
+                            افتح في ERPNext ↗
+                          </a>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : tab === "dups" ? (
           dups.length === 0 ? (
             <p className="text-center text-statusGreen font-bold py-12">✓ مفيش أسماء متكررة محتاجة قرار</p>
           ) : (
