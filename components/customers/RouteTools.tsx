@@ -33,7 +33,7 @@ export const ISSUES: { key: IssueKey; icon: string; label: string }[] = [
   { key: "address", icon: "❌", label: "من غير عنوان / مكان" },
   { key: "mobile", icon: "☎️", label: "من غير رقم موبايل" },
   { key: "area", icon: "📍", label: "من غير منطقة" },
-  { key: "inactive", icon: "⏸", label: `مش نشط (مشتراش من أكتر من ${cfg.status.activeDays} يوم)` },
+  { key: "inactive", icon: "⏸", label: `مش نشط / متوقف (مشتراش آخر ${cfg.status.activeDays} يوم)` },
   { key: "conflict", icon: "🔀", label: "اشترى من أكتر من مندوب" },
 ];
 
@@ -51,7 +51,7 @@ export function routeIssues(routeRows: CustomerRow[], all: CustomerRow[], repId:
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const statusText = (r: CustomerRow, _inactiveDays: number) =>
-  r.daysSince === null ? "مشتراش" : r.isNew ? "جديد" : r.activity === "active" ? "نشط" : r.activity === "notActive" ? "مش نشط" : "متوقف";
+  r.isNew ? "جديد" : r.activity === "active" ? "نشط" : r.activity === "notActive" ? "مش نشط" : r.daysSince === null ? "متوقف (مشتراش)" : "متوقف";
 const lastText = (r: CustomerRow) => (r.lastDate ? `${fmtDate(r.lastDate)} (${r.daysSince} يوم)` : "—");
 
 // ===== التعديل جوه الجدول: بيتكتب في ERPNext على طول (اللي فشل بيفضل مستني بـ ⚠) - inline editing: written to ERPNext at once (a failure stays pending with ⚠) =====
@@ -1164,7 +1164,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
           <div className="flex-1 flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="text-[40px] leading-none">🎉</p>
             <p className="text-[24px] font-extrabold text-white">مفيش حاجة محتاجة قرار</p>
-            <p className="text-[14px] text-gray-400">الناقصين والمشتروش في «🛠️ المراجعة»</p>
+            <p className="text-[14px] text-gray-400">الناقصين في «🛠️ المراجعة»</p>
           </div>
         ) : (
           <>
@@ -1614,7 +1614,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
 }
 
 // ===== 🛠️ المراجعة: 5 تابات بتتحسب من الداتا (lib/customer-basket.ts) - the basket: 5 tabs computed from the data =====
-// التعديل جوه الجدول بيتكتب في ERPNext على طول؛ العميل اللي بقى كامل (واشترى آخر 60 يوم) بيخرج لوحده ويرجع لمنطقته.
+// التعديل جوه الجدول بيتكتب في ERPNext على طول؛ العميل اللي بقى كامل بيخرج لوحده ويرجع لمنطقته (حتى لو مشتراش = متوقف).
 // «↩ استرجاع» = يرجع للخط غصب، «❌ للحذف» = تاب "هيتحذفوا"، و«🗑️ حذف» هناك = قفله في ERPNext بعد تأكيد (عمره ما بيحصل لوحده)
 // Inline edits are written to ERPNext at once; a customer who becomes complete (and bought in 60 days) leaves by himself.
 // «↩ استرجاع» = forced back to the route, «❌ للحذف» = the "to delete" tab, «🗑️ حذف» there = disable in ERPNext after a confirm

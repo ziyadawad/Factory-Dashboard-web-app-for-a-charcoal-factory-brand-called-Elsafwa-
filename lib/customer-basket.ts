@@ -1,10 +1,10 @@
 // 🗑️ سلة الخط: بتتحسب من الداتا لوحدها (بيشتغل في المتصفح والسيرفر) - the route basket, computed from the data (browser + server)
-// عميل الخط "عادي" (في المناطق والقوايم والمؤشرات) = عنده موبايل + منطقة + عنوان، واشترى آخر stoppedDays يوم.
-// غير كده بيبقى في السلة، في تاب لكل خانة ناقصة (عميل ناقصه كذا حاجة بيظهر في كل تاب منهم)، ولو بياناته كاملة ومشتراش =
-// "⏸ مشتراش". اللي دخل عشان بيانات ناقصة بيفضل (hold) حتى لو اتملت، لحد «↩ استرجاع». «❌ للحذف» = تاب "هيتحذفوا"
-// A route customer is "normal" (areas / lists / KPIs) with mobile + area + address and a purchase in the last stoppedDays days.
-// Otherwise he is in the basket, one tab per missing field (several missing = several tabs); complete but no purchase =
-// "inactive". By hand: «↩ استرجاع» = forced back into the route; «❌ للحذف» = the "to delete" tab (delete = disable in ERPNext)
+// عميل الخط بيتعد في الخط (المناطق والقوايم والمؤشرات) لو بياناته كاملة: موبايل + منطقة + عنوان — حتى لو مشتراش (بيبقى "متوقف").
+// غير كده بيبقى في المراجعة، في تاب لكل خانة ناقصة. اللي دخل عشان بيانات ناقصة بيفضل (hold) حتى لو اتملت، لحد «↩ استرجاع».
+// «❌ للحذف» = تاب "هيتحذفوا"
+// A route customer counts in the route (areas / lists / KPIs) when his data is complete: mobile + area + address — even with
+// no purchase (he is then "stopped"). Otherwise he is in review, one tab per missing field. By hand: «↩ استرجاع» = forced
+// back into the route; «❌ للحذف» = the "to delete" tab (delete = disable in ERPNext)
 import type { CustomerRow } from "./customer-types";
 
 export type BasketTab = "mobile" | "area" | "address" | "inactive" | "delete" | "incomplete";
@@ -19,7 +19,6 @@ export const BASKET_TABS: { key: BasketTab; icon: string; label: string }[] = [
   { key: "mobile", icon: "☎️", label: "من غير موبايل" },
   { key: "area", icon: "📍", label: "من غير منطقة" },
   { key: "address", icon: "🏠", label: "من غير عنوان" },
-  { key: "inactive", icon: "⏸", label: "مشتراش من أكتر من 60 يوم" },
   { key: "delete", icon: "❌", label: "هيتحذفوا" },
 ];
 
@@ -36,7 +35,7 @@ export function basketTabsOf(r: CustomerRow, mark: BasketMark | undefined, stopp
   if (!r.areaKey) out.push("area");
   if (!hasAddress(r)) out.push("address");
   if (mark === "hold") for (const t of heldTabs) if (MISSING_TABS.includes(t) && !out.includes(t)) out.push(t);
-  if (out.length === 0 && (r.daysSince === null || r.daysSince > stoppedDays)) out.push("inactive");
+  void stoppedDays; // الكامل اللي مشتراش بيفضل في خطه كـ "متوقف" - a complete customer with no purchase stays in his route as "stopped"
   return out;
 }
 

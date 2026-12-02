@@ -31,7 +31,8 @@ import type { Coverage } from "@/lib/sheet-coverage";
 import RepAvatar from "../RepAvatar";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
-import AreasWheel, { areaSlices, SMALL_AREAS, smallAreaKeys } from "./AreasWheel";
+import AreasWheel, { areaSlices } from "./AreasWheel";
+import KpiList, { type ListSort } from "./KpiList";
 import { MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteBasket, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
 import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/lib/customer-basket";
 
@@ -437,8 +438,9 @@ type RouteView = "areas" | "insights" | "review" | "basket" | "print" | "coverag
 type Nav = {
   route: string | null; view: GlobalView | RouteView | null; area: string | null; status: Status | null; customer: string | null;
   seg: SegKey | null; rf: string | null; kpi: KpiId | null; box: string | null;
+  list: ListKpi | null; // صفحة الخط: قايمة عملاء كارت مؤشر - a route page: a KPI card's customer list
 };
-const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null };
+const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null, list: null };
 const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "coverage"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print", "coverage"]);
 const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
@@ -459,6 +461,7 @@ function readNav(): Nav {
     rf: p.get("rf"),
     kpi: KPI_IDS.has(p.get("kpi") ?? "") ? (p.get("kpi") as KpiId) : null,
     box: p.get("kpi") ? p.get("box") : null,
+    list: route && LIST_KPIS.has(p.get("list") ?? "") ? (p.get("list") as ListKpi) : null,
   };
 }
 
@@ -470,6 +473,7 @@ function navUrl(nav: Nav): string {
   if (nav.kpi) p.set("kpi", nav.kpi);
   if (nav.kpi && nav.box) p.set("box", nav.box);
   if (nav.view) p.set("view", nav.view);
+  if (nav.route && nav.list) p.set("list", nav.list);
   if (nav.area !== null) p.set("area", nav.area);
   if (nav.status) p.set("status", nav.status);
   if (nav.customer) p.set("customer", nav.customer);
@@ -524,6 +528,18 @@ function kpisOf(rows: CustomerRow[]) {
 // ===== تفصيل كل مؤشر بالخط: كروت المؤشرات ← صناديق لكل خط ← الجدول - every KPI broken down by route: KPI → boxes → table =====
 type KpiId = "total" | "month" | "new" | "notActive" | "inactive" | "debt" | "packets" | "review" | "basket";
 const KPI_IDS = new Set(["total", "month", "new", "notActive", "inactive", "debt", "packets", "review", "basket"]);
+// كروت المؤشرات اللي بتفتح قايمة في صفحة الخط، والترتيب الأول لكل واحدة - the KPI cards that open a list on a route page, with their first sort
+type ListKpi = Exclude<KpiId, "review" | "basket">;
+const LIST_KPIS = new Set(["total", "month", "new", "notActive", "inactive", "debt", "packets"]);
+const LIST_SORT: Record<ListKpi, { key: ListSort; desc: boolean }> = {
+  total: { key: "packets", desc: true },
+  month: { key: "packets", desc: true },
+  new: { key: "last", desc: true },
+  notActive: { key: "last", desc: false },
+  inactive: { key: "last", desc: false },
+  debt: { key: "debt", desc: true },
+  packets: { key: "packets", desc: true },
+};
 type KpiDef = {
   label: string;
   color: string;
@@ -548,12 +564,12 @@ function kpiDefs(): Record<Exclude<KpiId, "review" | "basket">, KpiDef> {
       secondary: (r) => `${fmtN(sumOf(r.filter((x) => x.isNew), (x) => x.month.packets))} باكت الشهر`,
     },
     notActive: {
-      label: "🟡 مش نشطين (الشهر ده)", color: "text-statusAmber", test: (r) => r.activity === "notActive",
+      label: "🟡 مش نشطين (31–60 يوم)", color: "text-statusAmber", test: (r) => r.activity === "notActive",
       value: (r) => r.filter((x) => x.activity === "notActive").length,
       secondary: (r) => `مديونية ${fmtN(sumOf(r.filter((x) => x.activity === "notActive"), (x) => x.debt))} ج.م`,
     },
     inactive: {
-      label: "🔴 متوقفين (أكتر من شهرين)", color: "text-statusRed", test: (r) => r.inactive,
+      label: "🔴 متوقفين (+60 يوم / مشتراش)", color: "text-statusRed", test: (r) => r.inactive,
       value: (r) => r.filter((x) => x.inactive).length,
       secondary: (r) => `مديونية ${fmtN(sumOf(r.filter((x) => x.inactive), (x) => x.debt))} ج.م`,
     },
@@ -633,9 +649,11 @@ function Breadcrumb({ items }: { items: { label: string; onClick?: () => void }[
 // split = سطر صغير "مناديب X · موزعين Y" تحت كل رقم - a small "reps X · distributors Y" line under each number
 // onKpi = الضغط بيفتح تفصيل المؤشر بالخط (الصفحة الرئيسية)؛ من غيره الضغط بيفلتر القايمة (جوه الخط)
 // onKpi = a click opens the KPI broken down by route (the landing); without it a click filters the list (inside a route)
-function KpiRow({ rows, status, onStatus, split = false, onKpi }: {
+function KpiRow({ rows, status, onStatus, split = false, onKpi, activeKpi }: {
   rows: CustomerRow[]; inactiveDays?: number; status: Status | null; onStatus: (s: Status | null) => void; split?: boolean; onKpi?: (k: KpiId) => void;
+  activeKpi?: KpiId | null; // صفحة الخط: الكارت اللي قايمته مفتوحة - a route page: the card whose list is open
 }) {
+  const on = (id: KpiId, st: Status | null) => (activeKpi !== undefined ? activeKpi === id : st !== null && status === st);
   const k = kpisOf(rows);
   const toggleRaw = (s: Status) => onStatus(status === s ? null : s);
   const STATUS_KPI: Partial<Record<Status, KpiId>> = { month: "month", new: "new", notActive: "notActive", inactive: "inactive", debt: "debt" };
@@ -646,12 +664,12 @@ function KpiRow({ rows, status, onStatus, split = false, onKpi }: {
   return (
     // 7 كروت في صف واحد دايما، بعرض متساوي - 7 cards always in one row, equal widths
     <div className="shrink-0 grid gap-3 max-[1599px]:gap-2 grid-cols-7">
-      <Kpi label="👥 إجمالي العملاء" value={k.total} note={note((x) => x.total)} rep={null} selected={false} onClick={() => (onKpi ? onKpi("total") : onStatus(null))} />
-      <Kpi label="🟢 اشتروا الشهر ده" value={k.activeMonth} note={note((x) => x.activeMonth)} color="text-statusGreen" rep={null} selected={status === "month"} onClick={() => toggle("month")} />
-      <Kpi label="✨ جداد الشهر ده" value={k.isNew} note={note((x) => x.isNew)} color="text-sky-300" rep={null} selected={status === "new"} onClick={() => toggle("new")} />
-      <Kpi label="🟡 مش نشطين (الشهر ده)" value={k.notActive} note={note((x) => x.notActive)} color="text-statusAmber" rep={null} selected={status === "notActive"} onClick={() => toggle("notActive")} />
-      <Kpi label="🔴 متوقفين (أكتر من شهرين)" value={k.inactive} note={note((x) => x.inactive)} color="text-statusRed" rep={null} selected={status === "inactive"} onClick={() => toggle("inactive")} />
-      <Kpi label="💰 إجمالي المديونية" value={k.debt} sub={`عند ${k.debtors} عميل`} subOptional note={note((x) => x.debt)} color="text-brandOrange" money rep={null} selected={status === "debt"} onClick={() => toggle("debt")} />
+      <Kpi label="👥 إجمالي العملاء" value={k.total} note={note((x) => x.total)} rep={null} selected={on("total", null)} onClick={() => (onKpi ? onKpi("total") : onStatus(null))} />
+      <Kpi label="🟢 اشتروا الشهر ده" value={k.activeMonth} note={note((x) => x.activeMonth)} color="text-statusGreen" rep={null} selected={on("month", "month")} onClick={() => toggle("month")} />
+      <Kpi label="✨ جداد الشهر ده" value={k.isNew} note={note((x) => x.isNew)} color="text-sky-300" rep={null} selected={on("new", "new")} onClick={() => toggle("new")} />
+      <Kpi label="🟡 مش نشطين (31–60 يوم)" value={k.notActive} note={note((x) => x.notActive)} color="text-statusAmber" rep={null} selected={on("notActive", "notActive")} onClick={() => toggle("notActive")} />
+      <Kpi label="🔴 متوقفين (+60 يوم / مشتراش)" value={k.inactive} note={note((x) => x.inactive)} color="text-statusRed" rep={null} selected={on("inactive", "inactive")} onClick={() => toggle("inactive")} />
+      <Kpi label="💰 إجمالي المديونية" value={k.debt} sub={`عند ${k.debtors} عميل`} subOptional note={note((x) => x.debt)} color="text-brandOrange" money rep={null} selected={on("debt", "debt")} onClick={() => toggle("debt")} />
       {/* باكت الشهر لكل العملاء (أو الخط)، ومقارنة بالشهر اللي فات كله - this month's packets (all or the route) vs all of last month */}
       <Kpi
         label="📦 باكت الشهر"
@@ -660,7 +678,7 @@ function KpiRow({ rows, status, onStatus, split = false, onKpi }: {
         note={note((x) => x.packets)}
         color="text-brandYellow"
         rep={null}
-        selected={!onKpi && status === "month"}
+        selected={activeKpi !== undefined ? activeKpi === "packets" : !onKpi && status === "month"}
         onClick={() => (onKpi ? onKpi("packets") : toggleRaw("month"))}
       />
     </div>
@@ -1277,7 +1295,7 @@ export default function CustomersPage() {
     [data, moveTo]
   );
   const rawById = useMemo(() => new Map(rawAll.map((r) => [r.id, r])), [rawAll]);
-  // عميل الخط العادي = موبايل + منطقة + عنوان واشترى آخر stoppedDays يوم؛ الباقي في السلة (تاب لكل خانة ناقصة / مشتراش / هيتحذفوا)
+  // عميل الخط = موبايل + منطقة + عنوان (حتى لو مشتراش = متوقف)؛ الباقي في المراجعة (تاب لكل خانة ناقصة / هيتحذفوا)
   // A normal route customer = mobile + area + address and a purchase within stoppedDays; the rest are in the basket
   const stoppedDays = data?.stoppedDays ?? 60;
   const basketTabs = useMemo(() => {
@@ -1332,12 +1350,10 @@ export default function CustomersPage() {
   const routeRows = useMemo(() => (nav.route ? byRoute.get(nav.route) ?? [] : []), [byRoute, nav.route]);
   // التاب المختار (جملة / قطاعي / الكل) - the chosen tab (wholesale / retail / all)
   const segRows = useMemo(() => (nav.seg ? routeRows.filter((r) => r.segment === SEG_OF[nav.seg!]) : routeRows), [routeRows, nav.seg]);
-  // صفحة المنطقة: منطقة واحدة، أو "مناطق صغيرة" (كل اللي أقل من wheel.minCustomers) - the area page: one area or "small areas"
-  const smallKeys = useMemo(() => smallAreaKeys(segRows), [segRows]);
-  const areaBase = useMemo(() => (nav.area === SMALL_AREAS ? segRows.filter((r) => smallKeys.has(r.areaKey)) : segRows), [segRows, smallKeys, nav.area]);
-  const routeFiltered = useFiltered(areaBase, nav.area === SMALL_AREAS ? null : nav.area, nav.status, query, sort, inactiveDays);
-  // العجلة: عملاء الخط بفلتر الحالة (كروت المؤشرات) بس - the wheel: the route's customers with the status filter (KPI cards) only
-  const wheelRows = useFiltered(segRows, null, nav.status, "", "top", inactiveDays);
+  // صفحة المنطقة: منطقة واحدة (كل منطقة لوحدها، مفيش "مناطق صغيرة") - the area page: one area (every area on its own)
+  const routeFiltered = useFiltered(segRows, nav.area, nav.status, query, sort, inactiveDays);
+  // قايمة كارت المؤشر المفتوح - the open KPI card's list
+  const listRows = useMemo(() => (nav.list ? segRows.filter(kpiDefs()[nav.list].test) : []), [segRows, nav.list]);
   const globalBase = nav.view === "misfits" ? misfits : all;
   const globalFiltered = useFiltered(globalBase, nav.area, nav.status, query, sort, inactiveDays);
 
@@ -1999,7 +2015,7 @@ export default function CustomersPage() {
               <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🛠️</span>
               <span className="flex-1 min-w-0">
                 <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">المراجعة</span>
-                <span className="block text-[12px] text-gray-500">ناقصين بيانات / مشتروش من 60 يوم / هيتحذفوا</span>
+                <span className="block text-[12px] text-gray-500">ناقصين موبايل / منطقة / عنوان · هيتحذفوا</span>
               </span>
               <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
             </button>
@@ -2196,7 +2212,7 @@ export default function CustomersPage() {
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[15px] font-extrabold border transition-colors ${
                   nav.view === "basket" ? "bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white border-transparent" : "border-cardBorder bg-card text-gray-200 hover:bg-white/5"
                 }`}
-                title="عملاء الخط اللي ناقصهم موبايل / منطقة / عنوان، أو مشتروش من أكتر من 60 يوم، أو هيتحذفوا"
+                title="عملاء الخط اللي ناقصهم موبايل / منطقة / عنوان، أو هيتحذفوا"
               >
                 🛠️ المراجعة
                 <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length)}</span>
@@ -2290,7 +2306,15 @@ export default function CustomersPage() {
             </div>
           )}
           {nav.view !== "review" && nav.view !== "basket" && nav.view !== "coverage" && nav.area === null && (
-            <KpiRow rows={segRows} inactiveDays={inactiveDays} status={nav.status} onStatus={(s) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: s }, { replace: true })} />
+            <KpiRow
+              rows={segRows}
+              inactiveDays={inactiveDays}
+              status={nav.status}
+              onStatus={(s) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: s }, { replace: true })}
+              // الضغط على كارت بيفتح قايمة عملاؤه (ونفس الكارت تاني بيرجع للعجلة) - a card opens its customers' list (again = back to the wheel)
+              activeKpi={nav.list}
+              onKpi={(k) => go({ route: routeRep.id, seg: nav.seg, list: nav.list === k || !LIST_KPIS.has(k) ? null : (k as ListKpi) }, { replace: true })}
+            />
           )}
           {nav.view === "print" && (
             <RouteReport
@@ -2333,7 +2357,7 @@ export default function CustomersPage() {
                   const failed = pending.filter((d) => d.error);
                   return (
                     <div className="shrink-0 flex flex-wrap items-center gap-3 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2">
-                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · الناقصين والمشتروش في «🛠️ المراجعة»</span>
+                      <span className="text-[12px] text-gray-500">كل تعديل / نقل / «خد الشيت» / «✓ تمام» بيتكتب في ERPNext على طول · الناقصين في «🛠️ المراجعة»</span>
                       <span className="ms-auto flex flex-wrap items-center gap-2">
                         {pending.length > 0 ? (
                           <>
@@ -2372,11 +2396,22 @@ export default function CustomersPage() {
             </div>
           ) : (
             <>
-              {nav.area === null && !query.trim() ? (
+              {nav.area === null && !query.trim() && nav.list ? (
+                // ===== قايمة عملاء كارت المؤشر - the KPI card's customer list =====
+                <KpiList
+                  key={nav.list}
+                  title={kpiDefs()[nav.list].label}
+                  color={kpiDefs()[nav.list].color}
+                  rows={listRows}
+                  defaultSort={LIST_SORT[nav.list]}
+                  onOpen={openCustomer}
+                  onClose={() => go({ route: routeRep.id, seg: nav.seg }, { replace: true })}
+                />
+              ) : nav.area === null && !query.trim() ? (
                 // ===== عجلة المناطق - the areas wheel =====
                 <AreasWheel
                   glow={routeRep.color}
-                  slices={areaSlices(wheelRows, smallKeys)}
+                  slices={areaSlices(segRows)}
                   center={
                     <>
                       <RouteSign name={routeName} color={routeRep.color} />
@@ -2389,9 +2424,8 @@ export default function CustomersPage() {
                 <>
                   {/* صفحة المنطقة (أو نتايج البحث في الخط كله) - the area page (or the search results over the whole route) */}
                   {nav.area !== null && (() => {
-                    const k = kpisOf(areaBase.filter((r) => nav.area === SMALL_AREAS || r.areaKey === nav.area));
-                    const areaName =
-                      nav.area === SMALL_AREAS ? `مناطق صغيرة (أقل من ${dashboardConfig.customers.wheel.minCustomers} عملاء)` : nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
+                    const k = kpisOf(segRows.filter((r) => r.areaKey === nav.area));
+                    const areaName = nav.area === "" ? "بدون منطقة" : all.find((r) => r.areaKey === nav.area)?.area ?? nav.area;
                     const setStatus = (st: Status | null) => go({ route: routeRep.id, seg: nav.seg, area: nav.area, status: nav.status === st ? null : st }, { replace: true });
                     return (
                       <>

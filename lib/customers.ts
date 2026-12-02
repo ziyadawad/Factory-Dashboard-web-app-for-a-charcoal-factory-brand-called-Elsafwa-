@@ -345,8 +345,10 @@ function buildModel(raw: Raw, month: string): Model {
       favorites,
       debt: money(Math.max(0, debt)),
       oldestUnpaid: oldestUnpaid ? { date: oldestUnpaid, days: Math.max(0, daysBetween(oldestUnpaid, today)) } : null,
-      isNew: firstDate ? firstDate.startsWith(month) : !!created?.startsWith(month),
-      activeMonth: !!lastDate?.startsWith(month),
+      // جديد = اتعمل الشهر ده واشترى الشهر ده (اللي اتعمل ومشتراش = متوقف مش جديد) - new = created AND bought this month
+      // (created but never bought = stopped, not new). اشترى الشهر ده = فاتورة (مش مرتجع) في الشهر المختار - bought = an invoice in the picked month
+      isNew: !!created?.startsWith(month) && month_.invoices > 0,
+      activeMonth: month_.invoices > 0,
       // الحالة من customers.status - the status from customers.status
       activity:
         daysSince !== null && daysSince <= cfg.status.activeDays ? "active" : daysSince !== null && daysSince <= cfg.status.stoppedDays ? "notActive" : "stopped",

@@ -841,12 +841,10 @@ export const dashboardConfig = {
     },
     // ===== عجلة المناطق في صفحة الخط - the areas wheel on a route page =====
     wheel: {
-      minCustomers: 2, // منطقة فيها عميل واحد بس = بتدخل شريحة "مناطق صغيرة" (الباقي كل منطقة شريحة) - a 1-customer area goes into "small areas"
-      // ألوان النشاط دي للقايمة جنب العجلة بس (العجلة بلون الخط) - these activity colors are for the list beside the wheel only
-      greenActiveShare: 0.4, // نسبة النشطين من كده وفوق = أخضر - an active share from this up = green
-      amberLiveShare: 0.4, // (نشط + مش نشط) من كده وفوق = كهرماني، وأقل = أحمر - (active + not active) from this up = amber, else red
-      spinSeconds: 90, // لفة كاملة (بتقف لما الماوس عليها، ومن غير لف لو الجهاز على "قلل الحركة") - one full turn
-      spin: true, // false = العجلة ثابتة - a still wheel
+      // كل منطقة شريحة لوحدها (حتى لو فيها عميل واحد). الحلقة الكبيرة بكلامها ثابتة؛ حلقة زينة صغيرة جوه بتلف ببطء
+      // Every area is its own slice (even 1 customer). The big ring and its labels stay still; a small inner decorative ring turns
+      spinSeconds: 60, // لفة كاملة لحلقة الزينة جوه (ومن غير لف لو الجهاز على "قلل الحركة") - one turn of the inner decorative ring
+      spin: true, // false = حلقة الزينة ثابتة - a still inner ring
     },
     // زرار "🖨️ طباعة تقرير الخط" في هيدر الخط (التقرير نفسه شغال، الزرار بس مستخبي) - the route report button (hidden for now)
     showPrintButton: false,

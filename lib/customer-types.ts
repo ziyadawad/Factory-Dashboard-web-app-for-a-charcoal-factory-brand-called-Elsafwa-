@@ -45,7 +45,7 @@ export type CustomerRow = {
   favorites: string[]; // أكتر المنتجات - top products
   debt: number;
   oldestUnpaid: { date: string; days: number } | null;
-  isNew: boolean; // أول شرا الشهر ده (أو اتضاف الشهر ده ولسه) - first purchase this month (or added this month)
+  isNew: boolean; // اتعمل الشهر ده واشترى الشهر ده - created this month AND bought this month
   activeMonth: boolean; // اشترى الشهر ده - bought this month
   // نشط (آخر 30 يوم) / مش نشط (31–60) / متوقف (+60 أو عمره ما اشترى) - customers.status
   activity: "active" | "notActive" | "stopped";
