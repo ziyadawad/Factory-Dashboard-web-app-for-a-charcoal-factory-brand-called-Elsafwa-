@@ -7,14 +7,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { LogOut, RefreshCw } from "lucide-react";
 import OperatorShell from "../operator/OperatorShell";
-import { RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
+import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { money, repFetch, RepFetchError } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "settings";
+type Tab = "new" | "customers" | "today" | "settings";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -175,6 +176,23 @@ export default function RepApp() {
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   const [install, setInstall] = useState<InstallEvent | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.tone === "err" ? 6000 : 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+  // عملائي اتغيروا على الموبايل (جديد / تعديل / شيل): على طول + في النسخة المحفوظة - my customers changed: at once + in the saved copy
+  const setCustomers = useCallback((update: (list: RepCustomer[]) => RepCustomer[]) => {
+    setOptions((o) => {
+      if (!o) return o;
+      const next = { ...o, customers: update(o.customers) };
+      try {
+        window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const loadOptions = useCallback(async () => {
     try {
@@ -203,6 +221,13 @@ export default function RepApp() {
   }, [refreshQueue, loadOptions]);
 
   useEffect(() => {
+    // ⚡ فوري: آخر نسخة على الموبايل (العملاء والأسعار والمخزن) بتظهر على طول، والجديدة بتتجاب في الخلفية
+    // Instant: the phone's last copy (customers, prices, stock) shows at once; the fresh one loads in the background
+    try {
+      const saved = window.localStorage.getItem(OPTIONS_KEY);
+      const old = saved ? (JSON.parse(saved) as RepOptions) : null;
+      if (old?.payTargets && old.areas && old.customerTypes && old.rep?.discount) setOptions((cur) => cur ?? old);
+    } catch {}
     loadOptions();
     refreshQueue().then(flush);
     navigator.serviceWorker?.register("/rep-sw.js", { scope: "/rep" }).catch(() => {});
@@ -211,13 +236,19 @@ export default function RepApp() {
       setInstall(e as InstallEvent);
     };
     const onOnline = () => flush();
+    // تحديث في الخلفية: كل 5 دقايق ولما التطبيق يرجع قدامه - background refresh: every 5 min and when the app comes back
+    const onVisible = () => document.visibilityState === "visible" && loadOptions();
     window.addEventListener("beforeinstallprompt", onPrompt);
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     const timer = setInterval(flush, 30_000);
+    const refresh = setInterval(loadOptions, 5 * 60_000);
     return () => {
       window.removeEventListener("beforeinstallprompt", onPrompt);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(timer);
+      clearInterval(refresh);
     };
   }, [loadOptions, refreshQueue, flush]);
 
@@ -250,6 +281,8 @@ export default function RepApp() {
       payMethod: t.method ?? undefined,
       payTarget: t.method && t.method !== "cash" ? draft.target : null,
       payRef: t.method && t.method !== "cash" ? draft.payRef.trim() || null : null,
+      // كل جزء من الدفع لوحده (كاش + فودافون كاش + انستاباي...) - every payment part on its own
+      payments: t.parts.map((p) => ({ method: p.method, target: p.target, amount: p.amount, ref: p.ref || null })),
       discount: t.discount,
       discountMode: draft.discountMode,
       discountValue: t.discountValue,
@@ -292,8 +325,13 @@ export default function RepApp() {
           total: t.total,
           paid: t.paid,
           remaining: t.remaining,
-          paymentMethod: methodText(options, t.method, draft.target, draft.payRef),
-          paymentNumbers: t.method && t.method !== "cash" ? (options.payTargets[t.method].find((w) => w.id === draft.target)?.numbers ?? []) : [],
+          paymentMethod: t.parts.map((p) => methodText(options, p.method, p.target, p.ref)).filter(Boolean).join(" + ") || null,
+          paymentNumbers: t.parts.flatMap((p) => (p.method !== "cash" ? options.payTargets[p.method].find((w) => w.id === p.target)?.numbers ?? [] : [])),
+          payments: t.parts.map((p) => ({
+            text: methodText(options, p.method, p.target, p.ref) ?? "",
+            amount: p.amount,
+            numbers: p.method !== "cash" ? options.payTargets[p.method].find((w) => w.id === p.target)?.numbers ?? [] : [],
+          })),
           previousBalance: typeof balance === "number" ? balance : null,
           newBalance: typeof balance === "number" ? Math.round((balance + t.remaining) * 100) / 100 : null,
           companyName: options.companyName,
@@ -315,12 +353,17 @@ export default function RepApp() {
   };
 
   const logout = async () => {
+    // عملائه متفضلش على الموبايل لمندوب تاني - his customers never stay on the phone for another rep
+    try {
+      window.localStorage.removeItem(OPTIONS_KEY);
+    } catch {}
     await fetch("/api/rep/login", { method: "DELETE" }).catch(() => {});
     window.location.reload();
   };
 
   const tabs: [Tab, string][] = [
     ["new", "🧾 فاتورة جديدة"],
+    ["customers", "👥 عملائي"],
     ["today", "📋 فواتيري النهارده"],
     ["settings", "⚙️ الإعدادات"],
   ];
@@ -351,9 +394,9 @@ export default function RepApp() {
           📲 ضيف التطبيق على الشاشة الرئيسية
         </button>
       )}
-      <nav className="sticky top-0 z-20 -mx-4 mb-3 grid grid-cols-3 gap-1.5 bg-background/90 px-4 py-2 backdrop-blur">
+      <nav className="sticky top-0 z-20 -mx-4 mb-3 grid grid-cols-4 gap-1.5 bg-background/90 px-4 py-2 backdrop-blur">
         {tabs.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setTab(id)} className={`h-12 rounded-xl text-[14px] font-extrabold ${tab === id ? "bg-brandOrange text-white" : "border border-cardBorder bg-card/80 text-gray-300"}`}>
+          <button key={id} type="button" onClick={() => setTab(id)} className={`h-12 rounded-xl px-1 text-[13px] leading-tight font-extrabold ${tab === id ? "bg-brandOrange text-white" : "border border-cardBorder bg-card/80 text-gray-300"}`}>
             {label}
           </button>
         ))}
@@ -380,6 +423,12 @@ export default function RepApp() {
             await refreshQueue();
           }}
         />
+      )}
+      {tab === "customers" && options && <MyCustomers options={options} setCustomers={setCustomers} onToast={(text, tone = "ok") => setToast({ text, tone })} />}
+      {toast && (
+        <div role="status" className={`fixed bottom-5 left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
+          {toast.text}
+        </div>
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
 

@@ -19,6 +19,10 @@ export default function RepLogin({ configured, reps }: { configured: boolean; re
     fetch("/api/rep/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rep: rep.id, pin }) })
       .then(async (res) => {
         if (res.ok) {
+          // نسخة الموبايل بتاعة مندوب تاني متتعرضش (كل مندوب بيشوف عملاؤه بس) - never show another rep's cached copy
+          try {
+            window.localStorage.removeItem("elsafwa:rep:options");
+          } catch {}
           window.location.reload();
           return;
         }
@@ -38,8 +42,11 @@ export default function RepLogin({ configured, reps }: { configured: boolean; re
     <OperatorShell>
       <div className="flex min-h-[calc(100dvh-3rem)] flex-col items-center justify-center gap-6">
         <div className="flex flex-col items-center gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/rep/logo-round.png" alt="الصفوة" className="h-24 w-24 rounded-full shadow-[0_0_60px_rgba(255,122,0,0.35)]" />
+          {/* اللوجو بيلف ببطء وبينوّر وهو بيكتب الرقم (ونبضة مع كل رقم) - the logo turns slowly and glows while the PIN is typed (a pulse per digit) */}
+          <span className={`rep-logo ${rep ? "rep-logo-live" : ""}`} style={{ ["--glow" as string]: String(0.35 + pin.length * 0.12) }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img key={pin.length} src="/rep/logo-round.png" alt="الصفوة" className={`h-24 w-24 rounded-full ${rep && pin.length ? "rep-logo-beat" : ""}`} />
+          </span>
           <h1 className="text-[28px] font-extrabold text-white">🧾 فواتير المناديب</h1>
           <p className="text-gray-400 text-[17px]">{rep ? `${rep.name} — اكتب رقمك السري` : "انت مين؟"}</p>
         </div>
@@ -47,20 +54,24 @@ export default function RepLogin({ configured, reps }: { configured: boolean; re
         {!rep ? (
           <div className="grid w-full grid-cols-2 gap-3">
             {reps.map((r) => (
+              // الأربعة شكل واحد وكلهم بيتضغطوا؛ اللي ملوش رقم سري على السيرفر بيقول كده لما يتضغط
+              // All four look the same and are all tappable; one with no PIN on the server says so when tapped
               <button
                 key={r.id}
                 type="button"
-                disabled={!configured || !r.ready}
                 onClick={() => {
+                  if (!configured || !r.ready) {
+                    setError(`${r.name} ملوش رقم سري متسجل على السيرفر لسه — كلّم الإدارة`);
+                    return;
+                  }
                   setError(null);
                   setRep(r);
                 }}
-                className="flex flex-col items-center gap-1 rounded-2xl border border-cardBorder bg-card/80 px-3 py-5 active:scale-[0.98] disabled:opacity-40"
+                className="flex flex-col items-center gap-1 rounded-2xl border border-cardBorder bg-card/80 px-3 py-5 active:scale-[0.98]"
               >
                 <span className="text-[34px]">🚚</span>
                 <span className="text-[19px] font-extrabold text-white text-center">{r.name}</span>
                 <span className="text-[14px] text-gray-400">{r.van}</span>
-                {!r.ready && configured && <span className="text-[12px] text-statusAmber">ملوش رقم سري لسه</span>}
               </button>
             ))}
           </div>

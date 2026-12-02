@@ -394,7 +394,16 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
                             </td>
                             <td className={td}><N value={inv.packets} className={inv.isReturn ? "" : "text-brandYellow font-bold"} /></td>
                             <td className={td}><N value={inv.amount} /></td>
-                            <td className={td}><N value={inv.paid} className="text-statusGreen" /></td>
+                            <td className={td}>
+                              <N value={inv.paid} className="text-statusGreen" />
+                              {/* 💳 الدفع على أجزاء: كل طريقة ومبلغها - a split payment: each method and its amount */}
+                              {inv.parts && inv.parts.length > 1 && (
+                                <span className="block text-[11px] leading-[1.5] text-gray-400 whitespace-normal">
+                                  {inv.parts.map((p) => `${p.mode} ${formatNumber(p.amount)}`).join(" + ")}
+                                </span>
+                              )}
+                              {inv.parts && inv.parts.length === 1 && <span className="block text-[11px] leading-[1.5] text-gray-500">{inv.parts[0].mode}</span>}
+                            </td>
                             <td className={td}><N value={inv.outstanding} className={inv.outstanding > 0.5 ? "text-brandOrange font-bold" : "text-gray-600"} /></td>
                             <td className={td}><RepChip rep={inv.repId ? reps.get(inv.repId) : undefined} small /></td>
                             <td className={td}>

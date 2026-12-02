@@ -93,7 +93,13 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_basket_state (
      customer_id text PRIMARY KEY, state text NOT NULL, set_by text NOT NULL DEFAULT '', set_at timestamptz NOT NULL DEFAULT now())`,
   `ALTER TABLE customer_basket_state ADD COLUMN IF NOT EXISTS tabs text NOT NULL DEFAULT ''`,
+  // 🗑️ محذوف من المندوب: المندوب شاله من قايمته (التطبيق بس — ERPNext مش بيتغير)، وبيظهر في مراجعة الخط لحد ما يتقرر
+  // Removed by the rep: gone from his app only (ERPNext untouched); shown in the route's review until decided
+  `CREATE TABLE IF NOT EXISTS customer_rep_removed (
+     customer_id text PRIMARY KEY, rep_id text NOT NULL, reason text NOT NULL DEFAULT '', removed_by text NOT NULL DEFAULT '',
+     removed_at timestamptz NOT NULL DEFAULT now())`,
 ];
+export type RepRemoved = { id: string; rep: string; reason: string; by: string; at: string };
 const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
 
 const iso = (v: unknown) => {
@@ -228,10 +234,25 @@ export function makeStore(query: Query) {
       for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_problem_ok", "customer_basket", "customer_reviewed", "customer_dup_row"])
         await q(`DELETE FROM ${t} WHERE customer_id = $1`, [drop]);
     },
+    // 🗑️ محذوف من المندوب - removed by the rep
+    async repRemoved(): Promise<RepRemoved[]> {
+      const rows = await q(`SELECT customer_id, rep_id, reason, removed_by, removed_at FROM customer_rep_removed ORDER BY removed_at DESC`);
+      return rows.map((r) => ({ id: String(r.customer_id), rep: String(r.rep_id), reason: String(r.reason ?? ""), by: String(r.removed_by ?? ""), at: iso(r.removed_at) }));
+    },
+    async repRemove(id: string, rep: string, reason: string, by: string) {
+      await q(
+        `INSERT INTO customer_rep_removed (customer_id, rep_id, reason, removed_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (customer_id) DO UPDATE SET rep_id = EXCLUDED.rep_id, reason = EXCLUDED.reason, removed_by = EXCLUDED.removed_by, removed_at = now()`,
+        [id, rep, reason, by]
+      );
+    },
+    async repUnremove(ids: string[]) {
+      if (ids.length) await q(`DELETE FROM customer_rep_removed WHERE customer_id = ANY($1::text[])`, [ids]);
+    },
     // ✏️ العميل اتغير كوده (rename_doc): كل حاجة عندنا بتنتقل للكود الجديد - the customer's ID changed: everything moves to the new ID
     async renamed(from: string, to: string) {
       if (!from || !to || from === to) return;
-      for (const t of ["customer_sheet_links", "customer_sheet_records", "customer_sheet_items", "customer_review_log"])
+      for (const t of ["customer_sheet_links", "customer_sheet_records", "customer_sheet_items", "customer_review_log", "customer_rep_removed"])
         await q(`UPDATE ${t} SET customer_id = $2 WHERE customer_id = $1`, [from, to]);
       for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_basket", "customer_reviewed", "customer_dup_row"])
         await q(`UPDATE ${t} SET customer_id = $2 WHERE customer_id = $1 AND NOT EXISTS (SELECT 1 FROM ${t} x WHERE x.customer_id = $2)`, [from, to]);

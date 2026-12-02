@@ -9,6 +9,11 @@ import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAu
 import { redis, redisSettings } from "./redis";
 import { managerPinOk, managerPinSet, RepConfig } from "./rep-auth";
 import { aliasText } from "./rep-alias";
+import { customerRows, invalidateCustomers } from "./customers";
+import { isMisfit } from "./customer-insights";
+import { customerStore } from "./customer-store";
+import { syncCustomers } from "./customer-sync";
+import { normalizeArabic } from "./arabic";
 import {
   RepCustomer, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
 } from "./rep-types";
@@ -150,6 +155,36 @@ async function customers(): Promise<RepCustomer[]> {
   return [...extraCustomers.filter((c) => !known.has(c.id)), ...base];
 }
 
+// ===== عملاء خط المندوب بس (نفس قاعدة خطوط الداشبورد، والتعيين بالإيد) - only the rep's route customers =====
+// خطه = مش موزع، ومش "أكتر من مندوب / من غير مندوب"، ومندوبه هو (من الفواتير أو التثبيت بالإيد). غير اللي شالهم من قايمته
+// و«هيتحذفوا». عمره ما بيشوف عملاء مندوب تاني
+// His route = not a distributor, not "several reps / no rep", and his rep id (from invoices or a manual pin). Minus the
+// ones he removed and the "to delete" ones. He never sees another rep's customers
+const routeMemo = new Map<string, { at: number; value: { ids: Set<string>; list: RepCustomer[] } }>();
+export async function routeCustomers(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
+  const hit = routeMemo.get(rep.id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const value = await (async () => {
+    const store = customerStore();
+    const [{ rows }, removed, states] = await Promise.all([
+      customerRows(),
+      store ? store.repRemoved().catch(() => []) : Promise.resolve([]),
+      store ? store.list().then((x) => x.states).catch(() => []) : Promise.resolve([]),
+    ]);
+    const gone = new Set([...removed.map((r) => r.id), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
+    const mine = rows.filter((r) => !r.isDistributor && !isMisfit(r) && r.repId === rep.id && !gone.has(r.id));
+    const list: RepCustomer[] = mine
+      .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: r.addr?.line1 ? [r.addr.line1, r.addr.city].filter(Boolean).join(" — ") : r.address }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    // اللي اتعملوا من التطبيق ولسه مش في التحميل - created from the app and not loaded yet
+    const extra = extraCustomers.filter((c) => (c as RepCustomer & { rep?: string }).rep === rep.id && !mine.some((r) => r.id === c.id) && !gone.has(c.id));
+    return { ids: new Set([...mine.map((r) => r.id), ...extra.map((c) => c.id)]), list: [...extra, ...list] };
+  })();
+  routeMemo.set(rep.id, { at: Date.now(), value });
+  return value;
+}
+const forgetRoute = (rep: RepConfig) => void routeMemo.delete(rep.id);
+
 // عملاء المندوب (آخر 90 يوم، الأحدث الأول) - the rep's customers (last 90 days, newest first)
 const recentCache = cached<string[]>(CACHE_MS);
 async function recentCustomers(rep: RepConfig): Promise<string[]> {
@@ -196,9 +231,12 @@ function areasOf(ids: string[], all: RepCustomer[]): string[] {
 export async function repOptions(rep: RepConfig): Promise<RepOptions> {
   const items = catalog();
   const codes = items.map((i) => i.code);
-  const [priceMap, stock, all, recent, pay] = await Promise.all([
-    prices(codes), vanStock(rep.warehouse, codes), customers(), recentCustomers(rep).catch(() => []), payTargets(rep),
+  const [priceMap, stock, route, recentAll, pay] = await Promise.all([
+    prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep),
   ]);
+  const all = route.list;
+  // الأخيرين من خطه بس - the recent ones from his route only
+  const recent = recentAll.filter((id) => route.ids.has(id));
   return {
     rep: { id: rep.id, name: rep.name, van: rep.van, discount: discountRules(rep) },
     payTargets: pay,
@@ -262,10 +300,18 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   if (!area) throw new RepError("اكتب المنطقة / المدينة");
   if (!detail) throw new RepError("اكتب العنوان بالتفصيل (الشارع / علامة مميزة)");
 
-  // موجود؟ نفس الاسم أو نفس الموبايل - exists? same name or same mobile
-  const all = await customers();
-  const existing = all.find((c) => normName(c.name) === normName(name)) ?? (phone ? all.find((c) => normPhone(c.phone) === phone) : undefined);
-  if (existing) throw new RepError(`العميل ده موجود: ${existing.name}${existing.phone ? ` (${existing.phone})` : ""}`, 409, { customer: existing });
+  // موجود؟ نفس الاسم + (نفس المنطقة أو نفس الموبايل) = نفس العميل (نفس قاعدة "أسماء متكررة")؛ نفس الاسم في منطقة تانية
+  // وبموبايل تاني = محل تاني. Exists? Same name + (same area or same mobile) = the same customer (the duplicates rule)
+  const { rows: allRows } = await customerRows();
+  const areaKey = normalizeArabic(area);
+  const twin = allRows.find(
+    (r) => normalizeArabic(r.name.replace(/\s+-\s+\S.*$/, "")) === normalizeArabic(name) && ((areaKey && r.areaKey === areaKey) || (phone && normPhone(r.mobile) === phone))
+  );
+  if (twin) {
+    const mine = (await routeCustomers(rep)).ids.has(twin.id);
+    const existing: RepCustomer = { id: twin.id, name: twin.name, phone: twin.mobile, area: twin.area, address: twin.address };
+    throw new RepError(`العميل ده موجود${mine ? "" : " (على خط تاني — كلّم الإدارة)"}: ${twin.name}${twin.area ? ` — ${twin.area}` : ""}`, 409, mine ? { customer: existing } : {});
+  }
 
   const { groups, territories } = await masters().catch(() => ({ groups: new Set<string>(), territories: [] as { name: string; key: string }[] }));
   const territory = territories.find((t) => t.key === normName(area))?.name ?? (app.territory || null);
@@ -301,8 +347,69 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
     console.error("[rep] address failed:", warning);
   }
   const created: RepCustomer = { id: data.name, name: data.customer_name || name, phone: phone || null, area: territory ?? area, address: `${detail} — ${area}` };
-  extraCustomers = [created, ...extraCustomers];
+  extraCustomers = [{ ...created, rep: rep.id } as RepCustomer, ...extraCustomers];
+  // على خطه: تثبيت بالإيد (زي النقل من الداشبورد) - on his route: a manual pin (like a move from the dashboard)
+  const store = customerStore();
+  if (store) {
+    await store.pin(data.name, rep.id, `المندوب ${rep.name}`).catch((e) => console.error("[rep] pin failed:", e));
+    await store.log([{ route: rep.id, customerId: data.name, action: "➕ عميل جديد (من المندوب)", detail: [name, phone, area, detail].filter(Boolean).join(" · "), by: `المندوب ${rep.name}` }]).catch(() => {});
+  }
+  invalidateCustomers();
+  forgetRoute(rep);
   return { customer: created, warning };
+}
+
+// ===== ✏️ تعديل عميل من التطبيق (الاسم / الموبايل / المنطقة / العنوان) — بيتكتب في ERPNext زي تعديل الداشبورد =====
+// Editing a customer from the app: written to ERPNext the same way as a dashboard edit (and failures show in its review)
+export async function editCustomer(rep: RepConfig, id: string, raw: Record<string, unknown>): Promise<{ customer: RepCustomer; error: string | null }> {
+  const route = await routeCustomers(rep);
+  if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
+  const store = customerStore();
+  if (!store) throw new RepError("التعديل مش متاح دلوقتي (DATABASE_URL)", 503);
+  const fields: Record<string, string> = {};
+  if (typeof raw.name === "string") {
+    const n = clean(raw.name, 120);
+    if (n.length < 2) throw new RepError("اكتب اسم العميل");
+    fields.name = n;
+  }
+  if (typeof raw.phone === "string") {
+    const p = normPhone(clean(raw.phone, 20));
+    if (p && !EG_MOBILE.test(p)) throw new RepError("رقم الموبايل لازم يبقى 11 رقم ويبدأ بـ 010 / 011 / 012 / 015");
+    fields.mobile = p;
+  }
+  if (typeof raw.area === "string" && clean(raw.area, 60)) fields.area = clean(raw.area, 60);
+  if (typeof raw.address === "string" && clean(raw.address, 140)) fields.address = clean(raw.address, 140);
+  if (Object.keys(fields).length === 0) throw new RepError("مفيش تعديل");
+  const by = `المندوب ${rep.name}`;
+  await store.setDraft(id, fields, by);
+  await store.log([{ route: rep.id, customerId: id, action: "✏️ تعديل (من المندوب)", detail: Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join(" · "), by }]).catch(() => {});
+  const run = await syncCustomers({ ids: [id], by, limit: 1 });
+  const res = run.results.find((r) => r.id === id);
+  forgetRoute(rep);
+  const newId = res?.renamedTo ?? id;
+  const before = route.list.find((c) => c.id === id);
+  const customer: RepCustomer = {
+    id: newId,
+    name: fields.name ?? before?.name ?? id,
+    phone: fields.mobile !== undefined ? fields.mobile || null : before?.phone ?? null,
+    area: fields.area ?? before?.area ?? null,
+    address: fields.address ? `${fields.address}${(fields.area ?? before?.area) ? ` — ${fields.area ?? before?.area}` : ""}` : before?.address ?? null,
+  };
+  return { customer, error: res?.errors.length ? res.errors.join(" · ") : null };
+}
+
+// ===== 🗑️ شيل عميل من قايمة المندوب (التطبيق بس؛ ERPNext مش بيتغير) — بيظهر في مراجعة الخط "🗑️ محذوف من المندوب" =====
+// Remove a customer from the rep's list (the app only; ERPNext untouched) — shown in the route review "removed by the rep"
+export async function removeCustomer(rep: RepConfig, id: string, reasonRaw: unknown): Promise<void> {
+  const route = await routeCustomers(rep);
+  if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
+  const store = customerStore();
+  if (!store) throw new RepError("مش متاح دلوقتي (DATABASE_URL)", 503);
+  const reason = clean(reasonRaw, 120);
+  const by = `المندوب ${rep.name}`;
+  await store.repRemove(id, rep.id, reason, by);
+  await store.log([{ route: rep.id, customerId: id, action: "🗑️ محذوف من المندوب", detail: reason, by }]).catch(() => {});
+  forgetRoute(rep);
 }
 
 // عنوان العميل للفاتورة - the customer's address for the receipt
@@ -472,6 +579,9 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   // اتعملت قبل كده؟ نرجعها زي ما هي - already made? return it as is
   const done = await invoiceByUuid(uuid);
   if (done) return { receipt: await invoiceReceipt(rep, done), existing: true };
+  // 🔒 عميل من خطه بس (لو القايمة اتحملت؛ لو التحميل فشل الفاتورة متتوقفش) - only a customer of his route (when the list loads)
+  const route = await routeCustomers(rep).catch(() => null);
+  if (route && route.ids.size > 0 && !route.ids.has(customer)) throw new RepError("العميل ده مش على خطك — اختار عميل من قايمتك", 403);
 
   const known = new Map(catalog().map((c) => [c.code, c]));
   for (const it of items) if (!known.has(it.code)) throw new RepError(`صنف مش في القايمة: ${it.code}`);
@@ -507,12 +617,23 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     discount > 0
       ? ` — خصم ${discountMode === "percent" ? `${discountValue}%` : ""} ${discount} ج.م${discountReason ? ` — سبب الخصم: ${discountReason}` : ""}${approved ? " — بموافقة المدير" : ""}`.replace(/\s+/g, " ")
       : "";
-  if (paidWanted > total) throw new RepError("المدفوع أكبر من الإجمالي");
-  // طريقة الدفع قبل الفاتورة: لو المحفظة ملهاش Mode of Payment / حساب، الفاتورة متتعملش خالص (مش تفشل الدفعة بسكات)
-  // The payment target before the invoice: a wallet with no Mode of Payment / account stops the invoice (no silent failure)
-  const pay = paidWanted > 0 ? await chosenTarget(rep, body.payMethod, body.payTarget) : null;
-  const payRef = typeof body.payRef === "string" ? body.payRef.replace(new RegExp("[^\\p{L}\\p{N}\\-/ ]", "gu"), "").trim().slice(0, 40) : "";
-  const methodText = pay ? [pay.method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[pay.method]} — ${pay.target.label}`, payRef && `رقم ${payRef}`].filter(Boolean).join(" · ") : null;
+  // ===== الدفع: جزء واحد أو أكتر (كاش + فودافون كاش + انستاباي)، والباقي آجل =====
+  // Payment: one part or more (cash + Vodafone Cash + InstaPay); the rest is credit. Older requests send paid / payMethod
+  const cleanRef = (v: unknown) => (typeof v === "string" ? v.replace(new RegExp("[^\\p{L}\\p{N}\\-/ ]", "gu"), "").trim().slice(0, 40) : "");
+  const wanted: { method: unknown; target: unknown; amount: number; ref: string }[] = Array.isArray(body.payments)
+    ? body.payments.slice(0, 6).map((p) => ({ method: p?.method, target: p?.target, amount: money(Math.max(0, num(p?.amount))), ref: cleanRef(p?.ref) })).filter((p) => p.amount > 0)
+    : paidWanted > 0
+      ? [{ method: body.payMethod, target: body.payTarget, amount: paidWanted, ref: cleanRef(body.payRef) }]
+      : [];
+  const paidSum = money(wanted.reduce((t, p) => t + p.amount, 0));
+  if (paidSum > total + 0.001) throw new RepError("المدفوع أكبر من الإجمالي");
+  // طريقة كل جزء قبل الفاتورة: لو محفظة ملهاش Mode of Payment / حساب، الفاتورة متتعملش خالص (مش تفشل الدفعة بسكات)
+  // Every part's target before the invoice: a wallet with no Mode of Payment / account stops the invoice (no silent failure)
+  const parts: { method: RepPayMethod; target: RepPayTarget; amount: number; ref: string; text: string }[] = [];
+  for (const w of wanted) {
+    const { method, target } = await chosenTarget(rep, w.method, w.target);
+    parts.push({ method, target, amount: w.amount, ref: w.ref, text: [method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]} — ${target.label}`, w.ref && `رقم ${w.ref}`].filter(Boolean).join(" · ") });
+  }
 
   const key = dupKey(rep, customer, items, total);
   if (!body.confirmDuplicate) {
@@ -549,34 +670,41 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   await rememberInvoice(key, name);
   const grand = money(num(inv.rounded_total) || num(inv.grand_total));
 
-  // الدفعة: Payment Entry على الفاتورة - the paid part: a Payment Entry against the invoice
-  const paid = Math.min(paidWanted, grand);
-  let paymentError: string | null = null;
-  if (paid > 0) {
+  // الدفع: Payment Entry لكل جزء على الفاتورة بالـ Mode of Payment والحساب بتوعه (رصيد كل محفظة بيتحرك لوحده)
+  // Payment: one Payment Entry per part against the invoice, with its own Mode of Payment and account (each wallet moves)
+  let left = grand;
+  const partsDone: { text: string; amount: number; numbers?: string[]; failed?: boolean }[] = [];
+  const failures: string[] = [];
+  for (const part of parts) {
+    const amount = money(Math.min(part.amount, left));
+    if (amount <= 0) break;
     try {
       const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
         auth,
         "/api/method/erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
-        { dt: "Sales Invoice", dn: name, party_amount: paid }
+        { dt: "Sales Invoice", dn: name, party_amount: amount }
       );
-      // الـ Mode of Payment والحساب اللي اتختاروا: رصيد المحفظة في الداشبورد بيتحرك على طول (GL)
-      // The chosen Mode of Payment and account: the wallet balance on the dashboard moves right away (GL)
-      pe.mode_of_payment = pay!.target.mode;
-      pe.paid_to = pay!.target.account;
-      pe.paid_amount = paid;
-      pe.received_amount = paid;
-      pe.reference_no = payRef || name;
+      pe.mode_of_payment = part.target.mode;
+      pe.paid_to = part.target.account;
+      pe.paid_amount = amount;
+      pe.received_amount = amount;
+      pe.reference_no = part.ref || name;
       pe.reference_date = erpToday();
-      pe.remarks = `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${methodText}`;
-      pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: paid }));
+      pe.remarks = `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`;
+      pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: amount }));
       pe.docstatus = 1;
       await erpPostAs(auth, `/api/resource/${encodeURIComponent("Payment Entry")}`, pe);
+      left = money(left - amount);
+      partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [] });
     } catch (error) {
-      paymentError = error instanceof Error ? error.message : String(error);
-      console.error(`[rep] payment for ${name} failed:`, paymentError);
+      const msg = error instanceof Error ? error.message : String(error);
+      failures.push(`${part.text}: ${msg}`);
+      partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [], failed: true });
+      console.error(`[rep] payment part for ${name} failed:`, msg);
     }
   }
-  const paidDone = paymentError ? 0 : paid;
+  const paymentError = failures.length ? failures.join(" · ") : null;
+  const paidDone = money(partsDone.filter((d) => !d.failed).reduce((t, d) => t + d.amount, 0));
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   return {
@@ -597,13 +725,18 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       total: grand,
       paid: paidDone,
       remaining: money(grand - paidDone),
-      paymentMethod: paidDone > 0 ? methodText : null,
-      paymentNumbers: paidDone > 0 ? (pay?.target.numbers ?? []) : [],
+      paymentMethod: paidDone > 0 ? partsDone.filter((d) => !d.failed).map((d) => d.text).join(" + ") : null,
+      paymentNumbers: partsDone.filter((d) => !d.failed).flatMap((d) => d.numbers ?? []),
+      payments: partsDone,
       previousBalance,
       newBalance: money(previousBalance + grand - paidDone),
       companyName: app.companyName,
       thanks: app.thanks,
-      paymentError: paymentError ? "الفاتورة اتسجلت بس الدفعة ما اتسجلتش — بلّغ الحسابات" : null,
+      paymentError: paymentError
+        ? partsDone.length > 1
+          ? `الفاتورة اتسجلت بس ${partsDone.filter((d) => d.failed).length === partsDone.length ? "الدفعات" : "جزء من الدفع"} ما اتسجلش — بلّغ الحسابات`
+          : "الفاتورة اتسجلت بس الدفعة ما اتسجلتش — بلّغ الحسابات"
+        : null,
     },
   };
 }
@@ -617,11 +750,12 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   const outstanding = money(num(inv.outstanding_amount));
   const [balance, payments] = await Promise.all([
     customerBalance(String(inv.customer)).catch(() => null),
-    listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null }>({
+    listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; amount: number }>({
       doctype: "Payment Entry",
       filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "=", name]],
-      fields: ["name", "mode_of_payment", "paid_to", "reference_no"],
+      fields: ["name", "mode_of_payment", "paid_to", "reference_no", "sum(`tabPayment Entry Reference`.allocated_amount) as amount"],
       group_by: "name",
+      order_by: "creation asc",
     }).catch(() => []),
   ]);
   // اسم المحفظة زي صفحة المحافظ لو الحساب واحد منها - the wallet label (as on the wallets page) when the account is one
@@ -660,6 +794,15 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     paymentNumbers: payments.flatMap((p) => {
       const number = setup && p.paid_to ? Array.from(setup.accounts).find(([, n]) => n === p.paid_to)?.[0] : undefined;
       return dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [];
+    }),
+    // كل جزء لوحده (لو اتدفعت على أكتر من جزء) - every part on its own (when paid in several parts)
+    payments: payments.map((p) => {
+      const number = setup && p.paid_to ? Array.from(setup.accounts).find(([, n]) => n === p.paid_to)?.[0] : undefined;
+      return {
+        text: [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "),
+        amount: money(num(p.amount)),
+        numbers: dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [],
+      };
     }),
     previousBalance: null,
     newBalance: balance,

@@ -111,6 +111,8 @@ export type BasketData = {
   acks?: AckEntry[];
   drafts?: DraftEntry[];
   sheet?: { conflicts: SheetConflict[]; missing: SheetMissing[] };
+  // 🗑️ محذوف من المندوب (شاله من تطبيقه؛ لسه في ERPNext) - removed by the rep (from his app; still in ERPNext)
+  repRemoved?: { id: string; rep: string; reason: string; by: string; at: string }[];
 };
 
 export type CustomersData = {
@@ -142,6 +144,8 @@ export type CustomerInvoice = {
   isReturn: boolean;
   repId: string | null;
   url: string;
+  // 💳 الدفع على أجزاء (كل Mode of Payment ومبلغه) - the payment parts (each Mode of Payment and its amount)
+  parts?: { mode: string; amount: number }[];
 };
 
 export type CustomerPayment = { name: string; date: string; amount: number; mode: string | null; kind: "in" | "out"; url: string };

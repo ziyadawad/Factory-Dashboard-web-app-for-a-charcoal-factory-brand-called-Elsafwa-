@@ -1766,6 +1766,17 @@ export default function CustomersPage() {
         .filter((x): x is { row: CustomerRow; entry: DraftEntry } => !!x.row && (route === null || basketRouteOf(x.row) === route || (route === "" && !basketRouteOf(x.row)))),
     [basketData, marks, rawById, basketRouteOf]
   );
+  // 🗑️ محذوف من المندوب لخط (أو كله) + رجّعه / للحذف - removed by the rep for a route (or all) + restore / to delete
+  const repRemovedOf = useCallback(
+    (route: string | null) =>
+      (basketData?.repRemoved ?? [])
+        .filter((x) => route === null || x.rep === route)
+        .map((entry) => ({ row: rawById.get(entry.id), entry }))
+        .filter((x): x is { row: CustomerRow; entry: (typeof x)["entry"] } => !!x.row),
+    [basketData, rawById]
+  );
+  const repRestore = useCallback((ids: string[]) => void postBasket({ action: "repRestore", ids, by: reviewerName() }), [postBasket]);
+  const repDelete = useCallback((ids: string[]) => void postBasket({ action: "repDelete", ids, by: reviewerName() }), [postBasket]);
   // ✏️ «💾 حفظ» من اللوحة: اللي اتغير بس بيتكتب في ERPNext، والخط بيتنقل؛ بيرجع الغلط بالعربي أو null
   // «💾 حفظ» from the panel: only what changed is written to ERPNext, the route is moved; returns the Arabic error or null
   const saveCustomer = useCallback(
@@ -2251,7 +2262,7 @@ export default function CustomersPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0">
-<RouteBasket unsynced={unsyncedOf(box === "factory" ? "" : box)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(box === "factory" ? null : box)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
+<RouteBasket repRemoved={repRemovedOf(box === "factory" ? "" : box)} onRepRestore={repRestore} onRepDelete={repDelete} unsynced={unsyncedOf(box === "factory" ? "" : box)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={basketOf(box)} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(box === "factory" ? null : box)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
           </div>
         )}
       </>
@@ -2328,7 +2339,7 @@ export default function CustomersPage() {
                 title="عملاء الخط اللي ناقصهم موبايل / منطقة / عنوان، أو هيتحذفوا"
               >
                 🛠️ المراجعة
-                <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length)}</span>
+                <span className="min-w-[28px] rounded-full bg-brandOrange px-1.5 text-[13px] font-black text-white font-numbers text-center">{formatNumber(routeBasket.length + repRemovedOf(routeRep.id).length)}</span>
               </button>
               <button
                 type="button"
@@ -2484,7 +2495,7 @@ export default function CustomersPage() {
             </div>
           ) : nav.view === "basket" ? (
             <div className="flex-1 min-h-0">
-<RouteBasket unsynced={unsyncedOf(routeRep.id)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(routeRep.id)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
+<RouteBasket repRemoved={repRemovedOf(routeRep.id)} onRepRestore={repRestore} onRepDelete={repDelete} unsynced={unsyncedOf(routeRep.id)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={routeBasket} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} dups={dupsOf(routeRep.id)} routeName={(r) => routeNames.get(r.repId ?? "") ?? ""} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
             </div>
           ) : nav.view === "insights" && insights ? (
             <div className="flex-1 min-h-0">
@@ -2738,7 +2749,7 @@ export default function CustomersPage() {
             />
           )}
           {view === "basket" && (
-            <RouteBasket unsynced={unsyncedOf(rf)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} dups={dupsOf(rf)} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
+            <RouteBasket repRemoved={repRemovedOf(rf)} onRepRestore={repRestore} onRepDelete={repDelete} unsynced={unsyncedOf(rf)} onRetry={retryIds} erpBase={data.erpCustomerBase} rows={basketList} tabsOf={basketTabs} enabled={!!basketData?.enabled} drafts={draftApi} moves={moveApi} onOpen={openForEdit} onKeep={keepInRoute} onToDelete={(ids) => void toBasket(ids)} onUnstate={(ids) => void restore(ids)} onDisable={disableInErp} routeName={(r) => routeNames.get(basketRouteOf(r)) ?? ""} dups={dupsOf(rf)} onDupOk={dupOk} onMerge={(k, d) => void mergeDup(k, d)} dupDecisions={dupDecisions} onDupRow={(ids, d, g) => void dupRow(ids, d, g)} reps={reps} onDupDelete={(l) => void dupDelete(l)} onMergeMany={mergeMany} linkedOf={linkedOf} />
           )}
           {view === "misfits" && <MisfitsView rows={globalFiltered} reps={reps} routes={routeNames} onOpen={openCustomer} moves={moveApi} />}
           {view === "areas" && <AreasView rows={all} reps={reps} onPick={(key) => go({ view: "all", area: key })} />}

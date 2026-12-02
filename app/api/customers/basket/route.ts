@@ -93,7 +93,7 @@ export async function GET(request: NextRequest) {
       console.error("[customers] review hold failed:", error instanceof Error ? error.message : error);
     }
     return NextResponse.json(
-      { enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()) },
+      { enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()), repRemoved: await store.repRemoved().catch(() => []) },
       { headers: NO_STORE }
     );
   } catch (error) {
@@ -277,7 +277,7 @@ export async function POST(request: NextRequest) {
 
   const store = customerStore();
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط — فعّل Neon Postgres من Vercel → Storage" }, { status: 503, headers: NO_STORE });
-  const full = async () => ({ ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()) });
+  const full = async () => ({ ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()), repRemoved: await store.repRemoved().catch(() => []) });
   // ===== الكتابة في ERPNext على طول - the immediate ERPNext write =====
   // اللي فشل بيفضل مسودة ومعاه السبب (والصفحة بتوريه بزرار «🔁 جرّب تاني») - what failed stays a draft with its reason
   const writeNow = async (ids: string[] | null, newKeys: string[] = []): Promise<SyncSummary> => {
@@ -488,6 +488,15 @@ export async function POST(request: NextRequest) {
       await logAction(store, ids, "↩ رجّعه (السلة)", "", by);
       // تعديلاته اللي كانت مستنية وهو في "هيتحذفوا" بتتكتب دلوقتي - his edits held while "to delete" are written now
       return done(await writeNow(ids));
+    }
+    // 🗑️ محذوف من المندوب: «↩ رجّعه للمندوب» / «🗑️ للحذف» (لتاب "هيتحذفوا") - removed by the rep: back to the rep / to delete
+    else if (action === "repRestore") {
+      await store.repUnremove(ids);
+      await logAction(store, ids, "↩ رجع للمندوب", "", by);
+    } else if (action === "repDelete") {
+      await store.setBasketState(ids, "delete", by);
+      await store.repUnremove(ids);
+      await logAction(store, ids, "❌ للحذف", "شاله المندوب", by);
     }
     else if (action === "review") await store.review(ids, by);
     else if (action === "unreview") await store.unreview(ids);

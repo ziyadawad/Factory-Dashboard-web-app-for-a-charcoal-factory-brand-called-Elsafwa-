@@ -206,7 +206,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   const M = Math.round(10 * s);
   const big = document.createElement("canvas");
   big.width = W;
-  big.height = 1400 + r.items.length * 90 * s + 400;
+  big.height = 1400 + r.items.length * 90 * s + 400 + (r.payments?.length ?? 0) * 90 * s;
   const c = big.getContext("2d")!;
   c.fillStyle = "#fff";
   c.fillRect(0, 0, W, big.height);
@@ -228,8 +228,10 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   // سطر: عنوان يمين وقيمة شمال - a row: label right, value left
   const row = (label: string, value: string, px = 20, weight = 400) => {
     font(px, weight);
+    // الكلام مايدخلش على الرقم (ورق 58 مم) - the label never runs into the number (58 mm paper)
+    const valueW = c.measureText(value).width;
     c.textAlign = "right";
-    c.fillText(label, W - M, y);
+    c.fillText(label, W - M, y, Math.max(40, W - 2 * M - valueW - 12 * s));
     c.direction = "ltr";
     c.textAlign = "left";
     c.fillText(value, M, y);
@@ -359,8 +361,20 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   }
   row(r.discount > 0 ? "الإجمالي بعد الخصم" : "الإجمالي", `${nf(r.total)} ج.م`, 24, 800);
   row("المدفوع", nf(r.paid), 20);
-  // طريقة الدفع (+ المحفظة / الحساب ورقم العملية) - the payment method (+ wallet / account and the transaction number)
-  if (r.paymentMethod) {
+  // 💳 الدفع على كذا جزء: كل جزء في سطر بمبلغه (+ أرقام المحفظة) - a split payment: every part on its own line with its amount
+  if ((r.payments?.length ?? 0) > 1) {
+    for (const p of r.payments!) {
+      row(`  • ${p.text}${p.failed ? " (متسجلش)" : ""}`, nf(p.amount), 17);
+      if (p.numbers?.length) {
+        font(16, 700);
+        c.direction = "ltr";
+        c.textAlign = "right";
+        c.fillText(p.numbers.join("  /  "), W - M, y, W - 2 * M);
+        c.direction = "rtl";
+        y += Math.round(16 * s * 1.5);
+      }
+    }
+  } else if (r.paymentMethod) {
     // طويل (المحفظة + الأرقام + رقم العملية): بيكمل في سطور - long (wallet + numbers + reference): wraps over lines
     font(17);
     c.textAlign = "right";

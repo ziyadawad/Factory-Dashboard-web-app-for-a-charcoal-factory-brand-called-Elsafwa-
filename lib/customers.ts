@@ -614,6 +614,24 @@ export async function customerDetails(id: string): Promise<CustomerDetails | nul
       url: erpDocUrl("Sales Invoice", inv.name),
     }));
 
+  // 💳 أجزاء الدفع لكل فاتورة (Payment Entry Reference ← Mode of Payment) - the payment parts of every invoice
+  try {
+    const names = invoices.slice(0, 120).map((i) => i.name);
+    if (names.length) {
+      const refs = await list<{ invoice: string; mode_of_payment: string | null; amount: number }>({
+        doctype: "Payment Entry",
+        filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]],
+        fields: ["`tabPayment Entry Reference`.reference_name as invoice", "mode_of_payment", "sum(`tabPayment Entry Reference`.allocated_amount) as amount"],
+        group_by: "`tabPayment Entry Reference`.reference_name, mode_of_payment",
+      });
+      const byInv = new Map<string, { mode: string; amount: number }[]>();
+      for (const r of refs) byInv.set(r.invoice, [...(byInv.get(r.invoice) ?? []), { mode: r.mode_of_payment || "—", amount: money(num(r.amount)) }]);
+      for (const inv of invoices) if (byInv.has(inv.name)) inv.parts = byInv.get(inv.name);
+    }
+  } catch (error) {
+    console.error("[customers] invoice payment parts failed:", error instanceof Error ? error.message : error);
+  }
+
   let payments: CustomerPayment[] | null = null;
   try {
     const rows = await list<{ name: string; posting_date: string; paid_amount: number; mode_of_payment: string | null; payment_type: string }>({

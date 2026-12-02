@@ -965,3 +965,18 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   from { background-position: -40% 0; }
   to { background-position: 140% 0; }
 }
+
+/* ===== تطبيق المناديب: اللوجو وهو بيكتب الرقم السري - the rep app logo while the PIN is typed ===== */
+.rep-logo { display: inline-block; border-radius: 9999px; box-shadow: 0 0 60px rgba(255, 122, 0, 0.35); transition: box-shadow 0.4s ease; }
+/* اللف على الغلاف (مش بيتعاد مع كل رقم)، والنبضة على الصورة - the turn is on the wrapper (never restarts), the beat on the image */
+.rep-logo-live { animation: rep-logo-glow 2.4s ease-in-out infinite, rep-logo-turn 14s linear infinite; }
+.rep-logo-beat { animation: rep-logo-beat 0.35s ease-out; }
+@keyframes rep-logo-glow {
+  0%, 100% { box-shadow: 0 0 calc(40px + 50px * var(--glow, 0.35)) rgba(255, 122, 0, var(--glow, 0.35)); }
+  50% { box-shadow: 0 0 calc(70px + 70px * var(--glow, 0.35)) rgba(255, 170, 60, calc(var(--glow, 0.35) + 0.15)); }
+}
+@keyframes rep-logo-turn { to { transform: rotate(360deg); } }
+@keyframes rep-logo-beat { 0% { scale: 1; } 40% { scale: 1.08; } 100% { scale: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .rep-logo-live, .rep-logo-beat { animation: none !important; }
+}

@@ -1634,7 +1634,7 @@ const TAB_HINT: Record<BasketTab, string> = {
   inactive: "بياناته كاملة بس مشتراش من أكتر من 60 يوم — أول ما يشتري بيرجع لوحده، أو «↩ استرجاع»",
   delete: "قايمة اللي هتحذفهم بنفسك من ERPNext (الداشبورد مش بيمسح). «↩ رجّعه» = يرجع زي ما الداتا بتقول",
 };
-export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow, reps, onDupDelete, onMergeMany, linkedOf, unsynced, onRetry, erpBase }: {
+export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKeep, onToDelete, onUnstate, onDisable, routeName, dups = [], onDupOk, onMerge, dupDecisions, onDupRow, reps, onDupDelete, onMergeMany, linkedOf, unsynced, onRetry, erpBase, repRemoved, onRepRestore, onRepDelete }: {
   rows: CustomerRow[]; // عملاء السلة (الخط ده أو كل الخطوط) - the basket customers (this route or all)
   tabsOf: Map<string, BasketTab[]>;
   enabled: boolean;
@@ -1660,8 +1660,13 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   unsynced?: { row: CustomerRow; entry: DraftEntry }[];
   onRetry?: (ids: string[]) => Promise<void>; // 🔁 إعادة التسجيل
   erpBase?: string; // رابط العميل في ERPNext من غير الكود - the ERPNext customer link without the ID
+  // 🗑️ محذوف من المندوب: شاله من تطبيقه (لسه في ERPNext)، وانت تقرر - removed by the rep (still in ERPNext); you decide
+  repRemoved?: { row: CustomerRow; entry: { rep: string; reason: string; by: string; at: string } }[];
+  onRepRestore?: (ids: string[]) => void; // ↩ رجّعه للمندوب
+  onRepDelete?: (ids: string[]) => void; // 🗑️ للحذف (تاب "هيتحذفوا")
 }) {
   const failedList = unsynced ?? [];
+  const removedList = repRemoved ?? [];
   const allCounts = BASKET_TABS.map((t) => {
     if (t.key === "incomplete") {
       // Count customers missing ANY of mobile/area/address (union, not sum)
@@ -1675,11 +1680,12 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   });
   // التابات اللي فيها حد بس (والفاضي بيختفي، وبيرجع لوحده لما حد جديد يبقى عنده المشكلة دي) - only tabs with items
   const counts = allCounts.filter((c) => c.n > 0);
-  const [picked, setPicked] = useState<BasketTab | "dups" | "unsynced" | null>(null);
-  const nOf = (k: BasketTab | "dups" | "unsynced") => (k === "dups" ? dups.length : k === "unsynced" ? failedList.length : counts.find((c) => c.key === k)?.n ?? 0);
+  const [picked, setPicked] = useState<BasketTab | "dups" | "unsynced" | "repRemoved" | null>(null);
+  const nOf = (k: BasketTab | "dups" | "unsynced" | "repRemoved") =>
+    k === "dups" ? dups.length : k === "unsynced" ? failedList.length : k === "repRemoved" ? removedList.length : counts.find((c) => c.key === k)?.n ?? 0;
   // التاب المختار لو لسه فيه حد، وإلا أول تاب فيه حد - the picked tab while it has items, else the first non-empty one
-  const firstTab: BasketTab | "dups" | "unsynced" | null = failedList.length ? "unsynced" : counts[0]?.key ?? (dups.length ? "dups" : null);
-  const tab: BasketTab | "dups" | "unsynced" | null = picked && nOf(picked) > 0 ? picked : firstTab;
+  const firstTab: BasketTab | "dups" | "unsynced" | "repRemoved" | null = failedList.length ? "unsynced" : removedList.length ? "repRemoved" : counts[0]?.key ?? (dups.length ? "dups" : null);
+  const tab: BasketTab | "dups" | "unsynced" | "repRemoved" | null = picked && nOf(picked) > 0 ? picked : firstTab;
   const [retrying, setRetrying] = useState<string | null>(null);
   const retry = async (ids: string[], key: string) => {
     if (!onRetry) return;
@@ -1740,7 +1746,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   // اللي اشتروا قريب الأول (الأهم يتظبطوا) - recent buyers first (the most worth fixing)
   const tabRows = rows
     .filter((r) => {
-      if (tab === "dups" || tab === "unsynced" || tab === null) return false;
+      if (tab === "dups" || tab === "unsynced" || tab === "repRemoved" || tab === null) return false;
       if (tab === "incomplete") {
         const tabs = tabsOf.get(r.id) ?? [];
         return tabs.some((k) => k === "mobile" || k === "area" || k === "address");
@@ -1784,6 +1790,23 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             }`}
           >
             ⚠ متسجلش في السيستم <span className="font-numbers">{formatNumber(failedList.length)}</span>
+          </button>
+        )}
+        {/* 🗑️ محذوف من المندوب (بيظهر بس لو فيه حد) - shown only when someone is there */}
+        {removedList.length > 0 && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "repRemoved"}
+            onClick={() => {
+              setPicked("repRemoved");
+              sel.clear();
+            }}
+            className={`rounded-full border px-3 py-1 text-[14px] font-bold transition-colors ${
+              tab === "repRemoved" ? "border-pink-300 bg-pink-500/40 text-white" : "border-pink-400/50 bg-card text-pink-200 hover:bg-pink-400/10"
+            }`}
+          >
+            🗑️ محذوف من المندوب <span className="font-numbers">{formatNumber(removedList.length)}</span>
           </button>
         )}
         {counts.map((c) => {
@@ -1833,6 +1856,8 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
             ? "نفس الاسم ونفس المنطقة أو نفس الموبايل: قرار لكل صف من «⋯ قرار» (ادمجه في ⭐ / محل مختلف / للحذف / محتاج مراجعة)، والمجموعة بتختفي لما صفوفها تتحسم"
             : tab === "unsynced"
               ? "تعديلات اتحفظت عندنا بس ERPNext رفضها — الغلط مكتوب جنب كل عميل. صلّح السبب و«🔁 إعادة التسجيل»"
+              : tab === "repRemoved"
+                ? "المندوب شالهم من تطبيقه (لسه موجودين في ERPNext). «↩ رجّعه للمندوب» أو «🗑️ للحذف» (لتاب هيتحذفوا)"
               : tab
                 ? TAB_HINT[tab]
                 : ""}
@@ -1843,6 +1868,51 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
       <div className="rv-wrap flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-cardBorder bg-card/90 p-3 outline-none" tabIndex={0} onKeyDown={sel.onTableKey}>
         {tab === null ? (
           <p className="text-center text-statusGreen font-bold py-12">✓ مفيش حاجة محتاجة مراجعة هنا</p>
+        ) : tab === "repRemoved" ? (
+          // ===== 🗑️ محذوف من المندوب - removed by the rep =====
+          <table className="w-full border-separate border-spacing-0 text-[14px] leading-[1.9]">
+            <thead>
+              <tr>
+                <th className={`${th} text-start`}>العميل</th>
+                <th className={th}>المنطقة</th>
+                <th className={th}>الموبايل</th>
+                <th className={th}>آخر شرا</th>
+                <th className={th}>مين شاله</th>
+                <th className={th}>إمتى</th>
+                <th className={`${th} text-start`}>السبب</th>
+                <th className={th} />
+              </tr>
+            </thead>
+            <tbody>
+              {removedList.map(({ row, entry }) => (
+                <tr key={row.id}>
+                  <td className={`${td} text-start`}>
+                    <button type="button" onClick={() => onOpen(row.id)} className="font-bold text-white hover:underline text-start">
+                      {row.name}
+                    </button>
+                  </td>
+                  <td className={td}>{row.area ?? "—"}</td>
+                  <td className={`${td} font-numbers`} dir="ltr">
+                    {row.mobile ?? "—"}
+                  </td>
+                  <td className={td}>{row.lastDate ? fmtDate(row.lastDate) : <span className="text-statusRed">مشتراش</span>}</td>
+                  <td className={td}>{entry.by || "—"}</td>
+                  <td className={`${td} text-gray-400 text-[12px]`}>{entry.at ? `${fmtDate(entry.at.slice(0, 10))} ${formatTime12(entry.at)}` : "—"}</td>
+                  <td className={`${td} text-start whitespace-normal text-gray-300`}>{entry.reason || "—"}</td>
+                  <td className={`${td} whitespace-nowrap`}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <button type="button" disabled={!enabled} onClick={() => onRepRestore?.([row.id])} className={`${act} border-statusGreen/50 text-statusGreen hover:bg-statusGreen/10`}>
+                        ↩ رجّعه للمندوب
+                      </button>
+                      <button type="button" disabled={!enabled} onClick={() => onRepDelete?.([row.id])} className={`${act} border-statusRed/50 text-statusRed hover:bg-statusRed/10`}>
+                        🗑️ للحذف
+                      </button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         ) : tab === "unsynced" ? (
           // ===== ⚠ متسجلش في السيستم - not written to ERPNext =====
           <div className="flex flex-col gap-2">

@@ -13,9 +13,12 @@ import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 
 export type Cart = Record<string, number>; // item code → qty
-// الدفع: كاش / فودافون كاش / انستاباي (كله) / آجل / جزء (مبلغ + طريقة، والباقي آجل)
-// Payment: cash / Vodafone Cash / InstaPay (all of it) / credit / part (an amount + a method; the rest is credit)
+// الدفع: كاش / فودافون كاش / انستاباي (كله) / آجل / تقسيم (كذا جزء: كاش + فودافون كاش + انستاباي، والباقي آجل)
+// Payment: cash / Vodafone Cash / InstaPay (all of it) / credit / split (several parts; the rest is credit)
 export type PayMode = RepPayMethod | "credit" | "part";
+// جزء من الدفع على الموبايل (المبلغ كلام عشان الكيبورد) - one payment part on the phone (the amount is text for the keypad)
+export type DraftPart = { method: RepPayMethod; target: string | null; amount: string; ref: string };
+export const emptyPart = (method: RepPayMethod = "cash"): DraftPart => ({ method, target: null, amount: "", ref: "" });
 export type Draft = {
   customer: RepCustomer | null;
   cart: Cart;
@@ -24,6 +27,7 @@ export type Draft = {
   target: string | null; // المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account
   payRef: string; // رقم العملية (اختياري) - the transaction number (optional)
   partPaid: string;
+  parts: DraftPart[]; // ✂️ تقسيم - split
   // الخصم: مبلغ ج.م أو نسبة %، والسبب (زرار + كلام)، ورقم المدير لو أكبر من المسموح
   // The discount: an EGP amount or a %, the reason (chip + text), and the manager PIN when above the limit
   discountMode: "amount" | "percent";
@@ -33,7 +37,7 @@ export type Draft = {
   managerPin: string;
 };
 export const emptyDraft = (): Draft => ({
-  customer: null, cart: {}, pay: "cash", partMethod: "cash", target: null, payRef: "", partPaid: "",
+  customer: null, cart: {}, pay: "cash", partMethod: "cash", target: null, payRef: "", partPaid: "", parts: [emptyPart()],
   discountMode: "amount", discount: "", discountReason: "", discountNote: "", managerPin: "",
 });
 
@@ -73,11 +77,23 @@ export function totalsOf(draft: Draft, products: RepProduct[]) {
   const value = Math.max(0, Number(draft.discount) || 0);
   const discount = Math.min(subtotal, Math.round((draft.discountMode === "percent" ? (subtotal * value) / 100 : value) * 100) / 100);
   const total = Math.round((subtotal - discount) * 100) / 100;
-  const paid = draft.pay === "credit" ? 0 : draft.pay === "part" ? Math.min(total, Math.max(0, Number(draft.partPaid) || 0)) : total;
-  // الطريقة اللي الفلوس دخلت بيها (null = آجل كله) - how the money came in (null = all on credit)
-  const method: RepPayMethod | null = paid <= 0 ? null : draft.pay === "part" ? draft.partMethod : (draft.pay as RepPayMethod);
+  // الأجزاء: كل جزء بمبلغه (تقسيم)، أو جزء واحد بالإجمالي كله (كاش / فودافون / انستاباي) - the parts
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const parts: { method: RepPayMethod; target: string | null; amount: number; ref: string }[] =
+    draft.pay === "credit"
+      ? []
+      : draft.pay === "part"
+        ? (draft.parts ?? []).map((p) => ({ method: p.method, target: p.method === "cash" ? null : p.target, amount: r2(Math.max(0, Number(p.amount) || 0)), ref: p.ref.trim() })).filter((p) => p.amount > 0)
+        : total > 0
+          ? [{ method: draft.pay as RepPayMethod, target: draft.pay === "cash" ? null : draft.target, amount: total, ref: draft.payRef.trim() }]
+          : [];
+  const partsSum = r2(parts.reduce((t, p) => t + p.amount, 0));
+  const over = partsSum > total + 0.001; // المدفوع أكبر من الإجمالي - paid more than the total
+  const paid = Math.min(total, partsSum);
+  // الطريقة اللي الفلوس دخلت بيها (null = آجل كله)؛ في التقسيم = أول جزء - how the money came in (split = the first part)
+  const method: RepPayMethod | null = paid <= 0 ? null : parts[0]?.method ?? null;
   const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
-  return { lines, subtotal, discount, discountValue: value, percent, total, paid, method, remaining: Math.round((total - paid) * 100) / 100 };
+  return { lines, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining: r2(total - paid) };
 }
 
 function CustomerPicker({
@@ -213,7 +229,7 @@ export default function InvoiceForm({
   const [picking, setPicking] = useState(false);
   // تحذير بعد عميل جديد (زي "العنوان ما اتسجلش") - a warning after a new customer (e.g. the address didn't save)
   const [notice, setNotice] = useState<string | null>(null);
-  const [pad, setPad] = useState<"part" | null>(null);
+  const [pad, setPad] = useState<number | null>(null); // كيبورد مبلغ أنهي جزء - which part's amount keypad
   const [discountOpen, setDiscountOpen] = useState(false);
   // آخر رقم اتنسخ (علامة ✓ لثانيتين) - the last copied number (a ✓ for 2 seconds)
   const [copied, setCopied] = useState<string | null>(null);
@@ -235,8 +251,10 @@ export default function InvoiceForm({
   const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
-  const target = t.method && t.method !== "cash" ? targetsFor(options, t.method).find((w) => w.id === draft.target) : null;
-  const payReady = !t.method || (t.method === "cash" ? !options.payTargets.cash.problem : !!target && !target.problem);
+  const partReady = (p: { method: RepPayMethod; target: string | null }) =>
+    p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === p.target && !w.problem);
+  const payReady = !t.over && t.parts.every(partReady);
+  const setPart = (i: number, patch: Partial<DraftPart>) => setDraft({ ...draft, parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   // حدود الخصم: أكبر من المسموح = لازم رقم المدير (والسيرفر بيتأكد منه) - discount limits: above = the manager PIN needed
   const rules = options.rep.discount;
   const overLimit = t.discount > 0 && (t.discount > rules.maxAmount + 0.001 || t.percent > rules.maxPercent + 0.001);
@@ -293,7 +311,7 @@ export default function InvoiceForm({
               ["vodafone", "📱 فودافون كاش", "col-span-2"],
               ["instapay", "🏦 انستاباي", "col-span-2"],
               ["credit", "📒 آجل", "col-span-3"],
-              ["part", "✂️ جزء", "col-span-3"],
+              ["part", "✂️ تقسيم", "col-span-3"],
             ] as [PayMode, string, string][]
           ).map(([id, label, span]) => (
             <button
@@ -301,10 +319,9 @@ export default function InvoiceForm({
               type="button"
               onClick={() => {
                 // المحفظة بتتصفر لما الطريقة تتغير - the wallet resets when the method changes
-                const method = id === "part" ? draft.partMethod : id;
-                const keep = method !== "credit" && draft.pay !== "credit" && (draft.pay === "part" ? draft.partMethod : draft.pay) === method;
-                setDraft({ ...draft, pay: id, target: keep ? draft.target : null, payRef: keep ? draft.payRef : "" });
-                setPad(id === "part" ? "part" : null);
+                const keep = id !== "credit" && id !== "part" && draft.pay === id;
+                setDraft({ ...draft, pay: id, target: keep ? draft.target : null, payRef: keep ? draft.payRef : "", parts: draft.parts?.length ? draft.parts : [emptyPart()] });
+                setPad(id === "part" ? 0 : null);
               }}
               className={`${span} h-14 rounded-xl border text-[16px] font-extrabold ${draft.pay === id ? "border-statusGreen bg-statusGreen/15 text-statusGreen" : "border-cardBorder bg-background/60 text-gray-200"}`}
             >
@@ -312,30 +329,97 @@ export default function InvoiceForm({
             </button>
           ))}
         </div>
+        {/* ✂️ تقسيم: كل جزء بطريقته ومبلغه (والمحفظة / الحساب)، والباقي آجل - split: every part with its method and amount, the rest on credit */}
         {draft.pay === "part" && (
-          <>
-            <button type="button" onClick={() => setPad(pad === "part" ? null : "part")} className="flex items-center justify-between rounded-xl border border-cardBorder bg-background/60 px-4 py-3">
-              <span className="text-[16px] text-gray-300">المدفوع (والباقي آجل)</span>
-              <span className="font-numbers text-[24px] font-extrabold text-white">{draft.partPaid || "0"}</span>
-            </button>
-            {pad === "part" && <Keypad compact value={draft.partPaid} maxLength={7} onChange={(v) => setDraft({ ...draft, partPaid: v })} />}
-            {/* الجزء اتدفع إزاي - how the part was paid */}
-            <div className="grid grid-cols-3 gap-2">
-              {(["cash", "vodafone", "instapay"] as RepPayMethod[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setDraft({ ...draft, partMethod: m, target: m === draft.partMethod ? draft.target : null, payRef: m === draft.partMethod ? draft.payRef : "" })}
-                  className={`h-12 rounded-xl border text-[15px] font-bold ${draft.partMethod === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
-                >
-                  {METHOD_LABEL[m]}
+          <div className="flex flex-col gap-2">
+            {draft.parts.map((p, i) => (
+              <div key={i} className="flex flex-col gap-2 rounded-xl border border-cardBorder bg-background/40 p-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] font-extrabold text-gray-400">جزء {i + 1}</span>
+                  <div className="grid flex-1 grid-cols-3 gap-1.5">
+                    {(["cash", "vodafone", "instapay"] as RepPayMethod[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPart(i, { method: m, target: m === p.method ? p.target : null, ref: m === p.method ? p.ref : "" })}
+                        className={`h-10 rounded-lg border text-[14px] font-bold ${p.method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
+                      >
+                        {METHOD_LABEL[m]}
+                      </button>
+                    ))}
+                  </div>
+                  {draft.parts.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label="شيل الجزء ده"
+                      onClick={() => {
+                        setDraft({ ...draft, parts: draft.parts.filter((_, j) => j !== i) });
+                        setPad(null);
+                      }}
+                      className="h-10 w-10 rounded-lg border border-cardBorder text-gray-400"
+                    >
+                      <X size={16} className="mx-auto" />
+                    </button>
+                  )}
+                </div>
+                <button type="button" onClick={() => setPad(pad === i ? null : i)} className="flex items-center justify-between rounded-lg border border-cardBorder bg-background/60 px-3 py-2">
+                  <span className="text-[15px] text-gray-300">المبلغ</span>
+                  <span className="font-numbers text-[22px] font-extrabold text-white">{p.amount || "0"}</span>
                 </button>
-              ))}
-            </div>
-          </>
+                {pad === i && <Keypad compact value={p.amount} maxLength={7} onChange={(v) => setPart(i, { amount: v })} />}
+                {p.method !== "cash" && (
+                  <>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {targetsFor(options, p.method).map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          disabled={!!w.problem}
+                          onClick={() => setPart(i, { target: w.id })}
+                          title={w.problem ?? w.mode ?? ""}
+                          className={`min-h-10 rounded-lg border px-2 py-1.5 text-[14px] font-bold leading-tight disabled:opacity-40 ${p.target === w.id ? "border-statusGreen bg-statusGreen/15 text-statusGreen" : "border-cardBorder bg-background/60 text-gray-200"}`}
+                        >
+                          {w.label}
+                          {w.numbers?.length ? <span dir="ltr" className="mt-0.5 block font-numbers text-[12px] font-semibold text-gray-400">{w.numbers.join(" / ")}</span> : null}
+                          {w.problem && <span className="block text-[11px] font-normal text-statusRed">{w.problem}</span>}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={p.ref}
+                      onChange={(e) => setPart(i, { ref: e.target.value.slice(0, 40) })}
+                      placeholder="رقم العملية (اختياري)"
+                      inputMode="numeric"
+                      dir="ltr"
+                      className="h-10 rounded-lg border border-cardBorder bg-background/60 px-3 text-[16px] font-numbers text-white outline-none focus:border-brandOrange"
+                    />
+                    {!p.target && <p className="text-[13px] font-bold text-statusAmber">{p.method === "vodafone" ? "اختار المحفظة" : "اختار الحساب"}</p>}
+                  </>
+                )}
+              </div>
+            ))}
+            {draft.parts.length < 4 && (
+              <button
+                type="button"
+                onClick={() => {
+                  // الجزء الجديد بياخد الباقي على طول - the new part takes the rest at once
+                  const rest = Math.max(0, Math.round((t.total - t.paid) * 100) / 100);
+                  setDraft({ ...draft, parts: [...draft.parts, { ...emptyPart(draft.parts.some((x) => x.method === "cash") ? "vodafone" : "cash"), amount: rest > 0 ? String(rest) : "" }] });
+                  setPad(null);
+                }}
+                className="h-11 rounded-xl border border-dashed border-brandOrange/60 text-[15px] font-extrabold text-brandOrange"
+              >
+                ➕ جزء تاني
+              </button>
+            )}
+            <p className={`flex justify-between rounded-lg px-3 py-2 text-[15px] font-bold ${t.over ? "bg-statusRed/15 text-statusRed" : "bg-background/40 text-gray-300"}`}>
+              <span>{t.over ? "⚠ المدفوع أكبر من الإجمالي" : "الباقي آجل"}</span>
+              <span className="font-numbers">{money(t.over ? t.parts.reduce((x, p) => x + p.amount, 0) - t.total : t.remaining)}</span>
+            </p>
+          </div>
         )}
         {/* فودافون كاش / انستاباي: أنهي محفظة أو حساب + رقم العملية - which wallet / account + the transaction number */}
-        {t.method && t.method !== "cash" && (
+        {draft.pay !== "part" && t.method && t.method !== "cash" && (
           <>
             <p className="text-[15px] font-bold text-gray-300">{t.method === "vodafone" ? "أنهي محفظة؟" : "أنهي حساب؟"}</p>
             <div className="grid grid-cols-2 gap-2">
@@ -521,9 +605,17 @@ export default function InvoiceForm({
           <span className="font-numbers">{money(t.total)}</span>
         </p>
         <p className="flex justify-between text-statusGreen">
-          <span>المدفوع{t.method && <span className="text-[14px] text-gray-400"> · {methodText(options, t.method, draft.target, "")}</span>}</span>
+          <span>المدفوع{t.parts.length === 1 && <span className="text-[14px] text-gray-400"> · {methodText(options, t.parts[0].method, t.parts[0].target, "")}</span>}</span>
           <span className="font-numbers">{money(t.paid)}</span>
         </p>
+        {/* كل جزء لوحده - every part on its own line */}
+        {t.parts.length > 1 &&
+          t.parts.map((p, i) => (
+            <p key={i} className="flex justify-between ps-3 text-[15px] text-gray-300">
+              <span>• {methodText(options, p.method, p.target, p.ref)}</span>
+              <span className="font-numbers">{money(p.amount)}</span>
+            </p>
+          ))}
         <p className="flex justify-between text-statusAmber font-bold">
           <span>الباقي</span>
           <span className="font-numbers">{money(t.remaining)}</span>

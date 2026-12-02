@@ -53,6 +53,22 @@ export interface RepPayTarget {
   problem: string | null;
 }
 
+// جزء من الدفع (الفاتورة ممكن تتدفع على كذا جزء: كاش + فودافون كاش + انستاباي، والباقي آجل)
+// One part of the payment (an invoice can be paid in parts: cash + Vodafone Cash + InstaPay, the rest on credit)
+export interface RepPayPart {
+  method: RepPayMethod;
+  target?: string | null; // المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account
+  amount: number;
+  ref?: string | null; // رقم العملية (اختياري) - the transaction number (optional)
+}
+// جزء على الفاتورة المطبوعة - a part on the printed receipt
+export interface RepReceiptPayment {
+  text: string; // "فودافون كاش — محفظة 1 · رقم 123"
+  amount: number;
+  numbers?: string[]; // أرقام فودافون كاش للمحفظة دي - this wallet's Vodafone Cash numbers
+  failed?: boolean; // اتسجلت الفاتورة والجزء ده لأ - the invoice saved but not this part
+}
+
 export interface RepPayTargets {
   cash: RepPayTarget;
   vodafone: RepPayTarget[];
@@ -82,6 +98,7 @@ export interface RepInvoiceRequest {
   payMethod?: RepPayMethod; // لو paid > 0 - when paid > 0
   payTarget?: string | null; // id المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account id
   payRef?: string | null; // رقم العملية (اختياري) - the transaction number (optional)
+  payments?: RepPayPart[]; // الدفع على كذا جزء (لو موجود بيغلب paid / payMethod) - split payment (wins over paid / payMethod)
   discount: number; // الخصم بالجنيه (للمراجعة، السيرفر بيحسبه تاني) - the discount in EGP (the server recomputes it)
   discountMode?: "amount" | "percent";
   discountValue?: number; // الرقم اللي اتكتب (جنيه أو %) - the typed value (EGP or %)
@@ -117,6 +134,7 @@ export interface RepReceipt {
   remaining: number;
   paymentMethod?: string | null; // "فودافون كاش — كاش كريم عوض · رقم 123" على الفاتورة - printed on the receipt
   paymentNumbers?: string[]; // أرقام فودافون كاش للمحفظة (سطر لوحده تحت الطريقة) - the wallet's numbers (own line)
+  payments?: RepReceiptPayment[]; // كل جزء من الدفع لوحده - every payment part on its own line
   previousBalance: number | null; // رصيد العميل قبل الفاتورة - before this invoice
   newBalance: number | null; // بعدها - after it
   balanceNote?: string; // "رصيد العميل الحالي" وقت إعادة الطباعة - on a reprint
