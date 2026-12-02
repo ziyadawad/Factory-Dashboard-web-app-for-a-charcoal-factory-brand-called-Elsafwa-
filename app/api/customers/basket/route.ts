@@ -9,7 +9,7 @@ import { basketTabsOf, MISSING_TABS } from "@/lib/customer-basket";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DraftFields, SheetItem } from "@/lib/customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type SyncSummary } from "@/lib/customer-types";
-import { customerTransactions, erpDelete, erpPost, ErpError } from "@/lib/erp";
+import { customerTransactions, erpDelete, erpMergeCustomer, erpPost, ErpError, ErpWriteBlocked } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 
@@ -225,7 +225,8 @@ export async function POST(request: NextRequest) {
         await mStore.setDraft(keep, fields, by);
         await syncCustomers({ ids: [keep], newKeys: [], by, limit: 1 });
       }
-      await erpPost("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: drop, new_name: keep, merge: 1 });
+      // 🔒 ممنوع لو drop عليه حركات (erpMergeCustomer بيتأكد الأول) - refused when drop has transactions (checked first)
+      await erpMergeCustomer(drop, keep);
       await mStore.mergedInto(drop, keep);
       invalidateCustomers();
       await logAction(mStore, [keep], "👥 دمج", `«${d.name}» (${d.area ?? "—"}) اتدمج في «${k.name}»${Object.keys(fields).length ? ` · خد منه: ${fieldsText(fields)}` : ""}`, by);
@@ -233,6 +234,7 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[customers] merge failed:", message);
+      if (error instanceof ErpWriteBlocked) return NextResponse.json({ error: message }, { status: 409, headers: NO_STORE });
       const noPermission = /HTTP 403|PermissionError|not permitted|No permission/i.test(message);
       return NextResponse.json(
         { error: noPermission ? "يوزر الداشبورد في ERPNext ملوش صلاحية الدمج (Rename + Delete على Customer)" : `ERPNext رفض الدمج: ${message.replace(/^ERPNext [^:]+: /, "").slice(0, 200)}` },

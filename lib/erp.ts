@@ -64,7 +64,7 @@ export async function erpInsert<T = Record<string, unknown>>(doctype: string, do
     });
     return body.data;
   } catch (error) {
-    throw error instanceof ErpError ? error : new ErpError(String(error));
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
   }
 }
 
@@ -100,7 +100,7 @@ export async function erpDelete(doctype: string, name: string): Promise<void> {
   try {
     await erpAttempt(path, new URL(baseUrl + path), { method: "DELETE" });
   } catch (error) {
-    throw error instanceof ErpError ? error : new ErpError(String(error));
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
   } finally {
     deleteChecked.delete(key);
   }
@@ -131,14 +131,14 @@ async function erpRequest<T>(path: string, url: URL, init: RequestInit): Promise
 // Customer Group (ERPNext بينسخه على كل فواتير العميل). المسموح:
 //  - تعديل خانات Customer / Address / Contact (من غير docstatus / name / customer_group)، وقفل عميل (Customer.disabled)
 //  - عمل Address / Contact / Territory جديد، وسجلات الإنتاج (Kiln Exit / Trolley)
-//  - دمج عميل في عميل (rename_doc + merge على Customer بس: ERPNext بينقل الفواتير والدفعات من غير ما يلغي حاجة)
+//  - دمج عميل في عميل (rename_doc + merge على Customer بس، ومن erpMergeCustomer بس: لو عليه حركات ممنوع)
 //  - مسح Customer (بس لو مفيش عليه ولا حركة — erpDelete بيتأكد الأول) أو Address / Contact
 // أي حاجة تانية بترجع خطأ قبل ما توصل ERPNext
 // 🔒 The dashboard user's write lock: the dashboard never cancels / submits / amends / deletes any transaction, and never
 // changes a Customer Group (ERPNext copies it onto all the customer's invoices). Allowed: Customer / Address / Contact field
 // updates (never docstatus / name / customer_group) incl. disabling a customer; new Address / Contact / Territory and the
-// production records; merging a customer into another (rename_doc + merge on Customer only: ERPNext moves invoices and
-// payments, cancelling nothing); deleting a Customer (only with no transactions — erpDelete checks first) or an Address /
+// production records; merging a customer into another (rename_doc + merge on Customer, through erpMergeCustomer only:
+// refused when it has transactions); deleting a Customer (only with no transactions — erpDelete checks first) or an Address /
 // Contact. Anything else fails before reaching ERPNext
 export const TRANSACTION_DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Delivery Note", "Stock Entry", "Sales Order"];
 const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
@@ -168,7 +168,7 @@ function guardWrite(path: string, init: RequestInit) {
     throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله يعدّل ${doctype} (${fields.join(", ")})`);
   }
   // الدمج: Customer في Customer بس - merging: Customer into Customer only
-  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true)) return;
+  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
@@ -176,9 +176,64 @@ function guardWrite(path: string, init: RequestInit) {
 }
 // المسح بيعدّي من erpDelete بس (اللي بيتأكد إن العميل مفيش عليه حركات) - deletes go through erpDelete only (which checks first)
 const deleteChecked = new Set<string>();
+// الدمج بيعدّي من erpMergeCustomer بس - merges go through erpMergeCustomer only (which checks first)
+const mergeChecked = new Set<string>();
+
+// ===== 🔒🔒 القفل الصلب: على كل الطلبات بأي يوزر (الداشبورد والمناديب) =====
+// عمره ما يلغي / يمسح / يعمل amend / يعمل submit لمستند موجود (فاتورة، دفعة، قيد، إذن تسليم، حركة مخزن، أمر بيع)، ولا يغيّر اسم عميل
+// أو يدمجه من غير ما يعدّي على erpMergeCustomer. تطبيق المناديب بيعمل فواتير ودفعات جديدة بس (POST من غير اسم).
+// 🔒🔒 The hard lock, on every request whatever the user (dashboard and reps): never cancel / delete / amend / submit an
+// existing transaction, never rename or merge a customer except through erpMergeCustomer. The reps' app only creates NEW
+// invoices / payments (POST without a name)
+const BLOCKED_METHODS =
+  /^\/api\/method\/(frappe\.client\.(cancel|submit|delete|save|bulk_update|insert_many|set_value)|run_doc_method|frappe\.desk\.form\.save\.|frappe\.desk\.form\.linked_with\.|frappe\.desk\.reportview\.delete_items|frappe\.model\.|frappe\.client\.rename_doc|.*\.(cancel|amend|delete_doc|merge|make_return|reconcile|submit)\b)/;
+const SALES_INSERT_DOCTYPES = new Set(["Sales Invoice", "Payment Entry", "Customer", "Address", "Comment"]);
+const SALES_READ_METHODS = /^\/api\/method\/erpnext\.accounts\.doctype\.payment_entry\.payment_entry\.get_payment_entry$/;
+function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method === "GET") return;
+  const plain = decodeURIComponent(path.split("?")[0]);
+  if (READ_METHODS.test(plain)) return;
+  let body: Record<string, unknown> = {};
+  try {
+    body = typeof init.body === "string" ? JSON.parse(init.body) : {};
+  } catch {}
+  const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
+  const doctype = String(body.doctype ?? res?.[1] ?? "");
+  const isTxn = TRANSACTION_DOCTYPES.includes(doctype) || TRANSACTION_DOCTYPES.includes(res?.[1] ?? "");
+  if (body.amended_from) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
+  if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
+  if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
+  if (method === "POST" && res?.[2] && isTxn) throw new ErpWriteBlocked(`🔒 ${doctype} موجود ممنوع يتلمس`);
+  if (Number(body.docstatus) === 2) throw new ErpWriteBlocked("🔒 الإلغاء (docstatus 2) ممنوع");
+  const rename = plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && mergeChecked.has(`${body.old_name}→${body.new_name}`);
+  if (!rename && BLOCKED_METHODS.test(plain) && !(plain === "/api/method/frappe.client.set_value" && !salesUser && !isTxn))
+    throw new ErpWriteBlocked(`🔒 ممنوع: ${plain}`);
+  if (!salesUser) return;
+  // يوزر المناديب: قايمة مسموحة بس - the reps' user: an allowlist only
+  if (SALES_READ_METHODS.test(plain)) return;
+  if (method === "POST" && res && !res[2] && SALES_INSERT_DOCTYPES.has(res[1]) && [undefined, 0, 1].includes(body.docstatus as number)) return;
+  throw new ErpWriteBlocked(`🔒 يوزر المناديب مش مسموحله: ${method} ${plain}`);
+}
+
+// 👥 دمج عميل في عميل: ممنوع لو drop عليه أي حركة (فاتورة / دفعة / قيد / إذن / أمر بيع، حتى الملغية) - ERPNext بيعدّل مستنداته
+// Merging a customer into another: refused when drop has any transaction (even cancelled) - ERPNext would rewrite its documents
+export async function erpMergeCustomer(drop: string, keep: string): Promise<void> {
+  const linked = await customerTransactions(drop);
+  if (Object.keys(linked).length)
+    throw new ErpWriteBlocked(`🔒 مينفعش يتدمج — عليه ${Object.entries(linked).map(([d, n]) => `${n} ${d}`).join("، ")}. ادمجه من ERPNext بنفسك`);
+  const key = `${drop}→${keep}`;
+  mergeChecked.add(key);
+  try {
+    await erpPost("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: drop, new_name: keep, merge: 1 });
+  } finally {
+    mergeChecked.delete(key);
+  }
+}
 
 async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOverride?: string): Promise<T> {
-  // يوزر الداشبورد بس (يوزر المناديب SALES_API_* بتاع تطبيق الفواتير له طريقه) - the dashboard user only (the reps' SALES user has its own path)
+  // القفل الصلب على الكل، وبعده قفل يوزر الداشبورد - the hard lock on everyone, then the dashboard user's lock
+  hardGuard(path, init, !!authOverride);
   if (!authOverride) guardWrite(path, init);
   const auth = authOverride ?? erpSettings().auth;
   const started = Date.now();
