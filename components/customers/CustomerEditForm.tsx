@@ -10,6 +10,7 @@ import type { CustomerRow, DraftFields } from "@/lib/customer-types";
 import AreaCombobox from "./AreaCombobox";
 import GovernorateSelect from "./GovernorateSelect";
 import type { MoveApi } from "./RouteTools";
+import { RouteSelect } from "./RoutePicker";
 
 export type EditValues = { name: string; mobile: string; area: string; governorate: string; address: string; segment: "" | "جملة" | "قطاعي"; route: string };
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
@@ -113,15 +114,17 @@ export default function CustomerEditForm({ initial, areas, moves, mode, busy, er
         </div>
         {moves && (
           <div>
-            <label className={label}>الخط</label>
-            <select className={input} value={v.route} onChange={(e) => set("route", e.target.value)}>
-              {mode === "edit" && !moves.options.some((o) => o.key === v.route) && <option value={v.route}>{moves.label(v.route) || "—"}</option>}
-              {moves.options.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <span className={label}>الخط</span>
+            <RouteSelect
+              className={input}
+              value={v.route}
+              onChange={(k) => set("route", k)}
+              options={
+                mode === "edit" && !moves.options.some((o) => o.key === v.route)
+                  ? [{ key: v.route, label: moves.label(v.route) || "—", color: "#9CA3AF" }, ...moves.options]
+                  : moves.options
+              }
+            />
           </div>
         )}
       </div>

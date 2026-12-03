@@ -14,6 +14,7 @@ import { BASKET_TABS, type BasketTab } from "@/lib/customer-basket";
 import { storedErrorAr } from "@/lib/erp-errors";
 import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
+import { RouteListbox, type MoveOption } from "./RoutePicker";
 import { BulkBar, bulkBtn, BulkEdit, confirmBulk, FilterBar, filterRows, NO_FILTERS, SelectAllHead, SelectCell, useRowSelection, type Filters } from "./TableTools";
 import AreaCombobox from "./AreaCombobox";
 import GovernorateSelect from "./GovernorateSelect";
@@ -353,7 +354,7 @@ function EditRow({ r, api, cols, rows, onClose, onNext }: { r: CustomerRow; api:
 // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
 // النقل نهائي (Sales Team في ERPNext + التثبيت عندنا): العميل بيختفي من خطه ويظهر في الخط الجديد على طول
 // A shared rep draft until the upload: the customer leaves his route and shows in the new one at once; ↶ undoes it
-export type MoveOption = { key: string; label: string; color: string; rep?: CustomersRep };
+export type { MoveOption };
 export type MoveApi = {
   enabled: boolean;
   options: MoveOption[]; // الخطوط الأربعة + 🏭 عملاء المصنع + 🚛 موزع - the 4 routes + factory + distributor
@@ -362,67 +363,11 @@ export type MoveApi = {
   move: (ids: string[], to: string) => Promise<boolean>; // to "" = رجّعه - undo
 };
 
-// القايمة نفسها (فوق كل حاجة، جنب الزرار) - the menu itself (above everything, next to its button)
+// القايمة نفسها (فوق كل حاجة، جنب الزرار): [خط X] (صورة) المندوب، والمكان الحالي «هنا» - the menu itself
 export function MoveMenu({ anchor, api, current, title, onPick, onClose }: {
   anchor: DOMRect; api: MoveApi; current?: string; title?: string; onPick: (key: string) => void; onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", onClose);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", onClose);
-    };
-  }, [onClose]);
-  const width = 250;
-  const height = 40 + api.options.length * 40;
-  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8);
-  const below = anchor.bottom + 4 + height < window.innerHeight;
-  const top = below ? anchor.bottom + 4 : Math.max(8, anchor.top - 4 - height);
-  return createPortal(
-    <div ref={ref} dir="rtl" role="menu" className="fixed z-[80] rounded-2xl border border-cardBorder bg-card shadow-2xl p-1.5 flex flex-col gap-0.5" style={{ left, top, width }}>
-      <p className="px-2 pt-0.5 pb-1 text-[12px] font-bold text-gray-400">{title ?? "🔀 انقله لـ"}</p>
-      {api.options.map((o) => {
-        const here = o.key === current;
-        const n = /\d+/.exec(o.label)?.[0];
-        return (
-          <button
-            key={o.key}
-            type="button"
-            role="menuitem"
-            disabled={here}
-            onClick={() => onPick(o.key)}
-            className="flex items-center gap-2 rounded-xl px-2 py-1 text-start hover:bg-white/5 disabled:opacity-50 disabled:cursor-default"
-          >
-            {o.rep ? (
-              <>
-                <span
-                  className="shrink-0 w-7 h-7 rounded-lg border-2 flex items-center justify-center text-[14px] font-black text-white font-numbers"
-                  style={{ borderColor: o.color, background: `${o.color}40`, boxShadow: `0 0 8px ${o.color}66` }}
-                >
-                  {n ?? "•"}
-                </span>
-                <RepAvatar id={o.rep.id} name={o.rep.name} color={o.color} size={26} />
-                <span className="min-w-0 flex-1 truncate text-[14px] font-bold text-white">{o.rep.name}</span>
-                <span className="shrink-0 text-[12px] text-gray-400">{o.label}</span>
-              </>
-            ) : (
-              <span className="flex-1 text-[14px] font-bold text-gray-200 leading-[1.9]">{o.label}</span>
-            )}
-            {here && <span className="shrink-0 text-[11px] text-gray-400">هنا</span>}
-          </button>
-        );
-      })}
-    </div>,
-    document.body
-  );
+  return <RouteListbox anchor={anchor} options={api.options} disabledKey={current} title={title ?? "🔀 انقله لـ"} onPick={onPick} onClose={onClose} />;
 }
 
 // زرار بيفتح القايمة (الشريحة نفسها، أو "🔀 نقل") - a button that opens the menu (the chip itself, or "🔀 نقل")
@@ -430,16 +375,22 @@ export function MoveButton({ ids, api, current, className = "", title, onDone, c
   ids: string[]; api: MoveApi; current?: string; className?: string; title?: string; onDone?: () => void; children: ReactNode;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setAnchor(null);
+    btn.current?.focus({ preventScroll: true });
+  };
   return (
     <>
       <button
+        ref={btn}
         type="button"
         disabled={!api.enabled || ids.length === 0}
         onClick={(e) => {
           e.stopPropagation();
           setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
         }}
-        aria-haspopup="menu"
+        aria-haspopup="listbox"
         aria-expanded={!!anchor}
         title={title ?? "انقله لخط تاني"}
         className={className}
@@ -452,9 +403,9 @@ export function MoveButton({ ids, api, current, className = "", title, onDone, c
           api={api}
           current={current}
           title={ids.length > 1 ? `🔀 نقل ${formatNumber(ids.length)} عميل لـ` : undefined}
-          onClose={() => setAnchor(null)}
+          onClose={close}
           onPick={(key) => {
-            setAnchor(null);
+            close();
             void api.move(ids, key).then((ok) => ok && onDone?.());
           }}
         />
