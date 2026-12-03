@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { RepProfile, RepProfileCalendarDay } from "@/lib/rep-types";
 import RepAvatar from "../RepAvatar";
-import { money, repFetch } from "./api";
+import { cachedProfile, fetchProfile, money } from "./api";
 
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const monthText = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -55,15 +55,20 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
 // customersCount = the phone's customer list size (null = not yet); onOpenCustomers(name) = opens My customers (searched)
 export default function MyProfile({ customersCount, onOpenCustomers }: { customersCount: number | null; onOpenCustomers: (name?: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
-  const [data, setData] = useState<RepProfile | null>(null);
+  // ⚡ آخر نسخة على الموبايل على طول، والجديدة بتيجي في الخلفية من غير ما الصفحة ترمش
+  // The phone's last copy at once; the fresh one comes in the background without the page flickering
+  const [data, setData] = useState<RepProfile | null>(() => cachedProfile<RepProfile>(""));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async (m: string | null) => {
+    const key = m ?? "";
+    const saved = cachedProfile<RepProfile>(key);
+    if (saved) setData(saved);
     setLoading(true);
     setError(null);
     try {
-      setData(await repFetch<RepProfile>(`/api/rep/profile${m ? `?month=${m}` : ""}`));
+      setData(await fetchProfile<RepProfile>(key));
     } catch (e) {
       setError(e instanceof Error ? e.message : "حصلت مشكلة");
     } finally {
@@ -98,7 +103,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   const lead = attendance?.calendar.length ? (new Date(`${attendance.calendar[0].date}T00:00:00Z`).getUTCDay() + 1) % 7 : 0;
 
   return (
-    <div className={`flex flex-col gap-3 pb-6 ${loading ? "opacity-70" : ""}`}>
+    <div className="flex flex-col gap-3 pb-6">
       {/* الهيدر - the header */}
       <div className={`${card} flex items-center gap-3`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
         <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
@@ -131,7 +136,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           </button>
         </div>
       </div>
-      {error && <p className="text-center text-[14px] font-bold text-statusRed">{error}</p>}
+
 
       {/* 📦 المبيعات - sales */}
       <div className={`${card} flex flex-col gap-3`}>

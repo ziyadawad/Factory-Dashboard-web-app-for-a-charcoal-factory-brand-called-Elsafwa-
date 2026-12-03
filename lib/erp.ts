@@ -1,9 +1,14 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 // اتصال ERPNext - ERPNext connection
 // السيرفر بس: المفاتيح بتتقري من process.env (من غير NEXT_PUBLIC_) فعمرها ما بتوصل للمتصفح
 // Server only: keys are read from process.env (no NEXT_PUBLIC_ prefix) so they never reach the browser
 // Only import this file from server code (lib/data-source.ts -> app/api/dashboard/route.ts)
 
 const TIMEOUT_MS = 8000;
+// مهلة أقصر لطلبات معينة (تطبيق المناديب = 6 ثواني ومعاها إعادة) من غير ما نلمس باقي الداشبورد
+// A shorter timeout for some requests (the rep app = 6 s, with retries) without touching the rest of the dashboard
+const timeoutScope = new AsyncLocalStorage<number>();
+export const withErpTimeout = <T>(ms: number, run: () => Promise<T>): Promise<T> => timeoutScope.run(ms, run);
 
 export class ErpError extends Error {
   constructor(message: string) {
@@ -255,25 +260,35 @@ async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOver
   if (!authOverride) guardWrite(path, init);
   const auth = authOverride ?? erpSettings().auth;
   const started = Date.now();
+  const timeoutMs = timeoutScope.getStore() ?? TIMEOUT_MS;
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
       headers: { ...init.headers, Authorization: auth, Accept: "application/json" },
       cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     const reason =
       error instanceof Error && error.name === "TimeoutError"
-        ? `no answer after ${TIMEOUT_MS / 1000}s`
+        ? `no answer after ${timeoutMs / 1000}s`
         : String(error);
     throw new RetryableError(`ERPNext ${path}: request failed (${reason})`);
   }
 
   const retryable = response.status === 429 || response.status >= 500;
   const Failure = retryable ? RetryableError : ErpError;
-  const text = await response.text();
+  // المهلة بتشمل قراية الرد: قايمة كبيرة بتتحمل ببطء = timeout (كانت بتطلع خطأ خام من غير إعادة → options 502)
+  // The timeout covers reading the body too: a big list downloading slowly = a timeout (it used to escape raw, with
+  // no retry → options 502)
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    const reason = error instanceof Error && error.name === "TimeoutError" ? `body not received within ${timeoutMs / 1000}s` : String(error);
+    throw new RetryableError(`ERPNext ${path}: request failed (${reason})`);
+  }
   let body: { exc_type?: string; exception?: string; message?: unknown } | undefined;
   try {
     body = JSON.parse(text);

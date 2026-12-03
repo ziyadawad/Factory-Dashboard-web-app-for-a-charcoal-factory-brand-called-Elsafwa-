@@ -14,7 +14,7 @@ import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import MyProfile from "./MyProfile";
 import RepAvatar from "../RepAvatar";
-import { money, repFetch, RepFetchError, withRecentEdits } from "./api";
+import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
 type Tab = "new" | "today" | "settings" | "profile";
@@ -251,6 +251,11 @@ export default function RepApp() {
   const [tab, setTab] = useState<Tab>("new");
   const [options, setOptions] = useState<RepOptions | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  // تحديث الخلفية: كام مرة فشل ورا بعض، والموبايل متصل ولا لأ، والوقت (عشان "آخر تحديث من X دقيقة")
+  // Background refresh: failures in a row, whether the phone is online, and the clock (for "last updated X min ago")
+  const [failures, setFailures] = useState(0);
+  const [online, setOnline] = useState(true);
+  const [clock, setClock] = useState(() => Date.now());
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [balance, setBalance] = useState<number | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
@@ -303,6 +308,8 @@ export default function RepApp() {
       const o = { ...fetched, customers: withRecentEdits(fetched.customers) };
       setOptions(o);
       setOptionsError(null);
+      setFailures(0);
+      setClock(Date.now());
       try {
         window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(o));
       } catch {}
@@ -314,6 +321,9 @@ export default function RepApp() {
         // نسخة قديمة من قبل طرق الدفع متتستخدمش - a copy saved before payment methods existed is ignored
         if (old?.payTargets && old.areas && old.customerTypes && old.rep?.discount) setOptions((cur) => cur ?? old);
       } catch {}
+      // تحديث فشل مرة = عادي (الشاشة فيها آخر نسخة)؛ الغلط بيبان بس لو مفيش أصناف خالص
+      // A failed refresh is fine (the screen has the last copy); the error only matters with no items at all
+      setFailures((n) => n + 1);
       setOptionsError(e instanceof Error ? e.message : "حصلت مشكلة");
     }
   }, []);
@@ -333,7 +343,14 @@ export default function RepApp() {
       if (old?.payTargets && old.areas && old.customerTypes && old.rep?.discount) setOptions((cur) => cur ?? old);
     } catch {}
     loadOptions();
+    // البروفايل بيتجاب من بدري عشان يفتح على طول - the profile is prefetched so it opens at once
+    fetchProfile("").catch(() => {});
     refreshQueue().then(flush);
+    setOnline(navigator.onLine);
+    const onNet = () => setOnline(navigator.onLine);
+    window.addEventListener("offline", onNet);
+    window.addEventListener("online", onNet);
+    const tick = setInterval(() => setClock(Date.now()), 60_000);
     navigator.serviceWorker?.register("/rep-sw.js", { scope: "/rep" }).catch(() => {});
     const onPrompt = (e: Event) => {
       e.preventDefault();
@@ -353,6 +370,9 @@ export default function RepApp() {
       document.removeEventListener("visibilitychange", onVisible);
       clearInterval(timer);
       clearInterval(refresh);
+      clearInterval(tick);
+      window.removeEventListener("offline", onNet);
+      window.removeEventListener("online", onNet);
     };
   }, [loadOptions, refreshQueue, flush]);
 
@@ -460,6 +480,7 @@ export default function RepApp() {
     // عملائه متفضلش على الموبايل لمندوب تاني - his customers never stay on the phone for another rep
     try {
       window.localStorage.removeItem(OPTIONS_KEY);
+      forgetProfiles();
     } catch {}
     await fetch("/api/rep/login", { method: "DELETE" }).catch(() => {});
     window.location.reload();
@@ -536,11 +557,20 @@ export default function RepApp() {
           ))}
         </div>
       </nav>
-      {optionsError && (
-        <p className="mb-3 rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[14px] font-bold text-statusAmber">
-          {options ? `⚠ مش متصل — الأصناف والأسعار من آخر مرة (${optionsError})` : `⚠ ${optionsError}`}
-        </p>
-      )}
+      {/* "آخر تحديث من X دقيقة": بس لو البيانات أقدم من 10 دقايق والموبايل فعلا من غير نت أو آخر 3 تحديثات فشلت
+          "Last updated X min ago": only if the data is older than 10 min and the phone is really offline or the last 3
+          refreshes failed */}
+      {(() => {
+        const age = options ? Math.floor((clock - (Date.parse(options.loadedAt) || clock)) / 60_000) : 0;
+        if (!options || age <= 10 || (online && failures < 3)) return null;
+        return (
+          <p className="mb-3 flex justify-center">
+            <button type="button" onClick={loadOptions} className="rounded-full border border-white/10 bg-card/80 px-3 py-1 text-[12px] font-bold text-gray-400">
+              🕓 آخر تحديث من {age < 60 ? `${age} دقيقة` : `${Math.floor(age / 60)} ساعة`}{!online && " · من غير نت"}
+            </button>
+          </p>
+        );
+      })()}
 
       {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
       <div key={tab} className="rep-tab-in">
@@ -548,7 +578,7 @@ export default function RepApp() {
         (options ? (
           <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
         ) : (
-          <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف — اضغط تحديث" : "جاري التحميل…"}</p>
+          <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
       {tab === "today" && (
         <TodayTab

@@ -53,4 +53,36 @@ export function withRecentEdits<T extends { id: string }>(list: T[]): T[] {
   }
 }
 
+// 👤 بروفايلي على الموبايل: آخر نسخة لكل شهر ("" = الشهر الحالي)، وطلب واحد شغال في نفس الوقت (للتحميل المسبق)
+// My profile on the phone: the last copy per month ("" = the current month), and one request in flight (for prefetch)
+const PROFILE_KEY = "elsafwa:rep:profile:";
+export function cachedProfile<T>(month: string): T | null {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_KEY + month);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+const profileLoading = new Map<string, Promise<unknown>>();
+export function fetchProfile<T>(month: string): Promise<T> {
+  const running = profileLoading.get(month);
+  if (running) return running as Promise<T>;
+  const task = repFetch<T>(`/api/rep/profile${month ? `?month=${month}` : ""}`)
+    .then((data) => {
+      try {
+        window.localStorage.setItem(PROFILE_KEY + month, JSON.stringify(data));
+      } catch {}
+      return data;
+    })
+    .finally(() => profileLoading.delete(month));
+  profileLoading.set(month, task);
+  return task;
+}
+export function forgetProfiles() {
+  try {
+    for (const k of Object.keys(window.localStorage)) if (k.startsWith(PROFILE_KEY)) window.localStorage.removeItem(k);
+  } catch {}
+}
+
 export const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });

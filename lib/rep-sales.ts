@@ -5,7 +5,7 @@
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
 import { dashboardConfig } from "@/config/dashboard.config";
-import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth } from "./erp";
+import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import { redis, redisSettings } from "./redis";
 import { managerPinOk, managerPinSet, RepConfig } from "./rep-auth";
 import { aliasText } from "./rep-alias";
@@ -201,7 +201,12 @@ async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepC
   routeMemo.set(rep.id, { at: Date.now(), value });
   return value;
 }
-const forgetRoute = (rep: RepConfig) => void routeMemo.delete(rep.id);
+// تغيير في عملاء المندوب: قايمة الخط وكاش الأصناف/العملاء بتاعه بيتمسحوا - a change to the rep's customers: his route
+// list and his options cache are dropped
+const forgetRoute = (rep: RepConfig) => {
+  routeMemo.delete(rep.id);
+  forgetOptions(rep);
+};
 
 // عملاء المندوب (آخر 90 يوم، الأحدث الأول) - the rep's customers (last 90 days, newest first)
 const recentCache = cached<string[]>(CACHE_MS);
@@ -248,7 +253,88 @@ function areasOf(ids: string[], all: RepCustomer[]): string[] {
   return [...mine, ...count(all).filter((a) => !keys.has(normName(a).replace(/ه$/, "ة")))];
 }
 
+// ===== كاش الأصناف والعملاء (options) - the options cache =====
+// طازة دقيقتين؛ بعدها النسخة القديمة بتترد على طول والجديدة بتتجاب في الخلفية (stale-while-revalidate)، ونسخة في Redis
+// عشان السيرفر الجديد (cold start) يرد من غير ما يستنى ERPNext. طلبات ERPNext هنا مهلتها 6 ثواني ومعاها إعادة.
+// Fresh for 2 minutes; after that the old copy is answered at once and a new one is fetched in the background
+// (stale-while-revalidate), with a copy in Redis so a new server (cold start) answers without waiting on ERPNext.
+// ERPNext requests here have a 6 s timeout, with retries.
+const OPTIONS_FRESH_MS = 2 * 60_000;
+const OPTIONS_TTL_S = 24 * 3600;
+const optionsKey = (id: string) => `rep:options:${id}`;
+const optionsMem = new Map<string, { at: number; value: RepOptions }>();
+const optionsLoading = new Map<string, Promise<RepOptions>>();
+const optionsGen = new Map<string, number>(); // بيزيد مع كل مسح، فتحميل قديم ميكتبش فوق - bumped on every drop
+
+// شغل بعد الرد (Vercel waitUntil لو موجود) - work after the response (Vercel waitUntil when available)
+function inBackground(task: Promise<unknown>) {
+  const quiet = task.catch((e) => console.warn("[rep] background options refresh failed:", e instanceof Error ? e.message : e));
+  try {
+    const ctx = (globalThis as Record<symbol, { get?: () => { waitUntil?: (p: Promise<unknown>) => void } | undefined } | undefined>)[Symbol.for("@vercel/request-context")]?.get?.();
+    ctx?.waitUntil?.(quiet);
+  } catch {}
+}
+
+function loadOptions(rep: RepConfig): Promise<RepOptions> {
+  const running = optionsLoading.get(rep.id);
+  if (running) return running;
+  const gen = optionsGen.get(rep.id) ?? 0;
+  const started = Date.now();
+  const task = withErpTimeout(6000, () => buildOptions(rep))
+    .then(async (value) => {
+      console.log(`[rep] options for ${rep.id} loaded in ${Date.now() - started}ms`);
+      if ((optionsGen.get(rep.id) ?? 0) === gen) {
+        optionsMem.set(rep.id, { at: Date.now(), value });
+        if (redisSettings()) await redis(["SET", optionsKey(rep.id), JSON.stringify(value), "EX", OPTIONS_TTL_S]).catch(() => {});
+      }
+      return value;
+    })
+    .finally(() => optionsLoading.delete(rep.id));
+  optionsLoading.set(rep.id, task);
+  return task;
+}
+
 export async function repOptions(rep: RepConfig): Promise<RepOptions> {
+  let hit = optionsMem.get(rep.id);
+  if (!hit && redisSettings()) {
+    // سيرفر جديد: آخر نسخة من Redis (قديمة = بتتجدد في الخلفية) - a new server: the last copy from Redis
+    const raw = await redis<string>(["GET", optionsKey(rep.id)]).catch(() => null);
+    if (raw) {
+      try {
+        const value = JSON.parse(raw) as RepOptions;
+        hit = { at: Date.parse(value.loadedAt) || 0, value };
+        optionsMem.set(rep.id, hit);
+      } catch {}
+    }
+  }
+  if (hit && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
+  if (hit) {
+    inBackground(loadOptions(rep));
+    return hit.value;
+  }
+  return loadOptions(rep);
+}
+
+function forgetOptions(rep: RepConfig) {
+  optionsGen.set(rep.id, (optionsGen.get(rep.id) ?? 0) + 1);
+  optionsMem.delete(rep.id);
+  if (redisSettings()) redis(["DEL", optionsKey(rep.id)]).catch(() => {});
+}
+
+// فاتورة اتسجلت: رصيد العربية في الكاش بيقل على طول، والنسخة بتتعلم قديمة (تتجدد في الطلب الجاي)
+// An invoice was saved: the cached van stock drops at once and the copy is marked old (refreshed on the next request)
+function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
+  const hit = optionsMem.get(rep.id);
+  optionsGen.set(rep.id, (optionsGen.get(rep.id) ?? 0) + 1);
+  if (!hit) return;
+  const sold = new Map<string, number>();
+  for (const i of items) sold.set(i.code, (sold.get(i.code) ?? 0) + i.qty);
+  const value = { ...hit.value, products: hit.value.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (sold.get(p.code) ?? 0)) })) };
+  optionsMem.set(rep.id, { at: 0, value });
+  if (redisSettings()) redis(["DEL", optionsKey(rep.id)]).catch(() => {});
+}
+
+async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const items = catalog();
   const codes = items.map((i) => i.code);
   const [priceMap, stock, route, recentAll, pay] = await Promise.all([
@@ -765,6 +851,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const paidDone = money(partsDone.filter((d) => !d.failed).reduce((t, d) => t + d.amount, 0));
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
+  optionsSold(rep, items); // رصيد العربية في الكاش - the cached van stock
   return {
     existing: false,
     receipt: {
