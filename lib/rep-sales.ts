@@ -12,7 +12,9 @@ import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
 import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
-import { syncCustomers } from "./customer-sync";
+import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
+
+const SEGMENTS = ["جملة", "قطاعي"] as const;
 import { normalizeArabic } from "./arabic";
 import {
   RepCustomer, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
@@ -224,8 +226,10 @@ function areasOf(ids: string[], all: RepCustomer[]): string[] {
       .sort((x, y) => y.n - x.n)
       .map((v) => Array.from(v.spell).sort((x, y) => y[1] - x[1])[0][0]);
   };
+  // الأخيرين الأول، وبعدين باقي عملاء الخط (الأكتر الأول) - the recent ones first, then the rest of the route (most first)
   const mine = count(ids.map((id) => byId.get(id)));
-  return (mine.length >= 3 ? mine : [...mine, ...count(all).filter((a) => !mine.includes(a))]).slice(0, 12);
+  const keys = new Set(mine.map((a) => normName(a).replace(/ه$/, "ة")));
+  return [...mine, ...count(all).filter((a) => !keys.has(normName(a).replace(/ه$/, "ة")))];
 }
 
 export async function repOptions(rep: RepConfig): Promise<RepOptions> {
@@ -234,6 +238,7 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
   const [priceMap, stock, route, recentAll, pay] = await Promise.all([
     prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep),
   ]);
+  const territories = (await masters().catch(() => ({ territories: [] as { name: string }[] }))).territories.map((t) => t.name).filter((t) => !/^All Territories$/i.test(t));
   const all = route.list;
   // الأخيرين من خطه بس - the recent ones from his route only
   const recent = recentAll.filter((id) => route.ids.has(id));
@@ -245,7 +250,8 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
     customers: all,
     recent: recent.slice(0, app.recentCustomers),
     areas: areasOf(recent, all),
-    customerTypes: app.customerTypes.map((t) => t.label),
+    allAreas: territories,
+    customerTypes: [...SEGMENTS],
     quickQty: app.quickQty,
     companyName: app.companyName,
     thanks: app.thanks,
@@ -293,7 +299,8 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   const phone = normPhone(clean(raw.phone, 20));
   const area = clean(raw.area, 60);
   const detail = clean(raw.address, 140);
-  const type = app.customerTypes.find((t) => t.label === raw.type) ?? null;
+  // جملة / قطاعي (بيقبل "🏪 جملة" كمان) - wholesale / retail (accepts "🏪 جملة" too)
+  const seg: (typeof SEGMENTS)[number] = typeof raw.type === "string" && raw.type.includes("جملة") ? "جملة" : "قطاعي";
   const gps = raw.gps && Number.isFinite(raw.gps.lat) && Number.isFinite(raw.gps.lng) && Math.abs(raw.gps.lat) <= 90 && Math.abs(raw.gps.lng) <= 180 ? raw.gps : null;
   if (name.length < 2) throw new RepError("اكتب اسم العميل / المحل");
   if (phone && !EG_MOBILE.test(phone)) throw new RepError("رقم الموبايل لازم يبقى 11 رقم ويبدأ بـ 010 / 011 / 012 / 015");
@@ -314,12 +321,23 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   }
 
   const { groups, territories } = await masters().catch(() => ({ groups: new Set<string>(), territories: [] as { name: string; key: string }[] }));
-  const territory = territories.find((t) => t.key === normName(area))?.name ?? (app.territory || null);
-  const group = type?.group && groups.has(type.group) ? type.group : app.customerGroup && groups.has(app.customerGroup) ? app.customerGroup : null;
+  // المنطقة: Territory موجودة (بعد التوحيد)، وإلا بتتعمل جديدة (leaf) - the area: an existing Territory, else a new leaf one
+  let territory = territories.find((t) => t.key === normName(area))?.name ?? null;
+  let territoryWarning: string | null = null;
+  if (!territory) {
+    try {
+      territory = (await ensureAreaTerritory(area)).name || null;
+    } catch (error) {
+      territoryWarning = `المنطقة «${area}» ما اتعملتش في ERPNext: ${error instanceof Error ? error.message.replace(/^ERPNext [^:]+: /, "") : error}`;
+      console.error("[rep] territory failed:", territoryWarning);
+    }
+    if (!territory) territory = app.territory || null;
+  }
+  const group = segmentGroup(seg, groups) ?? (app.customerGroup && groups.has(app.customerGroup) ? app.customerGroup : null);
   const doc: Record<string, unknown> = {
     customer_name: name,
     customer_type: "Individual",
-    customer_details: [type && `نوع العميل: ${type.label}`, `من تطبيق المناديب — ${rep.name} (${rep.van})`].filter(Boolean).join("\n"),
+    customer_details: [`نوع العميل: ${seg}`, `من تطبيق المناديب — ${rep.name} (${rep.van})`].join("\n"),
   };
   if (phone) doc.mobile_no = phone;
   if (group) doc.customer_group = group;
@@ -328,7 +346,7 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   const { data } = await erpPostAs<{ data: { name: string; customer_name: string } }>(auth, "/api/resource/Customer", doc);
 
   // العنوان (لو فشل العميل بيفضل، والمندوب بيعرف) - the address (if it fails the customer stays and the rep is told)
-  let warning: string | null = null;
+  let warning: string | null = territoryWarning;
   try {
     await erpPostAs(auth, "/api/resource/Address", {
       address_title: name,

@@ -26,7 +26,7 @@ export interface RepNewCustomer {
   phone: string; // فاضي = من غير - empty = none
   area: string; // المنطقة / المدينة
   address: string; // العنوان بالتفصيل
-  type: string; // من sales.repApp.customerTypes
+  type: string; // "جملة" / "قطاعي" (Customer Group)
   gps: { lat: number; lng: number; accuracy: number | null } | null;
 }
 
@@ -82,8 +82,9 @@ export interface RepOptions {
   products: RepProduct[];
   customers: RepCustomer[];
   recent: string[]; // عملاء المندوب الأخيرين (ids، الأحدث الأول) - the rep's recent customers (newest first)
-  areas: string[]; // مناطق عملاء المندوب (الأكتر الأول) للأزرار السريعة - his customers' areas (most first), quick chips
-  customerTypes: string[]; // محل / سوبر ماركت / موزع / أخرى
+  areas: string[]; // مناطق عملاء خط المندوب (الأكتر الأول) - his route customers' areas (most first)
+  allAreas?: string[]; // كل المناطق (Territories في ERPNext) - every area (the ERPNext Territories)
+  customerTypes: string[]; // "جملة" / "قطاعي"
   quickQty: number[];
   companyName: string;
   thanks: string;

@@ -39,9 +39,10 @@ export function changedFields(was: EditValues, now: EditValues): { fields: Draft
   return { fields, route: now.route !== was.route ? now.route : null };
 }
 
-export default function CustomerEditForm({ initial, areas, moves, mode, busy, error, onSave, onCancel }: {
+export default function CustomerEditForm({ initial, areas, routeAreas, moves, mode, busy, error, onSave, onCancel }: {
   initial: EditValues;
   areas: string[];
+  routeAreas?: (route: string) => string[]; // مناطق الخط (بتظهر الأول) - the route's areas (shown first)
   moves?: MoveApi;
   mode: "edit" | "create";
   busy: boolean;
@@ -86,7 +87,14 @@ export default function CustomerEditForm({ initial, areas, moves, mode, busy, er
         </div>
         <div>
           <label className={label}>المنطقة (الحي / القرية — مش المحافظة)</label>
-          <AreaCombobox value={v.area} areas={areas} onChange={(a) => set("area", a)} onCreate={(a) => set("area", a)} />
+          <AreaCombobox
+            value={v.area}
+            areas={areas}
+            routeAreas={routeAreas?.(v.route)}
+            onChange={(a) => set("area", a)}
+            inputClassName={input}
+            freeText
+          />
         </div>
         <div>
           <label className={label}>المحافظة</label>
@@ -107,7 +115,7 @@ export default function CustomerEditForm({ initial, areas, moves, mode, busy, er
                 aria-pressed={v.segment === seg}
                 className={`flex-1 rounded-xl border px-3 py-2 text-[15px] font-bold ${v.segment === seg ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-background text-gray-300 hover:bg-white/5"}`}
               >
-                {seg === "جملة" ? "🏬 جملة" : "🛒 قطاعي"}
+                {seg === "جملة" ? "🏪 جملة" : "🛒 قطاعي"}
               </button>
             ))}
           </div>

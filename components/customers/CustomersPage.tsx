@@ -1716,6 +1716,16 @@ export default function CustomersPage() {
       undo: (id: string) => void postBasket({ action: "undraft", ids: [id], by: reviewerName() }),
     };
   }, [data, basketData, postBasket, basketIds, staged]);
+  // 📍 مناطق الخط (الأكتر عملاء الأول) - فوق في خانة المنطقة - a route's areas (most customers first), on top in the area field
+  const routeAreas = useCallback(
+    (key: string): string[] => {
+      const list = key === MOVE_DIST ? distributors : key === MOVE_FACTORY ? all.filter((r) => !r.isDistributor && r.repId === null) : byRoute.get(key) ?? [];
+      const n = new Map<string, number>();
+      for (const r of list) if (r.area) n.set(r.area, (n.get(r.area) ?? 0) + 1);
+      return Array.from(n).sort((a, b) => b[1] - a[1]).map(([a]) => a);
+    },
+    [distributors, all, byRoute]
+  );
   // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
   const moveApi: MoveApi = useMemo(() => {
     const label = (k: string) =>
@@ -2932,7 +2942,7 @@ export default function CustomersPage() {
           onNoteSaved={onNoteSaved}
           onClose={closeCustomer}
           startEditing={editOnOpen}
-          edit={basketData?.enabled ? { areas: draftApi.areas, moves: moveApi, routeKey: moveApi.keyOf(open), onSave: saveCustomer } : undefined}
+          edit={basketData?.enabled ? { areas: draftApi.areas, routeAreas, moves: moveApi, routeKey: moveApi.keyOf(open), onSave: saveCustomer } : undefined}
         />
       )}
       {/* ➕ عميل جديد - a new customer */}
@@ -2945,6 +2955,7 @@ export default function CustomersPage() {
             <CustomerEditForm
               initial={{ name: "", mobile: "", area: "", governorate: "", address: "", segment: newFor === MOVE_DIST ? "جملة" : "قطاعي", route: newFor }}
               areas={draftApi.areas}
+              routeAreas={routeAreas}
               moves={moveApi}
               mode="create"
               busy={creating}

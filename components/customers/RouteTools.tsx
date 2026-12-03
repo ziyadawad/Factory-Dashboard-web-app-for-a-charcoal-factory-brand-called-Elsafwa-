@@ -121,7 +121,7 @@ function FieldInput({ k, value, areas, onChange, onEnter, onCommit, autoFocus = 
         }}
         placeholder="— اختار المنطقة —"
         autoFocus={autoFocus}
-        className={base}
+        inputClassName={`${base} border-cardBorder`}
       />
     );
   }

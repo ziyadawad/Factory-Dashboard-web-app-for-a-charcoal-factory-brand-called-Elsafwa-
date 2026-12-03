@@ -1,14 +1,15 @@
 "use client";
 
-// شاشة "عميل جديد": الاسم، الموبايل (اختياري، مصري)، المنطقة (أزرار من مناطق عملاء المندوب + كتابة)، العنوان بالتفصيل،
-// "حدد موقعي" (GPS اختياري بمعاينة خريطة صغيرة)، ونوع العميل. نفس الاسم أو الموبايل = "العميل ده موجود" ونختاره
-// The "عميل جديد" screen: name, mobile (optional, Egyptian), area (chips from the rep's customers' areas + free text),
+// شاشة "عميل جديد": الاسم، الموبايل (اختياري، مصري)، المنطقة (خانة بحث واحدة: مناطق خطه الأول وبعدين الكل)، العنوان بالتفصيل،
+// "حدد موقعي" (GPS اختياري بمعاينة خريطة صغيرة)، ونوع العميل (🏪 جملة / 🛒 قطاعي). نفس الاسم أو الموبايل = "العميل ده موجود" ونختاره
+// The "عميل جديد" screen: name, mobile (optional, Egyptian), area (one searchable field: his route's areas, then all),
 // detailed address, "حدد موقعي" (optional GPS with a small map preview) and the customer type. Same name or mobile =
 // "العميل ده موجود" with that customer to pick
 import { useState } from "react";
 import { Check, Loader2, LocateFixed, MapPin, Phone, Store, Tag, User, X } from "lucide-react";
 import { RepCustomer, RepNewCustomer, RepOptions } from "@/lib/rep-types";
 import { repFetch, RepFetchError } from "./api";
+import AreaCombobox from "../customers/AreaCombobox";
 
 const EG_MOBILE = /^01[0125]\d{8}$/;
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\D/g, "");
@@ -48,7 +49,7 @@ export default function NewCustomer({
   const [phone, setPhone] = useState("");
   const [area, setArea] = useState("");
   const [address, setAddress] = useState("");
-  const [type, setType] = useState<string>(options.customerTypes[0] ?? "");
+  const [type, setType] = useState<"جملة" | "قطاعي">("قطاعي");
   const [gps, setGps] = useState<Gps | null>(null);
   const [locating, setLocating] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -149,16 +150,17 @@ export default function NewCustomer({
 
         <section className="flex flex-col gap-4 rounded-3xl border border-cardBorder bg-card/80 p-5 shadow-[0_10px_40px_rgba(0,0,0,0.35)]">
           <Field icon={<MapPin size={18} />} label="المنطقة / المدينة" hint="(مطلوب)">
-            {options.areas.length > 0 && (
-              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-                {options.areas.map((a) => (
-                  <button key={a} type="button" onClick={() => setArea(a)} className={chip(area === a)}>
-                    {a}
-                  </button>
-                ))}
-              </div>
-            )}
-            <input value={area} onChange={(e) => setArea(e.target.value)} placeholder="اكتب المنطقة أو اختار من فوق" className={input} />
+            {/* خانة واحدة بتدوّر: مناطق خطك الأول وبعدين كل المناطق، أو «➕ أضف منطقة جديدة» - one searchable field */}
+            <AreaCombobox
+              value={area}
+              routeAreas={options.areas}
+              areas={options.allAreas ?? []}
+              onChange={setArea}
+              placeholder="اكتب المنطقة واختار من القايمة"
+              inputClassName={input}
+              freeText
+              big
+            />
           </Field>
           <Field icon={<Store size={18} />} label="العنوان بالتفصيل" hint="(مطلوب)">
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="الشارع / علامة مميزة" className={input} />
@@ -194,10 +196,10 @@ export default function NewCustomer({
           <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-200">
             <Tag size={18} className="text-brandOrange" /> نوع العميل
           </span>
-          <div className="flex flex-wrap gap-2">
-            {options.customerTypes.map((t) => (
-              <button key={t} type="button" onClick={() => setType(t)} className={chip(type === t)}>
-                {t}
+          <div className="flex gap-2">
+            {(["جملة", "قطاعي"] as const).map((t) => (
+              <button key={t} type="button" onClick={() => setType(t)} aria-pressed={type === t} className={`flex-1 ${chip(type === t)} !h-14 text-[18px]`}>
+                {t === "جملة" ? "🏪 جملة" : "🛒 قطاعي"}
               </button>
             ))}
           </div>

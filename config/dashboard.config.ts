@@ -1155,18 +1155,12 @@ export const dashboardConfig = {
       // InstaPay = the bank accounts (kind "bank"); each is linked to the Mode of Payment whose company default account is it
       customerGroup: "", // مجموعة العميل الجديد لو نوعه ملوش مجموعة تحت (فاضي = الافتراضي) - fallback group (empty = default)
       territory: "", // المنطقة لو المكتوبة مش Territory في ERPNext (فاضي = من غير) - fallback territory (empty = none)
-      // نوع العميل الجديد (أزرار): label = اللي بيظهر، group = Customer Group في ERPNext (لازم تكون موجودة ومش group)
-      // النوع نفسه بيتكتب كمان في "Customer Details". المنطقة المكتوبة = Territory لو فيه واحدة بنفس الاسم، وإلا بتتكتب في
-      // مدينة العنوان بس. العنوان = Address مربوط بالعميل (address_line1 = التفاصيل، city = المنطقة، address_line2 = لينك GPS)
-      // New customer type chips: label shown, group = the ERPNext Customer Group (must exist, not a group node). The type is
-      // also written to "Customer Details". The typed area = the Territory when one has that name, else only the address
-      // city. The address = an Address linked to the customer (line1 = details, city = area, line2 = a GPS link)
-      customerTypes: [
-        { label: "محل", group: "تجزئة" },
-        { label: "سوبر ماركت", group: "تجزئة" },
-        { label: "موزع", group: "كبار العملاء" },
-        { label: "أخرى", group: "" },
-      ] as { label: string; group: string }[],
+      // نوع العميل الجديد = جملة / قطاعي بس (زي الداشبورد) ← Customer Group (leaf): مجموعة بنفس الاسم لو موجودة، وإلا اللي
+      // متربوطة بيه في customers.segmentRule.groups. المنطقة = Territory (الموجودة بعد التوحيد، أو جديدة leaf لما العميل يتحفظ)،
+      // والعنوان = Address مربوط بالعميل (address_line1 = التفاصيل، city = المنطقة، address_line2 = لينك GPS)
+      // The new customer type = wholesale / retail only (like the dashboard) → a leaf Customer Group: one with that exact
+      // name if it exists, else the one mapped in customers.segmentRule.groups. The area = a Territory (the existing one,
+      // normalized, or a new leaf created when the customer is saved); the address = an Address linked to the customer
       country: "Egypt", // الدولة في العنوان (لازم في ERPNext) - the address country (required by ERPNext)
       sessionDays: 30, // الدخول بيفضل 30 يوم - the login lasts 30 days
       pinMaxTries: 5, // رقم غلط 5 مرات = قفل - 5 wrong PINs = locked

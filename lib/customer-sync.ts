@@ -59,6 +59,14 @@ export function groupFor(): Partial<Record<"جملة" | "قطاعي", string>> {
   return out;
 }
 
+// مجموعة العميل لجملة / قطاعي (leaf بس): مجموعة بنفس الاسم لو موجودة، وإلا المتربوطة بيه في segmentRule.groups
+// The customer group for wholesale / retail (leaves only): a group with that exact name if one exists, else the one mapped
+// to it in segmentRule.groups (كبار العملاء = جملة، تجزئة = قطاعي)
+export function segmentGroup(seg: "جملة" | "قطاعي", leaves: Set<string>): string | null {
+  const mapped = Object.entries(cfg.segmentRule.groups).filter(([, s]) => s === seg).map(([g]) => g);
+  return [seg, ...mapped].find((g) => leaves.has(g)) ?? null;
+}
+
 // ===== اللي بيتحتاج من ERPNext مرة واحدة - what is needed from ERPNext once =====
 type Ctx = {
   territories: Map<string, string>; // بعد التوحيد ← الاسم - normalized → name
@@ -124,6 +132,18 @@ async function ensureTerritory(ctx: Ctx, area: string, changes: Change[]): Promi
     p.then((n) => ctx.territories.set(key, n)).catch(() => ctx.creating.delete(key));
   }
   return p;
+}
+
+// المنطقة ← Territory (leaf تحت All Territories): الموجودة بنفس الكتابة بعد التوحيد، أو بتتعمل جديدة. المحافظة مش منطقة = ""
+// An area → a Territory (a leaf under All Territories): the existing one (normalized), or a new one. A governorate = ""
+export async function ensureAreaTerritory(area: string): Promise<{ name: string; created: boolean }> {
+  const a = area.replace(/\s+/g, " ").trim();
+  if (!a || isGovernorate(a)) return { name: "", created: false };
+  const all = await list<{ name: string }>("Territory", { fields: ["name"], filters: [["is_group", "=", 0]] });
+  const ctx = { territories: new Map(all.map((t) => [normalizeArabic(t.name), t.name])), creating: new Map() } as unknown as Ctx;
+  const changes: Change[] = [];
+  const name = await ensureTerritory(ctx, a, changes);
+  return { name, created: changes.length > 0 };
 }
 
 // القيم بعد التنضيف: المحافظة اللي اتكتبت في المنطقة بتروح للمحافظة - cleaned values: a governorate typed as the area goes to the governorate
@@ -557,11 +577,11 @@ export async function createCustomer(input: DraftFields & { name: string }, by: 
     const { fields } = cleanFields(input);
     const territory = fields.area ? await ensureTerritory(ctx, fields.area, res.changes) : "";
     // المجموعة وقت الإنشاء بس (لسه مفيش فواتير يتنسخ عليها) - the group at creation only (no invoices to copy onto yet)
-    const group = groupFor()[(fields.segment as "جملة" | "قطاعي") || "قطاعي"];
+    const group = segmentGroup((fields.segment as "جملة" | "قطاعي") || "قطاعي", ctx.groups);
     const doc = await erpInsert<{ name: string }>("Customer", {
       customer_name: name,
       customer_type: "Company",
-      ...(group && ctx.groups.has(group) && !ctx.groupNodes.has(group) ? { customer_group: group } : {}),
+      ...(group ? { customer_group: group } : {}),
       ...(territory ? { territory } : {}),
     });
     res.id = doc.name;

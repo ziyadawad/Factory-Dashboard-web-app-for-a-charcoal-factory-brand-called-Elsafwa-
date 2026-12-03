@@ -21,6 +21,7 @@ export type PanelEdit = {
   areas: string[];
   moves?: MoveApi;
   routeKey: string; // الخط الحالي (مفتاح النقل) - the current route (the move key)
+  routeAreas?: (route: string) => string[]; // مناطق الخط (بتظهر الأول في المنطقة) - the route's areas (first in the area list)
   // بيرجع رسالة غلط أو null لو اتحفظ - returns an error message, or null when saved
   onSave: (row: CustomerRow, was: EditValues, now: EditValues) => Promise<string | null>;
 };
@@ -233,6 +234,7 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
                 key={row.id}
                 initial={initial}
                 areas={edit.areas}
+                routeAreas={edit.routeAreas}
                 moves={edit.moves}
                 mode="edit"
                 busy={saving}
