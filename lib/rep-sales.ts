@@ -102,10 +102,18 @@ async function prices(codes: string[], fresh = false): Promise<Map<string, { rat
       fields: ["item_code", "price_list_rate", "uom", "valid_from"],
       order_by: "valid_from asc",
     });
+    // وحدة المخزن لكل صنف: سعر بوحدة تانية (زي «كيس» جوه الباكت) مش سعر الباكت - each item's stock unit: a price in another
+    // unit (e.g. a single «كيس» inside the packet) is not the packet price
+    const units = new Map(
+      (await list<{ name: string; stock_uom: string }>({ doctype: "Item", filters: [["name", "in", codes]], fields: ["name", "stock_uom"], limit_page_length: 0 })).map((i) => [i.name, i.stock_uom])
+    );
     const today = erpToday();
     const map = new Map<string, { rate: number; uom: string }>();
     // الأحدث اللي بدأ خلاص يكسب - the latest one already valid wins
-    for (const r of rows) if (!r.valid_from || r.valid_from <= today) map.set(r.item_code, { rate: num(r.price_list_rate), uom: r.uom ?? "" });
+    for (const r of rows) {
+      if (r.uom && units.get(r.item_code) && r.uom !== units.get(r.item_code)) continue;
+      if (!r.valid_from || r.valid_from <= today) map.set(r.item_code, { rate: num(r.price_list_rate), uom: r.uom ?? "" });
+    }
     return map;
   };
   return fresh ? load() : pricesCache(codes.join("|"), load);
