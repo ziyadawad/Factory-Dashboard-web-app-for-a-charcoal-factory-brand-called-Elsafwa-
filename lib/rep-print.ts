@@ -68,6 +68,13 @@ type Usb = { requestDevice: (o: unknown) => Promise<UsbDevice>; getDevices: () =
 
 const nav = () => (typeof navigator === "undefined" ? {} : (navigator as unknown as { bluetooth?: Bluetooth; usb?: Usb }));
 export const bluetoothSupported = () => !!nav().bluetooth;
+// آيفون / آيباد (الآيباد الجديد بيقول إنه ماك، فبنشوف اللمس) - iPhone / iPad (new iPads report a Mac, so check touch)
+export function isIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+// آيفون من غير Web Bluetooth (Safari / Chrome) = لازم Bluefy - an iPhone without Web Bluetooth = needs Bluefy
+export const needsBluefy = () => isIOS() && !bluetoothSupported();
 export const usbSupported = () => !!nav().usb;
 
 // خدمات BLE المشهورة في الطابعات الحرارية - well-known BLE services of thermal printers
@@ -115,7 +122,7 @@ async function usbLink(device: UsbDevice): Promise<Link> {
 export async function pickPrinter(kind: PrinterKind): Promise<SavedPrinter> {
   if (kind === "bluetooth") {
     const bt = nav().bluetooth;
-    if (!bt) throw new Error("المتصفح ده مفيهوش Bluetooth — استخدم Chrome على أندرويد");
+    if (!bt) throw new Error(isIOS() ? "عشان تطبع من الآيفون: افتح الأبلكيشن من متصفح Bluefy" : "المتصفح ده مفيهوش Bluetooth — استخدم Chrome على أندرويد");
     const device = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
     link = await bluetoothLink(device);
     const saved = { kind, id: device.id, name: device.name || "طابعة Bluetooth" };
@@ -146,7 +153,8 @@ async function ensureLink(): Promise<Link> {
   if (saved.kind === "bluetooth") {
     const devices = (await nav().bluetooth?.getDevices?.().catch(() => [])) ?? [];
     const device = devices.find((d) => d.id === saved.id);
-    if (!device) throw new NoPrinterError("وصّل الطابعة تاني (اضغط \"اختار طابعة\")");
+    // Bluefy (آيفون) مش بيفتكر الطابعة بعد ما الصفحة تتقفل - Bluefy (iPhone) doesn't remember the printer after a reload
+    if (!device) throw new NoPrinterError("وصّل الطابعة تاني (اضغط \"اختار طابعة\" في الإعدادات)");
     link = await bluetoothLink(device);
     return link;
   }
@@ -167,13 +175,18 @@ async function send(bytes: Uint8Array) {
     return;
   }
   // BLE: حتت صغيرة (أغلب الطابعات 20–180 بايت) مع راحة صغيرة عشان البافر ميفيضش - small chunks with a pause so the buffer never overflows
-  const size = l.ch.properties.writeWithoutResponse ? 180 : 100;
+  // الآيفون (Bluefy): الـ MTU غالبا 185 فالحتة ≤ 180، وراحة أطول بعد كل حتة (iOS بيرمي الكتابة من غير رد لو الطابور اتملا)
+  // iPhone (Bluefy): the MTU is usually 185, so chunks ≤ 180, and a longer pause after each one (iOS drops writes without
+  // response when its queue is full)
+  const ios = isIOS();
+  const noResponse = l.ch.properties.writeWithoutResponse && !!l.ch.writeValueWithoutResponse;
+  const size = ios ? (noResponse ? 180 : 160) : noResponse ? 180 : 100;
+  const pause = ios ? (noResponse ? 30 : 8) : noResponse ? 12 : 0;
   for (let i = 0; i < bytes.length; i += size) {
     const part = bytes.slice(i, i + size);
-    if (l.ch.properties.writeWithoutResponse && l.ch.writeValueWithoutResponse) {
-      await l.ch.writeValueWithoutResponse(part);
-      await sleep(12);
-    } else await l.ch.writeValue(part);
+    if (noResponse) await l.ch.writeValueWithoutResponse!(part);
+    else await l.ch.writeValue(part);
+    if (pause) await sleep(pause);
   }
 }
 

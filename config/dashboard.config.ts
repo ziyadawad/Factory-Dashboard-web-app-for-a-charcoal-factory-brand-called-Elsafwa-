@@ -1162,6 +1162,12 @@ export const dashboardConfig = {
       // name if it exists, else the one mapped in customers.segmentRule.groups. The area = a Territory (the existing one,
       // normalized, or a new leaf created when the customer is saved); the address = an Address linked to the customer
       country: "Egypt", // الدولة في العنوان (لازم في ERPNext) - the address country (required by ERPNext)
+      // 🍏 الآيفون: Safari / Chrome مفيهمش Web Bluetooth، فالطباعة من متصفح Bluefy. {url} = رابط التطبيق (/rep)
+      // iPhone: Safari / Chrome have no Web Bluetooth, so printing goes through the Bluefy browser. {url} = the app link (/rep)
+      bluefy: {
+        appStore: "https://apps.apple.com/app/id1492822055",
+        openLink: "bluefy://open?url={url}", // لو الرابط ده مافتحش Bluefy غيّر الشكل هنا - if this doesn't open Bluefy, change the format here
+      },
       sessionDays: 30, // الدخول بيفضل 30 يوم - the login lasts 30 days
       pinMaxTries: 5, // رقم غلط 5 مرات = قفل - 5 wrong PINs = locked
       pinLockMinutes: 15,
