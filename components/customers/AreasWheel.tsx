@@ -109,6 +109,25 @@ function insideFont(s: AreaSlice, span: number, r: number, ri: number): number |
   return null;
 }
 
+// ترتيب الحلقة: الأكبر الأول من الساعة 12 مع عقارب الساعة، والصغيرين (1–2 عميل) متوزعين بين الكبار بالتساوي (مش متكومين في حتة)
+// The ring order: biggest first from 12 o'clock clockwise, the tiny ones (1–2 customers) spread evenly between the bigger ones
+export function ringOrder(slices: AreaSlice[]): AreaSlice[] {
+  const sorted = slices.slice().sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "ar"));
+  const big = sorted.filter((s) => s.count > 2);
+  const tiny = sorted.filter((s) => s.count <= 2);
+  if (big.length === 0 || tiny.length === 0) return sorted;
+  // كل فجوة بين كبيرتين بتاخد نصيبها بالتساوي (1–2 صغيرة)، مش بالزاوية (عشان متتكومش ورا شريحة ضخمة)
+  // Every gap between two bigger slices gets an equal share (1–2 tiny ones) - by index, not by angle (no burst behind a huge slice)
+  const out: AreaSlice[] = [];
+  let t = 0;
+  big.forEach((b, i) => {
+    out.push(b);
+    const upto = Math.round(((i + 1) * tiny.length) / big.length);
+    while (t < upto) out.push(tiny[t++]);
+  });
+  return out;
+}
+
 // العمود: الكلام مترتب بالارتفاع، وكل واحد تحت اللي قبله بمسافة سطره؛ لو عدّى تحت بيترفع لفوق - a column: by height, no overlap
 function stack(items: { key: string; y: number; h: number }[], top: number, bottom: number): Map<string, number> {
   const list = items.slice().sort((a, b) => a.y - b.y);
@@ -164,95 +183,115 @@ type DonutProps = {
   onSelect: (key: string, pointerType: string) => void;
   onNeedHeight: (h: number) => void; // الارتفاع اللازم عشان الكلام اللي برّه يدخل - the height the outside labels need
 };
-const COL_GAP = 30; // المسافة بين الحلقة وعمود الكلام اللي برّه - the gap between the ring and an outside label column
+const STUB = 16; // الخط بيطلع 16 بكسل على نفس الزاوية - the leader goes 16 px out radially
+const BEND_GAP = 24; // خط الكوع: برّه أبعد كوع (r + 16) - the bend column: beyond the farthest elbow (r + 16)
+const LABEL_GAP = 38; // من حرف الحلقة لأول الكلام - from the ring edge to the label
 const EDGE = 8; // هامش من حرف الصندوق - margin from the box edge
 function Donut({ slices, total, w, h, glow, activeKey, center, onHover, onSelect, onNeedHeight }: DonutProps) {
   const reduced = useReducedMotion();
   const spin = W.spin !== false && !reduced;
 
   // كله ثابت (الحلقة الكبيرة مش بتلف): نص القطر، مقاس كلام كل شريحة، وأماكن العمودين - all static (the big ring doesn't turn)
+  // خطوط الكلام اللي برّه: من نص حرف الشريحة الخارجي، 16 بكسل لبرّه على نفس الزاوية، وبعدين أفقي لبرّه لحد "خط الكوع" (برّه
+  // الدايرة كلها)، وبعدها لمسة قصيرة لمكان الكلام. الأفقي لبرّه عمره ما بيدخل الدايرة، والعمود مترتب بنفس ترتيب ارتفاع الكوع،
+  // فالخطوط عمرها ما بتتقاطع ولا بتعدّي على الدونت
+  // Outside leaders: from the middle of the slice's outer edge, 16 px out radially, then horizontally outwards to the "bend
+  // column" (fully outside the ring), then a short jog to the label. Going horizontally outwards never enters the circle and
+  // each column keeps the elbows' vertical order, so leaders never cross each other nor the donut
   const layout = useMemo(() => {
     const cx = w / 2;
     const cy = h / 2;
     const spanOf = (s: AreaSlice) => (total > 0 ? (s.count / total) * 360 : 0);
-    const build = (order: AreaSlice[], r: number, px: number, offset: number) => {
+    const order = ringOrder(slices);
+    const fromVertical = (mid: number) => Math.min(mid % 180, 180 - (mid % 180)); // البعد عن 12 / 6 - the distance from 12 / 6 o'clock
+    const build = (r: number, px: number) => {
       const ri = r * RI_SHARE;
-      let at = offset;
+      let at = 0;
       const g = order.map((s) => {
         const span = spanOf(s);
         const item = { s, a0: at, span, mid: at + span / 2, fs: insideFont(s, span, r, ri) };
         at += span;
         return item;
       });
+      const lh = px + 6; // سطر + 6 بكسل - a line + 6 px
       const outer = g
         .filter((x) => x.fs === null)
         .map((x) => {
-          const right = Math.sin((x.mid * Math.PI) / 180) >= 0;
-          const [, ay] = pt(cx, cy, r + 16, x.mid);
-          const cw = String(x.s.count).length * px * 0.62; // عرض الرقم - the count's width
-          return { key: x.s.key, mid: x.mid, right, ay, px, cw, w: cw + 8 + textW(labelText(x.s), px), h: px * (px <= 12 ? 1.3 : 1.45) };
+          const [ex, ey] = pt(cx, cy, r + STUB, x.mid);
+          const text = `${labelText(x.s)} · ${formatNumber(x.s.count)}`;
+          return { key: x.s.key, mid: x.mid, right: Math.sin((x.mid * Math.PI) / 180) >= 0, moved: false, stub: STUB, ex, ey, px, h: lh, w: textW(text, px) };
         });
+      // جنب زحمة: الزيادة تروح للناحية التانية بس لو شريحتها قريبة من فوق / تحت (≤ 25°)، الأقرب للرأسي الأول، والخط بتاعها
+      // بيطلع لفوق الحلقة كلها (فوق أكواع الباقيين) قبل ما يروح أفقي
+      // A crowded side: extras go to the other side only when their slice is near the top / bottom (≤ 25°), closest to
+      // vertical first; their stub rises above the whole ring (above every other elbow) before going across
+      const room = h - 2 * EDGE;
+      const used = (side: boolean) => outer.filter((o) => o.right === side).reduce((t, o) => t + o.h, 0);
+      const levels = { top: 0, bottom: 0 };
+      for (const side of [true, false]) {
+        const cands = outer.filter((o) => o.right === side && fromVertical(o.mid) <= 25).sort((a, b) => fromVertical(a.mid) - fromVertical(b.mid));
+        for (const o of cands) {
+          if (used(side) <= room) break;
+          if (used(!side) + o.h > room) break;
+          const top = Math.cos((o.mid * Math.PI) / 180) > 0;
+          const lift = r + STUB + 4 + 6 * levels[top ? "top" : "bottom"];
+          if (lift > h / 2 - EDGE) break;
+          const cos = Math.max(0.2, Math.cos((fromVertical(o.mid) * Math.PI) / 180));
+          o.stub = lift / cos - r;
+          [o.ex, o.ey] = pt(cx, cy, r + o.stub, o.mid);
+          o.right = !side;
+          o.moved = true;
+          levels[top ? "top" : "bottom"] += 1;
+        }
+      }
       return { r, ri, g, outer };
     };
-    // أكبر حلقة: جوه الارتفاع (بمسافة للهالة) وتسيب جنبها مكان لأعرض كلام برّه - the biggest ring within the height that leaves room for the widest outside label
-    const fit = (order: AreaSlice[], px: number, offset: number) => {
-      let r = Math.max(40, h / 2 - 16);
-      let b = build(order, r, px, offset);
+    // أكبر حلقة: جوه الارتفاع وتسيب جنبها مكان لأعرض كلام برّه - the biggest ring within the height that leaves room for the widest outside label
+    const fit = (px: number, gap: number) => {
+      let r = Math.max(40, h / 2 - 22);
+      let b = build(r, px);
       for (let k = 0; k < 5; k++) {
         const widest = Math.max(0, ...b.outer.map((o) => o.w));
-        r = Math.max(40, Math.min(h / 2 - 16, cx - COL_GAP - widest - EDGE));
-        b = build(order, r, px, offset);
+        r = Math.max(40, Math.min(h / 2 - 22, cx - gap - widest - EDGE));
+        b = build(r, px);
       }
       return b;
     };
-    // ترتيب الحلقة: الصغيرين (اللي كلامهم برّه) نصين، واحد متوسط على 3 والتاني على 9، والكبار فوق وتحت. كده خطوط الكلام قصيرة
-    // وأفقي تقريبا ومش بتعدّي على الشرايح - Ring order: the tiny slices (outside labels) in two halves centered at 3 and 9
-    // o'clock, the big ones at the top and bottom, so leaders stay short, nearly horizontal and never cross the slices
-    const arrange = (px: number): { order: AreaSlice[]; offset: number } => {
-      const probe = fit(slices, px, 0);
-      const outKeys = new Set(probe.outer.map((o) => o.key));
-      const tiny = slices.filter((s) => outKeys.has(s.key));
-      const big = slices.filter((s) => !outKeys.has(s.key));
-      if (tiny.length === 0) return { order: slices, offset: 0 };
-      // الصغيرين بالتبادل (عشان النصين يبقوا قد بعض) - tiny ones alternated (two equal halves)
-      const t1 = tiny.filter((_, i) => i % 2 === 0);
-      const t2 = tiny.filter((_, i) => i % 2 === 1);
-      const sum = (l: AreaSlice[]) => l.reduce((t, s) => t + spanOf(s), 0);
-      // الكبار: B2 (تحت) لحد ما مركز T2 ييجي على 270 تقريبا، والباقي B1 (فوق) - big ones: B2 (bottom) until T2's center is near 270, the rest B1 (top)
-      const target = 180 - (sum(t1) + sum(t2)) / 2;
-      const b1: AreaSlice[] = [];
-      const b2: AreaSlice[] = [];
-      let acc = 0;
-      for (const s of big) {
-        if (acc + spanOf(s) / 2 <= target) {
-          b2.push(s);
-          acc += spanOf(s);
-        } else b1.push(s);
-      }
-      // B1 فوق متقسمة نصين حوالين الصفر، T1 يمين، B2 تحت، T2 شمال - B1 split around the top, T1 right, B2 bottom, T2 left
-      const order = [...b1, ...t1, ...b2, ...t2];
-      return { order, offset: 90 - (sum(b1) + sum(t1) / 2) };
-    };
     const fits = (b: ReturnType<typeof build>) =>
       [true, false].every((side) => b.outer.filter((o) => o.right === side).reduce((t, o) => t + o.h, 0) <= h - 2 * EDGE);
-    let best = build(slices, 40, 16, 0);
-    let order = slices;
-    for (const px of [16, 14.5, 13, 12, 11, 10]) {
-      const a = arrange(px);
-      order = a.order;
-      best = fit(order, px, a.offset);
-      if (fits(best)) break;
+    // اللمسة الأخيرة (من خط الكوع للكلام) بتعرض لما العمود يتفرد كتير، عشان الخطوط تبان منفصلة (مش حزمة رأسية)
+    // The last jog (bend column → label) widens when a column has to spread a lot, so leaders read apart (not a vertical bundle)
+    const place = (gap: number) => {
+      let b = fit(16, gap);
+      for (const px of [16, 14.5, 13, 12, 11, 10]) {
+        b = fit(px, gap);
+        if (fits(b)) break;
+      }
+      const yR = stack(b.outer.filter((o) => o.right).map((o) => ({ key: o.key, y: o.ey, h: o.h })), EDGE, h - EDGE);
+      const yL = stack(b.outer.filter((o) => !o.right).map((o) => ({ key: o.key, y: o.ey, h: o.h })), EDGE, h - EDGE);
+      const shift = Math.max(0, ...b.outer.map((o) => Math.abs(((o.right ? yR : yL).get(o.key) ?? o.ey) - o.ey)));
+      return { b, yR, yL, shift };
+    };
+    let labelGap = LABEL_GAP;
+    let p = place(labelGap);
+    // العرض الفاضي جنب الحلقة (لما الحلقة محدودة بالارتفاع) بيتاخد للمسة من غير ما الحلقة تصغر؛ وإلا لحد 56 بكسل
+    // The free width beside the ring (when the ring is height-bound) goes to the jog without shrinking the ring; else up to 56 px
+    const widest = Math.max(0, ...p.b.outer.map((o) => o.w));
+    const slack = cx - p.b.r - widest - EDGE - BEND_GAP;
+    const jog = Math.round(Math.min(240, Math.max(56, slack), Math.max(LABEL_GAP - BEND_GAP, p.shift * 0.5)));
+    if (BEND_GAP + jog > labelGap) {
+      labelGap = BEND_GAP + jog;
+      p = place(labelGap);
     }
-    const yR = stack(best.outer.filter((o) => o.right).map((o) => ({ key: o.key, y: o.ay, h: o.h })), EDGE, h - EDGE);
-    const yL = stack(best.outer.filter((o) => !o.right).map((o) => ({ key: o.key, y: o.ay, h: o.h })), EDGE, h - EDGE);
+    const { b: best, yR, yL } = p;
     // لو مش داخلين حتى بأصغر خط: الصندوق بيطول (الصفحة بتسكرول) بدل ما الكلام يتقص أو يغطي - still too tall: the box grows (the page scrolls)
     const need = Math.ceil(Math.max(...[true, false].map((side) => best.outer.filter((o) => o.right === side).reduce((t, o) => t + o.h, 0)), 0) + 2 * EDGE);
-    // الألوان بترتيب الحلقة الجديد (مفيش شريحتين جنب بعض بنفس اللون) - colors in the final ring order (no two neighbours alike)
-    return { ...best, cx, cy, yR, yL, need, colors: areaColors(order) };
+    // الألوان بترتيب الحلقة (مفيش شريحتين جنب بعض بنفس اللون) - colors in the ring order (no two neighbours alike)
+    return { ...best, cx, cy, yR, yL, need, labelGap, colors: areaColors(order) };
   }, [slices, total, w, h]);
   useEffect(() => onNeedHeight(layout.need), [layout.need, onNeedHeight]);
 
-  const { cx, cy, r, ri, g, outer, yR, yL, colors } = layout;
+  const { cx, cy, r, ri, g, outer, yR, yL, colors, labelGap } = layout;
   const lift = (key: string, mid: number) => (activeKey === key ? pt(0, 0, 6, mid) : [0, 0]);
   // حلقة الزينة جوه (من غير كلام) - the inner decorative ring (no labels)
   const dOut = Math.max(10, ri - 9);
@@ -305,7 +344,7 @@ function Donut({ slices, total, w, h, glow, activeKey, center, onHover, onSelect
               d={arc(cx, cy, r, ri, x.a0, x.a0 + x.span)}
               transform={`translate(${dx} ${dy})`}
               fill={`url(#aw-l${i})`}
-              fillOpacity={activeKey && activeKey !== x.s.key ? 0.5 : 1}
+              fillOpacity={activeKey && activeKey !== x.s.key ? 0.4 : 1}
               stroke={PAGE_BG}
               strokeWidth={g.length > 1 ? 2 : 0}
               filter={activeKey === x.s.key ? "url(#aw-lift)" : undefined}
@@ -339,7 +378,7 @@ function Donut({ slices, total, w, h, glow, activeKey, center, onHover, onSelect
           const [tx, ty] = pt(cx, cy, (r + ri) / 2, x.mid);
           const fs = x.fs;
           return (
-            <g key={`t-${x.s.key}`} transform={`translate(${tx + dx} ${ty + dy})`} className="pointer-events-none" opacity={activeKey && activeKey !== x.s.key ? 0.45 : 1} filter="url(#aw-shadow)">
+            <g key={`t-${x.s.key}`} transform={`translate(${tx + dx} ${ty + dy})`} className="pointer-events-none" opacity={activeKey && activeKey !== x.s.key ? 0.4 : 1} filter="url(#aw-shadow)">
               <text textAnchor="middle" y={-fs * 0.15} fontSize={fs} fontWeight={800} fill="#FFFFFF" fontFamily="Cairo, sans-serif">
                 {labelText(x.s)}
               </text>
@@ -349,32 +388,40 @@ function Donut({ slices, total, w, h, glow, activeKey, center, onHover, onSelect
             </g>
           );
         })}
-        {/* الصغيرين برّه: عمودين ثابتين يمين / شمال، بخط بلون الشريحة من طرفها - tiny slices outside: two fixed side columns, leaders in the slice color */}
+        {/* الصغيرين برّه: عمودين يمين / شمال (كل واحد في ناحية شريحته)، بخط كوع بلون الشريحة - tiny slices outside: two side columns (each on its slice's side), elbow leaders in the slice color */}
         {outer.map((o) => {
           const col = colors.get(o.key) ?? FALLBACK;
-          const y = (o.right ? yR : yL).get(o.key) ?? o.ay;
-          const x = o.right ? cx + r + COL_GAP : cx - r - COL_GAP;
-          const [sx, sy] = pt(cx, cy, r + 2, o.mid);
-          const [ex, ey] = pt(cx, cy, r + 14, o.mid);
+          const on = activeKey === o.key;
+          const ly = (o.right ? yR : yL).get(o.key) ?? o.ey;
+          const dir = o.right ? 1 : -1;
+          const bendX = cx + dir * (r + BEND_GAP);
+          const endX = cx + dir * (r + labelGap - 4);
+          const textX = cx + dir * (r + labelGap);
+          const [sx, sy] = pt(cx, cy, r, o.mid);
           const s = slices.find((q) => q.key === o.key)!;
           return (
             <g
               key={`o-${o.key}`}
-              className="cursor-pointer"
-              opacity={activeKey && activeKey !== o.key ? 0.35 : 1}
+              className="cursor-pointer transition-opacity"
+              opacity={activeKey && !on ? 0.4 : 1}
               onClick={() => onSelect(o.key, "mouse")}
               onPointerEnter={() => onHover({ key: o.key, x: -1, y: -1 })}
               onPointerLeave={() => onHover(null)}
             >
-              <path d={`M${sx} ${sy} L${ex} ${ey} L${o.right ? x - 6 : x + 6} ${y}`} fill="none" stroke={col} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
-              <circle cx={sx} cy={sy} r={3.4} fill={col} stroke={PAGE_BG} strokeWidth={1.2} />
-              {/* الرقم جنب الخط، والاسم لوحده RTL (عشان الأسامي اللي فيها أرقام متتلخبطش) - the count next to the leader, the name as its own RTL text */}
-              <text x={x} y={y + o.px * 0.36} textAnchor={o.right ? "start" : "end"} direction="ltr" fontSize={o.px} fontWeight={800} fill="#FDE68A" fontFamily="Cairo, sans-serif" filter="url(#aw-shadow)">
-                {formatNumber(s.count)}
-              </text>
+              <path
+                data-leader={o.key}
+                d={`M${sx} ${sy} L${o.ex} ${o.ey} L${bendX} ${o.ey} L${endX} ${ly}`}
+                fill="none"
+                stroke={col}
+                strokeWidth={on ? 2.5 : 1.5}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              <circle cx={sx} cy={sy} r={on ? 3.6 : 2.8} fill={col} stroke={PAGE_BG} strokeWidth={1} />
+              {/* «الاسم · العدد» ناحية الدونت؛ الاسم معزول (FSI…PDI) عشان الأسامي اللي فيها أرقام - toward the donut; the name isolated for names with digits */}
               <text
-                x={o.right ? x + o.cw + 8 : x - o.cw - 8}
-                y={y + o.px * 0.36}
+                x={textX}
+                y={ly + o.px * 0.36}
                 direction="rtl"
                 textAnchor={o.right ? "end" : "start"}
                 fontSize={o.px}
@@ -383,8 +430,12 @@ function Donut({ slices, total, w, h, glow, activeKey, center, onHover, onSelect
                 fontFamily="Cairo, sans-serif"
                 filter="url(#aw-shadow)"
               >
-                {labelText(s)}
+                <tspan>{`\u2068${labelText(s)}\u2069`}</tspan>
+                <tspan fill="#9CA3AF">{" · "}</tspan>
+                <tspan fill="#FDE68A">{formatNumber(s.count)}</tspan>
               </text>
+              {/* مساحة لمس أكبر للكلام - a bigger hit area for the label */}
+              <rect x={o.right ? textX - 4 : textX - o.w - 4} y={ly - o.h / 2} width={o.w + 8} height={o.h} fill="transparent" />
             </g>
           );
         })}
