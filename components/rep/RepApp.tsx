@@ -5,7 +5,7 @@
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useState } from "react";
-import { LogOut, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowRight, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
 import { RepCustomer, RepInvoiceHit, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
@@ -17,7 +17,7 @@ import RepAvatar from "../RepAvatar";
 import { money, repFetch, RepFetchError, withRecentEdits } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "customers" | "today" | "settings" | "profile";
+type Tab = "new" | "today" | "settings" | "profile";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -276,7 +276,8 @@ export default function RepApp() {
     } catch {}
   };
   // action = زرار في التوست (زي «↶ تراجع») - a button in the toast (e.g. undo)
-  // من 👤 بروفايلي (أكبر المديونين): عملائي بيفتح متدوّر على العميل - from My profile (top debtors): my customers opens searched for him
+  // 👥 عملائي = صفحة جوه 👤 بروفايلي: null = مقفولة، "" = مفتوحة، اسم = مفتوحة متدوّر عليه (من أكبر المديونين)
+  // My customers = a sub-page inside My profile: null = closed, "" = open, a name = open searched for him (top debtors)
   const [customerQuery, setCustomerQuery] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err"; action?: { label: string; run: () => void } } | null>(null);
   useEffect(() => {
@@ -468,7 +469,6 @@ export default function RepApp() {
   const tabs: [Tab, string, string][] = [
     ["profile", "👤", "بروفايلي"],
     ["new", "🧾", "فاتورة جديدة"],
-    ["customers", "👥", "عملائي"],
     ["today", "📋", "فواتيري النهارده"],
   ];
   const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform";
@@ -479,7 +479,7 @@ export default function RepApp() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
-        <button type="button" onClick={() => options && setTab("profile")} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
+        <button type="button" onClick={() => options && (setCustomerQuery(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
           {options && <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير المناديب"}</span>
@@ -520,7 +520,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
+        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-3 px-2">
           {tabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -561,14 +561,19 @@ export default function RepApp() {
           }}
         />
       )}
-      {tab === "customers" && options && <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />}
+      {tab === "profile" && customerQuery !== null && options && (
+        <div className="flex flex-col gap-3">
+          <button type="button" onClick={() => setCustomerQuery(null)} className="flex items-center gap-2 self-start rounded-full border border-white/10 bg-card/80 py-2 ps-3 pe-4 text-[16px] font-extrabold text-gray-100">
+            <ArrowRight size={20} /> 👥 عملائي <span className="font-numbers text-gray-400">({options.customers.length})</span>
+          </button>
+          <MyCustomers key={customerQuery} initialQuery={customerQuery} options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />
+        </div>
+      )}
+      {/* البروفايل بيفضل موجود (مستخبي) تحت صفحة عملائي عشان الرجوع ميحملش تاني - stays mounted (hidden) under the sub-page */}
       {tab === "profile" && (
-        <MyProfile
-          onOpenCustomer={(name) => {
-            setCustomerQuery(name);
-            setTab("customers");
-          }}
-        />
+        <div className={customerQuery !== null ? "hidden" : ""}>
+          <MyProfile customersCount={options?.customers.length ?? null} onOpenCustomers={(name = "") => setCustomerQuery(name)} />
+        </div>
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
       </div>

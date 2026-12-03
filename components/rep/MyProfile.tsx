@@ -51,7 +51,9 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
   none: "bg-background/40 text-gray-600",
 };
 
-export default function MyProfile({ onOpenCustomer }: { onOpenCustomer: (name: string) => void }) {
+// customersCount = عدد عملاء القايمة اللي على الموبايل (null = لسه)؛ onOpenCustomers(اسم) = يفتح 👥 عملائي (متدوّر لو فيه اسم)
+// customersCount = the phone's customer list size (null = not yet); onOpenCustomers(name) = opens My customers (searched)
+export default function MyProfile({ customersCount, onOpenCustomers }: { customersCount: number | null; onOpenCustomers: (name?: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
   const [data, setData] = useState<RepProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -182,7 +184,17 @@ export default function MyProfile({ onOpenCustomer }: { onOpenCustomer: (name: s
 
       {/* 👥 العملاء والمديونية - customers and debt */}
       <div className={`${card} flex flex-col gap-3`}>
-        <p className="text-[18px] font-extrabold text-white">👥 عملائي</p>
+        <div className="flex items-center gap-2">
+          <p className="flex-1 text-[18px] font-extrabold text-white">👥 عملائي</p>
+          <button
+            type="button"
+            disabled={customersCount === null}
+            onClick={() => onOpenCustomers()}
+            className="flex h-11 items-center gap-1.5 rounded-xl bg-brandOrange px-3.5 text-[15px] font-extrabold text-white shadow-[0_6px_20px_rgba(255,122,0,0.35)] disabled:opacity-50"
+          >
+            👥 عملائي <span className="font-numbers">({customersCount ?? "…"})</span> ←
+          </button>
+        </div>
         {!customers ? (
           <p className="text-gray-500">مش قادر يجيب العملاء دلوقتي</p>
         ) : (
@@ -202,7 +214,7 @@ export default function MyProfile({ onOpenCustomer }: { onOpenCustomer: (name: s
               <span className="font-numbers text-[22px] font-extrabold text-statusRed">{money(debt.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
             </div>
             {debt.top.map((c, i) => (
-              <button key={c.name} type="button" onClick={() => onOpenCustomer(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
+              <button key={c.name} type="button" onClick={() => onOpenCustomers(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
                 <span className="font-numbers text-[13px] text-gray-500">{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-white">{c.name}</span>
                 <span className="font-numbers text-[16px] font-extrabold text-statusRed">{money(c.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
