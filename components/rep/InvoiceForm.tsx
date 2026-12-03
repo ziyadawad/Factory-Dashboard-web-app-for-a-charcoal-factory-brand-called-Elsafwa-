@@ -5,7 +5,7 @@
 // "فاتورة جديدة": customer (search, the rep's recent first, new customer), big item cards (+/− and quick quantities,
 // never above the van stock), payment (cash / credit / part), a discount when allowed, and the summary. All taps; typing
 // only in the search
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import { RepCustomer, RepOptions, RepPayMethod, RepPayTarget, RepProduct, RepProductGroup } from "@/lib/rep-types";
@@ -190,9 +190,9 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
   return (
     <div className={`rounded-2xl border p-3 flex flex-col gap-2 ${qty > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${disabled ? "opacity-45" : ""}`}>
       <div className="flex items-center gap-3">
-        <div className="h-16 w-16 shrink-0 rounded-xl bg-white/5 flex items-center justify-center overflow-hidden">
+        <div className="h-[84px] w-[84px] shrink-0 rounded-2xl bg-white/[0.06] p-1 flex items-center justify-center overflow-hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {p.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <span className="text-[30px]">{p.group === "sacks" ? "🛍️" : "📦"}</span>}
+          {p.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <span className="text-[36px]">{p.group === "sacks" ? "🛍️" : "📦"}</span>}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
@@ -264,6 +264,16 @@ export default function InvoiceForm({
   }, [options.products, group]);
 
   const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
+  // طول شريط الحفظ (بيكبر مع سطر الغلط) - the save bar's height (grows with an error line)
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState(96);
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setBarHeight(el.offsetHeight + 12));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
   const partReady = (p: { method: RepPayMethod; target: string | null }) =>
@@ -277,7 +287,7 @@ export default function InvoiceForm({
   const canSave = !!draft.customer && t.lines.length > 0 && !saving && (draft.pay !== "part" || t.paid > 0) && payReady && discountReady;
 
   return (
-    <div className="flex flex-col gap-4 pb-28">
+    <div className="flex flex-col gap-4">
       {/* العميل - the customer */}
       <button type="button" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
         <span className="text-[28px]">👤</span>
@@ -309,7 +319,7 @@ export default function InvoiceForm({
           </button>
         ))}
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
         {shown.length === 0 && <p className="py-6 text-center text-gray-500">مفيش أصناف هنا</p>}
         {shown.map((p) => (
           <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
@@ -658,8 +668,15 @@ export default function InvoiceForm({
         )}
       </div>
 
-      {/* حفظ وطباعة (ثابت تحت) - save and print (fixed at the bottom) */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-cardBorder bg-background/95 backdrop-blur px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {/* مكان بطول شريط الحفظ بالظبط (بيتقاس) عشان ميغطيش آخر كارت - room exactly as tall as the save bar (measured) */}
+      <div aria-hidden style={{ height: barHeight }} />
+      {/* حفظ وطباعة (ثابت فوق شريط التابات على الموبايل، وتحت خالص على الشاشات الواسعة) - save and print (fixed above
+          the phone tab bar; at the very bottom on wide screens) */}
+      <div
+        ref={barRef}
+        style={{ bottom: "var(--rep-tabbar, 0px)" }}
+        className="fixed inset-x-0 z-30 border-t border-white/10 bg-background/90 backdrop-blur-md px-4 pt-3 pb-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      >
         <div className="mx-auto max-w-[560px] flex flex-col gap-2">
           {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
           {!error && overLimit && !discountReady && <p className="text-center text-[15px] font-bold text-statusRed">الخصم أكبر من المسموح</p>}

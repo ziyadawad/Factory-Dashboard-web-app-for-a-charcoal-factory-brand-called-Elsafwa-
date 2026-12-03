@@ -1024,3 +1024,49 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .dl-truck { animation: none !important; }
   .dl-sack, .dl-dust { animation: none !important; display: none; }
 }
+
+/* ===== تطبيق المناديب: إضاءة هادية وكروت زجاجية - the rep app: ambient light and glassy cards =====
+   CSS بس (transform / opacity) وتدرجات radial بدل blur عشان الموبايلات الضعيفة؛ "حركة أقل" = ثابتة
+   CSS only (transform / opacity) and radial gradients instead of blur for low-end phones; reduced motion = still */
+.rep-app {
+  --rep-tabbar: calc(68px + env(safe-area-inset-bottom));
+}
+@media (min-width: 768px) {
+  .rep-app {
+    --rep-tabbar: 0px;
+  }
+}
+.rep-glow-top {
+  background: radial-gradient(closest-side, rgba(255, 122, 0, 0.32), rgba(255, 122, 0, 0.1) 55%, transparent);
+  animation: rep-breathe 7s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+.rep-glow-bottom {
+  background: radial-gradient(closest-side, rgba(47, 128, 237, 0.18), transparent);
+}
+@keyframes rep-breathe {
+  0%, 100% { opacity: 0.65; transform: translateX(-50%) scale(0.94); }
+  50% { opacity: 1; transform: translateX(-50%) scale(1.04); }
+}
+/* الكروت: شفافة غامقة، حرف فاتح رفيع، ضل هادي - the cards: translucent dark, a thin light edge, a soft shadow */
+.rep-app .bg-card\/80 {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015)), rgba(20, 26, 42, 0.62);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.rep-tab-in {
+  animation: rep-tab-in 220ms ease-out; /* بدون fill: بعد ما يخلص مفيش stacking context (الـ dialogs تفضل فوق التابات) */
+}
+@keyframes rep-tab-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.rep-tab-line {
+  box-shadow: 0 0 12px 2px rgba(255, 122, 0, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rep-glow-top,
+  .rep-tab-in {
+    animation: none;
+  }
+}

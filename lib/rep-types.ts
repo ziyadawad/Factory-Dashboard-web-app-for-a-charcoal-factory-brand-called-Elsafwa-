@@ -34,6 +34,8 @@ export interface RepInfo {
   id: string;
   name: string;
   van: string;
+  color?: string; // لون الخط (حلقة الصورة) - the route color (the photo ring)
+  route?: string | null; // "خط 2"
   // حدود الخصم للمندوب ده، وmanagerApproval = فيه MANAGER_PIN (المدير يوافق على أكبر من الحد)
   // This rep's discount limits; managerApproval = MANAGER_PIN is set (the manager may approve above the limit)
   discount: { enabled: boolean; maxPercent: number; maxAmount: number; reasons: string[]; managerApproval: boolean };

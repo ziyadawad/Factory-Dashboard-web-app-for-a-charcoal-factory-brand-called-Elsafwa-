@@ -259,7 +259,11 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
   // الأخيرين من خطه بس - the recent ones from his route only
   const recent = recentAll.filter((id) => route.ids.has(id));
   return {
-    rep: { id: rep.id, name: rep.name, van: rep.van, discount: discountRules(rep) },
+    rep: {
+      id: rep.id, name: rep.name, van: rep.van, discount: discountRules(rep),
+      color: (dashboardConfig.customers.repColors as Record<string, string>)[rep.id] ?? "#FF7A00",
+      route: dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name ?? null,
+    },
     payTargets: pay,
     today: erpToday(),
     products: items.map((i) => ({ ...i, rate: priceMap.get(i.code)?.rate ?? null, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0) })),

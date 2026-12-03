@@ -5,8 +5,8 @@
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useState } from "react";
-import { LogOut, RefreshCw } from "lucide-react";
-import OperatorShell from "../operator/OperatorShell";
+import { LogOut, RefreshCw, Settings, X } from "lucide-react";
+import RepShell from "./RepShell";
 import { RepCustomer, RepInvoiceHit, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
@@ -260,6 +260,21 @@ export default function RepApp() {
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   const [install, setInstall] = useState<InstallEvent | null>(null);
+  // شريط "ضيف التطبيق" اتقفل؟ (بيتفتكر على الموبايل) - the install banner dismissed? (remembered on the phone)
+  const [installHidden, setInstallHidden] = useState(true);
+  useEffect(() => {
+    try {
+      setInstallHidden(window.localStorage.getItem("elsafwa:rep:install-hidden") === "1");
+    } catch {
+      setInstallHidden(false);
+    }
+  }, []);
+  const hideInstall = () => {
+    setInstallHidden(true);
+    try {
+      window.localStorage.setItem("elsafwa:rep:install-hidden", "1");
+    } catch {}
+  };
   // action = زرار في التوست (زي «↶ تراجع») - a button in the toast (e.g. undo)
   // من 👤 بروفايلي (أكبر المديونين): عملائي بيفتح متدوّر على العميل - from My profile (top debtors): my customers opens searched for him
   const [customerQuery, setCustomerQuery] = useState<string | null>(null);
@@ -449,25 +464,33 @@ export default function RepApp() {
     window.location.reload();
   };
 
-  const tabs: [Tab, string][] = [
-    ["new", "🧾 فاتورة جديدة"],
-    ["customers", "👥 عملائي"],
-    ["today", "📋 فواتيري النهارده"],
-    ["settings", "⚙️ الإعدادات"],
-    ["profile", "👤 بروفايلي"],
+  // يمين ← شمال (RTL). ⚙️ الإعدادات بقت زرار فوق - right → left (RTL); settings moved to a top button
+  const tabs: [Tab, string, string][] = [
+    ["profile", "👤", "بروفايلي"],
+    ["new", "🧾", "فاتورة جديدة"],
+    ["customers", "👥", "عملائي"],
+    ["today", "📋", "فواتيري النهارده"],
   ];
+  const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform";
 
   return (
-    <OperatorShell>
-      <header className="flex items-center gap-3 pb-3">
+    <RepShell>
+      <header className="flex items-center gap-2 pb-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/rep/logo-round.png" alt="" className="h-11 w-11 rounded-full" />
+        <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
-        <button type="button" onClick={() => options && setTab("profile")} className="flex min-w-0 flex-1 items-center gap-2.5 text-start" aria-label="بروفايلي">
-          {options && <RepAvatar id={options.rep.id} name={options.rep.name} color="#FF7A00" size={40} />}
+        <button type="button" onClick={() => options && setTab("profile")} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
+          {options && <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[19px] font-extrabold text-white">{options?.rep.name ?? "فواتير المناديب"}</span>
-            <span className="block text-[13px] text-gray-400">{options ? `🚚 ${options.rep.van}` : "…"}</span>
+            <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير المناديب"}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-gray-400">
+              {options?.rep.route && (
+                <span className="shrink-0 whitespace-nowrap rounded-md border px-1 text-[11px] font-black leading-[17px]" style={{ color: options.rep.color, borderColor: `${options.rep.color}99`, background: `${options.rep.color}22` }}>
+                  {options.rep.route}
+                </span>
+              )}
+              <span className="truncate">{options ? `🚚 ${options.rep.van}` : "…"}</span>
+            </span>
           </span>
         </button>
         {queue.length > 0 && (
@@ -475,24 +498,43 @@ export default function RepApp() {
             ⏳ {queue.length}
           </button>
         )}
-        <button type="button" onClick={loadOptions} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="تحديث">
+        <button type="button" onClick={() => (setCustomerQuery(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
+          <Settings size={20} />
+        </button>
+        <button type="button" onClick={loadOptions} className={iconBtn} aria-label="تحديث" title="تحديث">
           <RefreshCw size={20} />
         </button>
-        <button type="button" onClick={logout} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="خروج">
+        <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
           <LogOut size={20} />
         </button>
       </header>
-      {install && (
-        <button type="button" onClick={() => install.prompt().then(() => setInstall(null))} className="mb-3 w-full rounded-xl border border-brandOrange/50 bg-brandOrange/10 py-2 text-[15px] font-bold text-brandOrange">
-          📲 ضيف التطبيق على الشاشة الرئيسية
-        </button>
-      )}
-      <nav className="sticky top-0 z-20 -mx-4 mb-3 grid grid-cols-5 gap-1 bg-background/90 px-4 py-2 backdrop-blur">
-        {tabs.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => (setCustomerQuery(null), setTab(id))} className={`h-12 rounded-xl px-0.5 text-[12px] leading-tight font-extrabold ${tab === id ? "bg-brandOrange text-white" : "border border-cardBorder bg-card/80 text-gray-300"}`}>
-            {label}
+      {install && !installHidden && (
+        <div className="mb-3 flex items-center gap-1 rounded-full border border-brandOrange/40 bg-brandOrange/10 ps-3 pe-1 text-[13px] font-bold text-brandOrange">
+          <button type="button" onClick={() => install.prompt().then(() => setInstall(null))} className="flex-1 py-1.5 text-start">
+            📲 ضيف التطبيق على الشاشة الرئيسية
           </button>
-        ))}
+          <button type="button" onClick={hideInstall} aria-label="اقفل" className="flex h-7 w-7 items-center justify-center rounded-full text-brandOrange/80">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
+        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
+          {tabs.map(([id, icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => (setCustomerQuery(null), setTab(id))}
+              className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
+            >
+              <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
+              <span className="text-[12px] font-extrabold leading-tight">{label}</span>
+              <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
+            </button>
+          ))}
+        </div>
       </nav>
       {optionsError && (
         <p className="mb-3 rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[14px] font-bold text-statusAmber">
@@ -500,6 +542,8 @@ export default function RepApp() {
         </p>
       )}
 
+      {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
+      <div key={tab} className="rep-tab-in">
       {tab === "new" &&
         (options ? (
           <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
@@ -518,8 +562,18 @@ export default function RepApp() {
         />
       )}
       {tab === "customers" && options && <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />}
+      {tab === "profile" && (
+        <MyProfile
+          onOpenCustomer={(name) => {
+            setCustomerQuery(name);
+            setTab("customers");
+          }}
+        />
+      )}
+      {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
+      </div>
       {toast && (
-        <div role="status" className={`fixed bottom-5 left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
+        <div role="status" className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
           {toast.text}
           {toast.action && (
             <button
@@ -535,15 +589,6 @@ export default function RepApp() {
           )}
         </div>
       )}
-      {tab === "profile" && (
-        <MyProfile
-          onOpenCustomer={(name) => {
-            setCustomerQuery(name);
-            setTab("customers");
-          }}
-        />
-      )}
-      {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
 
       {duplicate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true">
@@ -570,6 +615,6 @@ export default function RepApp() {
         </div>
       )}
       {receipt && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
-    </OperatorShell>
+    </RepShell>
   );
 }
