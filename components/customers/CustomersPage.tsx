@@ -27,6 +27,8 @@ import CustomerPanel from "./CustomerPanel";
 import GlobalSearch from "./GlobalSearch";
 import MonthPicker from "./MonthPicker";
 import RepAvatar from "../RepAvatar";
+import DistributorLoadingIllustration from "../DistributorLoadingIllustration";
+import FactoryIllustration from "../FactoryIllustration";
 import VanIllustration from "../VanIllustration";
 import InsightsPanel from "./InsightsPanel";
 import AreasWheel, { areaSlices } from "./AreasWheel";
@@ -2061,7 +2063,12 @@ export default function CustomersPage() {
   let body: React.ReactNode = null;
   if (data && !nav.route && !nav.view && !nav.kpi) {
     // ===== الخطوط (الصفحة الرئيسية) - the routes landing =====
-    const noRep = misfits.filter((r) => r.repId === null).length;
+    const factoryList = misfits.filter((r) => r.repId === null);
+    const factoryCard = {
+      count: factoryList.length,
+      bought: factoryList.filter((r) => r.activeMonth).length,
+      packets: factoryList.reduce((t, r) => t + r.month.packets, 0),
+    };
     body = (
       <>
         <div className="shrink-0 flex items-center gap-3">
@@ -2104,48 +2111,63 @@ export default function CustomersPage() {
               })}
             </div>
           </div>
-          {/* على الشمال: الموزعين كارت كبير فوق، وتحته العملاء المش متظبطين (الكل / المناطق / الجودة / التحليل جوه كل خط)
-              On the left: distributors as a big card on top, then the unsettled customers (all / areas / quality /
-              analysis now live inside each route) */}
-          <div className="shrink-0 w-[300px] max-[1599px]:w-[250px] flex flex-col gap-3 max-[1599px]:gap-2">
+          {/* على الشمال: الموزعين كارت كبير فوق (برسمة العربية بتتحمل)، وتحته كارت عملاء المصنع؛ الاتنين بيملوا طول
+              العمود لحد آخر كروت الخطوط. (🛠️ المراجعة جوه كل خط) - On the left: distributors as a big card on top (the
+              loading-truck drawing), the factory customers card under it; together they fill the column down to the route
+              cards' bottom. (🛠️ the review lives inside each route) */}
+          <div className="shrink-0 w-[300px] max-[1599px]:w-[250px] min-h-0 flex flex-col gap-3 max-[1599px]:gap-2">
             <button
               type="button"
               onClick={() => go({ view: "distributors" })}
-              // بياخد الطول اللي فاضل في العمود (لحد آخر كروت الخطوط) - takes the column's remaining height (down to the route cards' bottom)
-              className="flex-1 min-h-0 rounded-2xl border-2 border-cyan-400/60 bg-cyan-400/10 hover:bg-cyan-400/20 px-5 py-6 max-[1599px]:p-3 flex flex-col justify-center gap-4 max-[1599px]:gap-2 text-start transition-colors overflow-hidden"
+              className="flex-[3] min-h-0 rounded-2xl border-2 border-cyan-400/60 bg-cyan-400/10 hover:bg-cyan-400/20 px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-2 flex flex-col gap-2 max-[1599px]:gap-1 text-start transition-colors overflow-hidden"
               style={{ boxShadow: "0 0 26px rgba(6,182,212,0.22)" }}
             >
-              <span className="flex items-center gap-3">
-                <span className="text-[72px] max-[1599px]:text-[40px] leading-none">🚛</span>
-                <span className="text-[30px] max-[1599px]:text-[19px] font-extrabold text-white whitespace-nowrap">الموزعين</span>
+              <span className="shrink-0 flex items-center gap-2">
+                <span className="flex-1 text-[28px] max-[1599px]:text-[19px] font-extrabold text-white whitespace-nowrap">🚛 الموزعين</span>
+                <span className="text-[14px] max-[1599px]:text-[12px] font-bold text-cyan-300 whitespace-nowrap">افتح ←</span>
               </span>
-              <span className="flex flex-col leading-[1.2] gap-1 max-[1599px]:gap-0">
-                <span className="whitespace-nowrap">
-                  <N value={distributors.length} className="text-[54px] max-[1599px]:text-[28px] font-extrabold text-white" />{" "}
-                  <span className="text-[18px] max-[1599px]:text-[14px] text-gray-300 font-bold">موزع</span>
+              <span className="flex-1 min-h-[60px] relative">
+                <DistributorLoadingIllustration color={dashboardConfig.customers.distributorColor} className="absolute inset-0 w-full h-full" />
+              </span>
+              <span className="shrink-0 grid grid-cols-2 gap-2 leading-[1.15]">
+                <span className="flex flex-col items-start">
+                  <N value={distributors.length} className="text-[48px] max-[1599px]:text-[28px] font-extrabold text-white" />
+                  <span className="text-[16px] max-[1599px]:text-[13px] text-gray-300 font-bold">موزع</span>
                 </span>
-                <span className="whitespace-nowrap">
-                  <N value={distributors.reduce((t, r) => t + r.month.packets, 0)} className="text-[54px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />{" "}
-                  <span className="text-[18px] max-[1599px]:text-[14px] text-gray-300 font-bold">باكت الشهر</span>
+                <span className="flex flex-col items-start">
+                  <N value={distributors.reduce((t, r) => t + r.month.packets, 0)} className="text-[48px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />
+                  <span className="text-[16px] max-[1599px]:text-[13px] text-gray-300 font-bold whitespace-nowrap">باكت الشهر</span>
                 </span>
               </span>
-              <span className="text-[15px] font-bold text-cyan-300 max-[1599px]:hidden">افتح الموزعين ←</span>
             </button>
-            {/* 🛠️ المراجعة لكل الخطوط (الناقصين / المشتروش / هيتحذفوا) - the review basket for every route */}
+            {/* 🏭 عملاء المصنع (من غير مندوب) - the factory customers (no rep) */}
             <button
               type="button"
-              onClick={() => go({ kpi: "basket" })}
-              className="rounded-2xl border border-cardBorder bg-card/90 hover:bg-white/[0.06] px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-2 flex items-center gap-3 text-start transition-colors"
+              onClick={() => go({ view: "misfits" })}
+              className="flex-[2] min-h-0 rounded-2xl border-2 border-amber-400/60 bg-amber-400/10 hover:bg-amber-400/20 px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-2 flex flex-col justify-center gap-2 max-[1599px]:gap-1 text-start transition-colors overflow-hidden"
+              style={{ boxShadow: "0 0 26px rgba(245,158,11,0.18)" }}
             >
-              <span className="text-[30px] max-[1599px]:text-[22px] leading-none">🛠️</span>
-              <span className="flex-1 min-w-0">
-                <span className="block text-[16px] max-[1599px]:text-[14px] font-extrabold text-white">المراجعة</span>
-                <span className="block text-[12px] text-gray-500">ناقصين موبايل / منطقة / عنوان · هيتحذفوا</span>
+              <span className="shrink-0 flex items-center gap-2">
+                <FactoryIllustration color="#F59E0B" className="shrink-0 w-[64px] h-[51px] max-[1599px]:w-[44px] max-[1599px]:h-[35px]" />
+                <span className="flex-1 min-w-0 flex flex-col leading-[1.15]">
+                  <span className="text-[22px] max-[1599px]:text-[16px] font-extrabold text-white whitespace-nowrap">عملاء المصنع</span>
+                  <span className="whitespace-nowrap">
+                    <N value={factoryCard.count} className="text-[40px] max-[1599px]:text-[24px] font-extrabold text-white" />{" "}
+                    <span className="text-[15px] max-[1599px]:text-[12px] text-gray-300 font-bold">عميل</span>
+                  </span>
+                </span>
               </span>
-              <N value={basketRows.length} className="text-[28px] max-[1599px]:text-[22px] font-extrabold text-gray-200" />
-            </button>
-            <button type="button" onClick={() => go({ view: "misfits" })} className="self-start text-[12px] text-gray-400 hover:text-gray-200 hover:underline">
-              🏭 عملاء المصنع {formatNumber(noRep)} ←
+              <span className="shrink-0 grid grid-cols-2 gap-2 leading-[1.15]">
+                <span className="flex flex-col items-start">
+                  <N value={factoryCard.bought} className="text-[28px] max-[1599px]:text-[20px] font-extrabold text-statusGreen" />
+                  <span className="text-[14px] max-[1599px]:text-[12px] text-gray-300 font-bold whitespace-nowrap">اشتروا الشهر</span>
+                </span>
+                <span className="flex flex-col items-start">
+                  <N value={factoryCard.packets} className="text-[28px] max-[1599px]:text-[20px] font-extrabold text-brandYellow" />
+                  <span className="text-[14px] max-[1599px]:text-[12px] text-gray-300 font-bold whitespace-nowrap">باكت الشهر</span>
+                </span>
+              </span>
+              <span className="shrink-0 text-[14px] max-[1599px]:text-[12px] font-bold text-amber-300">افتح ←</span>
             </button>
           </div>
         </div>

@@ -980,3 +980,47 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @media (prefers-reduced-motion: reduce) {
   .rep-logo-live, .rep-logo-beat { animation: none !important; }
 }
+
+/* ===== رسمة الموزع: شكاير بتطلع الرامبة وتدخل العربية (دورة 4 ثواني، 3 شكاير بفرق ثلث الدورة)، نطة خفيفة وتراب فحم مع كل
+   شكارة بتنزل (كل 4/3 ثانية، نفس لحظة النزول = 55% من دورة الشكارة) — transform / opacity بس
+   The distributor drawing: sacks up the ramp into the truck (4 s loop, 3 sacks a third apart), a slight bounce and charcoal
+   dust as each lands (every 4/3 s, aligned with the landing = 55% of a sack's loop) — transform / opacity only ===== */
+@keyframes dl-sack {
+  0% { transform: translate(14px, 38px) scale(1.35); opacity: 0; }
+  8% { opacity: 1; }
+  55% { transform: translate(0, 0) scale(1); opacity: 1; }
+  70% { transform: translate(0, -10px) scale(0.7); opacity: 1; }
+  80%, 100% { transform: translate(0, -12px) scale(0.6); opacity: 0; }
+}
+.dl-sack {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  opacity: 0;
+  animation: dl-sack 4s ease-in-out infinite;
+}
+.dl-sack-1 { animation-delay: -1.3333s; }
+.dl-sack-2 { animation-delay: -2.6667s; }
+@keyframes dl-bounce {
+  0%, 62% { transform: translateY(0); }
+  66% { transform: translateY(1.6px); }
+  72% { transform: translateY(-0.6px); }
+  78%, 100% { transform: translateY(0); }
+}
+.dl-truck { animation: dl-bounce 1.3333s linear infinite; }
+@keyframes dl-dust {
+  0%, 62% { transform: translate(0, 0) scale(0.4); opacity: 0; }
+  68% { opacity: 0.7; }
+  100% { transform: translate(var(--dx, -6px), -9px) scale(1.8); opacity: 0; }
+}
+.dl-dust {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: dl-dust 1.3333s ease-out infinite;
+}
+.dl-dust-b { --dx: 7px; }
+.dl-dust-c { --dx: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .dl-truck { animation: none !important; }
+  .dl-sack, .dl-dust { animation: none !important; display: none; }
+}
