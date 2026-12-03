@@ -166,3 +166,58 @@ export interface RepToday {
   invoices: RepTodayInvoice[];
   totals: { count: number; total: number; paid: number; remaining: number };
 }
+
+// 👤 بروفايلي: بيانات المندوب بس (من غير مرتبات) - My profile: only this rep's data (no salary)
+export interface RepProfileDay {
+  date: string;
+  packets: number;
+}
+export interface RepProfileCalendarDay {
+  date: string;
+  status: "present" | "absent" | "off" | "holiday" | "leave" | "future" | "none";
+  half?: boolean;
+  fridayWork?: boolean;
+}
+export interface RepProfile {
+  rep: { id: string; name: string; van: string; route: string | null; color: string };
+  month: string;
+  currentMonth: string;
+  months: string[]; // الأحدث الأول - newest first
+  asOf: string; // آخر يوم متحسب (النهارده أو آخر الشهر) - the last counted day
+  sales: {
+    packets: number;
+    amount: number;
+    target: number;
+    remaining: number;
+    sellingDays: number;
+    avgPerDay: number;
+    bestDay: RepProfileDay | null;
+    days: RepProfileDay[]; // كل أيام الشهر (بعد asOf = 0) - every day of the month (after asOf = 0)
+    products: { label: string; packets: number }[];
+    invoices: number;
+  } | null; // null = ERPNext مردش - ERPNext failed
+  customers: {
+    total: number;
+    bought: number;
+    new: number;
+    stopped: number;
+    stoppedDays: number;
+  } | null;
+  debt: { amount: number; customers: number; top: { name: string; amount: number }[] } | null;
+  attendance: {
+    present: number;
+    absent: number;
+    absentDates: string[];
+    fridays: number;
+    todayFirstPunch: string | null;
+    calendar: RepProfileCalendarDay[];
+  } | null;
+  collections: {
+    cash: number;
+    vodafone: number;
+    instapay: number;
+    other: number;
+    total: number;
+    payments: number;
+  } | null;
+}

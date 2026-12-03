@@ -1,0 +1,167 @@
+// 👤 بروفايلي (تطبيق المناديب): مبيعات الشهر، العملاء، المديونية، الحضور (نفس قواعد الداشبورد) والتحصيل — للمندوب نفسه بس،
+// ومن غير أي مرتبات. طلب واحد، كاش 60 ثانية لكل مندوب × شهر. كل جزء لو فشل بيرجع null والباقي بيظهر
+// My profile (the rep app): the month's sales, customers, debt, attendance (the dashboard's rules) and collections — for
+// this rep only, never salaries. One request, 60 s cache per rep × month. A failing part comes back null; the rest shows
+import { dashboardConfig } from "@/config/dashboard.config";
+import { attendanceDetails } from "./attendance-details";
+import { customerRows } from "./customers";
+import { erpPost, erpToday } from "./erp";
+import { isMonth } from "./month";
+import { repAttendance } from "./rep-attendance";
+import type { RepConfig } from "./rep-auth";
+import { payTargets, routeCustomers } from "./rep-sales";
+import type { RepProfile, RepProfileCalendarDay } from "./rep-types";
+import { repDetails } from "./sales";
+
+const sales = dashboardConfig.sales;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const norm = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
+
+const cache = new Map<string, { at: number; value: Promise<RepProfile> }>();
+
+export function repProfile(rep: RepConfig, monthRaw: string | null): Promise<RepProfile> {
+  const today = erpToday();
+  const current = today.slice(0, 7);
+  const month = isMonth(monthRaw) && monthRaw <= current ? monthRaw : current;
+  const key = `${rep.id}|${month}|${today}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const value = build(rep, month, today, current);
+  cache.set(key, { at: Date.now(), value });
+  value.catch(() => cache.delete(key));
+  return value;
+}
+
+function lastDayOf(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+}
+
+async function build(rep: RepConfig, month: string, today: string, current: string): Promise<RepProfile> {
+  const asOf = month === current ? today : lastDayOf(month);
+  const soft = <T>(p: Promise<T>) => p.catch((e) => (console.warn("[rep-profile]", rep.id, e instanceof Error ? e.message : e), null));
+  const [details, people, rows, route, presence, collections] = await Promise.all([
+    soft(repDetails(rep.warehouse, month)),
+    soft(attendanceDetails("reps", month)),
+    soft(customerRows()),
+    soft(routeCustomers(rep)),
+    soft(repAttendance()),
+    soft(collected(rep, month, asOf)),
+  ]);
+
+  // المبيعات - sales
+  let salesPart: RepProfile["sales"] = null;
+  if (details) {
+    const byDate = new Map(details.days.map((d) => [d.date, d.packets]));
+    const days: { date: string; packets: number }[] = [];
+    // الشهر كله (الأيام الجاية فاضية) عشان العواميد متتمطش أول الشهر - the whole month (coming days empty)
+    for (let d = `${month}-01`; d <= lastDayOf(month); d = nextDay(d)) days.push({ date: d, packets: d <= asOf ? r2(byDate.get(d) ?? 0) : 0 });
+    const selling = days.filter((d) => d.packets > 0);
+    const best = selling.reduce<{ date: string; packets: number } | null>((b, d) => (!b || d.packets > b.packets ? d : b), null);
+    const n = sales.products.length;
+    const cols = details.total.columns;
+    const products = [
+      ...sales.products.map((p, i) => ({ label: p.label, packets: r2(cols[i] ?? 0) })),
+      { label: "كامل", packets: r2(cols.slice(n).reduce((s, v) => s + v, 0)) },
+    ];
+    const packets = r2(details.total.packets);
+    salesPart = {
+      packets,
+      amount: r2(details.total.amount),
+      target: details.target,
+      remaining: r2(Math.max(0, details.target - packets)),
+      sellingDays: selling.length,
+      avgPerDay: selling.length ? r2(packets / selling.length) : 0,
+      bestDay: best,
+      days,
+      products,
+      invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0),
+    };
+  }
+
+  // العملاء: خطه (من غير اللي اتشالوا) - customers: his route (minus the removed)
+  let customersPart: RepProfile["customers"] = null;
+  if (route && rows) {
+    const mine = rows.rows.filter((r) => route.ids.has(r.id));
+    customersPart = {
+      total: route.list.length,
+      bought: details?.total.customers ?? mine.filter((r) => r.activeMonth).length,
+      new: mine.filter((r) => (r.created ?? "").slice(0, 7) === month).length,
+      stopped: mine.filter((r) => r.activity === "stopped").length,
+      stoppedDays: dashboardConfig.customers.status.stoppedDays,
+    };
+  }
+
+  // المديونية لحد النهارده - debt as of today
+  const debt = details?.debt
+    ? { amount: r2(details.debt.amount), customers: details.debt.customers, top: details.debt.list.filter((c) => c.amount > 0).slice(0, 5).map((c) => ({ name: c.customer, amount: r2(c.amount) })) }
+    : null;
+
+  // الحضور (نفس حساب صفحة حضور المناديب) - attendance (the reps attendance page's math)
+  let attendance: RepProfile["attendance"] = null;
+  const emp = rep.employee ?? "";
+  const person = emp ? people?.people.find((p) => p.id === emp || norm(p.erpName ?? p.name) === norm(emp) || norm(p.name) === norm(emp)) : undefined;
+  if (person) {
+    const calendar: RepProfileCalendarDay[] = person.days.map((d) => ({
+      date: d.date,
+      status: d.status as RepProfileCalendarDay["status"],
+      ...(d.half ? { half: true } : {}),
+      ...(d.fridayWork ? { fridayWork: true } : {}),
+    }));
+    const since = presence?.[rep.id]?.since ?? null;
+    attendance = {
+      present: person.presentDays,
+      absent: person.absentDays,
+      absentDates: person.absentDates,
+      fridays: person.days.reduce((s, d) => s + (d.fridayWork ?? 0), 0),
+      todayFirstPunch: since ? String(since).slice(11, 16) || String(since).slice(0, 5) : null,
+      calendar,
+    };
+  }
+
+  const cfg = dashboardConfig.customers;
+  return {
+    rep: { id: rep.id, name: rep.name, van: rep.van, route: cfg.routes.find((r) => r.repId === rep.id)?.name ?? null, color: (cfg.repColors as Record<string, string>)[rep.id] ?? "#FF7A00" },
+    month,
+    currentMonth: current,
+    months: details?.months?.length ? Array.from(new Set([current, ...details.months])).sort().reverse() : [current],
+    asOf,
+    sales: salesPart,
+    customers: customersPart,
+    debt,
+    attendance,
+    collections,
+  };
+}
+
+function nextDay(d: string): string {
+  return new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+// التحصيل: دفعات على خزنته، أو دفعات من التطبيق باسمه (فودافون / انستاباي حسابات مشتركة)
+// Collections: payments into his cash box, or app payments in his name (Vodafone / InstaPay accounts are shared)
+async function collected(rep: RepConfig, month: string, asOf: string): Promise<RepProfile["collections"]> {
+  const targets = await payTargets(rep);
+  const cashAccount = targets.cash.account;
+  const vodafone = new Set(targets.vodafone.map((t) => t.account).filter(Boolean));
+  const instapay = new Set(targets.instapay.map((t) => t.account).filter(Boolean));
+  const or: unknown[] = [["remarks", "like", `%تطبيق المناديب — ${rep.name} —%`]];
+  if (cashAccount) or.push(["paid_to", "=", cashAccount]);
+  const { message: rows } = await erpPost<{ message: { name: string; paid_to: string; paid_amount: number }[] }>("/api/method/frappe.client.get_list", {
+    doctype: "Payment Entry",
+    filters: [["payment_type", "=", "Receive"], ["docstatus", "=", 1], ["posting_date", ">=", `${month}-01`], ["posting_date", "<=", asOf]],
+    or_filters: or,
+    fields: ["name", "paid_to", "paid_amount"],
+    limit_page_length: 0,
+  });
+  const out = { cash: 0, vodafone: 0, instapay: 0, other: 0, total: 0, payments: rows.length };
+  for (const p of rows) {
+    const a = Number(p.paid_amount) || 0;
+    if (p.paid_to === cashAccount) out.cash += a;
+    else if (vodafone.has(p.paid_to)) out.vodafone += a;
+    else if (instapay.has(p.paid_to)) out.instapay += a;
+    else out.other += a;
+    out.total += a;
+  }
+  return { cash: r2(out.cash), vodafone: r2(out.vodafone), instapay: r2(out.instapay), other: r2(out.other), total: r2(out.total), payments: out.payments };
+}

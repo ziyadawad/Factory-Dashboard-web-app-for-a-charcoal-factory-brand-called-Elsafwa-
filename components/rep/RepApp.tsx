@@ -12,10 +12,12 @@ import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
+import MyProfile from "./MyProfile";
+import RepAvatar from "../RepAvatar";
 import { money, repFetch, RepFetchError, withRecentEdits } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "customers" | "today" | "settings";
+type Tab = "new" | "customers" | "today" | "settings" | "profile";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -259,6 +261,8 @@ export default function RepApp() {
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   const [install, setInstall] = useState<InstallEvent | null>(null);
   // action = زرار في التوست (زي «↶ تراجع») - a button in the toast (e.g. undo)
+  // من 👤 بروفايلي (أكبر المديونين): عملائي بيفتح متدوّر على العميل - from My profile (top debtors): my customers opens searched for him
+  const [customerQuery, setCustomerQuery] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err"; action?: { label: string; run: () => void } } | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -450,6 +454,7 @@ export default function RepApp() {
     ["customers", "👥 عملائي"],
     ["today", "📋 فواتيري النهارده"],
     ["settings", "⚙️ الإعدادات"],
+    ["profile", "👤 بروفايلي"],
   ];
 
   return (
@@ -457,10 +462,14 @@ export default function RepApp() {
       <header className="flex items-center gap-3 pb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-11 w-11 rounded-full" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[19px] font-extrabold text-white">{options?.rep.name ?? "فواتير المناديب"}</p>
-          <p className="text-[13px] text-gray-400">{options ? `🚚 ${options.rep.van}` : "…"}</p>
-        </div>
+        {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
+        <button type="button" onClick={() => options && setTab("profile")} className="flex min-w-0 flex-1 items-center gap-2.5 text-start" aria-label="بروفايلي">
+          {options && <RepAvatar id={options.rep.id} name={options.rep.name} color="#FF7A00" size={40} />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[19px] font-extrabold text-white">{options?.rep.name ?? "فواتير المناديب"}</span>
+            <span className="block text-[13px] text-gray-400">{options ? `🚚 ${options.rep.van}` : "…"}</span>
+          </span>
+        </button>
         {queue.length > 0 && (
           <button type="button" onClick={() => setTab("today")} className="rounded-full bg-statusAmber/15 px-2.5 py-1 text-[13px] font-bold text-statusAmber">
             ⏳ {queue.length}
@@ -478,9 +487,9 @@ export default function RepApp() {
           📲 ضيف التطبيق على الشاشة الرئيسية
         </button>
       )}
-      <nav className="sticky top-0 z-20 -mx-4 mb-3 grid grid-cols-4 gap-1.5 bg-background/90 px-4 py-2 backdrop-blur">
+      <nav className="sticky top-0 z-20 -mx-4 mb-3 grid grid-cols-5 gap-1 bg-background/90 px-4 py-2 backdrop-blur">
         {tabs.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setTab(id)} className={`h-12 rounded-xl px-1 text-[13px] leading-tight font-extrabold ${tab === id ? "bg-brandOrange text-white" : "border border-cardBorder bg-card/80 text-gray-300"}`}>
+          <button key={id} type="button" onClick={() => (setCustomerQuery(null), setTab(id))} className={`h-12 rounded-xl px-0.5 text-[12px] leading-tight font-extrabold ${tab === id ? "bg-brandOrange text-white" : "border border-cardBorder bg-card/80 text-gray-300"}`}>
             {label}
           </button>
         ))}
@@ -508,7 +517,7 @@ export default function RepApp() {
           }}
         />
       )}
-      {tab === "customers" && options && <MyCustomers options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />}
+      {tab === "customers" && options && <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />}
       {toast && (
         <div role="status" className={`fixed bottom-5 left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
           {toast.text}
@@ -525,6 +534,14 @@ export default function RepApp() {
             </button>
           )}
         </div>
+      )}
+      {tab === "profile" && (
+        <MyProfile
+          onOpenCustomer={(name) => {
+            setCustomerQuery(name);
+            setTab("customers");
+          }}
+        />
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
 

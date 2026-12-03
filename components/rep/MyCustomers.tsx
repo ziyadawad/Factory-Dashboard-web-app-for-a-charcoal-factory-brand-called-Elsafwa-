@@ -15,12 +15,13 @@ const digits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥�
 
 type EditState = { id: string; name: string; phone: string; area: string; address: string };
 
-export default function MyCustomers({ options, setCustomers, onToast }: {
+export default function MyCustomers({ options, setCustomers, onToast, initialQuery = "" }: {
+  initialQuery?: string;
   options: RepOptions;
   setCustomers: (update: (list: RepCustomer[]) => RepCustomer[]) => void;
   onToast: (text: string, tone?: "ok" | "err", action?: { label: string; run: () => void }) => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [creating, setCreating] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
