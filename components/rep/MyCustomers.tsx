@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 import { Pencil, Phone, Search, Trash2, UserPlus, X } from "lucide-react";
 import type { RepCustomer, RepOptions } from "@/lib/rep-types";
-import { repFetch } from "./api";
+import { rememberEdit, repFetch } from "./api";
 import NewCustomer from "./NewCustomer";
 
 const norm = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim().toLowerCase();
@@ -18,7 +18,7 @@ type EditState = { id: string; name: string; phone: string; area: string; addres
 export default function MyCustomers({ options, setCustomers, onToast }: {
   options: RepOptions;
   setCustomers: (update: (list: RepCustomer[]) => RepCustomer[]) => void;
-  onToast: (text: string, tone?: "ok" | "err") => void;
+  onToast: (text: string, tone?: "ok" | "err", action?: { label: string; run: () => void }) => void;
 }) {
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
@@ -76,6 +76,7 @@ export default function MyCustomers({ options, setCustomers, onToast }: {
     try {
       const r = await repFetch<{ customer: RepCustomer; error: string | null }>("/api/rep/customer", { method: "PATCH", json: body });
       setCustomers((l) => l.map((c) => (c.id === was.id ? r.customer : c)));
+      if (!r.error) rememberEdit(was.id, { ...r.customer });
       onToast(r.error ? `⚠ اتحفظ عندنا بس ERPNext رفض: ${r.error}` : `✓ اتسجل «${r.customer.name}» في السيستم`, r.error ? "err" : "ok");
     } catch (e) {
       setCustomers((l) => l.map((c) => (c.id === was.id ? was : c)));
@@ -95,9 +96,22 @@ export default function MyCustomers({ options, setCustomers, onToast }: {
     setCustomers((l) => l.filter((x) => x.id !== c.id));
     try {
       await repFetch("/api/rep/customer", { method: "DELETE", json: { id: c.id, reason: why } });
-      onToast(`🗑️ «${c.name}» اتشال من قايمتك (الإدارة هتراجعه)`);
+      onToast(`🗑️ «${c.name}» اتشال من قايمتك (الإدارة هتراجعه)`, "ok", { label: "↶ تراجع", run: () => void undo(c) });
     } catch (e) {
       setCustomers((l) => (l.some((x) => x.id === c.id) ? l : [c, ...l]));
+      onToast(e instanceof Error ? e.message : "حصلت مشكلة — جرب تاني", "err");
+    }
+  };
+
+  // ↶ تراجع: بيرجع على طول، ولو السيرفر رفض بيتشال تاني - back at once; removed again if the server refuses
+  const undo = async (c: RepCustomer) => {
+    setCustomers((l) => (l.some((x) => x.id === c.id) ? l : [c, ...l]));
+    try {
+      const r = await repFetch<{ customer: RepCustomer | null }>("/api/rep/customer", { method: "PATCH", json: { id: c.id, restore: true } });
+      if (r.customer) setCustomers((l) => l.map((x) => (x.id === c.id ? r.customer! : x)));
+      onToast(`↶ «${c.name}» رجع لقايمتك`);
+    } catch (e) {
+      setCustomers((l) => l.filter((x) => x.id !== c.id));
       onToast(e instanceof Error ? e.message : "حصلت مشكلة — جرب تاني", "err");
     }
   };

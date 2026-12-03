@@ -1161,6 +1161,9 @@ export const dashboardConfig = {
       // The new customer type = wholesale / retail only (like the dashboard) → a leaf Customer Group: one with that exact
       // name if it exists, else the one mapped in customers.segmentRule.groups. The area = a Territory (the existing one,
       // normalized, or a new leaf created when the customer is saved); the address = an Address linked to the customer
+      // 🏦 انستاباي: حساب واحد بس (رقم الحساب من wallets.accounts) — «انستاباي» في التطبيق بيروح عليه على طول من غير اختيار
+      // InstaPay: ONE account only (its number from wallets.accounts) — "انستاباي" in the app goes straight to it, no picker
+      instapayAccount: "1202", // انستاباي الحاج أشرف — العائد اليومي (الأهلي العائد اليومي)
       country: "Egypt", // الدولة في العنوان (لازم في ERPNext) - the address country (required by ERPNext)
       // 🍏 الآيفون: Safari / Chrome مفيهمش Web Bluetooth، فالطباعة من متصفح Bluefy. {url} = رابط التطبيق (/rep)
       // iPhone: Safari / Chrome have no Web Bluetooth, so printing goes through the Bluefy browser. {url} = the app link (/rep)

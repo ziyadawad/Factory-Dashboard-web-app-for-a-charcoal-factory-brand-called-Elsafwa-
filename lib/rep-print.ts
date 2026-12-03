@@ -271,6 +271,17 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
     y += h + Math.round(8 * s);
   }
   if (r.cancelled) center("— ملغية —", 24, 800);
+  if (r.copy) {
+    // 🖨️ إعادة طباعة: "نسخة" في شريط أسود - a reprint: "نسخة" in a black band
+    const h = Math.round(40 * s);
+    c.fillRect(M, y, W - 2 * M, h);
+    c.fillStyle = "#fff";
+    font(22, 800);
+    c.textAlign = "center";
+    c.fillText("— نسخة —", W / 2, y + Math.round(4 * s));
+    c.fillStyle = "#000";
+    y += h + Math.round(8 * s);
+  }
   line();
   center(`فاتورة رقم`, 18);
   font(22, 800);

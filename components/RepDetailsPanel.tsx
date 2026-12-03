@@ -6,6 +6,8 @@ import useSWR from "swr";
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Truck, X } from "lucide-react";
 import { RepDay, RepDebt, RepDetails, RepInvoice, RepSales, RepYear } from "@/lib/types";
 import ActivityDetailsPanel from "./ActivityDetailsPanel";
+import { ReceiptSheet } from "./rep/Printing";
+import type { RepReceipt } from "@/lib/rep-types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
 
@@ -341,6 +343,21 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
   const invoiceOpen = useRef(false);
   invoiceOpen.current = invoice !== null;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
+  // 🖨️ إعادة طباعة فاتورة المندوب (نفس فاتورة التطبيق، "نسخة") - reprint the rep's receipt (same as the app, "نسخة")
+  const [copy, setCopy] = useState<RepReceipt | null>(null);
+  const [copyState, setCopyState] = useState<string | null>(null);
+  const reprint = useCallback(async (name: string) => {
+    setCopyState("…");
+    try {
+      const res = await fetch(`/api/sales/receipt?name=${encodeURIComponent(name)}`);
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      setCopy(body.receipt);
+      setCopyState(null);
+    } catch (e) {
+      setCopyState(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
   const closeInvoice = useCallback(() => setInvoice(null), []);
 
   // Esc يقفل، وأي لمسة تعيد عداد الدقيقة - Esc closes; any touch restarts the 60 s idle timer
@@ -760,8 +777,31 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
             }}
             icon={invoice.isReturn ? "↩️" : "🧾"}
             color={invoice.isReturn ? "#F59E0B" : "#2F80ED"}
-            onClose={closeInvoice}
+            onClose={() => {
+              setCopyState(null);
+              closeInvoice();
+            }}
+            action={
+              invoice.isReturn ? undefined : (
+                <span className="shrink-0 flex flex-col items-center">
+                  <button
+                    type="button"
+                    disabled={copyState === "…"}
+                    onClick={() => reprint(invoice.id)}
+                    className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-4 py-2 font-bold text-gray-100 hover:border-gray-500 disabled:opacity-50"
+                  >
+                    🖨️ إعادة طباعة
+                  </button>
+                  {copyState && copyState !== "…" && <span className="mt-1 max-w-[220px] text-[13px] text-statusRed">{copyState}</span>}
+                </span>
+              )
+            }
           />
+        )}
+        {copy && (
+          <div className="fixed inset-0 z-[60]" onClick={(e) => e.stopPropagation()}>
+            <ReceiptSheet receipt={copy} autoPrint={false} onClose={() => setCopy(null)} onSettings={() => setCopy(null)} />
+          </div>
         )}
       </div>
     </div>

@@ -48,12 +48,27 @@ export const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "كاش", voda
 // المحافظ / الحسابات بتاعة الطريقة دي - the wallets / accounts for a method
 export const targetsFor = (options: RepOptions, method: RepPayMethod): RepPayTarget[] =>
   method === "cash" ? [options.payTargets.cash] : options.payTargets[method];
+// انستاباي = حساب واحد (من غير اختيار)؛ الباقي اللي اتختار - InstaPay = one account (no picker); the rest as picked
+export const targetOf = (options: RepOptions, method: RepPayMethod, picked: string | null): string | null =>
+  method === "cash" ? null : method === "instapay" ? options.payTargets.instapay[0]?.id ?? null : picked;
 
 // "فودافون كاش — كاش كريم عوض · رقم 123" للفاتورة - for the receipt
 export function methodText(options: RepOptions, method: RepPayMethod | null, target: string | null, ref: string): string | null {
   if (!method) return null;
-  const t = method === "cash" ? null : targetsFor(options, method).find((x) => x.id === target);
+  const t = method === "cash" ? null : targetsFor(options, method).find((x) => x.id === targetOf(options, method, target));
   return [method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]}${t ? ` — ${t.label}` : ""}`, ref.trim() && `رقم ${ref.trim()}`].filter(Boolean).join(" · ");
+}
+
+// 🏦 انستاباي: حساب واحد بيتعرض (من غير اختيار) - InstaPay: the one account, shown (no picker)
+function InstapayAccount({ options }: { options: RepOptions }) {
+  const a = options.payTargets.instapay[0];
+  if (!a) return null;
+  return (
+    <p className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${a.problem ? "border-statusRed/50 bg-statusRed/10 text-statusRed" : "border-statusGreen/50 bg-statusGreen/10 text-statusGreen"}`}>
+      🏦 على حساب: {a.label}
+      {a.problem && <span className="block text-[13px] font-normal">⚠ {a.problem}</span>}
+    </p>
+  );
 }
 
 const GROUPS: { id: RepProductGroup; label: string }[] = [
@@ -63,7 +78,7 @@ const GROUPS: { id: RepProductGroup; label: string }[] = [
 ];
 
 // الإجماليات من الأسعار اللي على الموبايل (السيرفر بيحسبها تاني من قايمة الأسعار) - totals from the phone's prices
-export function totalsOf(draft: Draft, products: RepProduct[]) {
+export function totalsOf(draft: Draft, products: RepProduct[], options?: RepOptions) {
   const byCode = new Map(products.map((p) => [p.code, p]));
   const lines = Object.entries(draft.cart)
     .filter(([, q]) => q > 0)
@@ -83,9 +98,9 @@ export function totalsOf(draft: Draft, products: RepProduct[]) {
     draft.pay === "credit"
       ? []
       : draft.pay === "part"
-        ? (draft.parts ?? []).map((p) => ({ method: p.method, target: p.method === "cash" ? null : p.target, amount: r2(Math.max(0, Number(p.amount) || 0)), ref: p.ref.trim() })).filter((p) => p.amount > 0)
+        ? (draft.parts ?? []).map((p) => ({ method: p.method, target: options ? targetOf(options, p.method, p.target) : p.method === "cash" ? null : p.target, amount: r2(Math.max(0, Number(p.amount) || 0)), ref: p.ref.trim() })).filter((p) => p.amount > 0)
         : total > 0
-          ? [{ method: draft.pay as RepPayMethod, target: draft.pay === "cash" ? null : draft.target, amount: total, ref: draft.payRef.trim() }]
+          ? [{ method: draft.pay as RepPayMethod, target: options ? targetOf(options, draft.pay as RepPayMethod, draft.target) : draft.pay === "cash" ? null : draft.target, amount: total, ref: draft.payRef.trim() }]
           : [];
   const partsSum = r2(parts.reduce((t, p) => t + p.amount, 0));
   const over = partsSum > total + 0.001; // المدفوع أكبر من الإجمالي - paid more than the total
@@ -238,7 +253,7 @@ export default function InvoiceForm({
     setCopied(n);
     setTimeout(() => setCopied((c) => (c === n ? null : c)), 2000);
   };
-  const t = totalsOf(draft, options.products);
+  const t = totalsOf(draft, options.products, options);
   const shown = options.products.filter((p) => p.group === group);
   // المجموعات اللي فيها أصناف بس (الشكاير مستبعدة من الكونفج) - only groups that have items (sacks are excluded in config)
   const groups = GROUPS.filter((g) => options.products.some((p) => p.group === g.id));
@@ -252,7 +267,7 @@ export default function InvoiceForm({
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
   const partReady = (p: { method: RepPayMethod; target: string | null }) =>
-    p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === p.target && !w.problem);
+    p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === targetOf(options, p.method, p.target) && !w.problem);
   const payReady = !t.over && t.parts.every(partReady);
   const setPart = (i: number, patch: Partial<DraftPart>) => setDraft({ ...draft, parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   // حدود الخصم: أكبر من المسموح = لازم رقم المدير (والسيرفر بيتأكد منه) - discount limits: above = the manager PIN needed
@@ -367,8 +382,10 @@ export default function InvoiceForm({
                   <span className="font-numbers text-[22px] font-extrabold text-white">{p.amount || "0"}</span>
                 </button>
                 {pad === i && <Keypad compact value={p.amount} maxLength={7} onChange={(v) => setPart(i, { amount: v })} />}
+                {p.method === "instapay" && <InstapayAccount options={options} />}
                 {p.method !== "cash" && (
                   <>
+                    {p.method === "vodafone" && (
                     <div className="grid grid-cols-2 gap-1.5">
                       {targetsFor(options, p.method).map((w) => (
                         <button
@@ -385,6 +402,7 @@ export default function InvoiceForm({
                         </button>
                       ))}
                     </div>
+                    )}
                     <input
                       value={p.ref}
                       onChange={(e) => setPart(i, { ref: e.target.value.slice(0, 40) })}
@@ -393,7 +411,7 @@ export default function InvoiceForm({
                       dir="ltr"
                       className="h-10 rounded-lg border border-cardBorder bg-background/60 px-3 text-[16px] font-numbers text-white outline-none focus:border-brandOrange"
                     />
-                    {!p.target && <p className="text-[13px] font-bold text-statusAmber">{p.method === "vodafone" ? "اختار المحفظة" : "اختار الحساب"}</p>}
+                    {p.method === "vodafone" && !p.target && <p className="text-[13px] font-bold text-statusAmber">اختار المحفظة</p>}
                   </>
                 )}
               </div>
@@ -421,7 +439,11 @@ export default function InvoiceForm({
         {/* فودافون كاش / انستاباي: أنهي محفظة أو حساب + رقم العملية - which wallet / account + the transaction number */}
         {draft.pay !== "part" && t.method && t.method !== "cash" && (
           <>
-            <p className="text-[15px] font-bold text-gray-300">{t.method === "vodafone" ? "أنهي محفظة؟" : "أنهي حساب؟"}</p>
+            {t.method === "instapay" ? (
+              <InstapayAccount options={options} />
+            ) : (
+            <>
+            <p className="text-[15px] font-bold text-gray-300">أنهي محفظة؟</p>
             <div className="grid grid-cols-2 gap-2">
               {targetsFor(options, t.method).map((w) => (
                 <button
@@ -448,6 +470,8 @@ export default function InvoiceForm({
                 </button>
               ))}
             </div>
+            </>
+            )}
             <input
               value={draft.payRef}
               onChange={(e) => setDraft({ ...draft, payRef: e.target.value.slice(0, 40) })}

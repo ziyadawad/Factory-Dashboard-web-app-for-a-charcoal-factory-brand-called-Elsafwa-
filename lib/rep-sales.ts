@@ -13,12 +13,12 @@ import { customerRows, invalidateCustomers } from "./customers";
 import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
-
-const SEGMENTS = ["جملة", "قطاعي"] as const;
 import { normalizeArabic } from "./arabic";
 import {
-  RepCustomer, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
+  RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
 } from "./rep-types";
+
+const SEGMENTS = ["جملة", "قطاعي"] as const;
 
 const sales = dashboardConfig.sales;
 const app = sales.repApp;
@@ -162,24 +162,32 @@ async function customers(): Promise<RepCustomer[]> {
 // و«هيتحذفوا». عمره ما بيشوف عملاء مندوب تاني
 // His route = not a distributor, not "several reps / no rep", and his rep id (from invoices or a manual pin). Minus the
 // ones he removed and the "to delete" ones. He never sees another rep's customers
+// المحذوفين من المندوب و«هيتحذفوا» بيتقروا من الداتابيز في كل طلب (مش من الكاش)، عشان الشيل يبان على طول على كل الموبايلات
+// والسيرفرات - the rep-removed and "to delete" ones are read from the DB on every request (not the memo), so a removal
+// shows at once on every phone and server instance
 const routeMemo = new Map<string, { at: number; value: { ids: Set<string>; list: RepCustomer[] } }>();
 export async function routeCustomers(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
+  const store = customerStore();
+  const [base, removed, states] = await Promise.all([
+    routeBase(rep),
+    store ? store.repRemoved().catch(() => []) : Promise.resolve([]),
+    store ? store.list().then((x) => x.states).catch(() => []) : Promise.resolve([]),
+  ]);
+  const gone = new Set([...removed.map((r) => r.id), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
+  const list = base.list.filter((c) => !gone.has(c.id));
+  return { ids: new Set(list.map((c) => c.id)), list };
+}
+async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
   const hit = routeMemo.get(rep.id);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
   const value = await (async () => {
-    const store = customerStore();
-    const [{ rows }, removed, states] = await Promise.all([
-      customerRows(),
-      store ? store.repRemoved().catch(() => []) : Promise.resolve([]),
-      store ? store.list().then((x) => x.states).catch(() => []) : Promise.resolve([]),
-    ]);
-    const gone = new Set([...removed.map((r) => r.id), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
-    const mine = rows.filter((r) => !r.isDistributor && !isMisfit(r) && r.repId === rep.id && !gone.has(r.id));
+    const { rows } = await customerRows();
+    const mine = rows.filter((r) => !r.isDistributor && !isMisfit(r) && r.repId === rep.id);
     const list: RepCustomer[] = mine
       .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: r.addr?.line1 ? [r.addr.line1, r.addr.city].filter(Boolean).join(" — ") : r.address }))
       .sort((a, b) => a.name.localeCompare(b.name, "ar"));
     // اللي اتعملوا من التطبيق ولسه مش في التحميل - created from the app and not loaded yet
-    const extra = extraCustomers.filter((c) => (c as RepCustomer & { rep?: string }).rep === rep.id && !mine.some((r) => r.id === c.id) && !gone.has(c.id));
+    const extra = extraCustomers.filter((c) => (c as RepCustomer & { rep?: string }).rep === rep.id && !mine.some((r) => r.id === c.id));
     return { ids: new Set([...mine.map((r) => r.id), ...extra.map((c) => c.id)]), list: [...extra, ...list] };
   })();
   routeMemo.set(rep.id, { at: Date.now(), value });
@@ -418,6 +426,20 @@ export async function editCustomer(rep: RepConfig, id: string, raw: Record<strin
 
 // ===== 🗑️ شيل عميل من قايمة المندوب (التطبيق بس؛ ERPNext مش بيتغير) — بيظهر في مراجعة الخط "🗑️ محذوف من المندوب" =====
 // Remove a customer from the rep's list (the app only; ERPNext untouched) — shown in the route review "removed by the rep"
+// ↶ رجّعه لقايمتي (من «تراجع» بعد الشيل): بس لو هو اللي شاله - undo a removal: only if this rep removed him
+export async function restoreCustomer(rep: RepConfig, id: string): Promise<RepCustomer | null> {
+  const store = customerStore();
+  if (!store) throw new RepError("مش متاح دلوقتي (DATABASE_URL)", 503);
+  const entry = (await store.repRemoved()).find((r) => r.id === id);
+  if (!entry) return (await routeCustomers(rep)).list.find((c) => c.id === id) ?? null;
+  if (entry.rep !== rep.id) throw new RepError("العميل ده مش على خطك", 403);
+  const by = `المندوب ${rep.name}`;
+  await store.repUnremove([id]);
+  await store.log([{ route: rep.id, customerId: id, action: "↶ رجّعه لقايمته (المندوب)", detail: "", by }]).catch(() => {});
+  forgetRoute(rep);
+  return (await routeCustomers(rep)).list.find((c) => c.id === id) ?? null;
+}
+
 export async function removeCustomer(rep: RepConfig, id: string, reasonRaw: unknown): Promise<void> {
   const route = await routeCustomers(rep);
   if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
@@ -498,7 +520,12 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
     };
   };
   const all = dashboardConfig.wallets.accounts;
-  return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay: all.filter((a) => a.kind === "bank").map(wallet) };
+  // انستاباي = الحساب اللي في sales.repApp.instapayAccount بس - InstaPay = only the account in sales.repApp.instapayAccount
+  const insta = all.find((a) => a.kind === "bank" && a.accountNumber === app.instapayAccount);
+  const instapay: RepPayTarget[] = insta
+    ? [wallet(insta)]
+    : [{ id: app.instapayAccount, label: "انستاباي", mode: null, account: null, problem: `حساب انستاباي ${app.instapayAccount} مش في wallets.accounts` }];
+  return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay };
 }
 
 const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "كاش", vodafone: "فودافون كاش", instapay: "انستاباي" };
@@ -507,7 +534,8 @@ const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "كاش", vodafone: "
 async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unknown): Promise<{ method: RepPayMethod; target: RepPayTarget }> {
   const method: RepPayMethod = methodRaw === "vodafone" || methodRaw === "instapay" ? methodRaw : "cash";
   const targets = await payTargets(rep);
-  const target = method === "cash" ? targets.cash : targets[method].find((t) => t.id === targetRaw);
+  // انستاباي: حساب واحد بس، أيًا كان اللي اتبعت (فواتير قديمة في الطابور كمان) - InstaPay: the one account, whatever was sent
+  const target = method === "cash" ? targets.cash : method === "instapay" ? targets.instapay[0] : targets[method].find((t) => t.id === targetRaw);
   if (!target) throw new RepError(method === "vodafone" ? "اختار محفظة فودافون كاش" : "اختار حساب انستاباي");
   if (target.problem) throw new RepError(`مينفعش تستلم على "${target.label}": ${target.problem}`, 400, { payProblem: target.problem });
   return { method, target };
@@ -829,6 +857,48 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     thanks: app.thanks,
     cancelled: Number(inv.docstatus) === 2,
   };
+}
+
+// 🔎 فواتير المندوب القديمة: من / لحد (أقصى 92 يوم)، والبحث باسم العميل أو رقم الفاتورة (أقصى 60)
+// The rep's older invoices: from / to (at most 92 days), searched by customer name or invoice number (at most 60)
+export async function repInvoices(rep: RepConfig, fromRaw: unknown, toRaw: unknown, qRaw: unknown): Promise<RepInvoiceHit[]> {
+  const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const to = day(toRaw) ?? erpToday();
+  const minFrom = new Date(Date.parse(`${to}T00:00:00Z`) - 92 * 86_400_000).toISOString().slice(0, 10);
+  const from = day(fromRaw) && day(fromRaw)! >= minFrom ? day(fromRaw)! : minFrom;
+  const q = typeof qRaw === "string" ? qRaw.replace(/[%_]/g, "").trim().slice(0, 60) : "";
+  const filters: unknown[] = [
+    ["posting_date", ">=", from], ["posting_date", "<=", to], ["docstatus", "in", [1, 2]], ["is_return", "=", 0], ["Sales Invoice Item", "warehouse", "=", rep.warehouse],
+  ];
+  const rows = await listAs<{
+    name: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number;
+  }>({
+    doctype: "Sales Invoice",
+    filters,
+    ...(q ? { or_filters: [["name", "like", `%${q}%`], ["customer_name", "like", `%${q}%`], ["customer", "like", `%${q}%`]] } : {}),
+    fields: ["name", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus"],
+    group_by: "name",
+    order_by: "posting_date desc, creation desc",
+    limit_page_length: 60,
+  });
+  return rows.map((r) => {
+    const total = money(num(r.rounded_total) || num(r.grand_total));
+    const remaining = money(num(r.outstanding_amount));
+    return {
+      name: r.name, date: r.posting_date, time: String(r.posting_time ?? "").slice(0, 5), customerName: aliasText(r.customer_name),
+      total, paid: money(total - remaining), remaining, cancelled: Number(r.docstatus) === 2, cancelRequested: false,
+    };
+  });
+}
+
+// 🖨️ إعادة طباعة من الداشبورد: المندوب = صاحب مخزن العربية اللي في الفاتورة - a reprint from the dashboard: the rep
+// whose van warehouse is on the invoice
+export async function receiptForDashboard(name: string): Promise<RepReceipt> {
+  const { message: inv } = await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name }, true);
+  const whs = new Set(((inv.items as Record<string, unknown>[] | undefined) ?? []).map((l) => String(l.warehouse ?? "")));
+  const rep = dashboardConfig.sales.reps.find((r) => r.warehouse && whs.has(r.warehouse));
+  if (!rep) throw new RepError("الفاتورة دي مش من عربية مندوب", 404);
+  return { ...(await invoiceReceipt(rep, name)), copy: true };
 }
 
 // فواتير المندوب النهارده - the rep's invoices today

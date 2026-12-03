@@ -142,6 +142,7 @@ export interface RepReceipt {
   companyName: string;
   thanks: string;
   cancelled?: boolean;
+  copy?: boolean; // 🖨️ إعادة طباعة: "نسخة" على الفاتورة - a reprint: marked "نسخة"
   paymentError?: string | null; // الفاتورة اتسجلت والدفعة لأ - the invoice saved but the payment didn't
 }
 
@@ -154,6 +155,11 @@ export interface RepTodayInvoice {
   remaining: number;
   cancelled: boolean;
   cancelRequested: boolean;
+}
+
+// 🔎 فواتير قديمة للمندوب (بالتاريخ / العميل / رقم الفاتورة) - the rep's older invoices
+export interface RepInvoiceHit extends RepTodayInvoice {
+  date: string;
 }
 
 export interface RepToday {

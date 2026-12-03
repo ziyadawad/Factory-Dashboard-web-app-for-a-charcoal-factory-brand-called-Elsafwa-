@@ -7,12 +7,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { LogOut, RefreshCw } from "lucide-react";
 import OperatorShell from "../operator/OperatorShell";
-import { RepCustomer, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
+import { RepCustomer, RepInvoiceHit, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
-import { money, repFetch, RepFetchError } from "./api";
+import { money, repFetch, RepFetchError, withRecentEdits } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
 type Tab = "new" | "customers" | "today" | "settings";
@@ -25,6 +25,87 @@ const nowCairo = () => {
     time: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d),
   };
 };
+
+// 🔎 فواتيري القديمة: بالتاريخ (من / لحد) واسم العميل أو رقم الفاتورة، وكل واحدة «🖨️ إعادة طباعة» (نسخة)
+// My older invoices: by date (from / to) and customer name or invoice number; each with a reprint (marked "نسخة")
+function OldInvoices({ onReprint }: { onReprint: (r: RepReceipt) => void }) {
+  const today = nowCairo().date;
+  const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const [from, setFrom] = useState(weekAgo);
+  const [to, setTo] = useState(today);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<RepInvoiceHit[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const search = async () => {
+    setBusy("search");
+    setError(null);
+    try {
+      const p = new URLSearchParams({ from, to, q: q.trim() });
+      setHits((await repFetch<{ invoices: RepInvoiceHit[] }>(`/api/rep/invoices?${p}`)).invoices);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const reprint = async (name: string) => {
+    setBusy(name);
+    try {
+      onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(name)}`)).receipt);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const field = "h-12 w-full rounded-xl border border-cardBorder bg-background/60 px-3 text-[16px] text-white outline-none focus:border-brandOrange";
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-card/80 p-4">
+      <p className="text-[18px] font-extrabold text-white">🔎 فواتير قديمة</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex flex-col gap-1 text-[13px] font-bold text-gray-400">
+          من
+          <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={`${field} font-numbers`} />
+        </label>
+        <label className="flex flex-col gap-1 text-[13px] font-bold text-gray-400">
+          لحد
+          <input type="date" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} className={`${field} font-numbers`} />
+        </label>
+      </div>
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && search()}
+        placeholder="اسم العميل أو رقم الفاتورة (اختياري)"
+        className={field}
+      />
+      <button type="button" disabled={busy === "search"} onClick={search} className="h-12 rounded-xl bg-brandBlue/90 text-[17px] font-extrabold text-white disabled:opacity-50">
+        {busy === "search" ? "بيدوّر…" : "🔎 دوّر"}
+      </button>
+      {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
+      {hits?.length === 0 && <p className="py-3 text-center text-gray-500">مفيش فواتير بالبحث ده</p>}
+      {hits?.map((inv) => (
+        <div key={inv.name} className={`flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 ${inv.cancelled ? "opacity-50" : ""}`}>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[16px] font-bold text-white">{inv.customerName}</p>
+            <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
+              {inv.name} · {inv.date} {inv.time}
+            </p>
+          </div>
+          <span className="font-numbers text-[16px] font-extrabold text-white">{money(inv.total)}</span>
+          {inv.cancelled ? (
+            <span className="text-[13px] font-bold text-statusRed">ملغية</span>
+          ) : (
+            <button type="button" disabled={busy === inv.name} onClick={() => reprint(inv.name)} className="h-10 shrink-0 rounded-lg border border-cardBorder px-2.5 text-[14px] font-bold text-gray-100 disabled:opacity-50">
+              🖨️ إعادة طباعة
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function TodayTab({ queue, onReprint, onRetry, onDrop }: { queue: QueuedInvoice[]; onReprint: (r: RepReceipt) => void; onRetry: () => void; onDrop: (uuid: string) => void }) {
   const [data, setData] = useState<RepToday | null>(null);
@@ -142,7 +223,7 @@ function TodayTab({ queue, onReprint, onRetry, onDrop }: { queue: QueuedInvoice[
           ) : (
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={busy === inv.name} onClick={() => reprint(inv.name)} className="h-11 flex-1 rounded-xl border border-cardBorder bg-background/60 text-[16px] font-bold text-gray-100">
-                🖨 إعادة طباعة
+                🖨️ إعادة طباعة
               </button>
               {inv.cancelRequested ? (
                 <span className="h-11 flex-1 rounded-xl bg-statusAmber/10 text-[15px] font-bold text-statusAmber flex items-center justify-center">طلب الإلغاء اتبعت</span>
@@ -159,6 +240,7 @@ function TodayTab({ queue, onReprint, onRetry, onDrop }: { queue: QueuedInvoice[
           )}
         </div>
       ))}
+      <OldInvoices onReprint={onReprint} />
     </div>
   );
 }
@@ -176,10 +258,11 @@ export default function RepApp() {
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   const [install, setInstall] = useState<InstallEvent | null>(null);
-  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  // action = زرار في التوست (زي «↶ تراجع») - a button in the toast (e.g. undo)
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err"; action?: { label: string; run: () => void } } | null>(null);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.tone === "err" ? 6000 : 2500);
+    const t = setTimeout(() => setToast(null), toast.tone === "err" ? 6000 : toast.action ? 7000 : 2500);
     return () => clearTimeout(t);
   }, [toast]);
   // عملائي اتغيروا على الموبايل (جديد / تعديل / شيل): على طول + في النسخة المحفوظة - my customers changed: at once + in the saved copy
@@ -196,7 +279,8 @@ export default function RepApp() {
 
   const loadOptions = useCallback(async () => {
     try {
-      const o = await repFetch<RepOptions>("/api/rep/options");
+      const fetched = await repFetch<RepOptions>("/api/rep/options");
+      const o = { ...fetched, customers: withRecentEdits(fetched.customers) };
       setOptions(o);
       setOptionsError(null);
       try {
@@ -272,14 +356,14 @@ export default function RepApp() {
 
   const save = async (confirmDuplicate = false, uuid?: string) => {
     if (!options || !draft.customer) return;
-    const t = totalsOf(draft, options.products);
+    const t = totalsOf(draft, options.products, options);
     const request = {
       uuid: uuid ?? newUuid(),
       customer: draft.customer.id,
       items: t.lines.map((l) => ({ code: l.code, qty: l.qty })),
       paid: t.paid,
       payMethod: t.method ?? undefined,
-      payTarget: t.method && t.method !== "cash" ? draft.target : null,
+      payTarget: t.method && t.method !== "cash" ? t.parts[0]?.target ?? null : null,
       payRef: t.method && t.method !== "cash" ? draft.payRef.trim() || null : null,
       // كل جزء من الدفع لوحده (كاش + فودافون كاش + انستاباي...) - every payment part on its own
       payments: t.parts.map((p) => ({ method: p.method, target: p.target, amount: p.amount, ref: p.ref || null })),
@@ -424,10 +508,22 @@ export default function RepApp() {
           }}
         />
       )}
-      {tab === "customers" && options && <MyCustomers options={options} setCustomers={setCustomers} onToast={(text, tone = "ok") => setToast({ text, tone })} />}
+      {tab === "customers" && options && <MyCustomers options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />}
       {toast && (
         <div role="status" className={`fixed bottom-5 left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
           {toast.text}
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.action?.run();
+                setToast(null);
+              }}
+              className="ms-3 rounded-xl border border-cardBorder bg-background/70 px-3 py-1 text-[15px] font-extrabold text-white"
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import useSWR from "swr";
 import { ExternalLink, X } from "lucide-react";
 import { ActivityDetails, ActivityEvent } from "@/lib/types";
@@ -18,7 +19,7 @@ const fetcher = async (url: string) => {
 
 const TONE: Record<string, string> = { in: "text-statusGreen", out: "text-statusRed", accent: "text-brandOrange" };
 
-export default function ActivityDetailsPanel({ event, icon, color, onClose }: { event: ActivityEvent; icon: string; color: string; onClose: () => void }) {
+export default function ActivityDetailsPanel({ event, icon, color, onClose, action }: { event: ActivityEvent; icon: string; color: string; onClose: () => void; action?: ReactNode }) {
   useIdleClose(onClose);
   const { data, error, isLoading } = useSWR<ActivityDetails>(
     `/api/activity/details?doctype=${encodeURIComponent(event.doctype)}&name=${encodeURIComponent(event.docname)}`,
@@ -77,6 +78,7 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose }: { 
               )}
             </p>
           </div>
+          {action}
           {data?.erpUrl && (
             <a
               href={data.erpUrl}

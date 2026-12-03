@@ -14,7 +14,8 @@ export async function GET(request: NextRequest) {
   const name = request.nextUrl.searchParams.get("name");
   if (!name) return repJson({ error: "name is required" }, 400);
   try {
-    return repJson({ receipt: await invoiceReceipt(rep, name) });
+    // إعادة طباعة = "نسخة" - a reprint = "نسخة"
+    return repJson({ receipt: { ...(await invoiceReceipt(rep, name)), copy: true } });
   } catch (e) {
     return repErrorResponse(e, "invoice");
   }
