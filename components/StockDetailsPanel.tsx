@@ -304,9 +304,13 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
   const unit = target.unit || data?.unit || "";
   const low = variant ? target.low.variants[variant] ?? false : target.low.total;
   const Icon = (target.icon && PACKAGING_ICONS[target.icon]) || GROUP_ICONS[target.group];
-  const counted = data?.warehouses.filter((w) => !w.excluded) ?? [];
-  const excluded = data?.warehouses.filter((w) => w.excluded && !w.retail) ?? [];
-  const maxQty = Math.max(1, ...(data?.warehouses.map((w) => Math.abs(w.qty)) ?? [1]));
+  // المخازن اللي فيها رصيد بس (الأكبر الأول)، والقطاعي مش هنا خالص - only warehouses with a balance (largest first), never retail
+  const byQty = (a: { qty: number }, b: { qty: number }) => b.qty - a.qty;
+  const stocked = data?.warehouses.filter((w) => !w.retail && w.qty !== 0) ?? [];
+  const counted = stocked.filter((w) => !w.excluded).sort(byQty);
+  const excluded = stocked.filter((w) => w.excluded).sort(byQty);
+  const emptyWarehouses = data?.warehouses.filter((w) => !w.retail && w.qty === 0).length ?? 0;
+  const mainTotal = Math.round(counted.reduce((sum, w) => sum + w.qty, 0) * 1000) / 1000;
   const th = "px-2.5 py-2 font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
   const chip = (active: boolean) =>
     `shrink-0 rounded-xl border px-4 py-1.5 font-semibold whitespace-nowrap ${
@@ -314,24 +318,23 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
     }`;
   const isCurrentMonth = data ? data.to === data.today : true;
 
-  // القطاعي بلونه (مش رمادي زي العربيات) - retail keeps its own color (not gray like the vans)
-  const warehouseRow = (row: { warehouse: string; qty: number; excluded: boolean; retail: boolean }) => {
-    const w = { ...row, excluded: row.excluded && !row.retail };
-    return (
-    <div key={w.warehouse} className={`grid items-center gap-4 py-1.5 ${w.excluded ? "text-gray-500" : ""}`} style={{ gridTemplateColumns: "minmax(0,1.2fr) minmax(0,2fr) auto" }}>
-      <span className={`truncate font-semibold ${w.excluded ? "text-gray-500" : "text-gray-100"}`}>{shortWarehouse(w.warehouse)}</span>
-      <div className="h-3 rounded-full bg-cardBorder overflow-hidden">
-        <div
-          className={`h-full rounded-full ${w.excluded ? "bg-gray-500" : row.retail ? "bg-teal-400" : w.qty < 0 ? "bg-statusRed" : "bg-gradient-to-r from-brandYellow to-brandOrange"}`}
-          style={{ width: `${(Math.abs(w.qty) / maxQty) * 100}%` }}
-        />
-      </div>
-      <span className={`font-extrabold whitespace-nowrap text-[1.1em] ${w.excluded ? "text-gray-500" : w.qty < 0 ? "text-statusRed" : "text-white"}`}>
-        {n(w.qty)} <span className="text-gray-500 text-[0.75em] font-normal">{unit}</span>
-      </span>
+  // كارت مخزن: الاسم، الرصيد بالوحدة، ونسبته من الإجمالي (العربيات رمادي ومن غير نسبة)
+  // A warehouse card: name, the balance with its unit, and its share of the total (vans gray, no share)
+  const warehouseCard = (w: { warehouse: string; qty: number }, van = false) => (
+    <div key={w.warehouse} className="min-w-0 rounded-xl bg-background/60 border border-cardBorder px-4 py-3 flex flex-col gap-1">
+      <p className={`truncate font-semibold ${van ? "text-gray-500" : "text-gray-300"}`} title={w.warehouse}>
+        {toEnglishDigits(shortWarehouse(w.warehouse))}
+      </p>
+      <p className={`font-extrabold text-[1.6em] leading-tight whitespace-nowrap ${van ? "text-gray-400" : w.qty < 0 ? "text-statusRed" : "text-white"}`}>
+        {n(w.qty)} <span className="text-gray-500 text-[0.5em] font-semibold">{unit}</span>
+      </p>
+      {!van && (
+        <p className="text-gray-500 text-[0.85em]">
+          {mainTotal > 0 && w.qty > 0 ? `${toEnglishDigits(String(Math.round((w.qty / mainTotal) * 1000) / 10))}% من الإجمالي` : "—"}
+        </p>
+      )}
     </div>
-    );
-  };
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
@@ -553,17 +556,26 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
               </tbody>
             </table>
           ) : tab === "warehouses" ? (
+            // كروت: الإجمالي فوق (المخازن الرئيسية بس)، وكارت لكل مخزن فيه رصيد - cards: the main total on top, one per stocked warehouse
             <div className="px-6 py-4 flex flex-col gap-4">
-              <div>
-                <h3 className="font-bold text-gray-300 mb-1">المخازن اللي داخلة في الرصيد</h3>
-                {counted.length === 0 ? <p className="text-gray-500">لا يوجد</p> : counted.map(warehouseRow)}
+              <div className="rounded-xl bg-background/60 border border-brandOrange/40 px-5 py-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+                <p className="font-bold text-gray-300">الإجمالي في المخازن</p>
+                <p className={`font-extrabold text-[2em] leading-tight whitespace-nowrap ${mainTotal < 0 ? "text-statusRed" : "text-brandOrange"}`}>
+                  {n(mainTotal)} <span className="text-gray-500 text-[0.5em] font-semibold">{unit}</span>
+                </p>
               </div>
+              {counted.length === 0 ? (
+                <p className="text-gray-500">مفيش رصيد في أي مخزن</p>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-3 min-[1400px]:grid-cols-4 gap-3">{counted.map((w) => warehouseCard(w))}</div>
+              )}
               {excluded.length > 0 && (
                 <div className="pt-3 border-t border-cardBorder">
-                  <h3 className="font-bold text-gray-500 mb-1">مش داخلة في رصيد الكارت (العربيات)</h3>
-                  {excluded.map(warehouseRow)}
+                  <h3 className="font-bold text-gray-500 mb-2">العربيات (مش داخلة في الإجمالي)</h3>
+                  <div className="grid grid-cols-2 md:grid-cols-3 min-[1400px]:grid-cols-4 gap-3">{excluded.map((w) => warehouseCard(w, true))}</div>
                 </div>
               )}
+              {emptyWarehouses > 0 && <p className="text-gray-500 text-[0.9em]">مخازن فاضية: {emptyWarehouses}</p>}
             </div>
           ) : tab === "moves" ? (
             days.length === 0 ? (
