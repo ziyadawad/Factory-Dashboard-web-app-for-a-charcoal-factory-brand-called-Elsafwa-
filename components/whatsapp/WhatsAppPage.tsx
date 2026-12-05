@@ -234,12 +234,16 @@ export default function WhatsAppPage({
   flash = null,
   openRequest = null,
   refreshKey = 0,
+  muted = false,
+  onToggleMute,
 }: {
   active: boolean;
   onOverlayChange: (open: boolean) => void;
   flash?: WaFlash | null; // الجروبات اللي بتلمع بعد الـ spotlight - the groups flashing after the spotlight
   openRequest?: { group: WaSpotGroup; nonce: number } | null; // الضغط على كارت الـ spotlight = افتح الشات
   refreshKey?: number; // بيزيد مع أي رسايل جديدة = تحديث على طول - bumps on new messages = refresh now
+  muted?: boolean; // 🔕 تنبيهات الواتساب مكتومة على الشاشة دي - WhatsApp alerts muted on this screen
+  onToggleMute?: () => void;
 }) {
   const [open, setOpen] = useState<WaGroup | null>(null);
   const [seenState, setSeenState] = useState<{ seen: Record<string, string>; baseline: string } | null>(null);
@@ -342,6 +346,21 @@ export default function WhatsAppPage({
         </button>
         {/* سجل الإرسال (من الشات) - the send log (from the chat) */}
         {active && <SendLogButton onOpenChange={setSendLogOpen} />}
+        {/* 🔔 / 🔕 كتم: من غير صوت ولا كارت ولا نقل ولا توست (الرسايل بتتحفظ والعدادات بتتحدث) - mute: no chime, card, jump or toast */}
+        {onToggleMute && (
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={muted}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-sm font-bold whitespace-nowrap transition-colors ${
+              muted ? "border-statusRed/60 bg-statusRed/15 text-statusRed hover:bg-statusRed/25" : "border-cardBorder bg-background/60 text-gray-200 hover:border-gray-500"
+            }`}
+            title={muted ? "تنبيهات الواتساب مكتومة على الشاشة دي — اضغط عشان ترجع" : "اكتم تنبيهات الواتساب على الشاشة دي (تنبيه الطرحة مش بيتأثر)"}
+          >
+            <span className="text-[15px] leading-none">{muted ? "🔕" : "🔔"}</span>
+            {muted ? "مكتوم" : "كتم"}
+          </button>
+        )}
         {/* زرار علامة الكل كمقروء - mark all as read button */}
         {data && groups.some((g) => g.unread > 0) && (
           <button

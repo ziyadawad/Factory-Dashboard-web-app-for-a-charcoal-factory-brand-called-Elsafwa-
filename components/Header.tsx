@@ -17,6 +17,8 @@ interface HeaderProps {
   pageCount?: number;
   // الصفحة متثبتة (التقليب واقف) - the page is pinned (rotation stopped)
   pinned?: boolean;
+  // 🔕 تنبيهات الواتساب مكتومة على الشاشة دي - WhatsApp alerts are muted on this screen
+  waMuted?: boolean;
   // الضغط على نقطة صفحة بيروح لها (index من 0) - clicking a page dot goes to that page (0-based index)
   onPageChange?: (index: number, dir: 1 | -1) => void;
   // أسامي الصفحات (للتلميح على النقط) - page titles (dot tooltips)
@@ -92,7 +94,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -213,6 +215,11 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           {/* "متثبتة" على شمال الحبة عشان متزحمش الرقم - the pinned chip on the pill's left so it doesn't crowd the number */}
           {pinned && (
             <span className="rounded-full bg-brandOrange/15 px-2 py-0.5 text-[13px] font-bold text-brandOrange whitespace-nowrap">📌 متثبتة</span>
+          )}
+          {waMuted && (
+            <span className="text-[16px] leading-none" title="تنبيهات الواتساب مكتومة على الشاشة دي" aria-label="الواتساب مكتوم">
+              🔕
+            </span>
           )}
           {besidePill && <div className="absolute left-full top-1/2 -translate-y-1/2 ml-4 pointer-events-auto">{besidePill}</div>}
         </div>

@@ -70,6 +70,8 @@ const TREASURY_ACCOUNT_NUMBER = treasuryField.source === "erp" ? treasuryField.a
 
 // مفتاح حفظ تثبيت الصفحة - localStorage key for the page pin
 const PIN_KEY = "elsafwa:pinned";
+// 🔕 كتم تنبيهات الواتساب على الشاشة دي (تنبيه الطرحة مش بيتأثر) - WhatsApp alerts muted on this screen (kiln alerts unaffected)
+const WA_MUTE_KEY = "elsafwa:wa-muted";
 // الإضاءة الخفيفة ورا الكروت - ambient light settings
 const ambient = dashboardConfig.sizes.ambient;
 
@@ -244,6 +246,22 @@ export default function Dashboard() {
       return next;
     });
   }, []);
+  // 🔕 كتم الواتساب (محفوظ لكل شاشة) - WhatsApp mute (remembered per screen)
+  const [waMuted, setWaMuted] = useState(false);
+  useEffect(() => {
+    try {
+      setWaMuted(window.localStorage.getItem(WA_MUTE_KEY) === "1");
+    } catch {}
+  }, []);
+  const toggleWaMute = useCallback(() => {
+    setWaMuted((was) => {
+      const next = !was;
+      try {
+        window.localStorage.setItem(WA_MUTE_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }, []);
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
@@ -262,7 +280,7 @@ export default function Dashboard() {
   const alert = useKilnExitAlerts(production, paused, chime.play);
   const alertOn = alert.current !== null;
   // تنبيه الواتساب: بعد الطرحة (الطرحة ليها الأولوية)، وبيستنى لو لوحة أو شات مفتوح - the WhatsApp alert (kiln first)
-  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft });
+  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft, muted: waMuted });
   const waOn = waAlert.active;
   // الضغط على الكارت بيفتح الشات بتاعه في صفحة الواتساب - clicking the card opens its chat on the WhatsApp page
   const [waOpenRequest, setWaOpenRequest] = useState<{ group: WaSpotGroup; nonce: number } | null>(null);
@@ -567,6 +585,8 @@ export default function Dashboard() {
             flash={waAlert.flash}
             openRequest={waOpenRequest}
             refreshKey={waAlert.activity}
+            muted={waMuted}
+            onToggleMute={toggleWaMute}
           />
         );
       case "charity":
@@ -620,6 +640,7 @@ export default function Dashboard() {
 
       <Header
         pinned={pinned}
+        waMuted={waMuted}
         isConnected={isConnected}
         page={PAGES[pageIndex]}
         pageNumber={pageIndex + 1}

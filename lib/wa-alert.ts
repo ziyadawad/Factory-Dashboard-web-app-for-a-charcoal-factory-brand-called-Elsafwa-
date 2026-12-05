@@ -7,13 +7,13 @@
 // - صوت هادي واحد لكل كارت أول ما يظهر، وعمره ما بيتكرر لنفس الكارت (حتى لو الطرحة قطعته ورجع)
 // - بعد آخر كارت: الجروبات بتلمع spotlightFlashSeconds وبعدين الشاشة بترجع
 // - بيستنى لو لوحة تفاصيل / شات مفتوح (blocked) أو تنبيه طرحة شغال أو مستني (الطرحة ليها الأولوية)
-// - ساعات الهدوء: من غير صوت ولا نقل (الصفحة بتتحدث بس)
+// - ساعات الهدوء أو 🔕 كتم (لكل شاشة): من غير صوت ولا كارت ولا نقل ولا توست (الصفحة بتتحدث والعدادات بس)
 // The "new WhatsApp message" alert on every page (a spotlight): a tiny check every latestPollSeconds while visible (the
 // first answer only sets the cursor); when something is new the messages themselves are fetched. Each message id is
 // shown once (the old repeated chime came from the same messages coming back). Same sender + same group within
 // spotlightGroupMinutes = one card; others queue. One soft chime per card when it first shows, never again for it.
 // After the last card the groups flash, then the screen returns. Waits for panels / chats and kiln alerts. Quiet hours:
-// no chime and no jump (the page still refreshes)
+// no chime and no jump (the page still refreshes). 🔕 Mute (per screen) works the same: no chime, card, jump or toast
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -58,6 +58,7 @@ type Action =
   | { type: "requeue" } // الطرحة: الكارت يرجع أول الطابور - a kiln alert: the card goes back to the queue front
   | { type: "drop" } // لوحة / شات اتفتح: الكارت يختفي - a panel / chat opened: the card goes away
   | { type: "flashDone" }
+  | { type: "clear" }
   | { type: "extend"; key: string; ms: number } // صورة وصلت متأخر: الكارت بيتمد - a late image: the card gets longer
   | { type: "hold"; key: string; on: boolean; now: number };
 
@@ -110,6 +111,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, current: null, flash: null, run: [] };
     case "flashDone":
       return { ...state, flash: null };
+    case "clear":
+      return { ...state, queue: [], current: null, flash: null, run: [] };
     case "extend":
       if (state.current?.card.key !== action.key) return state;
       return { ...state, current: { ...state.current, endsAt: state.current.endsAt + action.ms } };
@@ -139,11 +142,15 @@ export function useWhatsAppAlerts({
   blocked,
   kilnBusy,
   playChime,
+  muted = false,
 }: {
   blocked: boolean; // لوحة تفاصيل أو شات مفتوح - a details panel or chat is open
   kilnBusy: boolean; // تنبيه طرحة شغال أو مستني - a kiln alert is on or queued
   playChime: () => void;
+  muted?: boolean; // 🔕 كتم: الرسايل بتتحفظ والعدادات بتتحدث بس - muted: messages still archived, counters still update
 }): WaSpotlight {
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const visible = usePageVisible();
   const cursor = useRef<string | null>(null);
   const firstCursor = useRef<string | null>(null);
@@ -173,7 +180,7 @@ export function useWhatsAppAlerts({
         }
         if (body.events.length === 0) return;
         setActivity((n) => n + 1);
-        if (inQuietHours()) return;
+        if (inQuietHours() || mutedRef.current) return;
         // نافذة فيها 30 ثانية زيادة (ترتيب الحفظ مش مضمون)، والمكرر بيتشال بالـ id - a 30 s overlap; repeats drop by id
         const floor = Date.parse(firstCursor.current ?? prev);
         const since = new Date(Math.max(Date.parse(prev) - 30_000, floor)).toISOString();
@@ -196,6 +203,11 @@ export function useWhatsAppAlerts({
       clearInterval(timer);
     };
   }, [visible]);
+
+  // الكتم بيشيل أي كارت ظاهر أو مستني على طول - muting clears any card on screen or queued at once
+  useEffect(() => {
+    if (muted) dispatch({ type: "clear" });
+  }, [muted]);
 
   const canStart = !blocked && !kilnBusy;
 
@@ -241,7 +253,7 @@ export function useWhatsAppAlerts({
     if (!currentKey || chimed.current.has(currentKey)) return;
     chimed.current.add(currentKey);
     if (chimed.current.size > 500) chimed.current = new Set(Array.from(chimed.current).slice(-200));
-    if (cfg.alertSound && !inQuietHours()) playChime();
+    if (cfg.alertSound && !inQuietHours() && !mutedRef.current) playChime();
   }, [currentKey, playChime]);
 
   const dismiss = useCallback(() => dispatch({ type: "next", now: Date.now(), canStart: true }), []);
