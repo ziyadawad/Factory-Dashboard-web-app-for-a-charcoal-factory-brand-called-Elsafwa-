@@ -589,22 +589,6 @@ async function employeeReport(id: string | null, monthParam: string | null): Pro
           }
         : { type: "list", title: "", items: [], empty: "مفيش بنود الشهر ده", excel: false }
     );
-    if (salary.loans.length) {
-      blocks.push({ type: "heading", title: "السلف والقروض المفتوحة (مواعيد الاستحقاق)" });
-      blocks.push({
-        type: "table",
-        sheet: "السلف والقروض",
-        cols: [
-          { header: "البند", kind: "text" },
-          { header: "تاريخ الصرف", kind: "text" },
-          { header: "المبلغ", kind: "money" },
-          { header: "الباقي", kind: "deduct" },
-          { header: "الاستحقاق", kind: "text" },
-        ],
-        rows: salary.loans.map((l) => [l.label, formatDayName(l.date), l.amount, l.remaining, l.text]),
-      });
-    }
-
     // ملخص المرتب (نفس أرقام لوحة المرتب) - the salary breakdown (same numbers as the salary panel)
     const rows: Extract<ReportBlock, { type: "breakdown" }>["rows"] = daily
       ? [

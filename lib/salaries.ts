@@ -5,7 +5,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { addDays, attendanceDetails, cashWeekOf, cashWeekStarts, rangeStartOf, weekStartOf } from "./attendance-details";
 import { AttendanceSectionKey, outsideMode } from "./data-source";
 import { ErpError, erpDocUrl, erpPost, erpToday } from "./erp";
-import { advanceDues, openLoans } from "./advance-due";
+import { openLoans } from "./advance-due";
 import { normalizeText } from "./dup-fingerprint";
 import {
   AdvanceDue, DailyWeek, DuplicateInfo, EmployeeDay, EmployeeSalary, OvertimeEntry, OvertimeSummary, OvertimeWeek, SalaryAdjustment, SalaryDuplicate, SectionSalaries,
@@ -269,7 +269,8 @@ async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Pro
     d.status === "present" ? (d.half ? 0.5 : 1) : (d.status === "off" || d.status === "holiday") && d.firstPunch ? 1 : 0;
   const perDay = config.daysPerMonth;
 
-  // القروض المفتوحة لكل موظف (بميعاد استحقاقها) - each employee's open loans (with their due dates)
+  // القروض المفتوحة لكل موظف: بتتقري بس عشان أقساط الشهر من جدول السداد (كروت "السلف والقروض" اتشالت)
+  // Each employee's open loans: read only for this month's installments from the repayment schedule (the loan cards are gone)
   const loansByEmployee = await openLoans(ids).catch((e) => {
     console.warn("[erp] salaries: open loans skipped:", e instanceof Error ? e.message.slice(0, 120) : "error");
     return new Map<string, AdvanceDue[]>();
@@ -325,7 +326,6 @@ async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Pro
     const common = {
       id: person.id, kind, source, daysPassed, absentDays, dailyRate: isDaily ? dailyRate : 0, presentDays, presentDates, overtime,
       weeks: [] as DailyWeek[], outsideMode: mode, friday: { days: 0, rate: 0, amount: 0, dates: [] as { date: string; half: boolean }[] },
-      loans: [...(loansByEmployee.get(person.id) ?? [])],
     };
     if (kind === "none" || (kind === "daily" && dailyRate <= 0)) {
       return {
@@ -547,31 +547,6 @@ async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Pro
       totalWithOvertime: money(earned + overtime.total),
     };
   });
-
-  // سلف الشهر اللي مش قروض (تسوية مرتب سلفة / Employee Advance): بتتخصم إمتى - this month's non-loan advances: when deducted
-  try {
-    const refs = people.flatMap((p) =>
-      p.adjustments
-        .filter((a) => a.kind === "advance" && a.source !== "loan" && a.date >= monthStart)
-        .map((a, i) => ({
-          key: `${p.id}|${i}|${a.date}`,
-          kind: (a.source === "employee_advance" ? "employee_advance" : "salary_adjustment") as AdvanceDue["kind"],
-          employee: p.id,
-          date: a.date,
-          amount: a.amount,
-          voucherType: a.source === "employee_advance" ? "Employee Advance" : undefined,
-          voucherNo: a.source === "employee_advance" ? a.detail ?? undefined : undefined,
-        }))
-    );
-    const dues = await advanceDues(refs);
-    for (const ref of refs) {
-      const due = dues.get(ref.key);
-      const person = people.find((p) => p.id === ref.employee);
-      if (due && person) person.loans.push(due);
-    }
-  } catch (e) {
-    console.warn("[erp] salaries: advance due dates skipped:", e instanceof Error ? e.message.slice(0, 120) : "error");
-  }
 
   const monthly = people.filter((p) => p.kind === "monthly");
   const dailyPaid = people.filter((p) => p.kind === "daily" && p.dailyRate > 0);

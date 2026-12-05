@@ -848,8 +848,6 @@ export interface EmployeeSalary {
   expectedNet: number; // الصافي المتوقع آخر الشهر (لو مغابش تاني) - expected net at month end (no more absences)
   // الإجمالي مع الإضافي = المرتب النهائي (earned) + الإضافي - earned so far + this month's overtime
   totalWithOvertime: number;
-  // السلف والقروض المفتوحة بميعاد استحقاقها - open advances / loans with their due dates
-  loans: AdvanceDue[];
 }
 
 // يوم في أسبوع عامل اليومية: worked = 1 / 0.5 / 0 - one day of a daily worker's week
