@@ -152,7 +152,6 @@ function VariantColumn({
   numberFontSize,
   onOverflow,
   onOpen,
-  showRetail = false,
   numberScale = 1,
 }: {
   numberScale?: number;
@@ -160,9 +159,6 @@ function VariantColumn({
   numberFontSize: number;
   onOverflow: (fontSize: number) => void;
   onOpen?: () => void; // الضغط على النوع ده بس - clicking this variant only
-  // سطر "قطاعي X" تحت الرقم (مكانه محجوز حتى لو 0 عشان الأعمدة تفضل على نفس الخط)
-  // the "قطاعي X" line under the number (its space is kept even at 0 so the columns stay aligned)
-  showRetail?: boolean;
 }) {
   const sizes = dashboardConfig.sizes.stockPage;
   const low = isLow(variant);
@@ -190,7 +186,7 @@ function VariantColumn({
   return (
     <div
       className={`min-w-0 overflow-hidden grid gap-1 px-1 first:pr-0 last:pl-0 ${onOpen ? "cursor-pointer rounded-md hover:bg-white/5" : ""}`}
-      style={{ gridTemplateRows: showRetail ? "auto auto auto auto" : "auto auto auto", containerType: "inline-size" }}
+      style={{ gridTemplateRows: "auto auto auto", containerType: "inline-size" }}
       onClick={
         onOpen
           ? (e) => {
@@ -218,14 +214,6 @@ function VariantColumn({
         scale={numberScale}
         cap={cap}
       />
-      {showRetail && (
-        <span
-          className={`text-gray-500 whitespace-nowrap overflow-hidden text-ellipsis ${variant.retail ? "" : "invisible"}`}
-          style={{ fontSize: `${sizes.sackRetail.retailFontSize}px`, lineHeight: 1.35, marginTop: -2 }}
-        >
-          قطاعي <span className="font-numbers tabular-nums text-gray-400">{formatNumber(variant.retail ?? 0)}</span>
-        </span>
-      )}
       <ProgressBar variant={variant} />
     </div>
   );
@@ -279,16 +267,12 @@ function VariantsCard({
   showTotalUnit = false,
   totalMinimum = 0,
   onOpen,
-  showRetail = false,
   numberScale = 1,
   tight = false,
 }: {
   numberScale?: number; // تعويض أرقام الأنواع عن تضييق الكارت - variant-number boost for a narrower card
   tight?: boolean; // كروت الصف اللي فوق: مسافات أقل (topCardPaddingX / topCardTotalGap) - top-row cards: less spacing
   onOpen?: (variant: string | null) => void; // null = الكارت كله - null = the whole card
-  // كروت الشكاير: رصيد القطاعي تحت كل نوع وجنب الإجمالي (الأرقام الكبيرة = الرئيسي بس)
-  // sack cards: retail under each variant and next to the total (the big numbers = MAIN only)
-  showRetail?: boolean;
   name: string;
   unit: string;
   variants: StockVariant[];
@@ -306,8 +290,6 @@ function VariantsCard({
   const single = variants.length === 1 && !showTotal;
   const baseNumberFontSize = maxNumberFontSize ?? (single ? sizes.singleNumberFontSize : sizes.numberFontSize);
   const total = sumQuantities(variants);
-  const retailTotal = Math.round(variants.reduce((sum, variant) => sum + (variant.retail ?? 0), 0) * 10) / 10;
-  const compact = dashboardConfig.sizes.stockPage.sackRetail;
   // الإجمالي ناقص (بس لو الكارت فيه إجمالي) - the total is low (only on cards that show a total)
   const totalLow = showTotal && isBelow(total, totalMinimum);
   const anyLow = variants.some(isLow) || totalLow;
@@ -319,7 +301,7 @@ function VariantsCard({
     `${total}|${unit}`
   );
   const [nameRef, nameFontSize] = useFitFontSize<HTMLHeadingElement>(
-    showRetail ? compact.nameFontSize : sizes.nameFontSize,
+    sizes.nameFontSize,
     MIN_NAME_FONT_SIZE,
     name
   );
@@ -374,8 +356,6 @@ function VariantsCard({
       style={{
         gridTemplateRows: showTotal ? "auto 1fr auto" : "auto 1fr",
         ...(anyLow ? {} : { borderColor: withAlpha(accent, 0.3) }),
-        // الشكاير مع القطاعي: مسافة فوق أقل ومسافة أقل قبل الإجمالي - sacks with retail: less top padding and row gap
-        ...(showRetail ? { paddingTop: compact.paddingTop, rowGap: compact.rowGap } : {}),
         ...(tight ? { paddingLeft: sizes.topCardPaddingX, paddingRight: sizes.topCardPaddingX } : {}),
       }}
     >
@@ -390,7 +370,7 @@ function VariantsCard({
 
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <CardIcon image={image} icon={icon} name={name} emojiSize={showRetail ? compact.iconFontSize : undefined} />
+          <CardIcon image={image} icon={icon} name={name} />
           <h3
             ref={nameRef}
             className="font-bold text-white whitespace-nowrap min-w-0"
@@ -425,7 +405,6 @@ function VariantsCard({
                 numberFontSize={numberFontSize}
                 onOverflow={shrinkNumber}
                 onOpen={onOpen ? () => onOpen(variant.label) : undefined}
-                showRetail={showRetail && retailTotal !== 0}
                 numberScale={numberScale}
               />
             ))}
@@ -445,14 +424,6 @@ function VariantsCard({
             >
               الإجمالي
             </span>
-            {showRetail && retailTotal !== 0 && (
-              <span
-                className="rounded-full border border-teal-500/30 bg-teal-500/10 text-teal-300/80 px-1.5 whitespace-nowrap"
-                style={{ fontSize: `${compact.chipFontSize}px`, lineHeight: 1.5 }}
-              >
-                + قطاعي <span className="font-numbers tabular-nums">{formatNumber(retailTotal)}</span>
-              </span>
-            )}
           </span>
           <p ref={totalRef} className="min-w-0 whitespace-nowrap text-left">
             <span
@@ -858,7 +829,6 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               variants={sack.variants}
               accent={colors.sacks}
               totalMinimum={sack.minimumThreshold}
-              showRetail={dashboardConfig.erp.stock.showRetailOnCard}
               numberScale={hasRetailCard ? sizes.sackNumberBoost[index] ?? 1 : 1}
               tight={hasRetailCard}
               onOpen={
@@ -904,7 +874,6 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               variants={sack.variants}
               accent={colors.sacks}
               totalMinimum={sack.minimumThreshold}
-              showRetail={dashboardConfig.erp.stock.showRetailOnCard}
               numberScale={hasRetailCard ? sizes.sackNumberBoost[index] ?? 1 : 1}
               tight={hasRetailCard}
               onOpen={

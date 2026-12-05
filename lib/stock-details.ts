@@ -95,15 +95,16 @@ function resolveItem(group: StockGroup, name: string, variant: string | null) {
     for (const code of field.itemCodes) mappings.set(code, field);
   }
   if (mappings.size === 0) throw new UnknownStockItemError(`${group}/${name} is not linked to ERPNext`);
-  // القطاعي لكروت المعبأ والشكاير - retail applies to packaged and sack cards
-  const retail = group === "sacks" || group === "packaged" ? erp.retailWarehouses : [];
+  // مخازن القطاعي: بتتشال من كل الكروت (بتظهر في كارت مخزن القطاعي بس) - retail warehouses: dropped from every card
+  // (they show only on the retail warehouse card)
+  const retail = erp.retailWarehouses;
   return {
     variants,
     mappings,
     byLabel,
     retail,
     // العربيات والقطاعي برّه الرصيد الرئيسي للمعبأ والشكاير - vehicles and retail are outside the MAIN balance of packaged and sacks
-    excluded: group === "packaged" || group === "sacks" ? [...erp.excludedWarehouses, ...retail] : [],
+    excluded: group === "packaged" || group === "sacks" ? [...erp.excludedWarehouses, ...retail] : [...retail],
     decimals: group === "wood" ? 1 : 0,
   };
 }
@@ -265,7 +266,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
 
   const [current, opening, rows, months] = await Promise.all([
     // الشكاير: رصيد كل أنواع الكارت للتقسيم - sacks: every variant's balance, for the split
-    lastBalances(retail.length > 0 ? allCodes : codes, "<=", today, whs),
+    lastBalances(group === "sacks" || group === "packaged" ? allCodes : codes, "<=", today, whs),
     // الرصيد قبل أول الشهر لكل صنف ومخزن - the balance before the month per item and warehouse
     lastBalances(codes, "<", from, whs),
     from > to
@@ -308,7 +309,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
   }
   openingBalance = round(openingBalance);
   let running = openingBalance;
-  const moves: StockMove[] = rows.map((row) => {
+  const allMoves: StockMove[] = rows.map((row) => {
     const key = `${row.item_code}\u0000${row.warehouse}`;
     const after = Number(row.qty_after_transaction) || 0;
     const qty = round(after - (last.get(key) ?? 0));
@@ -342,6 +343,10 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
       remarks: voucher?.remarks ?? "",
     };
   });
+
+  // القطاعي بيظهر في كارت مخزن القطاعي بس: باقي الكروت مفيهاش حركات مخزن القطاعي خالص
+  // Retail shows only on the retail warehouse card: other cards drop every retail-warehouse movement
+  const moves = group === "retail" ? allMoves : allMoves.filter((move) => !move.retail);
 
   // الملخص بصافي كل مستند جوه الرصيد: التحويل بين مخزنين جوه الرصيد صافيه صفر فمش بيتعد وارد ومنصرف
   // The summary nets each voucher inside the card's scope: a transfer between two counted warehouses nets to zero
@@ -425,6 +430,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
   let uom = "";
   for (const entry of Array.from(current.values())) {
     if (!mappings.has(entry.itemCode)) continue; // نوع تاني في الكارت (للتقسيم بس) - another variant (split only)
+    if (group !== "retail" && isRetail(entry.itemCode, entry.warehouse)) continue; // القطاعي في كارته بس - retail only on its own card
     uom ||= entry.uom;
     const scoped = inScope(entry.itemCode, entry.warehouse);
     if (scoped) balance += entry.qty;
@@ -441,7 +447,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
 
   // الشكاير: الرئيسي / القطاعي / الإجمالي لكل نوع (بنفس قواعد الكارت) - sacks: main / retail / total per variant (card rules)
   let split: StockDetails["split"] = null;
-  if (retail.length > 0) {
+  if (group === "sacks" || group === "packaged") {
     split = Array.from(byLabel, ([label, mapping]) => {
       let main = 0;
       let inRetail = 0;

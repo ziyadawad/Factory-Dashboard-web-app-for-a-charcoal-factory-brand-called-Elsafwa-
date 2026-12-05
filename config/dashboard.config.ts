@@ -403,17 +403,12 @@ export const dashboardConfig = {
 
       // مخازن القطاعي (الشكاير بس): نفس أصناف الشكاير بالظبط، بس متخزنة في مخزن القطاعي
       // رقم الشكارة الكبير والإجمالي = المخزن الرئيسي بس (من غير القطاعي ومن غير المخازن المستبعدة فوق)
-      // والقطاعي بيظهر لوحده: سطر صغير "قطاعي X" تحت كل نوع و"+ قطاعي Y" جنب الإجمالي
+      // والقطاعي بيظهر في قسم "مخزن القطاعي" بس (مش على أي كارت تاني ولا في لوحة تفاصيله ولا التنبيهات)
       // اكتب اسم المخزن بالظبط زي ERPNext (لاحظ "قطاعى" بالألف المقصورة). الحد الأدنى بيتقارن بالرئيسي بس
       // Retail warehouses (sacks only): same sack items, kept in the retail warehouse. The big sack numbers and the
-      // total = MAIN only (no retail, no excludedWarehouses); retail is shown on its own. Low stock compares MAIN only
+      // total = MAIN only (no retail, no excludedWarehouses); retail appears ONLY in the "مخزن القطاعي" section (no other
+      // card, details panel or low-stock alert). Low stock compares MAIN only
       retailWarehouses: ["مخزن قطاعى - انتاج - AC"] as string[],
-
-      // true = القطاعي بيظهر على كروت الشكاير (سطر "قطاعي X" + "+ قطاعي Y")
-      // false = الكارت زي الأول بالظبط (بأرقام الرئيسي بس) والقطاعي يظهر جوه لوحة التفاصيل بس
-      // true = retail shown on the sack cards; false = the card looks exactly as before (MAIN numbers), retail only in the panel
-      // متقفل: على شاشة 1366x768 كبسولة "+ قطاعي" بتزق رقم الإجمالي برّه الكارت - off: at 1366x768 the chip pushes the total out
-      showRetailOnCard: false,
 
       // المنتجات المعبأة: المنتج ← النوع - packaged: product -> variant
       packaged: {
@@ -1608,8 +1603,6 @@ export const dashboardConfig = {
       subTypeNumberFontSize: 26, // حجم أرقام أنواع البلدي (كازوارينا/توت/زيتون) - بلدي sub-type numbers
       minNumberFontSize: 18, // أصغر حجم للرقم لما يصغر - smallest quantity font size when shrinking
       unitFontSize: 14, // حجم الوحدة الصغيرة جنب الرقم الكبير (كجم/رول/كيس/طن) - small unit next to the big number
-      // كروت الشكاير لما القطاعي ظاهر عليها (erp.stock.showRetailOnCard) - عشان نعمل مكان للسطر الصغير من غير ما الكارت يطول
-      // Sack cards while retail is shown on them - frees room for the small line without making the card taller
       // كارت "مخزن القطاعي" في قسم الشكاير - the "مخزن القطاعي" card in the sacks section
       retailCard: {
         iconSize: 20, // أيقونة العنوان الصغير ("القطاعي") - the small header icon
@@ -1617,14 +1610,6 @@ export const dashboardConfig = {
         itemFontSize: 12, // سطر الصنف ("برتقال خشن 15") - item row font size
         minTotalFontSize: 12, // أصغر حجم لرقم الإجمالي لو الوحدتين مش واخدين مكانهم - smallest total size when both units don't fit
         hideTotalUnitBelow: 130, // لو صف الإجمالي أضيق من كده كلمة "باكت" / "شكارة" بتستخبى - hide the unit words in a narrower total row
-      },
-      sackRetail: {
-        nameFontSize: 16, // اسم الكارت (العادي nameFontSize فوق) - card name (normally nameFontSize)
-        iconFontSize: 24, // حجم أيقونة الفاكهة 🍊🥭🌲 (العادي 30) - fruit icon size (normally 30)
-        paddingTop: 6, // المسافة فوق جوه الكارت (العادي 10) - card top padding (normally 10)
-        rowGap: 3, // المسافة بين صف الأنواع وصف الإجمالي (العادي 6) - gap between the variant row and the total row (normally 6)
-        retailFontSize: 12, // سطر "قطاعي X" تحت كل رقم - the "قطاعي X" line under each number
-        chipFontSize: 12, // كبسولة "+ قطاعي Y" جنب الإجمالي - the "+ قطاعي Y" chip next to the total
       },
     },
 

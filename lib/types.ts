@@ -53,7 +53,6 @@ export interface StockVariant {
   label: string;
   quantity: number; // للشكاير = المخزن الرئيسي بس - for sacks: MAIN warehouses only
   minimumThreshold: number;
-  retail?: number; // الشكاير بس: رصيد مخازن القطاعي - sacks only: retail warehouses balance
 }
 
 // منتج معبأ - packaged product; its total = sum of variants (calculated in the UI)

@@ -628,15 +628,6 @@ async function loadStockBalances(filter: unknown[] = ["item_code", "in", mappedI
   }));
 }
 
-// نفس أصناف الرقم بس في مخازن القطاعي (لو الرقم مربوط بمخازن معينة: اللي منهم قطاعي بس)
-// The same items limited to the retail warehouses (if the number names warehouses: only the retail ones among them)
-function retailField(field: ConfigErpStockItem | undefined, retail: string[]): ConfigErpStockItem {
-  if (field?.source !== "erp") return { source: "manual" };
-  const warehouses = field.warehouses.length === 0 ? retail : field.warehouses.filter((w) => retail.includes(w));
-  // [] معناها كل المخازن، فلو مفيش مخزن قطاعي يبقى 0 - [] means every warehouse, so no retail warehouse = 0
-  return warehouses.length === 0 ? { source: "manual" } : { ...field, warehouses };
-}
-
 // مخزن القطاعي: كل الأصناف اللي في stock.retailWarehouses (مش بس المربوطة)، ولو فشل آخر رصيد نجح
 // The retail warehouse: every item in stock.retailWarehouses (not only mapped ones); on failure the last good one
 let lastRetail: RetailStock | null = null;
@@ -773,12 +764,10 @@ export async function getDashboardData(): Promise<DashboardData> {
             label: variant.label,
             minimumThreshold: minimumOf(stockMinimums.sacks, sack.name, { variant: variant.label }),
             // الرئيسي = من غير القطاعي ومن غير العربيات - MAIN = without retail and vehicle warehouses
+            // القطاعي بيظهر في كارت مخزن القطاعي بس - retail shows only on the retail warehouse card
             quantity: await stock.quantity(`sacks.${sack.name}.${variant.label}`,
               erp.stock.sacks[sack.name]?.[variant.label], variant.quantity, 0,
               [...erp.stock.excludedWarehouses, ...erp.stock.retailWarehouses]),
-            // القطاعي = مخازن retailWarehouses بس (يدوي = 0) - retail = retailWarehouses only (manual = 0)
-            retail: await stock.quantity(`sacks.${sack.name}.${variant.label}.retail`,
-              retailField(erp.stock.sacks[sack.name]?.[variant.label], erp.stock.retailWarehouses), 0, 1),
           }))
         ),
         icon: ["🍊", "🥭", "🌲"][index],
@@ -796,13 +785,13 @@ export async function getDashboardData(): Promise<DashboardData> {
                 subTypes: await Promise.all(
                   type.subTypes.map(async (sub: ConfigWoodSubType) => ({
                     name: sub.name,
-                    quantity: await stock.quantity(`wood.${sub.name}`, erp.stock.wood[sub.name], sub.quantity, 1),
+                    quantity: await stock.quantity(`wood.${sub.name}`, erp.stock.wood[sub.name], sub.quantity, 1, erp.stock.retailWarehouses),
                     minimumThreshold: minimumOf(stockMinimums.wood, type.name, { subType: sub.name }),
                   }))
                 ),
               }
             : {
-                quantity: await stock.quantity(`wood.${type.name}`, erp.stock.wood[type.name], type.quantity ?? 0, 1),
+                quantity: await stock.quantity(`wood.${type.name}`, erp.stock.wood[type.name], type.quantity ?? 0, 1, erp.stock.retailWarehouses),
                 minimumThreshold: minimumOf(stockMinimums.wood, type.name),
               }),
         }))
@@ -813,7 +802,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         id: `packaging-${index + 1}`,
         name: item.name,
         unit: await stock.unit(`packaging.${item.name}`, erp.stock.packaging[item.name], item.unit),
-        quantity: await stock.quantity(`packaging.${item.name}`, erp.stock.packaging[item.name], item.quantity),
+        quantity: await stock.quantity(`packaging.${item.name}`, erp.stock.packaging[item.name], item.quantity, 0, erp.stock.retailWarehouses),
         minimumThreshold: minimumOf(stockMinimums.packaging, item.name),
         icon: item.icon,
       }))
