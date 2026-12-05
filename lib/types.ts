@@ -1048,7 +1048,7 @@ export interface StockDetails {
 // اللي بيحصل دلوقتي (كارت الرئيسية) - the live activity feed (main page card)
 // in / out = وارد / منصرف خزنة أو محفظة، kiln = طرحة، sale / return = فاتورة بيع / مرتجع،
 // stock = إذن مخزن، charity = صدقات، salary = تسوية مرتب (من غير مبلغ)
-export type ActivityKind = "in" | "out" | "kiln" | "sale" | "return" | "stock" | "charity" | "salary" | "it_down" | "it_up";
+export type ActivityKind = "in" | "out" | "kiln" | "sale" | "return" | "stock" | "charity" | "salary" | "it_down" | "it_up" | "kiln_status";
 
 export interface ActivityEvent {
   id: string; // "gl:ACC-GLE-…" - فريد لكل حدث - unique per event

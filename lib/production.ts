@@ -142,6 +142,11 @@ const CACHE_MS = dashboardConfig.production.cacheSeconds * 1000;
 let cached: { at: number; data: ProductionData } | null = null;
 let inFlight: Promise<ProductionData> | null = null;
 
+// بعد تغيير حالة فرن: الطلب الجاي يقرا من ERPNext على طول - after a kiln status change: the next request reads ERPNext
+export function invalidateProduction() {
+  cached = null;
+}
+
 export function productionData(): Promise<ProductionData> {
   if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
   if (!inFlight) {

@@ -171,6 +171,8 @@ function guardWrite(path: string, init: RequestInit) {
     const fields = typeof body.fieldname === "string" ? [body.fieldname] : Object.keys((body.fieldname as Record<string, unknown>) ?? {});
     if (SET_VALUE_DOCTYPES.has(doctype) && fields.length && fields.every((f) => !FORBIDDEN_FIELDS.has(f)) && (doctype === "Customer" || !fields.includes("disabled")))
       return;
+    // حالة الفرن (لوحة الإنتاج): Workstation.status بس - a kiln's status (production page): Workstation.status only
+    if (doctype === "Workstation" && fields.length === 1 && fields[0] === "status") return;
     throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله يعدّل ${doctype} (${fields.join(", ")})`);
   }
   // الدمج: Customer في Customer بس - merging: Customer into Customer only

@@ -16,6 +16,7 @@ import { ActivityData, ActivityEvent, MoveOut } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { loadItStatus } from "./it-store";
 import { aliasText } from "./rep-alias";
+import { kilnChangesSince, KILN_STATUS_LABEL } from "./kiln-status";
 
 const config = dashboardConfig.activity;
 const enabled = (type: (typeof config.enabledTypes)[number]) => config.enabledTypes.includes(type);
@@ -405,6 +406,27 @@ async function itEvents(since: string): Promise<ActivityEvent[]> {
     .filter((event) => event.at >= since);
 }
 
+// تغيير حالة فرن من الداشبورد (kiln_status_log في Neon): "🔧 فرن 2 بقى صيانة"
+// A kiln status changed from the dashboard (kiln_status_log in Neon): "🔧 فرن 2 بقى صيانة"
+async function kilnStatusEvents(since: string): Promise<ActivityEvent[]> {
+  // since بتوقيت القاهرة → لحظة: ناخد من 30 ساعة قبلها ونفلتر بالـ stamp - Cairo since → instant: fetch 30h back, filter by stamp
+  const changes = await kilnChangesSince(new Date(Date.now() - 30 * 3600_000));
+  return changes
+    .map((c): ActivityEvent => ({
+      id: `kilnstatus:${c.id}`,
+      kind: "kiln_status",
+      at: cairoStamp(new Date(c.at)),
+      title: `${c.kiln} بقى ${KILN_STATUS_LABEL[c.to]}`,
+      details: [c.note, c.by && `بواسطة ${c.by}`].filter(Boolean).join(" · ") || `كان ${KILN_STATUS_LABEL[c.from]}`,
+      amount: null,
+      extra: null,
+      badge: null,
+      doctype: "", // مفيش مستند يتفتح - nothing to open
+      docname: "",
+    }))
+    .filter((event) => event.at >= since);
+}
+
 const SOURCES: { type: (typeof config.enabledTypes)[number]; load: (since: string) => Promise<ActivityEvent[]> }[] = [
   { type: "money", load: moneyEvents },
   { type: "kiln", load: kilnEvents },
@@ -413,6 +435,7 @@ const SOURCES: { type: (typeof config.enabledTypes)[number]; load: (since: strin
   { type: "charity", load: charityEvents },
   { type: "salary", load: salaryEvents },
   { type: "it", load: itEvents },
+  { type: "kiln_status", load: kilnStatusEvents },
 ];
 
 // أحداث النهارده كلها (كاش)، وكل مصدر بآخر نتيجة نجحت لو فشل - all of today's events (cached); each source keeps its last good result
@@ -438,6 +461,11 @@ async function loadToday(): Promise<ActivityData> {
   );
   const events = results.flatMap((r) => r.events).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1));
   return { now: cairoNow(), events, offline: results.length > 0 && results.every((r) => r.failed) };
+}
+
+// بعد تغيير حالة فرن: الحدث يظهر في الطلب الجاي - after a kiln status change: the event shows on the next request
+export function invalidateActivity() {
+  cached = null;
 }
 
 function todayActivity(): Promise<ActivityData> {

@@ -30,6 +30,7 @@ const KINDS: Record<ActivityKind, { icon: string; color: string }> = {
   salary: { icon: "👤", color: "#38BDF8" },
   it_down: { icon: "⚠️", color: "#EF4444" }, // جهاز أو راوتر فصل - a device or router went down
   it_up: { icon: "✅", color: "#22C55E" }, // رجع يشتغل - came back
+  kiln_status: { icon: "🔧", color: "#FFC400" }, // حالة فرن اتغيرت من الداشبورد - a kiln status changed from the dashboard
 };
 
 // لون بادج نوع الصرف (زي لوحة الخزنة) - payment-type badge colors (as in the treasury panel)

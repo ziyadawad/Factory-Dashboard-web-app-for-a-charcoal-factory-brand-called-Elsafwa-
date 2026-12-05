@@ -31,7 +31,7 @@ import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
 import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
 import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
-import { DashboardData, ProductionData, SalesReps } from "@/lib/types";
+import { DashboardData, KilnStatus, ProductionData, SalesReps } from "@/lib/types";
 import { useSelectedMonth } from "@/lib/use-selected-month";
 import MonthPicker from "@/components/customers/MonthPicker";
 import { OfflineCard } from "@/components/OfflineBadge";
@@ -49,6 +49,8 @@ const fetcher = async (url: string) => {
 const REFRESH_MS = dashboardConfig.erp.refreshSeconds * 1000;
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
+// حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
+const KILN_OVERRIDE_MS = 3 * 60_000;
 
 // الصفحات الشغالة بس (enabled: false = متوقفة) - enabled pages only
 const PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
@@ -143,11 +145,28 @@ export default function Dashboard() {
   // جوه المصنع: الطرحات على طول من الإيجنت بتتدمج فوق بيانات ERPNext (برا المصنع = زي ما هي)
   // Inside the factory: live exits from the agent merged over the ERPNext data (outside = unchanged)
   const liveExits = useLiveKilnExits(ALERTS_ENABLED || pageId === "production" || productionTarget !== null);
+  // حالة فرن اتغيرت من الداشبورد: بتبان على طول (الرسمة والشارة) لحد ما ERPNext يرجعها (الـ CDN ممكن يتأخر دقيقة)
+  // A kiln status changed from the dashboard shows at once (drawing + chip) until ERPNext returns it (the CDN may lag a minute)
+  const [kilnOverrides, setKilnOverrides] = useState<Record<string, { status: KilnStatus; at: number }>>({});
+  const [kilnEditing, setKilnEditing] = useState(false);
+  const setKilnStatus = useCallback((kiln: string, status: KilnStatus) => {
+    setKilnOverrides((prev) => ({ ...prev, [kiln]: { status, at: Date.now() } }));
+  }, []);
+  useEffect(() => {
+    if (!productionRaw) return;
+    setKilnOverrides((prev) => {
+      const keep = Object.entries(prev).filter(
+        ([name, o]) => Date.now() - o.at < KILN_OVERRIDE_MS && productionRaw.kilns.find((k) => k.name === name)?.status !== o.status
+      );
+      return keep.length === Object.keys(prev).length ? prev : Object.fromEntries(keep);
+    });
+  }, [productionRaw]);
   const production = useMemo(() => {
     if (!productionRaw) return null;
     const base = productionError ? { ...productionRaw, offline: true } : productionRaw;
-    return withLiveExits(base, liveExits.exits);
-  }, [productionRaw, productionError, liveExits.exits]);
+    const kilns = base.kilns.map((k) => (kilnOverrides[k.name] ? { ...k, status: kilnOverrides[k.name].status } : k));
+    return withLiveExits({ ...base, kilns }, liveExits.exits);
+  }, [productionRaw, productionError, liveExits.exits, kilnOverrides]);
   const [operatorQrOpen, setOperatorQrOpen] = useState(false);
   // QR تطبيق فواتير المناديب (صفحة مبيعات المناديب) - the rep invoices app QR (reps sales page)
   const [repQrOpen, setRepQrOpen] = useState(false);
@@ -226,7 +245,7 @@ export default function Dashboard() {
     });
   }, []);
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -510,6 +529,8 @@ export default function Dashboard() {
             alertExit={alertExit}
             alertPending={alert.pending}
             onDismissAlert={alert.dismiss}
+            onKilnStatus={setKilnStatus}
+            onEditingChange={setKilnEditing}
             active={pageId === "production"}
           />
         );

@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment } from "react";
+import useSWR from "swr";
 import { Flame, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ProductionData } from "@/lib/types";
+import { KilnStatus, ProductionData } from "@/lib/types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { formatKg, formatTons, monthDays, typeColor } from "@/lib/production-stats";
 import { useIdleClose } from "@/lib/useIdleClose";
@@ -39,6 +40,64 @@ function Box({ label, value, unit, color = "text-white" }: { label: string; valu
         {n(value)}
         {unit && <span className="text-gray-500 text-[0.6em] font-semibold"> {unit}</span>}
       </p>
+    </div>
+  );
+}
+
+// ===== سجل حالة الفرن (اللي اتغير من الداشبورد) - the kiln's status history (changes made from the dashboard) =====
+type Change = { id: number; from: KilnStatus; to: KilnStatus; note: string; by: string; at: string };
+const STATUS_CHIP: Record<KilnStatus, { label: string; className: string }> = {
+  working: { label: "🟢 شغالة", className: "bg-statusGreen/15 text-statusGreen" },
+  maintenance: { label: "🟡 صيانة", className: "bg-[#FFC400]/15 text-[#FFC400]" },
+  stopped: { label: "🔴 متوقفة", className: "bg-statusRed/15 text-statusRed" },
+};
+const cairoDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" });
+const historyFetcher = (url: string) => fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))));
+
+function StatusHistory({ kiln, status }: { kiln: string; status?: KilnStatus }) {
+  // الحالة في المفتاح: لما تتغير السجل بيتحمّل تاني - the status is in the key: a change reloads the history
+  const { data, error } = useSWR<{ history: Change[]; logAvailable: boolean }>(
+    `/api/kiln-status?kiln=${encodeURIComponent(kiln)}&s=${status ?? ""}`,
+    historyFetcher,
+    { revalidateOnFocus: false }
+  );
+  const chip = (s: KilnStatus) => <span className={`rounded-full px-2 font-bold whitespace-nowrap ${STATUS_CHIP[s].className}`}>{STATUS_CHIP[s].label}</span>;
+  return (
+    <div className="shrink-0 max-h-[45%] min-h-0 rounded-xl bg-background/60 border border-cardBorder p-3 flex flex-col">
+      <h4 className="font-bold text-white mb-1 shrink-0">🔧 سجل حالة الفرن</h4>
+      <div className="min-h-0 overflow-auto">
+        {error ? (
+          <p className="text-gray-500 py-2">السجل مش متاح دلوقتي</p>
+        ) : !data ? (
+          <p className="text-gray-500 py-2">…</p>
+        ) : data.history.length === 0 ? (
+          <p className="text-gray-500 py-2">{data.logAvailable ? "مفيش تغييرات متسجلة من الداشبورد لسه" : "السجل مش متاح (DATABASE_URL مش متظبط)"}</p>
+        ) : (
+          <ul className="divide-y divide-cardBorder/60">
+            {data.history.map((c) => (
+              <li key={c.id} className="py-1.5 leading-[1.8]">
+                <p className="flex items-center gap-2 flex-wrap">
+                  <span className="text-gray-300 whitespace-nowrap">
+                    {formatDayName(cairoDate.format(new Date(c.at)))} · {n(formatTime12(c.at, true))}
+                  </span>
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                    {chip(c.from)}
+                    <span className="text-gray-500">←</span>
+                    {chip(c.to)}
+                  </span>
+                </p>
+                {(c.note || c.by) && (
+                  <p className="text-gray-400 text-[0.92em]">
+                    {c.note && <span className="text-gray-200">{c.note}</span>}
+                    {c.note && c.by && <span className="text-gray-600"> · </span>}
+                    {c.by && <span>بواسطة {c.by}</span>}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -175,8 +234,9 @@ export default function ProductionDetailsPanel({ data, target, onClose }: { data
             )}
           </div>
 
-          {/* رسم كل يوم - a bar per day */}
-          <div className="min-h-0 rounded-xl bg-background/60 border border-cardBorder p-3 flex flex-col">
+          {/* رسم كل يوم، وتحته سجل حالة الفرن - a bar per day, with the kiln's status history under it */}
+          <div className="min-h-0 flex flex-col gap-3">
+            <div className="flex-1 min-h-0 rounded-xl bg-background/60 border border-cardBorder p-3 flex flex-col">
             <h4 className="font-bold text-white mb-1 shrink-0">{total.weighed > 0 ? "الأطنان كل يوم" : "عدد الطرحات كل يوم (مفيش أوزان)"}</h4>
             <div dir="ltr" className="flex-1 min-h-0">
               <ResponsiveContainer width="100%" height="100%">
@@ -194,6 +254,8 @@ export default function ProductionDetailsPanel({ data, target, onClose }: { data
                 </BarChart>
               </ResponsiveContainer>
             </div>
+            </div>
+            {isKiln && <StatusHistory kiln={target.name} status={status} />}
           </div>
         </div>
       </div>

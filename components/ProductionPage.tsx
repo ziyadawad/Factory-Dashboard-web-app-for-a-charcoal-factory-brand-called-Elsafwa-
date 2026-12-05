@@ -1,9 +1,10 @@
 "use client";
 
 import { CSSProperties, ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Clock, Factory, Flame, PowerOff, Scale, Wrench } from "lucide-react";
+import { Clock, Factory, Flame, Pencil, PowerOff, Scale, Wrench } from "lucide-react";
 import KilnIllustration, { type KilnState } from "./KilnIllustration";
-import { ProductionData, ProductionExit } from "@/lib/types";
+import { KilnStatus, ProductionData, ProductionExit } from "@/lib/types";
+import KilnStatusEditor from "./KilnStatusEditor";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import {
   agoText,
@@ -301,7 +302,20 @@ function LastExitCard({
 
 // كارت فرن: رسمة الفرن بحالته (شغالة نار ودخان / صيانة / متوقفة)، وتحتها أطنان النهارده وعدد الطرحات وساعة آخر طرحة
 // A kiln tile: the kiln drawing in its state (working fire + smoke / maintenance / stopped), then today's exits, tons, last exit
-function KilnTile({ kiln, today, sizes, onOpen }: { kiln: KilnSummary; today: string; sizes: Sizes; onOpen: () => void }) {
+// الشارة بتتداس (✏️ لما الماوس يعدّي) = تغيير الحالة - the chip is clickable (✏️ on hover) = change the status
+function KilnTile({
+  kiln,
+  today,
+  sizes,
+  onOpen,
+  onEditStatus,
+}: {
+  kiln: KilnSummary;
+  today: string;
+  sizes: Sizes;
+  onOpen: () => void;
+  onEditStatus?: (anchor: DOMRect) => void;
+}) {
   const state: KilnState = kiln.status === "working" ? "working" : kiln.status === "maintenance" ? "maintenance" : "stopped";
   const st = STATUS[state];
   const active = kiln.today.count > 0;
@@ -313,11 +327,37 @@ function KilnTile({ kiln, today, sizes, onOpen }: { kiln: KilnSummary; today: st
     >
       {/* الحالة فوق الرسمة في الركن (عشان الرسمة تاخد الطول كله) - the status over the drawing's corner (so the drawing gets the full height) */}
       <span
-        className={`absolute top-2 start-2.5 z-10 inline-flex items-center gap-1.5 rounded-full px-2.5 font-bold whitespace-nowrap leading-[1.7] ${st.text} ${st.chip}`}
+        role={onEditStatus ? "button" : undefined}
+        tabIndex={onEditStatus ? 0 : undefined}
+        title={onEditStatus ? "غيّر حالة الفرن" : undefined}
+        onClick={
+          onEditStatus
+            ? (e) => {
+                e.stopPropagation();
+                onEditStatus(e.currentTarget.getBoundingClientRect());
+              }
+            : undefined
+        }
+        onKeyDown={
+          onEditStatus
+            ? (e) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                e.stopPropagation();
+                onEditStatus(e.currentTarget.getBoundingClientRect());
+              }
+            : undefined
+        }
+        className={`group/chip absolute top-2 start-2.5 z-10 inline-flex items-center gap-1.5 rounded-full px-2.5 font-bold whitespace-nowrap leading-[1.7] ${st.text} ${st.chip} ${
+          onEditStatus ? "cursor-pointer hover:ring-2 hover:ring-white/40" : ""
+        }`}
         style={{ fontSize: sizes.kilnChipFontSize }}
       >
         {state === "stopped" ? <PowerOff size={sizes.kilnChipFontSize} /> : <span className={`w-2 h-2 rounded-full ${st.dot}`} />}
         {st.label}
+        {onEditStatus && (
+          <Pencil size={sizes.kilnChipFontSize * 0.85} className="hidden group-hover/chip:inline-block group-focus-visible/chip:inline-block" aria-hidden />
+        )}
       </span>
       {state === "maintenance" && (
         <Wrench className="kiln-wrench absolute top-2 end-2.5 z-10 text-[#FFC400]" size={sizes.kilnChipFontSize * 1.6} />
@@ -729,6 +769,8 @@ export default function ProductionPage({
   alertExit = null,
   alertPending = 0,
   onDismissAlert,
+  onKilnStatus,
+  onEditingChange,
 }: {
   data: ProductionData | null;
   active?: boolean; // الصفحة دي اللي على الشاشة (مش مستخدمة دلوقتي) - this page is on screen (currently unused)
@@ -737,11 +779,19 @@ export default function ProductionPage({
   alertExit?: ProductionExit | null; // ترول جديد وقت التنبيه - the new trolley during the alert
   alertPending?: number;
   onDismissAlert?: () => void;
+  onKilnStatus?: (kiln: string, status: KilnStatus) => void; // اتحفظت حالة جديدة - a new status was saved
+  onEditingChange?: (open: boolean) => void; // البوب أوفر مفتوح (عشان التقليب يقف) - the popover is open (pauses rotation)
 }) {
   const compact = useCompact();
   const page = dashboardConfig.sizes.productionPage;
   const sizes: Sizes = compact ? page.compact : page;
   const left: LeftSizes = compact ? dashboardConfig.sizes.production.compact : dashboardConfig.sizes.production;
+  // تغيير حالة فرن (البوب أوفر من الشارة) - changing a kiln's status (the popover from its chip)
+  const [editing, setEditing] = useState<{ kiln: string; status: KilnStatus; anchor: DOMRect } | null>(null);
+  const editingOpen = editing !== null;
+  useEffect(() => {
+    onEditingChange?.(editingOpen);
+  }, [editingOpen, onEditingChange]);
 
   if (!data) {
     return (
@@ -783,7 +833,14 @@ export default function ProductionPage({
         {/* 6 أفران: عمودين × 3 صفوف - 6 kilns: 2 columns × 3 rows */}
         <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-3 gap-2 min-[1600px]:gap-3">
           {s.kilns.slice(0, 6).map((k) => (
-            <KilnTile key={k.name} kiln={k} today={data.today} sizes={sizes} onOpen={() => onOpen({ kind: "kiln", name: k.name })} />
+            <KilnTile
+              key={k.name}
+              kiln={k}
+              today={data.today}
+              sizes={sizes}
+              onOpen={() => onOpen({ kind: "kiln", name: k.name })}
+              onEditStatus={onKilnStatus ? (anchor) => setEditing({ kiln: k.name, status: k.status, anchor }) : undefined}
+            />
           ))}
         </div>
       </Card>
@@ -819,6 +876,16 @@ export default function ProductionPage({
         <div className="relative z-20 min-w-0 min-h-0 flex items-center justify-center pointer-events-none" style={{ gridColumn: "1 / span 2", gridRow: 1 }}>
           <NewExitCard data={data} exit={alertExit} batches={s.batches} pending={alertPending} onDismiss={() => onDismissAlert?.()} />
         </div>
+      )}
+
+      {editing && onKilnStatus && (
+        <KilnStatusEditor
+          kiln={editing.kiln}
+          current={editing.status}
+          anchor={editing.anchor}
+          onClose={() => setEditing(null)}
+          onSaved={(status) => onKilnStatus(editing.kiln, status)}
+        />
       )}
     </div>
   );

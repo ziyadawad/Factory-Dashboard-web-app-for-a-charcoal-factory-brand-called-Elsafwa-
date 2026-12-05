@@ -587,7 +587,7 @@ export const dashboardConfig = {
     // Event types shown (remove any you don't want): money = treasury and wallet moves, kiln = kiln exits,
     // sales = sales invoices and returns, stock = stock entries, charity = charity, salary = salary adjustments (no amounts)
     // it = جهاز أو راوتر فصل / رجع (من إيجنت IT، البيانات الحقيقية بس، عمرها ما بتبقى تجريبية) - it = device down / up (real agent data only)
-    enabledTypes: ["money", "kiln", "sales", "stock", "charity", "salary", "it"] as ("money" | "kiln" | "sales" | "stock" | "charity" | "salary" | "it")[],
+    enabledTypes: ["money", "kiln", "sales", "stock", "charity", "salary", "it", "kiln_status"] as ("money" | "kiln" | "sales" | "stock" | "charity" | "salary" | "it" | "kiln_status")[],
     pulseCount: 5, // الحدث الجديد بينبض كام مرة قبل ما ينزل للقايمة - how many times a new event pulses before it moves down
     pulseSeconds: 1, // مدة النبضة الواحدة بالثواني - one pulse, in seconds
     listSize: 8, // عدد الأحداث في القايمة تحت الصندوق (الأحدث فوق) - events kept in the list under the box (newest on top)
