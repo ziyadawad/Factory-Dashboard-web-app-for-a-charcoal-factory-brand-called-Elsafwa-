@@ -17,6 +17,7 @@ import CharitySection from "@/components/CharitySection";
 import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/CharityDetailsPanel";
 import SalesRepsSection from "@/components/SalesRepsSection";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
+import HrReportsPanel from "@/components/HrReportsPanel";
 import AccountDetailsPanel from "@/components/AccountDetailsPanel";
 import DistributorsSection from "@/components/DistributorsSection";
 import WalletsSection from "@/components/WalletsSection";
@@ -187,6 +188,9 @@ export default function Dashboard() {
   // قسم الحضور المفتوح (من كروت الحضور في الرئيسية) - the open attendance section (from the main page cards)
   const [attendanceSection, setAttendanceSection] = useState<string | null>(null);
   const closeAttendance = useCallback(() => setAttendanceSection(null), []);
+  // لوحة "📥 تقارير الحضور والمرتبات" (من عنوان كارت حضور عمال) - the reports panel (from the workers card title)
+  const [hrReportsOpen, setHrReportsOpen] = useState(false);
+  const closeHrReports = useCallback(() => setHrReportsOpen(false), []);
   // لوحة تفاصيل الخزنة (من كارت رصيد الخزنة) - the treasury details panel (from the treasury card)
   const [treasuryOpen, setTreasuryOpen] = useState(false);
   const closeTreasury = useCallback(() => setTreasuryOpen(false), []);
@@ -222,7 +226,7 @@ export default function Dashboard() {
     });
   }, []);
   const paused =
-    salesDetailsOpen || attendanceSection !== null || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -487,6 +491,7 @@ export default function Dashboard() {
                   data={data.attendance}
                   offline={cards.attendance.offline}
                   onOpenSection={setAttendanceSection}
+                  onOpenReports={() => setHrReportsOpen(true)}
                 />
               )}
             </div>
@@ -712,6 +717,7 @@ export default function Dashboard() {
       {/* تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned */}
       <AlertToasts toasts={toasts} onClose={removeToast} />
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
+      {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
       {treasuryOpen && (
         <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} />
       )}

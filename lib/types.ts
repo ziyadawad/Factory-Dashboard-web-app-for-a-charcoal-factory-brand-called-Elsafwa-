@@ -487,6 +487,7 @@ export interface EmployeeDay {
   date: string; // YYYY-MM-DD
   status: DayStatus;
   firstPunch: string | null; // "08:12" أول بصمة في اليوم (حتى لو يوم إجازة) - first punch that day
+  lastPunch?: string; // آخر بصمة لو غير الأولى (التقارير) - the last punch when not the first one (reports)
   half?: true; // نص يوم (حاضر بس بيتخصم نص يوم في المرتب) - half day (present, half a day off the salary)
   // جمعة اشتغلها (بصمة أو Attendance حاضر يوم الإجازة الأسبوعية): 1 أو نص يوم 0.5 - "fixed" مالهمش
   // A worked Friday (a punch or a Present Attendance on the weekly day off): 1, or 0.5 for half - never "fixed"
@@ -498,6 +499,7 @@ export interface EmployeeAttendance {
   code: string | null; // كود البصمة - attendance_device_id
   name: string; // الاسم الكامل (أو اسم العرض من الكونفج) - full name (or the config display name)
   erpName?: string; // اسم ERPNext لو اسم العرض مختلف - the ERPNext name when a display name overrides it
+  joinDate: string | null; // تاريخ التعيين - date of joining
   section: string; // اسم القسم - section label
   // القسم جه منين: البايو / كود البصمة / الفرع / قاعدة اليومية / الكونفج - where the section came from
   sectionFrom: "bio" | "code" | "branch" | "daily" | "config";

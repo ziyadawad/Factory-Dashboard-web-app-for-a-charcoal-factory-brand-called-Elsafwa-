@@ -27,6 +27,7 @@ interface FloorWorkersSectionProps {
   offline?: boolean; // ERPNext فشل ودي آخر قيمة نجحت - ERPNext failed, these are the last good values
   // الضغط على قسم يفتح تفاصيله (المفتاح من attendance.sections) - clicking a section opens its details
   onOpenSection?: (section: string) => void;
+  onOpenReports?: () => void; // الضغط على العنوان يفتح لوحة التقارير - clicking the title opens the reports panel
 }
 
 // useLayoutEffect بيطلع تحذير على السيرفر - useLayoutEffect warns during SSR
@@ -56,7 +57,7 @@ const CONTENT_ROWS_2 = "minmax(0,auto) minmax(0,auto)";
 const shownPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status !== "absent");
 const absentPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status === "absent");
 
-export default function FloorWorkersSection({ data, offline = false, onOpenSection }: FloorWorkersSectionProps) {
+export default function FloorWorkersSection({ data, offline = false, onOpenSection, onOpenReports }: FloorWorkersSectionProps) {
   // مقاسات الكلام من sizes.page1 في الكونفج - text sizes from sizes.page1 in the config
   const text = useWorkerSizes();
 
@@ -83,7 +84,19 @@ export default function FloorWorkersSection({ data, offline = false, onOpenSecti
     <div className="bg-card border border-cardBorder rounded-2xl p-4 h-full flex flex-col overflow-hidden">
       <div className="flex items-baseline justify-between gap-2 mb-2 shrink-0">
         <div className="flex items-center gap-2">
-          <h2 className="text-xl font-bold text-white whitespace-nowrap">حضور عمال</h2>
+          {/* الضغط على العنوان يفتح تقارير الحضور والمرتبات - clicking the title opens the attendance / salary reports */}
+          {onOpenReports ? (
+            <button
+              type="button"
+              onClick={onOpenReports}
+              title="📥 تقارير الحضور والمرتبات"
+              className="text-xl font-bold text-white whitespace-nowrap rounded-lg -mx-1 px-1 hover:text-brandOrange hover:bg-white/5 transition-colors"
+            >
+              حضور عمال
+            </button>
+          ) : (
+            <h2 className="text-xl font-bold text-white whitespace-nowrap">حضور عمال</h2>
+          )}
           {offline && <OfflineBadge />}
         </div>
         <p className="text-gray-400 text-sm whitespace-nowrap">

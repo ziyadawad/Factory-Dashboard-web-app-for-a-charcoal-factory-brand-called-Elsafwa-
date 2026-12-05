@@ -254,6 +254,7 @@ export function styledSheet(workbook: ExcelJS.Workbook, logos: Logos, spec: Shee
   spec.info.slice(0, 3).forEach(([label, value], i) => {
     const from = 1 + i * (span + 1);
     const to = Math.min(n, from + span - 1);
+    if (from > n) return; // جدول ضيق: الكروت اللي مالهاش مكان بتتشال - a narrow table: cards with no room are dropped
     for (let c = from; c <= to; c++) {
       const cell = sheet.getCell(8, c);
       cell.fill = solid(C.infoFill);
@@ -364,10 +365,21 @@ export function styledSheet(workbook: ExcelJS.Workbook, logos: Logos, spec: Shee
   sheet.getRow(sigGap).height = h.sigGap;
   const sigLabel = sigGap + 1;
   const sigSpan = Math.max(2, Math.min(4, Math.floor(n / 3)));
-  const boxes: [number, number, string][] = [
-    [2, 1 + sigSpan, "توقيع المحاسب"],
-    [n - sigSpan, n - 1, "اعتماد المدير العام"],
-  ];
+  // جدول ضيق (أقل من 7 أعمدة): كل توقيع نص العرض عشان الخانات متدخلش في بعض
+  // A narrow table (under 7 columns): each signature takes half the width so the boxes never overlap
+  const half = Math.max(1, Math.floor(n / 2));
+  const boxes: [number, number, string][] =
+    n >= 2 * sigSpan + 3
+      ? [
+          [2, 1 + sigSpan, "توقيع المحاسب"],
+          [n - sigSpan, n - 1, "اعتماد المدير العام"],
+        ]
+      : n >= 2
+        ? [
+            [1, half, "توقيع المحاسب"],
+            [half + 1, n, "اعتماد المدير العام"],
+          ]
+        : [[1, 1, "توقيع المحاسب"]];
   sheet.getRow(sigLabel).height = h.sigLabel;
   sheet.getRow(sigLabel + 1).height = h.sigSpace;
   for (const [from, to, label] of boxes) {

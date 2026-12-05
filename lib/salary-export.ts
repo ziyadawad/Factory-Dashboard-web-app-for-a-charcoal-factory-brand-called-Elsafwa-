@@ -20,7 +20,7 @@ const money = (v: number) => `${round(v).toLocaleString("en-US", { maximumFracti
 // ===== كشف المرتبات - the monthly salary sheet =====
 
 // شيتات كشف المرتبات: مصنع الإنتاج شيت واحد بأقسامه التلاتة - sheets: the production factory is one sheet
-const SHEETS: { title: string; keys: AttendanceSectionKey[] }[] = [
+export const SHEETS: { title: string; keys: AttendanceSectionKey[] }[] = [
   { title: "الإدارة", keys: ["management"] },
   { title: dashboardConfig.attendance.factoryLabel, keys: ["production", "workshop", "operators"] },
   { title: "عمال تعبئة", keys: ["packing"] },
@@ -164,7 +164,7 @@ export async function monthlySalaryWorkbook(pickedMonth?: string | null): Promis
 // ===== كشف اليومية - the daily workers' sheet =====
 
 // علامة اليوم (النهارده من غير بصمة لسه مش غياب) - a day's mark (today with no punch yet is not an absence)
-function dayMark(status: string, worked: number, isToday: boolean): string {
+export function dayMark(status: string, worked: number, isToday: boolean): string {
   if (worked === 1) return "✓";
   if (worked === 0.5) return "½";
   if (isToday) return "النهارده";

@@ -149,12 +149,15 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
 
   // 2) أول بصمة لكل موظف كل يوم، وسجل Attendance لكل يوم - first punch per employee per day, Attendance per day
   const firstPunch = new Map<string, string>();
+  const lastPunch = new Map<string, string>(); // آخر بصمة في اليوم (للتقارير) - the day's last punch (for the reports)
   const punchCount = new Map<string, number>(); // عدد البصمات في اليوم (لنص اليوم) - punches per day (half-day rule)
   for (const c of rows.checkins) {
     const k = `${c.employee}|${dayOf(c.time)}`;
     const t = punchOf(c.time);
     const previous = firstPunch.get(k);
     if (!previous || t < previous) firstPunch.set(k, t);
+    const later = lastPunch.get(k);
+    if (!later || t > later) lastPunch.set(k, t);
     punchCount.set(k, (punchCount.get(k) ?? 0) + 1);
   }
   const halfMarked = new Set(rows.attendance.filter((a) => a.status === "Half Day").map((a) => `${a.employee}|${dayOf(a.attendance_date)}`));
@@ -213,10 +216,12 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
         halfDay.enabled &&
         date < realToday &&
         (halfMarked.has(k) || (punchCount.get(k) === 1 && !!punch && punch < halfDay.singlePunchBefore));
+      const last = lastPunch.get(k);
       return {
         date,
         status,
         firstPunch: punch,
+        ...(last && last !== punch ? { lastPunch: last } : {}),
         ...(half ? { half: true } : {}),
         ...(offWorked ? { fridayWork: offHalf ? (0.5 as const) : (1 as const) } : {}),
       };
@@ -232,6 +237,7 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
       code: employee?.attendance_device_id ? toEnglishDigits(String(employee.attendance_device_id)).trim() : null,
       // اسم العرض من الكونفج لو موجود (واسم ERPNext في erpName) - the config display name if any (ERPNext name in erpName)
       name: displayName ?? erpName,
+      joinDate: joined || null,
       ...(displayName && displayName !== erpName ? { erpName } : {}),
       section: config.sections[key].label,
       sectionFrom: person.source,
