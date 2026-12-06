@@ -1,0 +1,229 @@
+"use client";
+
+// صفحة البداية (الصفحة 1 في الداشبورد): كروت كبيرة للمس، كل كارت فيه رسمة ملونة كبيرة واسم الصفحة ورقم حي واحد
+// (من نفس الـ APIs، كل home.refreshSeconds، وبتسأل بس والصفحة دي ظاهرة). مفيش سكرول: الكروت بتتقسم على المساحة،
+// والصف الأخير لو ناقص بيتوسّط
+// The launcher (dashboard page 1): big touch tiles, each with a large colorful drawing, the page name and one live
+// number (from the existing APIs every home.refreshSeconds, only while this page is shown). No scrolling: tiles split
+// the space evenly and a short last row is centered
+
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { usePolling } from "@/lib/usePolling";
+import { formatNumber } from "@/lib/format";
+import { formatTons, summarize } from "@/lib/production-stats";
+import { dashboardConfig } from "@/config/dashboard.config";
+import type { DashboardData, HomeMetric, HomeTileConfig, ProductionData, SuppliersData, WaGroupsResponse } from "@/lib/types";
+import type { CustomersData } from "@/lib/customer-types";
+import TileArt from "./TileArt";
+
+const home = dashboardConfig.home;
+const TILES = home.tiles;
+const REFRESH_MS = home.refreshSeconds * 1000;
+// العملاء متكيشين على السيرفر 5 دقايق، فمفيش لازمة نسأل أكتر من كده - customers are cached 5 min on the server anyway
+const CUSTOMERS_REFRESH_MS = Math.max(REFRESH_MS, dashboardConfig.customers.cacheMinutes * 60_000);
+const SALES_TARGET_FALLBACK = 4000;
+
+// لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
+const fetcher = async <T,>(url: string): Promise<T> => {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+};
+
+// نص الليل النهارده بتوقيت القاهرة (ISO) - today's midnight in Cairo, as ISO
+function cairoMidnightIso(): string {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const wall = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+  const offset = wall - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(get("year"), get("month") - 1, get("day")) - offset).toISOString();
+}
+
+// رسايل النهارده: الجروبات مرة، وبعدين نفس الـ API بـ seen = نص الليل لكل جروب (unread = رسايل النهارده)
+// Today's messages: the groups once, then the same API with seen = midnight for every group (unread = today's messages)
+async function waTodayFetcher(): Promise<number> {
+  const first = await fetcher<WaGroupsResponse>("/api/wa/groups");
+  const since = cairoMidnightIso();
+  const seen = first.groups.map((g) => `${g.id}~${since}`).join(",");
+  if (!seen) return 0;
+  const counted = await fetcher<WaGroupsResponse>(`/api/wa/groups?seen=${encodeURIComponent(seen)}`);
+  return counted.groups.reduce((n, g) => n + (g.unread ?? 0), 0);
+}
+
+// ===== الرقم الحي - the live number =====
+type Metric = { value: string; unit?: string; negative?: boolean; sub?: string };
+// undefined = لسه بيحمّل، null = فشل (بيكتب "—") - undefined = loading, null = failed (shows "—")
+type MetricState = Metric | null | undefined;
+
+const money = (v: number) => formatNumber(Math.round(v));
+
+function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
+  const needs = useMemo(() => new Set(TILES.map((t) => t.metric)), []);
+  const needDashboard = ["attendance", "wood", "sales", "wallets", "treasury", "charity"].some((m) => needs.has(m as HomeMetric));
+  const needProduction = needs.has("production") || needs.has("productionMonth");
+  const opts = { revalidateOnReconnect: true, refreshWhenOffline: true, shouldRetryOnError: true, errorRetryInterval: 20_000 };
+
+  // نفس مفاتيح الداشبورد (/api/dashboard و /api/production) فـ SWR بيشارك الداتا ومفيش طلب زيادة
+  // The same keys as the dashboard (/api/dashboard, /api/production): SWR shares the data, no extra requests
+  const dash = usePolling<DashboardData>(needDashboard ? "/api/dashboard" : null, fetcher, REFRESH_MS, active, opts);
+  const prod = usePolling<ProductionData>(needProduction ? "/api/production" : null, fetcher, REFRESH_MS, active, opts);
+  const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, fetcher, REFRESH_MS, active, opts);
+  const cust = usePolling<CustomersData>(needs.has("customers") ? "/api/customers" : null, fetcher, CUSTOMERS_REFRESH_MS, active, opts);
+  const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
+
+  return useMemo(() => {
+    // آخر داتا سليمة بتفضل ظاهرة لو التحديث فشل؛ مفيش داتا + فشل = "—" - the last good data stays; no data + error = "—"
+    const state = <T,>(r: { data?: T; error?: unknown }, make: (d: T) => Metric | null): MetricState => {
+      if (r.data !== undefined && r.data !== null) {
+        try {
+          return make(r.data);
+        } catch {
+          return null;
+        }
+      }
+      return r.error ? null : undefined;
+    };
+
+    const out = {} as Record<HomeMetric, MetricState>;
+    out.none = { value: "" };
+    out.attendance = state(dash, (d) => {
+      if (d.sections?.attendance === "missing") return null;
+      const a = d.attendance;
+      const groups = [a.management, a.workers, a.drivers, a.reps, a.guards];
+      const present = groups.reduce((n, g) => n + (g?.present ?? 0), 0);
+      const total = groups.reduce((n, g) => n + (g?.total ?? 0), 0);
+      return { value: formatNumber(present), unit: `من ${formatNumber(total)}`, sub: "حاضر النهارده" };
+    });
+    out.wood = state(dash, (d) => {
+      const wood = d.stock?.rawMaterials?.wood;
+      if (!wood) return null;
+      const q = (v?: number) => (typeof v === "number" ? v : 0);
+      const total = wood.types.reduce((n, t) => n + (t.subTypes ? t.subTypes.reduce((s, x) => s + q(x.quantity), 0) : q(t.quantity)), 0);
+      return { value: formatNumber(Math.round(total * 10) / 10), unit: wood.unit || "طن", negative: total < 0, sub: "إجمالي الخشب" };
+    });
+    out.sales = state(dash, (d) => {
+      if (!d.sales) return null;
+      const target = d.sales.totalTarget > 0 ? d.sales.totalTarget : SALES_TARGET_FALLBACK;
+      return { value: formatNumber(Math.round(d.sales.totalPackets)), unit: "باكت", negative: d.sales.totalPackets < 0, sub: `الشهر ده من ${formatNumber(target)}` };
+    });
+    out.wallets = state(dash, (d) => {
+      const nums = (d.wallets?.list ?? []).map((w) => w.numbers).filter((n): n is NonNullable<typeof n> => !!n);
+      if (nums.length === 0) return null;
+      const total = nums.reduce((n, x) => n + x.balance, 0);
+      return { value: money(total), unit: "ج.م", negative: total < 0 };
+    });
+    out.treasury = state(dash, (d) => {
+      if (d.sections?.treasury === "missing") return null;
+      return { value: money(d.treasury.balance), unit: "ج.م", negative: d.treasury.balance < 0 };
+    });
+    out.charity = state(dash, (d) => {
+      if (!d.charity) return null;
+      return { value: money(d.charity.totalBalance), unit: "ج.م", negative: d.charity.totalBalance < 0 };
+    });
+    out.production = state(prod, (d) => {
+      const working = d.kilns.filter((k) => k.status === "working").length;
+      return { value: formatTons(summarize(d).today.kg), unit: "طن", sub: `النهارده · أفران شغالة ${working}/${d.kilns.length}` };
+    });
+    out.productionMonth = state(prod, (d) => ({ value: formatTons(summarize(d).month.kg), unit: "طن", sub: "إنتاج الشهر" }));
+    out.suppliers = state(sup, (d) => {
+      const settle = dashboardConfig.suppliers.settleThreshold;
+      const owe = d.suppliers.filter((s) => s.balance >= settle).reduce((n, s) => n + s.balance, 0);
+      return { value: money(owe), unit: "ج.م", sub: "لهم عندنا" };
+    });
+    out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.filter((c) => c.activity === "active").length), unit: "عميل", sub: "نشط" }));
+    out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
+    return out;
+  }, [dash, prod, sup, cust, wa]);
+}
+
+// ===== الكارت - a tile =====
+function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
+  const [pressed, setPressed] = useState(false);
+  const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
+  const ref = useRef<HTMLAnchorElement>(null);
+
+  const down = (e: PointerEvent<HTMLAnchorElement>) => {
+    setPressed(true);
+    const rect = ref.current?.getBoundingClientRect();
+    if (!rect) return;
+    const id = Date.now() + Math.random();
+    setRipples((r) => [...r.slice(-2), { id, x: e.clientX - rect.left, y: e.clientY - rect.top }]);
+    window.setTimeout(() => setRipples((r) => r.filter((x) => x.id !== id)), 650);
+  };
+  const up = () => setPressed(false);
+
+  let number;
+  if (tile.metric === "none") {
+    number = <span className="lt-sub">{tile.newTab ? "بيفتح في تاب جديد ↗" : ""}</span>;
+  } else if (metric === undefined) {
+    number = <span className="lt-skel" aria-busy="true" />;
+  } else {
+    number = (
+      <>
+        <span className="lt-value">
+          <b dir="ltr" className={`font-numbers${metric?.negative ? " lt-neg" : ""}`}>
+            {metric?.value ?? "—"}
+          </b>
+          {metric?.unit && <span className="lt-unit">{metric.unit}</span>}
+        </span>
+        {metric?.sub && <span className="lt-sub">{metric.sub}</span>}
+      </>
+    );
+  }
+
+  return (
+    <a
+      ref={ref}
+      href={tile.href}
+      target={tile.newTab ? "_blank" : undefined}
+      rel={tile.newTab ? "noopener" : undefined}
+      draggable={false}
+      onPointerDown={down}
+      onPointerUp={up}
+      onPointerLeave={up}
+      onPointerCancel={up}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        if (tile.newTab) return; // التاب الجديد لازم يتفتح من الضغطة نفسها - a new tab must open from the tap itself
+        e.preventDefault();
+        onOpen(tile);
+      }}
+      className={`lt-tile${pressed ? " is-pressed" : ""}`}
+      style={{ "--accent": tile.color, "--i": index } as CSSProperties}
+    >
+      <span aria-hidden className="lt-glow" />
+      {ripples.map((r) => (
+        <span key={r.id} aria-hidden className="lt-ripple" style={{ left: r.x, top: r.y }} />
+      ))}
+      <span className="lt-art">
+        <TileArt art={tile.art} />
+      </span>
+      <span className="lt-title">{tile.title}</span>
+      <span className="lt-number">{number}</span>
+    </a>
+  );
+}
+
+export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
+  const metrics = useHomeMetrics(active);
+  const n = TILES.length;
+  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5;
+  const rows = Math.max(1, Math.ceil(n / cols));
+  return (
+    <div className="lt-grid" style={{ "--cols": cols, "--rows": rows } as CSSProperties}>
+      {TILES.map((tile, i) => (
+        <Tile key={tile.id} tile={tile} index={i} metric={metrics[tile.metric]} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}

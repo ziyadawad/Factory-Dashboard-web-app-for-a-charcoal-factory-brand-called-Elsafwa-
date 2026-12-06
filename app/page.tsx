@@ -38,7 +38,10 @@ import { OfflineCard } from "@/components/OfflineBadge";
 import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
-import { useFromHome } from "@/lib/home-launch";
+import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
+import LauncherPage from "@/components/home/LauncherPage";
+import type { HomeTileConfig } from "@/lib/types";
+import { useRouter } from "next/navigation";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
 const fetcher = async (url: string) => {
@@ -274,10 +277,12 @@ export default function Dashboard() {
       return next;
     });
   }, []);
-  // اتفتحت من شاشة البداية /home (لابتوب التاتش): الصفحة بتفضل ثابتة زي 📌 من غير ما تتسجل كتثبيت
-  // Opened from the /home launcher (the touch laptop): the page holds still like 📌 without saving a pin
-  const fromHome = useFromHome();
-  const locked = pinned || fromHome;
+  // صفحة اتفتحت من كارت في صفحة البداية: رقم الدورة (بيتغير مع كل فتحة)، null = لأ. وهي مفتوحة الصفحة ثابتة زي 📌
+  // (من غير ما تتسجل كتثبيت)، والتنبيهات بتبقى توست صغير. بعد home.returnSeconds من غير لمس بترجع لصفحة البداية
+  // A page opened from a launcher tile: a cycle number (new on every open), null = no. While open the page holds still
+  // like 📌 (without saving a pin) and alerts become small toasts; after home.returnSeconds untouched it goes home
+  const [launch, setLaunch] = useState<number | null>(null);
+  const locked = pinned || launch !== null;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
@@ -318,6 +323,59 @@ export default function Dashboard() {
     url.searchParams.set("page", PAGES[index]?.id ?? String(index + 1));
     window.history.replaceState(null, "", url);
   }, []);
+
+  // ===== صفحة البداية - the launcher =====
+  const router = useRouter();
+  const homeIndex = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
+  // العلامة دي للصفحات اللي برّه الداشبورد بس (/customers)؛ هنا الحالة في الـ state - the mark is for pages outside only
+  useEffect(() => clearLaunchMark(), []);
+  // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
+  const goHome = useCallback(() => {
+    setLaunch(null);
+    setTreasuryOpen(false);
+    setMonthSummaryOpen(false);
+    setAttendanceSection(null);
+    setHrReportsOpen(false);
+    setWallet(null);
+    setCharityTarget(null);
+    setStockItem(null);
+    setSupplierName(null);
+    setProductionTarget(null);
+    setOperatorQrOpen(false);
+    setRepQrOpen(false);
+    if (homeIndex >= 0) changePage(homeIndex, -1);
+  }, [homeIndex, changePage]);
+  // الضغط على كارت: الضغطة بتبان الأول (~170ms) وبعدين الصفحة (أو اللوحة) بتفتح - a tap shows first, then the page opens
+  const launchingRef = useRef(false);
+  const openFromLauncher = useCallback(
+    (tile: HomeTileConfig) => {
+      if (launchingRef.current) return;
+      launchingRef.current = true;
+      window.setTimeout(() => {
+        launchingRef.current = false;
+        const url = new URL(tile.href, window.location.origin);
+        if (url.pathname !== "/") {
+          // صفحة تانية في الأبلكيشن (العملاء): الهيدر بتاعها بيعرف من العلامة - another route (customers): its header reads the mark
+          setLaunchMark();
+          router.push(tile.href);
+          return;
+        }
+        const id = url.searchParams.get("page");
+        const index = PAGES.findIndex((p) => p.id === id);
+        if (index < 0) return;
+        changePage(index, 1);
+        const open = url.searchParams.get("open");
+        if (open === "treasury") setTreasuryOpen(true);
+        if (open === "month-summary") setMonthSummaryOpen(true);
+        setLaunch(Date.now());
+      }, 170);
+    },
+    [changePage, router]
+  );
+  // رجعنا لصفحة البداية بأي طريقة (النقط / الأسهم) = خلاص - back on the launcher by any means = launch over
+  useEffect(() => {
+    if (pageId === HOME_PAGE_ID && launch !== null) setLaunch(null);
+  }, [pageId, launch]);
 
   // التنبيه: لو الصفحة مش متثبتة يروح لصفحة الإنتاج (والتقليب بيكمل بعده). لو متثبتة (📌) بيفضل مكانه:
   // الصوت بيشتغل وتوست صغير في الركن، والضغط عليه بيروح لصفحة الإنتاج
@@ -502,7 +560,10 @@ export default function Dashboard() {
   const flashClass = (section: string) =>
     `min-h-0 ${flashSection === section ? "animate-flash" : ""}`;
 
-  const renderPage = (id: string, data: DashboardData) => {
+  const renderPage = (id: string, data: DashboardData | undefined) => {
+    if (id === HOME_PAGE_ID) return <LauncherPage active={pageId === HOME_PAGE_ID} onOpen={openFromLauncher} />;
+    // باقي الصفحات محتاجة بيانات الداشبورد - every other page needs the dashboard data
+    if (!data) return null;
     switch (id) {
       case "main":
         return (
@@ -646,6 +707,16 @@ export default function Dashboard() {
       }
     >
       {/* إضاءة خفيفة ورا الكروت (CSS بس) - soft ambient glow behind the cards (CSS only) */}
+      {/* صفحة البداية: 3 بقع نور ملونة بتتحرك ببطء (برتقالي / تيل / بنفسجي) + ضلمة خفيفة على الأطراف
+          The launcher: three slowly drifting colored lights (orange / teal / purple) + a faint vignette */}
+      {pageId === HOME_PAGE_ID && (
+        <div aria-hidden className="home-ambient">
+          <span className="home-blob home-blob-1" />
+          <span className="home-blob home-blob-2" />
+          <span className="home-blob home-blob-3" />
+          <span className="home-vignette" />
+        </div>
+      )}
       {ambient.enabled && (
         <div className="ambient-light" aria-hidden style={{ opacity: ambient.opacity }}>
           <span className="ambient-blob ambient-blob-1" />
@@ -731,10 +802,12 @@ export default function Dashboard() {
         onPageChange={changePage}
         besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
         nav={<PageNav pages={PAGES} current={pageIndex} onChange={changePage} pinned={pinned} onTogglePin={togglePin} />}
+        launch={launch !== null ? { key: launch, onHome: goHome } : null}
+        spinLogo={pageId === HOME_PAGE_ID}
       />
 
       <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
-        {data ? (
+        {data || pageId === HOME_PAGE_ID ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className="relative h-full">
             {PAGES.map((page, index) => {

@@ -15,7 +15,7 @@ const fit = (maxPx: number, scale: number, text: string) =>
   `min(${maxPx}px, ${(scale * BASE_LENGTH) / Math.max(BASE_LENGTH, text.length)}cqi)`;
 
 // رسمة محفظة فيها فلوس (أخضر) - a wallet with banknotes (green money tones)
-function CashWalletArt({ size }: { size: number }) {
+export function CashWalletArt({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
       <rect x="10" y="8" width="40" height="22" rx="3" fill="#15803D" transform="rotate(-10 30 19)" />
@@ -30,7 +30,7 @@ function CashWalletArt({ size }: { size: number }) {
 }
 
 // رسمة ماكينة دفع وكارت (من غير لوجو حقيقي) - a payment terminal with a card (no real logo)
-function TerminalArt({ size }: { size: number }) {
+export function TerminalArt({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
       <rect x="22" y="3" width="30" height="20" rx="3" fill="#38BDF8" transform="rotate(12 37 13)" />
@@ -48,7 +48,7 @@ function TerminalArt({ size }: { size: number }) {
 }
 
 // رسمة موبايل بأسهم تحويل (حساب بنك / InstaPay، من غير لوجو حقيقي) - a phone with transfer arrows (bank / InstaPay, no real logo)
-function BankTransferArt({ size }: { size: number }) {
+export function BankTransferArt({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
       <rect x="18" y="4" width="28" height="56" rx="6" fill="#2E1065" stroke="#A78BFA" strokeOpacity="0.8" strokeWidth="1.5" />

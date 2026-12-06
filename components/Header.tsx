@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useEffect, ReactNode, RefObject } from "react";
-import { Factory, HandHeart, House, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
-import Link from "next/link";
+import { Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
-import { HOME_PATH, useFromHome, useIdleReturnHome } from "@/lib/home-launch";
+import { clearLaunchMark, hasLaunchMark, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
+import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 interface HeaderProps {
@@ -31,6 +32,13 @@ interface HeaderProps {
   fullscreenButtonRef?: RefObject<HTMLButtonElement>;
   // حاجة جنب حبة اسم الصفحة من اليمين (ناحية اللوجو) من غير ما تحرّك الحبة - something just right of the page pill (toward the logo), the pill stays put
   besidePill?: ReactNode;
+  // صفحة اتفتحت من كارت في صفحة البداية: 🏠 بحلقة عد (null = لأ). من غير البروب ده (صفحات برّه الداشبورد زي
+  // /customers) الهيدر بيعرف لوحده من علامة sessionStorage
+  // A page opened from a launcher tile: 🏠 with a countdown ring (null = no). Without this prop (pages outside the
+  // dashboard such as /customers) the header reads the sessionStorage mark itself
+  launch?: { key: number; onHome: () => void } | null;
+  // اللوجو بيلف (صفحة البداية) - the logo spins (the launcher page)
+  spinLogo?: boolean;
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -77,7 +85,8 @@ function PageDots({ current, count, titles, onPick }: { current: number; count: 
 
 // أيقونة كل صفحة حسب الـ id بتاعها - icon for each page id
 const PAGE_ICONS: Record<string, LucideIcon> = {
-  main: House,
+  home: House, // صفحة البداية - the launcher
+  main: UserCheck, // الحضور - attendance
   production: Factory,
   stock: Warehouse,
   sales: Truck,
@@ -96,15 +105,17 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, spinLogo }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
-  // اتفتحت من شاشة البداية /home: زرار 🏠 + رجوع لوحدها بعد 3 دقايق من غير لمس (التلفزيون مش بيشوف ده)
-  // Opened from the /home launcher: a 🏠 button + auto-return after 3 min without a touch (never on the TV)
-  const fromHome = useFromHome();
-  useIdleReturnHome(fromHome);
+  // صفحة برّه الداشبورد اتفتحت من كارت (العلامة في sessionStorage) - a page outside the dashboard opened from a tile
+  const router = useRouter();
+  const [markedLaunch, setMarkedLaunch] = useState(false);
+  useEffect(() => {
+    if (launch === undefined) setMarkedLaunch(hasLaunchMark());
+  }, [launch]);
 
   useEffect(() => {
     const updateTime = () => {
@@ -232,11 +243,19 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       )}
 
       <div className="flex items-center gap-6">
-        <img
-          src="/logo.png"
-          alt="الصفوة"
-          style={{ width: sizes.logoHeight, height: sizes.logoHeight }}
-        />
+        {spinLogo ? (
+          // صفحة البداية: اللوجو بيلف 360° ببطء ووراه نور برتقالي بيتنفس - the launcher: a slow 360° spin with a breathing glow
+          <span className="relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
+            <span aria-hidden className="home-logo-glow" />
+            <img src="/logo.png" alt="الصفوة" className="home-logo relative" style={{ width: sizes.logoHeight, height: sizes.logoHeight }} />
+          </span>
+        ) : (
+          <img
+            src="/logo.png"
+            alt="الصفوة"
+            style={{ width: sizes.logoHeight, height: sizes.logoHeight }}
+          />
+        )}
         <div>
           <h1
             className="font-bold text-white"
@@ -274,17 +293,17 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
         {actions}
 
-        {fromHome && (
-          <Link
-            href={HOME_PATH}
-            prefetch
-            className="flex items-center justify-center min-w-[44px] min-h-[40px] px-2 bg-background border border-brandOrange/50 rounded-xl hover:bg-cardBorder active:scale-95 transition text-[22px] leading-none"
-            title="الشاشة الرئيسية"
-            aria-label="الشاشة الرئيسية"
-          >
-            🏠
-          </Link>
-        )}
+        {launch ? (
+          <HomeReturnButton key={launch.key} seconds={RETURN_SECONDS} onHome={launch.onHome} />
+        ) : launch === undefined && markedLaunch ? (
+          <HomeReturnButton
+            seconds={RETURN_SECONDS}
+            onHome={() => {
+              clearLaunchMark();
+              router.push(HOME_URL);
+            }}
+          />
+        ) : null}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button

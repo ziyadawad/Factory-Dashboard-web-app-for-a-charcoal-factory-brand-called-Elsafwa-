@@ -1,53 +1,33 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+// صفحة البداية (أول صفحة في الداشبورد، id "home"): الضغط على كارت بيفتح صفحته لمدة home.returnSeconds (60 ثانية)
+// وبعدين يرجع لصفحة البداية لوحده. أي لمسة بتبدأ العداد من الأول، و🏠 في الهيدر (عليه حلقة العد) بيرجع على طول.
+// جوه الداشبورد ده state عادي؛ الصفحات اللي برّه (زي /customers) بتعرف من علامة في sessionStorage (التاب ده بس)
+// The launcher (the dashboard's first page, id "home"): a tile opens its page for home.returnSeconds (60 s), then it
+// returns to the launcher by itself. Any touch restarts the countdown; 🏠 in the header (with the countdown ring)
+// returns at once. Inside the dashboard it's plain state; pages outside it (like /customers) learn it from a
+// sessionStorage mark (this tab only)
 import { dashboardConfig } from "@/config/dashboard.config";
 
-// شاشة البداية /home بتعلّم التاب ده (sessionStorage، يعني التاب ده بس ولحد ما يتقفل). أي صفحة في التاب ده بعد كده:
-// 🏠 في الهيدر، التقليب التلقائي واقف، وترجع لـ /home لوحدها بعد idleReturnSeconds من غير لمس.
-// شاشة التلفزيون عمرها ما بتفتح /home، فالعلامة مش موجودة عندها وكل حاجة زي ما هي
-// /home marks this tab (sessionStorage: this tab only, until it closes). Every page in the tab afterwards shows 🏠 in
-// the header, stops auto-rotating and returns to /home after idleReturnSeconds without a touch. The TV never opens
-// /home, so it never has the mark and nothing changes there
-export const HOME_KEY = "elsafwa:from-home";
-export const HOME_PATH = "/home";
+export const LAUNCH_KEY = "elsafwa:launched";
+export const HOME_PAGE_ID = "home";
+export const HOME_URL = `/?page=${HOME_PAGE_ID}`;
+export const RETURN_SECONDS = dashboardConfig.home.returnSeconds;
 
-export function markFromHome() {
+export function setLaunchMark() {
   try {
-    window.sessionStorage.setItem(HOME_KEY, "1");
+    window.sessionStorage.setItem(LAUNCH_KEY, "1");
   } catch {}
 }
 
-export function useFromHome(): boolean {
-  const [fromHome, setFromHome] = useState(false);
-  useEffect(() => {
-    try {
-      setFromHome(window.sessionStorage.getItem(HOME_KEY) === "1");
-    } catch {}
-  }, []);
-  return fromHome;
+export function clearLaunchMark() {
+  try {
+    window.sessionStorage.removeItem(LAUNCH_KEY);
+  } catch {}
 }
 
-// مفيش لمس / ماوس / كيبورد المدة دي = رجوع لـ /home - no touch / mouse / key for that long = back to /home
-export function useIdleReturnHome(enabled: boolean) {
-  const router = useRouter();
-  useEffect(() => {
-    if (!enabled) return;
-    const ms = dashboardConfig.home.idleReturnSeconds * 1000;
-    let timer = window.setTimeout(goHome, ms);
-    function goHome() {
-      router.push(HOME_PATH);
-    }
-    const reset = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(goHome, ms);
-    };
-    const events = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
-    events.forEach((e) => window.addEventListener(e, reset, { passive: true, capture: true }));
-    return () => {
-      window.clearTimeout(timer);
-      events.forEach((e) => window.removeEventListener(e, reset, { capture: true }));
-    };
-  }, [enabled, router]);
+export function hasLaunchMark(): boolean {
+  try {
+    return window.sessionStorage.getItem(LAUNCH_KEY) === "1";
+  } catch {
+    return false;
+  }
 }

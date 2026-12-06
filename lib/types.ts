@@ -768,7 +768,7 @@ export interface HomeTileConfig {
   id: string;
   title: string;
   href: string;
-  icon: string; // اسم أيقونة lucide - a lucide icon name
+  art: string; // الرسمة (components/home/TileArt) - the drawing (components/home/TileArt)
   color: string; // "#RRGGBB"
   metric: HomeMetric;
   newTab?: boolean; // true = يفتح في تاب جديد - opens in a new tab

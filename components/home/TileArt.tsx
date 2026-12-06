@@ -1,0 +1,313 @@
+"use client";
+
+// رسومات كروت صفحة البداية: نفس رسومات الداشبورد (الفلوس، الفرن، عربية المندوب، المحفظة وموبايل InstaPay، أكياس
+// المنتجات) + رسومات جديدة بنفس الستايل المسطح بتدرجات (الحضور، الصدقات، الموردين، العملاء، الواتساب، ملخص الشهر،
+// أبلكيشن المناديب). من غير لوجوهات حقيقية
+// The launcher tile art: the dashboard's own drawings (money, kiln, rep van, wallet + InstaPay phone, product packs)
+// plus new drawings in the same flat gradient style. No real logos
+
+import { useId } from "react";
+import MoneyIllustration from "@/components/MoneyIllustration";
+import KilnIllustration from "@/components/KilnIllustration";
+import VanIllustration from "@/components/VanIllustration";
+import { BankTransferArt, CashWalletArt } from "@/components/WalletsSection";
+import { PlasticRollIcon } from "@/components/SuppliersPage";
+
+// id فريد لكل رسمة (الـ gradients) - a unique id per drawing (for gradients)
+const useUid = () => useId().replace(/:/g, "");
+
+// ضل بيضاوي تحت الرسمة - a soft oval shadow under a drawing
+const Shadow = ({ cx, cy, rx }: { cx: number; cy: number; rx: number }) => <ellipse cx={cx} cy={cy} rx={rx} ry="4.5" fill="#000" opacity="0.35" />;
+
+// الحضور: كارت موظف + بصمة وعلامة صح - attendance: an employee badge, a fingerprint and a check mark
+function AttendanceArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-c`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#FFB14A" />
+          <stop offset="1" stopColor="#E25D00" />
+        </linearGradient>
+        <linearGradient id={`${id}-s`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#1E293B" />
+          <stop offset="1" stopColor="#0F172A" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={46} />
+      {/* الشريطة بتلف ورا الرقبة لفوق - the lanyard loops up behind the neck */}
+      <path d="M50 0 L64 22 M90 0 L76 22" stroke="#FF7A00" strokeWidth="6" strokeLinecap="round" />
+      <path d="M50 0 Q70 10 90 0" stroke="#C2410C" strokeWidth="6" fill="none" strokeLinecap="round" />
+      <rect x="62" y="18" width="16" height="10" rx="3" fill="#94A3B8" />
+      {/* كارت الموظف بالطول - the vertical employee card */}
+      <rect x="40" y="24" width="60" height="78" rx="9" fill={`url(#${id}-s)`} stroke="#FFB14A" strokeOpacity="0.6" strokeWidth="1.5" />
+      <path d="M40 33 a9 9 0 0 1 9 -9 h42 a9 9 0 0 1 9 9 v7 h-60 z" fill={`url(#${id}-c)`} />
+      <rect x="64" y="28" width="12" height="4" rx="2" fill="#7C2D12" opacity="0.7" />
+      <circle cx="70" cy="56" r="10" fill="#FDBA74" />
+      <path d="M55 80 a15 12 0 0 1 30 0 z" fill="#FF7A00" />
+      <rect x="52" y="86" width="36" height="4.5" rx="2.25" fill="#CBD5E1" />
+      <rect x="57" y="94" width="26" height="3.5" rx="1.75" fill="#64748B" />
+      {/* البصمة - the fingerprint */}
+      <g transform="translate(108 76)">
+        <circle r="18" fill="#0B3B2E" stroke="#22C55E" strokeWidth="2" />
+        <g fill="none" stroke="#4ADE80" strokeWidth="1.7" strokeLinecap="round">
+          <path d="M-8 5 a8 9 0 0 1 16 0" />
+          <path d="M-5 8 a5 6 0 0 1 10 0" />
+          <path d="M-11 2 a11 12 0 0 1 22 0" />
+          <path d="M0 -1 v10" />
+        </g>
+      </g>
+      <g transform="translate(122 56)">
+        <circle r="9" fill="#22C55E" />
+        <path d="M-4 0 l3 3 l5 -6" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
+  );
+}
+
+// المخازن: 3 أكياس من منتجاتنا (الصور الحقيقية) فوق بعض - stock: three of our product packs (the real photos)
+function StockArt() {
+  return (
+    <div className="lt-packs" aria-hidden>
+      <img src="/products/half.png" alt="" className="lt-pack lt-pack-side lt-pack-r" draggable={false} />
+      <img src="/products/2kg.png" alt="" className="lt-pack lt-pack-side lt-pack-l" draggable={false} />
+      <img src="/products/kilo.png" alt="" className="lt-pack lt-pack-main" draggable={false} />
+    </div>
+  );
+}
+
+// الخزن والمحافظ: محفظة الفلوس + موبايل InstaPay (نفس رسومات صفحة المحافظ) - wallets: the cash wallet + InstaPay phone
+function WalletsArt() {
+  return (
+    <svg viewBox="0 0 120 80" aria-hidden>
+      <Shadow cx={60} cy={75} rx={44} />
+      <g transform="translate(10 4)">
+        <BankTransferArt size={66} />
+      </g>
+      <g transform="translate(46 10)">
+        <CashWalletArt size={66} />
+      </g>
+    </svg>
+  );
+}
+
+// الصدقات: إيدين شايلين قلب وعملة دهب نازلة - charity: two hands holding a heart, a gold coin dropping in
+function CharityArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <radialGradient id={`${id}-h`} cx="40%" cy="35%" r="70%">
+          <stop offset="0" stopColor="#FDA4CF" />
+          <stop offset="0.5" stopColor="#EC4899" />
+          <stop offset="1" stopColor="#9D174D" />
+        </radialGradient>
+        <radialGradient id={`${id}-g`} cx="35%" cy="30%" r="75%">
+          <stop offset="0" stopColor="#FEF3C7" />
+          <stop offset="0.45" stopColor="#FBBF24" />
+          <stop offset="1" stopColor="#B45309" />
+        </radialGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={50} />
+      {/* العملة - the coin */}
+      <g transform="translate(70 18)">
+        <circle r="12" fill={`url(#${id}-g)`} stroke="#92400E" strokeWidth="1.2" />
+        <circle r="8" fill="none" stroke="#FDE68A" strokeOpacity="0.8" />
+        <text y="4" textAnchor="middle" fontSize="11" fontWeight={800} fill="#92400E">£</text>
+      </g>
+      {/* القلب - the heart */}
+      <path d="M70 80 C40 62 38 40 54 36 C62 34 68 40 70 45 C72 40 78 34 86 36 C102 40 100 62 70 80 Z" fill={`url(#${id}-h)`} stroke="#FBCFE8" strokeOpacity="0.5" />
+      <path d="M56 44 q4 -4 9 -1" stroke="#FCE7F3" strokeWidth="3" strokeLinecap="round" fill="none" opacity="0.8" />
+      {/* الإيدين - the hands */}
+      <path d="M14 76 C26 70 40 72 52 84 L66 92 C70 95 68 100 63 99 L44 96 C34 100 22 100 12 96 Z" fill="#F2B48A" />
+      <path d="M126 76 C114 70 100 72 88 84 L74 92 C70 95 72 100 77 99 L96 96 C106 100 118 100 128 96 Z" fill="#E59E72" />
+      <path d="M4 92 h18 v10 h-18 z M118 92 h18 v10 h-18 z" fill="#BE185D" />
+    </svg>
+  );
+}
+
+// الموردين: كومة خشب + رول البلاستيك (نفس أيقونة صفحة الموردين) - suppliers: a log pile + the plastic roll icon
+function SuppliersArt() {
+  const id = useUid();
+  const Log = ({ x, y }: { x: number; y: number }) => (
+    <g>
+      <rect x={x} y={y - 10} width="58" height="20" rx="3" fill={`url(#${id}-b)`} />
+      <ellipse cx={x + 58} cy={y} rx="7" ry="10" fill="#E8B47A" stroke="#8B5A2B" strokeWidth="1.4" />
+      <ellipse cx={x + 58} cy={y} rx="3.5" ry="5" fill="none" stroke="#B7793F" strokeWidth="1.2" />
+      <path d={`M${x + 8} ${y - 4} h26 M${x + 14} ${y + 4} h30`} stroke="#5B3A1E" strokeWidth="1.4" strokeLinecap="round" opacity="0.6" />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#B7793F" />
+          <stop offset="1" stopColor="#6B4423" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={66} cy={102} rx={56} />
+      <Log x={8} y={88} />
+      <Log x={40} y={88} />
+      <Log x={24} y={68} />
+      <Log x={36} y={48} />
+      <g transform="translate(92 52) scale(1.45)">
+        <PlasticRollIcon size={32} />
+      </g>
+    </svg>
+  );
+}
+
+// العملاء: محل بتندة مقلمة وعميل قدامه - customers: a shop with a striped awning and a customer in front
+function CustomersArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-w`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#334155" />
+          <stop offset="1" stopColor="#1E293B" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={56} />
+      <rect x="18" y="34" width="104" height="68" rx="4" fill={`url(#${id}-w)`} />
+      <rect x="14" y="8" width="112" height="16" rx="4" fill="#0F766E" />
+      <text x="70" y="20" textAnchor="middle" fontSize="10" fontWeight={800} fill="#CCFBF1">بقالة</text>
+      {/* التندة - the awning */}
+      {Array.from({ length: 8 }, (_, i) => (
+        <path key={i} d={`M${14 + i * 14} 24 h14 v12 a7 7 0 0 1 -14 0 z`} fill={i % 2 ? "#F0FDFA" : "#14B8A6"} />
+      ))}
+      {/* الفترينة - the shop window */}
+      <rect x="26" y="50" width="48" height="34" rx="3" fill="#0B3B44" stroke="#5EEAD4" strokeOpacity="0.5" />
+      <rect x="31" y="66" width="10" height="18" fill="#FF7A00" />
+      <rect x="44" y="70" width="9" height="14" fill="#FACC15" />
+      <rect x="56" y="62" width="12" height="22" fill="#22C55E" />
+      <rect x="84" y="52" width="26" height="50" rx="2" fill="#0F172A" stroke="#5EEAD4" strokeOpacity="0.4" />
+      <circle cx="105" cy="78" r="1.8" fill="#FACC15" />
+      {/* العميل - the customer */}
+      <circle cx="94" cy="70" r="8" fill="#FDBA74" />
+      <path d="M80 102 a14 18 0 0 1 28 0 z" fill="#14B8A6" />
+    </svg>
+  );
+}
+
+// الواتساب: موبايل وفقاعتين شات خضرا (من غير اللوجو) - WhatsApp: a phone and two green chat bubbles (no logo)
+function WhatsAppArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-g`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#6EE7A0" />
+          <stop offset="1" stopColor="#15803D" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={46} />
+      <rect x="46" y="6" width="48" height="96" rx="10" fill="#0F172A" stroke="#25D366" strokeOpacity="0.7" strokeWidth="1.5" />
+      <rect x="51" y="16" width="38" height="76" rx="4" fill="#0B2E22" />
+      <rect x="64" y="10" width="12" height="2.4" rx="1.2" fill="#25D366" opacity="0.7" />
+      <rect x="55" y="24" width="24" height="7" rx="3.5" fill="#1F3B32" />
+      <rect x="61" y="36" width="24" height="7" rx="3.5" fill="#25D366" opacity="0.8" />
+      <rect x="55" y="48" width="18" height="7" rx="3.5" fill="#1F3B32" />
+      {/* الفقاعات برّه الموبايل - bubbles outside the phone */}
+      <g>
+        <path d="M8 34 h40 a8 8 0 0 1 8 8 v14 a8 8 0 0 1 -8 8 h-26 l-10 9 v-9 h-4 a8 8 0 0 1 -8 -8 v-14 a8 8 0 0 1 8 -8 z" fill={`url(#${id}-g)`} />
+        <circle cx="20" cy="49" r="3" fill="#F0FDF4" />
+        <circle cx="30" cy="49" r="3" fill="#F0FDF4" />
+        <circle cx="40" cy="49" r="3" fill="#F0FDF4" />
+      </g>
+      <g>
+        <path d="M92 62 h34 a8 8 0 0 1 8 8 v12 a8 8 0 0 1 -8 8 h-2 v8 l-9 -8 h-23 a8 8 0 0 1 -8 -8 v-12 a8 8 0 0 1 8 -8 z" fill="#E2E8F0" />
+        <path d="M95 72 h28 M95 80 h18" stroke="#64748B" strokeWidth="3" strokeLinecap="round" />
+      </g>
+      <circle cx="124" cy="60" r="8" fill="#EF4444" />
+      <text x="124" y="63.5" textAnchor="middle" fontSize="9" fontWeight={800} fill="#fff">+</text>
+    </svg>
+  );
+}
+
+// ملخص الشهر: نتيجة حيطة وعواميد إنتاج - month summary: a wall calendar with production bars
+function MonthArt() {
+  const id = useUid();
+  const bars = [26, 40, 32, 52, 44, 60];
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#C4B5FD" />
+          <stop offset="1" stopColor="#7C3AED" />
+        </linearGradient>
+        <linearGradient id={`${id}-o`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFC107" />
+          <stop offset="1" stopColor="#FF7A00" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={56} />
+      <rect x="14" y="14" width="112" height="88" rx="10" fill="#1E1B4B" stroke="#A78BFA" strokeOpacity="0.6" strokeWidth="1.5" />
+      <rect x="14" y="14" width="112" height="20" rx="10" fill="#7C3AED" />
+      <rect x="14" y="26" width="112" height="8" fill="#7C3AED" />
+      <rect x="34" y="6" width="6" height="16" rx="3" fill="#CBD5E1" />
+      <rect x="100" y="6" width="6" height="16" rx="3" fill="#CBD5E1" />
+      <path d="M24 94 H116" stroke="#4C1D95" strokeWidth="1.5" />
+      {bars.map((h, i) => (
+        <rect key={i} x={28 + i * 15} y={94 - h} width="10" height={h} rx="2.5" fill={i === bars.length - 1 ? `url(#${id}-o)` : `url(#${id}-b)`} />
+      ))}
+      <path d="M33 66 L48 54 L63 60 L78 42 L93 48 L108 32" fill="none" stroke="#FDE68A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="108" cy="32" r="3.5" fill="#FDE68A" />
+    </svg>
+  );
+}
+
+// أبلكيشن المناديب: موبايل عليه فاتورة وعلامة صح - the rep app: a phone showing an invoice with a check
+function RepAppArt() {
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <Shadow cx={70} cy={104} rx={44} />
+      <rect x="44" y="4" width="52" height="98" rx="10" fill="#083344" stroke="#22D3EE" strokeOpacity="0.8" strokeWidth="1.5" />
+      <rect x="49" y="14" width="42" height="78" rx="4" fill="#0E7490" />
+      <rect x="64" y="8" width="12" height="2.4" rx="1.2" fill="#67E8F9" opacity="0.8" />
+      {/* الفاتورة - the invoice */}
+      <path d="M55 22 h30 v54 l-5 -3 -5 3 -5 -3 -5 3 -5 -3 -5 3 z" fill="#F8FAFC" />
+      <rect x="59" y="28" width="16" height="4" rx="2" fill="#0E7490" />
+      <path d="M59 40 h22 M59 47 h18 M59 54 h22 M59 61 h14" stroke="#94A3B8" strokeWidth="2.4" strokeLinecap="round" />
+      <circle cx="96" cy="78" r="14" fill="#22C55E" stroke="#DCFCE7" strokeWidth="2" />
+      <path d="M89 78 l5 5 l9 -10" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      {/* سهم الإرسال - the send arrow */}
+      <g transform="translate(28 66)">
+        <circle r="12" fill="#FF7A00" />
+        <path d="M-5 0 h9 M1 -4 l4 4 -4 4" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
+  );
+}
+
+// الرسمة حسب id الكارت (أو art في الكونفج) - the drawing for a tile id (or its config `art`)
+export default function TileArt({ art }: { art: string }) {
+  switch (art) {
+    case "attendance":
+      return <AttendanceArt />;
+    case "stock":
+      return <StockArt />;
+    case "production":
+      return <KilnIllustration state="working" label="فرن" />;
+    case "sales":
+      return <VanIllustration number="1" color="#2F80ED" title="عربية مندوب" width={120} />;
+    case "wallets":
+      return <WalletsArt />;
+    case "treasury":
+      return <MoneyIllustration />;
+    case "charity":
+      return <CharityArt />;
+    case "suppliers":
+      return <SuppliersArt />;
+    case "customers":
+      return <CustomersArt />;
+    case "whatsapp":
+      return <WhatsAppArt />;
+    case "month":
+      return <MonthArt />;
+    case "rep":
+      return <RepAppArt />;
+    default:
+      return <MonthArt />;
+  }
+}

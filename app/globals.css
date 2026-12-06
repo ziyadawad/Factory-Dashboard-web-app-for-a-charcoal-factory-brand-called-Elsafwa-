@@ -1092,30 +1092,11 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 
 /* ============================================================
-   شاشة البداية /home (لابتوب التاتش) - the /home touch launcher
-   كله .home-* عشان ميأثرش على أي صفحة تانية. مفيش سكرول: المقاسات بـ clamp() و vh
-   Everything is .home-* so no other page is touched. No scrolling: sizes use clamp() and vh.
-   الحركة transform / opacity بس (من غير blur ولا backdrop-filter) - motion uses transform / opacity only
+   صفحة البداية (الصفحة 1) - the launcher (page 1)
+   كله .home-* / .lt-* عشان ميأثرش على أي صفحة تانية. مفيش سكرول: الكروت بتتقسم على مساحة الصفحة
+   Everything is .home-* / .lt-* so no other page is touched. No scrolling: tiles split the page area.
+   الحركة transform / opacity بس - motion uses transform / opacity only
    ============================================================ */
-.home-root {
-  position: fixed;
-  inset: 0;
-  height: 100vh;
-  height: 100dvh;
-  width: 100vw;
-  overflow: hidden;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: clamp(8px, 1.8vh, 24px);
-  padding: clamp(8px, 1.6vh, 22px) clamp(12px, 1.8vw, 36px) clamp(10px, 2vh, 28px);
-  background: radial-gradient(ellipse 120% 90% at 50% 0%, #121a30 0%, #0b0f1a 60%, #080b14 100%);
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  overscroll-behavior: none;
-}
 
 /* الإضاءة: 3 بقع كبيرة ناعمة بتتحرك ببطء + ضلمة خفيفة على الأطراف - ambient: 3 soft drifting blobs + a faint vignette */
 .home-ambient {
@@ -1167,36 +1148,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   100% { transform: translate3d(6vmax, -4vmax, 0) scale(0.94); }
 }
 
-/* الهيدر - the header */
-.home-header {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  padding: clamp(6px, 1.2vh, 14px) clamp(12px, 1.6vw, 26px);
-  border-radius: clamp(16px, 2.2vh, 26px);
-  background: linear-gradient(180deg, rgba(20, 26, 42, 0.82), rgba(20, 26, 42, 0.6));
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-.home-brand {
-  display: flex;
-  align-items: center;
-  gap: clamp(10px, 1.2vw, 20px);
-  min-width: 0;
-}
-.home-logo-wrap {
-  position: relative;
-  flex-shrink: 0;
-  width: clamp(44px, 7.4vh, 86px);
-  height: clamp(44px, 7.4vh, 86px);
-}
+/* اللوجو بيلف في الهيدر على صفحة البداية - the header logo spins on the launcher page */
 .home-logo {
-  position: relative;
-  width: 100%;
-  height: 100%;
   animation: home-spin 12s linear infinite;
   will-change: transform;
 }
@@ -1207,6 +1160,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   background: radial-gradient(closest-side, rgba(255, 122, 0, 0.7), rgba(255, 122, 0, 0.18) 55%, rgba(255, 122, 0, 0));
   animation: home-glow 3.2s ease-in-out infinite;
   will-change: transform, opacity;
+  pointer-events: none;
 }
 @keyframes home-spin {
   to { transform: rotate(360deg); }
@@ -1215,134 +1169,117 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   0%, 100% { opacity: 0.45; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.08); }
 }
-.home-brand-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
+
+/* 🏠 بحلقة العد في الهيدر - the 🏠 countdown button in the header */
+.home-return {
+  width: 48px;
+  height: 48px;
+  -webkit-tap-highlight-color: transparent;
 }
-.home-brand-title {
-  font-weight: 800;
-  color: #fff;
-  font-size: clamp(17px, 2.7vh, 32px);
-  white-space: nowrap;
+.home-return-ring {
+  stroke-dashoffset: 0;
+  animation-name: home-ring;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
-.home-brand-sub {
-  color: #9ca3af;
-  font-size: clamp(12px, 1.7vh, 19px);
-}
-.home-clock {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.1;
-}
-.home-clock-time {
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  font-size: clamp(26px, 5.4vh, 64px);
-  background: linear-gradient(90deg, #ffc107, #ff7a00);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  white-space: nowrap;
-}
-.home-clock-date {
-  color: #cbd5e1;
-  font-weight: 600;
-  font-size: clamp(12px, 1.9vh, 21px);
-  white-space: nowrap;
-}
-.home-header-end {
-  display: flex;
-  justify-content: flex-end;
-}
-.home-fs {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: clamp(44px, 6.4vh, 64px);
-  height: clamp(44px, 6.4vh, 64px);
-  border-radius: 16px;
-  background: rgba(11, 15, 26, 0.7);
-  border: 1px solid #232b40;
-  color: #cbd5e1;
-  transition: transform 0.15s ease;
-}
-.home-fs:active {
-  transform: scale(0.92);
-}
-.home-fs-icon {
-  width: 45%;
-  height: 45%;
+@keyframes home-ring {
+  to { stroke-dashoffset: var(--ring); }
 }
 
-/* الكروت - the tiles */
-.home-grid {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  gap: clamp(10px, 1.9vh, 26px);
-  min-height: 0;
+/* الشبكة: flex عشان الصف الأخير الناقص يتوسّط، وكل الكروت نفس المقاس - flex so a short last row centers; equal tiles */
+.lt-grid {
+  --gap: clamp(10px, 1.6vh, 22px);
+  height: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  gap: var(--gap);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
 }
-.home-tile {
+.lt-tile {
   --accent: #ff7a00;
   position: relative;
+  isolation: isolate;
   overflow: hidden;
-  min-width: 0;
-  min-height: 0;
+  width: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  height: calc((100% - (var(--rows) - 1) * var(--gap)) / var(--rows));
+  min-height: 120px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: clamp(2px, 0.8vh, 10px);
-  padding: clamp(6px, 1.2vh, 16px) 10px;
-  border-radius: clamp(18px, 2.8vh, 32px);
+  justify-content: flex-start;
+  padding: clamp(6px, 1.2vh, 16px) 12px clamp(6px, 1.1vh, 14px);
+  border-radius: clamp(18px, 2.6vh, 30px);
   text-align: center;
   color: #fff;
   text-decoration: none;
   background:
-    linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 55%),
-    linear-gradient(180deg, rgba(26, 33, 52, 0.86), rgba(16, 21, 35, 0.86));
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+    radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(28, 35, 56, 0.9), rgba(14, 19, 32, 0.92));
   box-shadow:
-    0 14px 34px -22px color-mix(in srgb, var(--accent) 80%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    0 18px 40px -24px color-mix(in srgb, var(--accent) 85%, transparent),
+    0 0 26px -14px color-mix(in srgb, var(--accent) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
   touch-action: manipulation;
   -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
   cursor: pointer;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
-  animation: home-tile-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+  animation: lt-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i) * 45ms);
 }
-.home-tile.is-pressed {
+/* إطار متدرج بلون الكارت - the accent gradient border */
+.lt-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(155deg, var(--accent), color-mix(in srgb, var(--accent) 18%, transparent) 40%, rgba(255, 255, 255, 0.06) 65%, color-mix(in srgb, var(--accent) 55%, transparent));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+.lt-tile.is-pressed {
   transform: scale(0.96);
-  border-color: var(--accent);
   box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent),
-    0 0 36px -4px color-mix(in srgb, var(--accent) 70%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 44px -4px color-mix(in srgb, var(--accent) 75%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
-.home-tile:focus-visible {
+.lt-tile:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
-@keyframes home-tile-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.92); }
+@keyframes lt-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.92); }
   to { opacity: 1; transform: none; }
 }
-/* لمعة اللون من فوق - the accent glow on top */
-.home-tile-glow {
+/* نور اللون ورا الرسمة - the accent light behind the drawing */
+.lt-glow {
   position: absolute;
-  top: -40%;
+  top: 2%;
   left: 50%;
-  width: 90%;
-  height: 80%;
+  width: 70%;
+  height: 52%;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 34%, transparent), transparent);
   pointer-events: none;
+  z-index: -1;
+  transition: opacity 0.2s ease;
+  opacity: 0.8;
 }
-.home-ripple {
+.lt-tile.is-pressed .lt-glow {
+  opacity: 1;
+}
+.lt-ripple {
   position: absolute;
   width: 40px;
   height: 40px;
@@ -1350,101 +1287,147 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   border-radius: 50%;
   background: radial-gradient(circle, color-mix(in srgb, var(--accent) 70%, transparent), transparent 70%);
   pointer-events: none;
-  animation: home-ripple 0.6s ease-out forwards;
+  z-index: 1;
+  animation: lt-ripple 0.6s ease-out forwards;
 }
-@keyframes home-ripple {
+@keyframes lt-ripple {
   from { opacity: 0.75; transform: scale(0.4); }
   to { opacity: 0; transform: scale(9); }
 }
-.home-tile-icon {
+/* الرسمة: حوالي 45% من الكارت، بتطفو 4px لفوق وتحت (كل كارت متأخر شوية) - the art: ~45% of the tile, a staggered 4px float */
+.lt-art {
   position: relative;
+  flex: 0 0 45%;
+  width: 100%;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  width: clamp(38px, 8.4vh, 96px);
-  height: clamp(38px, 8.4vh, 96px);
-  border-radius: 50%;
-  color: var(--accent);
-  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 10%, transparent));
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  box-shadow: 0 0 24px -6px color-mix(in srgb, var(--accent) 75%, transparent);
+  animation: lt-float 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.45s);
+  will-change: transform;
 }
-.home-tile-icon svg {
-  width: 54%;
-  height: 54%;
+.lt-art > svg,
+.lt-art > .lt-packs {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--accent) 35%, transparent));
+  transition: filter 0.2s ease;
 }
-.home-tile-title {
+.lt-tile.is-pressed .lt-art > svg,
+.lt-tile.is-pressed .lt-art > .lt-packs {
+  filter: drop-shadow(0 0 18px var(--accent)) brightness(1.15);
+}
+@keyframes lt-float {
+  0%, 100% { transform: translateY(2px); }
+  50% { transform: translateY(-2px); }
+}
+/* أكياس المنتجات (الصور الحقيقية، من غير الخلفية السودا) - the product packs (real photos, black margins clipped) */
+.lt-packs {
   position: relative;
+  aspect-ratio: 1.25;
+}
+.lt-pack {
+  position: absolute;
+  bottom: 0;
+  -webkit-user-drag: none;
+}
+.lt-pack-main {
+  height: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 6%;
+  z-index: 1;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55);
+}
+.lt-pack-side {
+  height: 98%;
+  aspect-ratio: 1;
+  clip-path: inset(7% 24% 6% 24% round 5%);
+  opacity: 0.95;
+}
+.lt-pack-r {
+  right: -14%;
+  transform: rotate(9deg);
+  transform-origin: bottom center;
+}
+.lt-pack-l {
+  left: -14%;
+  transform: rotate(-9deg);
+  transform-origin: bottom center;
+}
+.lt-title {
+  position: relative;
+  margin-top: clamp(2px, 0.9vh, 12px);
   font-weight: 800;
-  font-size: clamp(15px, 2.9vh, 34px);
+  font-size: clamp(16px, 3vh, 34px);
   line-height: 1.2;
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.home-tile-metric {
+.lt-number {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 100%;
-  min-height: clamp(18px, 4.2vh, 50px);
   justify-content: center;
+  max-width: 100%;
   line-height: 1.15;
 }
-.home-tile-label {
-  color: #9ca3af;
-  font-size: clamp(11px, 1.55vh, 17px);
-  white-space: nowrap;
-}
-.home-tile-value {
+.lt-value {
   display: flex;
   align-items: baseline;
   gap: 6px;
   max-width: 100%;
   white-space: nowrap;
-  font-size: clamp(14px, 2.6vh, 30px);
-  color: color-mix(in srgb, var(--accent) 35%, #fff);
+  font-size: clamp(16px, 3vh, 36px);
+  color: color-mix(in srgb, var(--accent) 80%, #fff);
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.home-tile-value b {
+.lt-value b {
   font-weight: 800;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.home-tile-unit {
-  color: #cbd5e1;
-  font-size: 0.66em;
-  font-weight: 600;
+.lt-value b.lt-neg {
+  color: #ef4444;
 }
-.home-tile-sub {
+.lt-unit {
+  font-size: 0.55em;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--accent) 45%, #e2e8f0);
+}
+.lt-sub {
   color: #9ca3af;
-  font-size: clamp(10px, 1.45vh, 16px);
+  font-size: clamp(11px, 1.5vh, 17px);
   white-space: nowrap;
-}
-.home-tile-hint {
-  position: relative;
-  color: #9ca3af;
-  font-size: clamp(11px, 1.55vh, 17px);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* هيكل التحميل - loading skeleton */
-.home-skel {
+.lt-skel {
   display: block;
-  width: clamp(70px, 9vw, 150px);
-  height: clamp(12px, 2.2vh, 24px);
+  width: clamp(80px, 9vw, 160px);
+  height: clamp(14px, 2.6vh, 28px);
   border-radius: 999px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 25%, rgba(255, 255, 255, 0.16) 50%, rgba(255, 255, 255, 0.06) 75%);
   background-size: 200% 100%;
-  animation: home-shimmer 1.3s linear infinite;
+  animation: lt-shimmer 1.3s linear infinite;
 }
-@keyframes home-shimmer {
+@keyframes lt-shimmer {
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
 }
-/* شاشة قصيرة: الكلام الصغير الزيادة بيستخبى عشان مفيش حاجة تتقص - short screens: drop the small extras so nothing clips */
-@media (max-height: 560px) {
-  .home-tile-sub {
+/* شاشة قصيرة: السطر الصغير بيستخبى - short screens: the small line hides */
+@media (max-height: 620px) {
+  .lt-sub {
     display: none;
   }
 }
@@ -1453,11 +1436,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .home-blob,
   .home-logo,
   .home-logo-glow,
-  .home-skel,
-  .home-ripple {
+  .lt-skel,
+  .lt-ripple,
+  .lt-art {
     animation: none;
   }
-  .home-tile {
+  .lt-tile {
     animation: none;
     transition: none;
   }

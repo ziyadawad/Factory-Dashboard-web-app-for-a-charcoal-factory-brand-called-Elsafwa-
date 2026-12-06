@@ -1,21 +1,8 @@
-import type { Metadata, Viewport } from "next";
-import HomeLauncher from "@/components/home/HomeLauncher";
+import { redirect } from "next/navigation";
+import { HOME_URL } from "@/lib/home-launch";
 
-// شاشة البداية للمس (لابتوب رئيس مجلس الإدارة): كروت كبيرة بتفتح الصفحات. ورا الـ middleware زي الداشبورد
-// The touch launcher (the chairman's laptop): big tiles that open the pages. Behind the middleware like the dashboard
-export const metadata: Metadata = {
-  title: "الصفوة - الشاشة الرئيسية",
-  robots: { index: false, follow: false },
-};
-
-// من غير زووم بالصوابع - no pinch zoom
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-};
-
+// صفحة البداية بقت الصفحة 1 في الداشبورد؛ /home بيفتحها (عشان أي اختصار قديم يفضل شغال)
+// The launcher is now dashboard page 1; /home opens it (so old shortcuts keep working)
 export default function Page() {
-  return <HomeLauncher />;
+  redirect(HOME_URL);
 }

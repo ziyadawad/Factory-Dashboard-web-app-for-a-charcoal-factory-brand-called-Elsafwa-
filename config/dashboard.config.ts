@@ -986,7 +986,9 @@ export const dashboardConfig = {
     // ترتيب الصفحات - عشان تفتح صفحة معينة على التلفزيون اكتب في اللينك ?page=2
     // Page order - open a specific page directly with ?page=2 in the URL
     list: [
-      { id: "main", title: "الرئيسية", durationSeconds: 60 }, // الصفحة 1: الخزنة والحضور وإنتاج النهارده - page 1
+      // الصفحة 1: صفحة البداية (كروت كبيرة للمس، كل كارت بيفتح صفحة لمدة home.returnSeconds) - page 1: the touch launcher
+      { id: "home", title: "الرئيسية", durationSeconds: 60 },
+      { id: "main", title: "الحضور", durationSeconds: 60 }, // الصفحة 2: الخزنة والحضور واللي بيحصل دلوقتي - page 2
       { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // الصفحة 2: المخازن - page 2
       { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // الصفحة 3: الإنتاج والأفران - page 3
       { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // الصفحة 4: مبيعات المناديب - page 4
@@ -1002,34 +1004,34 @@ export const dashboardConfig = {
   },
 
   // ============================================================
-  // شاشة البداية /home (لابتوب التاتش بتاع رئيس مجلس الإدارة) - كروت كبيرة، كل كارت بيفتح صفحة
-  // The /home launcher (the chairman's touch laptop) - big tiles, each opens a page
+  // صفحة البداية (الصفحة 1 في pages.list، و/home بيفتحها) - كروت كبيرة للمس، كل كارت بيفتح صفحة
+  // The launcher (page 1 in pages.list; /home opens it) - big touch tiles, each opens a page
   // - tiles = الكروت بالترتيب (من اليمين، 4 في الصف). امسح سطر = الكارت يختفي والشبكة تتظبط لوحدها
   // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury / &open=month-summary بيفتحوا اللوحة على طول)
-  // - icon = اسم أيقونة من lucide (House, Warehouse, Factory, Truck, Wallet, Vault, HandHeart, Handshake, Users,
-  //   MessageCircle, ChartColumn, Smartphone)، color = لون الكارت، newTab = يفتح في تاب جديد
+  // - art = الرسمة (attendance, stock, production, sales, wallets, treasury, charity, suppliers, customers,
+  //   whatsapp, month, rep)، color = لون الكارت، newTab = يفتح في تاب جديد
   // - metric = الرقم الحي اللي تحت الاسم (من نفس الـ APIs، كل refreshSeconds): attendance, wood, production,
   //   sales, wallets, treasury, charity, suppliers, customers, whatsapp, productionMonth, none
-  // - idleReturnSeconds = أي صفحة اتفتحت من هنا ترجع لـ /home لوحدها لو محدش لمسها المدة دي
-  // tiles in order (from the right, 4 per row); delete a line and the grid rebalances. A page opened from /home goes back
-  // to /home by itself after idleReturnSeconds without a touch
+  // - returnSeconds = الصفحة اللي اتفتحت من كارت بتفضل المدة دي وبعدين ترجع لصفحة البداية (أي لمسة بتبدأ العد من الأول)
+  // tiles in order (from the right, 4 per row); delete a line and the grid rebalances (a short last row is centered).
+  // A page opened from a tile stays returnSeconds, then goes back to the launcher (any touch restarts the count)
   // ============================================================
   home: {
     refreshSeconds: 60, // الأرقام بتتحدث كل دقيقة - numbers refresh every minute
-    idleReturnSeconds: 180, // 3 دقايق من غير لمس = رجوع لـ /home - 3 min without a touch = back to /home
+    returnSeconds: 60, // دقيقة من غير لمس = رجوع لصفحة البداية - 1 min without a touch = back to the launcher
     tiles: [
-      { id: "main", title: "الرئيسية", href: "/?page=main", icon: "House", color: "#FF7A00", metric: "attendance" },
-      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", icon: "Warehouse", color: "#C8873A", metric: "wood" },
-      { id: "production", title: "الإنتاج والأفران", href: "/?page=production", icon: "Factory", color: "#EF4444", metric: "production" },
-      { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", icon: "Truck", color: "#2F80ED", metric: "sales" },
-      { id: "wallets", title: "الخزن والمحافظ", href: "/?page=wallets", icon: "Wallet", color: "#22C55E", metric: "wallets" },
-      { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", icon: "Vault", color: "#FFC107", metric: "treasury" },
-      { id: "charity", title: "الصدقات", href: "/?page=charity", icon: "HandHeart", color: "#EC4899", metric: "charity" },
-      { id: "suppliers", title: "الموردين", href: "/?page=suppliers", icon: "Handshake", color: "#F97316", metric: "suppliers" },
-      { id: "customers", title: "العملاء", href: "/customers", icon: "Users", color: "#14B8A6", metric: "customers" },
-      { id: "whatsapp", title: "أرشيف الواتساب", href: "/?page=whatsapp", icon: "MessageCircle", color: "#25D366", metric: "whatsapp" },
-      { id: "month", title: "ملخص الشهر", href: "/?page=production&open=month-summary", icon: "ChartColumn", color: "#8B5CF6", metric: "productionMonth" },
-      { id: "rep", title: "أبلكيشن المناديب", href: "/rep", icon: "Smartphone", color: "#06B6D4", metric: "none", newTab: true },
+      { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
+      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "wood" },
+      { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
+      { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
+      { id: "wallets", title: "الخزن والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
+      { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
+      { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
+      { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
+      { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
+      { id: "whatsapp", title: "أرشيف الواتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" },
+      { id: "month", title: "ملخص الشهر", href: "/?page=production&open=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
+      { id: "rep", title: "أبلكيشن المناديب", href: "/rep", art: "rep", color: "#06B6D4", metric: "none", newTab: true },
     ] as HomeTileConfig[],
   },
 
