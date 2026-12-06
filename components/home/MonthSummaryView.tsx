@@ -1,13 +1,13 @@
 "use client";
 
-// شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): دواير كبيرة متحركة لكل رقم، ودايرتين أكبر متقسمين
-// (المحصّل حسب طريقة الدفع، والمصروفات حسب اتصرفت منين) بقايمة جنبهم، وشريط دواير صغيرة لرصيد الخشب بالنوع.
-// منتقي شهر، ومفيش ضغط على الدواير. البيانات من /api/month-summary (جاهزة على السيرفر) وآخر نسخة محفوظة على الجهاز
-// فبتظهر على طول
-// The "ملخص الشهر" view (from the launcher tile): big animated circles, one per figure, two larger split circles
-// (collections by payment method, expenses by where they were paid from) with a legend, and a strip of small circles
-// for the wood stock by type. A month picker; the circles aren't tappable. Data from /api/month-summary (ready on the
-// server) and the last copy kept on the device, so it shows at once
+// شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): صفين دواير متساوية (حلقة مفتوحة، الرسمة فوق والرقم الكبير
+// الملون جوه الدايرة، والاسم + النسبة تحتها). المحصّل والمصروفات حلقتهم متقسمة بألوان، وتحتهم قايمة صغيرة (اسم، مبلغ،
+// نسبة). رصيد الخشب في كارت لوحده بدواير صغيرة. منتقي شهر، ومفيش ضغط على الدواير. البيانات من /api/month-summary
+// (جاهزة على السيرفر) وآخر نسخة محفوظة على الجهاز فبتظهر على طول
+// The "ملخص الشهر" view (from the launcher tile): two rows of equal circles (an open ring, the drawing on top and the
+// big colored number inside, title + trend below). Collections and expenses have a color-segmented ring with a small
+// legend under it (name, amount, share). The wood stock sits in its own card with small circles. A month picker; the
+// circles aren't tappable. Data from /api/month-summary (ready on the server), the last copy kept on the device
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import useSWR from "swr";
 import MonthPicker from "@/components/customers/MonthPicker";
@@ -17,33 +17,27 @@ import { fetchMonthSummary, monthSummaryKey, readSavedMonthSummary } from "@/lib
 import type { CircleId, MonthSummary, SummaryCircle, SummaryPart } from "@/lib/month-summary-types";
 import TileArt from "./TileArt";
 
-type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number };
-const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number): Meta => ({ id, title, unit, art, color, decimals });
+type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number; split?: true };
+const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number, split?: true): Meta => ({ id, title, unit, art, color, decimals, split });
 
-// الصف الأول والتاني: دايرة متقسمة (عمودين) + 4 دواير - rows 1 and 2: a split circle (2 columns) + 4 circles
-const ROWS: { split: Meta; circles: Meta[] }[] = [
-  {
-    split: C("collected", "المحصّل الشهر ده", "ج.م", "treasury", "#22C55E"),
-    circles: [
-      C("packets", "باكت مبيوع الشهر", "باكت", "stock", "#FF7A00"),
-      C("salesValue", "قيمة المبيعات", "ج.م", "sales", "#38BDF8"),
-      C("production", "إنتاج الشهر", "طن فحم", "production", "#3B82F6", 2),
-      C("charity", "صرف الصدقات", "ج.م", "charity", "#EC4899"),
-    ],
-  },
-  {
-    split: C("expenses", "مصروفات الشهر الإجمالية", "ج.م", "expenses", "#EF4444"),
-    circles: [
-      C("woodIn", "خشب وارد", "طن", "logs", "#C8873A", 1),
-      C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
-      C("vehicleMaint", "صيانة عربيات", "ج.م", "vehicle", "#06B6D4"),
-      C("factoryMaint", "صيانة مصنع", "ج.م", "factory", "#F59E0B"),
-    ],
-  },
+// بالترتيب: صف أول 6 دواير، صف تاني 4 دواير + كارت الخشب (عمودين) - order: row 1 = 6 circles, row 2 = 4 + the wood card
+const CIRCLES: Meta[] = [
+  C("collected", "المحصّل الشهر ده", "ج.م", "treasury", "#22C55E", 0, true),
+  C("packets", "باكت مبيوع الشهر", "باكت", "stock", "#FF7A00"),
+  C("salesValue", "قيمة المبيعات", "ج.م", "sales", "#38BDF8"),
+  C("production", "إنتاج الشهر", "طن فحم", "production", "#3B82F6", 2),
+  C("woodIn", "خشب وارد", "طن", "logs", "#C8873A", 1),
+  C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
+  C("expenses", "مصروفات الشهر الإجمالية", "ج.م", "expenses", "#EF4444", 0, true),
+  C("charity", "صرف الصدقات", "ج.م", "charity", "#EC4899"),
+  C("vehicleMaint", "صيانة عربيات", "ج.م", "vehicle", "#06B6D4"),
+  C("factoryMaint", "صيانة مصنع", "ج.م", "factory", "#F59E0B"),
 ];
 // ألوان أنواع الخشب - wood type colors
 const WOOD_COLORS: Record<string, string> = { برتقال: "#F97316", مانجو: "#FACC15", جوافة: "#F43F5E", بلدي: "#22C55E", "بيت نار": "#C8873A" };
 const WOOD_FALLBACK = ["#14B8A6", "#A78BFA", "#38BDF8"];
+// القايمة تحت الدايرة: أكبر 3 + الباقي "أخرى" - the legend: the top 3 + the rest as "أخرى"
+const LEGEND_MAX = 4;
 
 const REFRESH_MS = 5 * 60_000;
 const fmt = (v: number, decimals = 0) => v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -82,7 +76,7 @@ function useGrow(): number {
   return k;
 }
 
-const RING_W = 12;
+const RING_W = 11;
 const R = 100 - RING_W / 2 - 3;
 const CIRC = 2 * Math.PI * R;
 
@@ -156,81 +150,54 @@ function Trend({ pct }: { pct: number | null | undefined }) {
   );
 }
 
-// وش الدايرة: الرسمة صغيرة فوق، والرقم تحتها على قرص غامق سادة - the face: a small drawing on top, the number below
-// on a solid dark disc
-function Face({ meta, data, loading }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean }) {
+function legendParts(parts: SummaryPart[]): SummaryPart[] {
+  if (parts.length <= LEGEND_MAX) return parts;
+  const top = parts.slice(0, LEGEND_MAX - 1);
+  const rest = parts.slice(LEGEND_MAX - 1);
+  return [...top, { label: "أخرى", color: "#64748B", value: rest.reduce((n, p) => n + p.value, 0), pct: Math.round(rest.reduce((n, p) => n + p.pct, 0) * 10) / 10 }];
+}
+
+function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
   const value = data?.value ?? null;
   const shown = useCountTo(value);
-  const len = (value === null ? "—" : fmt(value, meta.decimals)).length;
-  return (
-    <div className="mc-face">
-      <span className="mc-art">
-        <TileArt art={meta.art} />
-      </span>
-      <div className="mc-disc">
-        {loading ? (
-          <span className="lt-skel mc-skel" aria-busy="true" />
-        ) : (
-          <>
-            <b dir="ltr" className={`mc-value font-numbers${value !== null && value < 0 ? " is-neg" : ""}`} style={{ "--len": Math.max(len, 5) } as CSSProperties}>
-              {shown === null ? "—" : fmt(shown, meta.decimals)}
-            </b>
-            <span className="mc-unit">
-              {meta.unit}
-              {data?.extra && (
-                <>
-                  {" · "}
-                  <b className="font-numbers">{fmt(data.extra.value)}</b> {data.extra.label}
-                </>
-              )}
-            </span>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Label({ title, pct, loading }: { title: string; pct: number | null | undefined; loading: boolean }) {
-  return (
-    <div className="mc-label">
-      <span className="mc-title">{title}</span>
-      {loading ? <span className="mc-trend is-flat">…</span> : <Trend pct={pct} />}
-    </div>
-  );
-}
-
-function BigCircle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
-  const value = data?.value ?? null;
   const frac = value === null ? 0 : data?.prev && data.prev > 0 ? value / data.prev : value > 0 ? 1 : 0;
+  // الأرقام الطويلة بتصغر شوية عشان تفضل جوه الدايرة - long numbers shrink a little to stay inside the circle
+  const len = (value === null ? "—" : fmt(value, meta.decimals)).length;
+  const parts = meta.split ? legendParts(data?.parts ?? []) : [];
   return (
     <div className="mc-cell" style={{ "--accent": meta.color, "--i": index } as CSSProperties}>
       <div className="mc-ring-box">
         <div className="mc-ring">
-          <Ring frac={frac} color={meta.color} />
-          <Face meta={meta} data={data} loading={loading} />
+          <span aria-hidden className="mc-ring-glow" />
+          {meta.split && parts.length > 0 ? <SegmentRing parts={parts} /> : <Ring frac={frac} color={meta.color} />}
+          <div className="mc-center">
+            <span className="mc-art">
+              <TileArt art={meta.art} />
+            </span>
+            {loading ? (
+              <span className="lt-skel mc-skel" aria-busy="true" />
+            ) : (
+              <>
+                <b dir="ltr" className={`mc-value font-numbers${value !== null && value < 0 ? " is-neg" : ""}`} style={{ "--len": Math.max(len, 5) } as CSSProperties}>
+                  {shown === null ? "—" : fmt(shown, meta.decimals)}
+                </b>
+                <span className="mc-unit">
+                  {meta.unit}
+                  {data?.extra && (
+                    <>
+                      {" · "}
+                      <b className="font-numbers">{fmt(data.extra.value)}</b> {data.extra.label}
+                    </>
+                  )}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </div>
-      <Label title={meta.title} pct={data?.pct} loading={loading} />
-    </div>
-  );
-}
-
-// دايرة متقسمة + قايمة (الاسم، المبلغ، النسبة) - a split circle + legend (label, amount, share)
-function SplitCircle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
-  const parts = data?.parts ?? [];
-  return (
-    <div className="mc-cell mc-split" style={{ "--accent": meta.color, "--i": index } as CSSProperties}>
-      <div className="mc-split-body">
-        <div className="mc-split-col">
-          <div className="mc-split-ring">
-            <div className="mc-ring">
-              {parts.length > 0 ? <SegmentRing parts={parts} /> : <Ring frac={0} color={meta.color} />}
-              <Face meta={meta} data={data} loading={loading} />
-            </div>
-          </div>
-          <Label title={meta.title} pct={data?.pct} loading={loading} />
-        </div>
+      <span className="mc-title">{meta.title}</span>
+      {loading ? <span className="mc-trend is-flat">…</span> : <Trend pct={data?.pct} />}
+      {meta.split && parts.length > 0 && (
         <ul className="mc-legend">
           {parts.map((p) => (
             <li key={p.label} style={{ "--c": p.color } as CSSProperties}>
@@ -245,52 +212,48 @@ function SplitCircle({ meta, data, loading, index }: { meta: Meta; data: Summary
             </li>
           ))}
         </ul>
-      </div>
+      )}
     </div>
   );
 }
 
-function WoodStrip({ wood, loading }: { wood: MonthSummary["wood"] | undefined; loading: boolean }) {
+function WoodCard({ wood, loading }: { wood: MonthSummary["wood"] | undefined; loading: boolean }) {
   const types = wood?.types ?? [];
   const max = Math.max(1, ...types.map((t) => t.qty));
-  const items = types.length > 0 ? types : Array.from({ length: 5 }, (_, i) => ({ name: "", qty: NaN, i }));
+  const items = types.length > 0 ? types : Array.from({ length: 5 }, () => ({ name: "", qty: NaN }));
   return (
     <div className="mc-wood">
       <span className="mc-wood-title">
-        <svg viewBox="0 0 140 110" className="mc-wood-icon" aria-hidden>
-          <rect x="14" y="56" width="112" height="22" rx="11" fill="#8B5A2B" />
-          <rect x="24" y="32" width="92" height="22" rx="11" fill="#A86B34" />
-          <ellipse cx="126" cy="67" rx="7" ry="11" fill="#E8B47A" />
-          <ellipse cx="116" cy="43" rx="7" ry="11" fill="#E8B47A" />
-        </svg>
-        <span>
-          رصيد الخشب الحالي
-          <span className="mc-wood-unit"> ({wood?.unit ?? "طن"})</span>
-        </span>
+        🪵 رصيد الخشب الحالي <span className="mc-wood-unit">({wood?.unit ?? "طن"})</span>
       </span>
-      {items.map((t, i) => {
-        const color = WOOD_COLORS[t.name] ?? WOOD_FALLBACK[i % WOOD_FALLBACK.length];
-        const ok = Number.isFinite(t.qty);
-        return (
-          <div key={t.name || i} className="mc-mini" style={{ "--accent": ok ? color : "#C8873A" } as CSSProperties}>
-            <div className="mc-mini-ring">
-              <Ring frac={ok ? t.qty / max : 0} color={ok ? color : "#C8873A"} width={16} />
-              <div className="mc-mini-disc">
-                {ok ? (
-                  <b dir="ltr" className={`mc-mini-value font-numbers${t.qty < 0 ? " is-neg" : ""}`}>
-                    {fmt(t.qty, 1)}
-                  </b>
-                ) : loading ? (
-                  <span className="lt-skel mc-skel" />
-                ) : (
-                  <b className="mc-mini-value">—</b>
-                )}
+      <div className="mc-wood-row">
+        {items.map((t, i) => {
+          const ok = Number.isFinite(t.qty);
+          const color = ok ? (WOOD_COLORS[t.name] ?? WOOD_FALLBACK[i % WOOD_FALLBACK.length]) : "#C8873A";
+          return (
+            <div key={t.name || i} className="mc-mini" style={{ "--accent": color } as CSSProperties}>
+              <div className="mc-mini-box">
+                <div className="mc-ring">
+                  <span aria-hidden className="mc-ring-glow" />
+                  <Ring frac={ok ? t.qty / max : 0} color={color} width={14} />
+                  <div className="mc-center">
+                    {ok ? (
+                      <b dir="ltr" className={`mc-mini-value font-numbers${t.qty < 0 ? " is-neg" : ""}`}>
+                        {fmt(t.qty, 1)}
+                      </b>
+                    ) : loading ? (
+                      <span className="lt-skel mc-skel" />
+                    ) : (
+                      <b className="mc-mini-value">—</b>
+                    )}
+                  </div>
+                </div>
               </div>
+              <span className="mc-mini-title">{t.name || "…"}</span>
             </div>
-            <span className="mc-mini-title">{t.name || "…"}</span>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -311,7 +274,6 @@ export default function MonthSummaryView() {
   });
   const view = data && data.month === month ? data : undefined;
   const loading = !view && !error;
-  let index = 0;
 
   return (
     <div className="ms-root">
@@ -322,15 +284,10 @@ export default function MonthSummaryView() {
         {view?.isCurrent && <span className="ms-bar-updated">· النسبة = مقارنة بنفس الأيام من الشهر اللي فات</span>}
       </div>
       <div className="mc-grid">
-        {ROWS.map((row) => (
-          <div key={row.split.id} className="contents">
-            <SplitCircle meta={row.split} data={view?.circles[row.split.id]} loading={loading} index={index++} />
-            {row.circles.map((c) => (
-              <BigCircle key={c.id} meta={c} data={view?.circles[c.id]} loading={loading} index={index++} />
-            ))}
-          </div>
+        {CIRCLES.map((c, i) => (
+          <Circle key={c.id} meta={c} data={view?.circles[c.id]} loading={loading} index={i} />
         ))}
-        <WoodStrip wood={view?.wood} loading={loading} />
+        <WoodCard wood={view?.wood} loading={loading} />
       </div>
     </div>
   );

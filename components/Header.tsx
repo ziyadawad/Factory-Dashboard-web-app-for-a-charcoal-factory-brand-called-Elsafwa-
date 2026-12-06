@@ -38,8 +38,6 @@ interface HeaderProps {
   // dashboard such as /customers) the header reads the sessionStorage mark itself
   // seconds / onExpire / paused اختياري (شاشة ملخص الشهر: 60 ثانية وبعدين بتسأل) - optional (the month summary: 60 s, then asks)
   launch?: { key: number; onHome: () => void; seconds?: number; onExpire?: () => void; paused?: boolean } | null;
-  // اللوجو بيلف (صفحة البداية) - the logo spins (the launcher page)
-  spinLogo?: boolean;
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -107,7 +105,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, spinLogo }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -245,20 +243,16 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       )}
 
       <div className="flex items-center gap-6">
-        {spinLogo ? (
-          // صفحة البداية: اللوجو بيلف حوالين نفسه (3D زي عملة على قاعدة) ووراه نور برتقالي بيتنفس
-          // The launcher: the logo turns around its vertical axis (3D, like a coin on a turntable) with a breathing glow
-          <span className="home-logo-stage relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
-            <span aria-hidden className="home-logo-glow" />
-            <img src="/logo.png" alt="الصفوة" className="home-logo relative" style={{ width: sizes.logoHeight, height: sizes.logoHeight }} />
+        {/* اللوجو بيلف حوالين محوره الرأسي (3D) في كل الصفحات: وشين (قدام وورا) فالخلفية بتبان اللوجو نفسه مش مقلوب،
+            أكبر 15% من غير ما يزود ارتفاع الهيدر
+            The logo turns around its vertical axis (3D) on every page: two faces (front and back) so the back shows the
+            logo itself, not a mirror; 15% bigger without adding header height */}
+        <span className="home-logo-stage relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
+          <span className="home-logo">
+            <img src="/logo.png" alt="الصفوة" className="home-logo-face" />
+            <img src="/logo.png" alt="" aria-hidden className="home-logo-face home-logo-back" />
           </span>
-        ) : (
-          <img
-            src="/logo.png"
-            alt="الصفوة"
-            style={{ width: sizes.logoHeight, height: sizes.logoHeight }}
-          />
-        )}
+        </span>
         <div>
           <h1
             className="font-bold text-white"

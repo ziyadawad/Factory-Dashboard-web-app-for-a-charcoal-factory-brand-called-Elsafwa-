@@ -1148,32 +1148,38 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   100% { transform: translate3d(6vmax, -4vmax, 0) scale(0.94); }
 }
 
-/* اللوجو بيلف حوالين محوره الرأسي (3D زي عملة على قاعدة) في الهيدر على صفحة البداية
-   The header logo turns around its vertical axis (3D, a coin on a turntable) on the launcher page */
+/* اللوجو بيلف حوالين محوره الرأسي (3D زي عملة على قاعدة) في الهيدر في كل الصفحات: وش قدام ووش ورا (الورا متلفّ
+   180° فاللوجو بيتقري صح)، ألوان أقوى شوية ونور برتقالي دافي
+   The header logo turns around its vertical axis (a coin on a turntable) on every page: a front and a back face (the
+   back turned 180° so it reads right), slightly richer colors and a warm orange glow */
 .home-logo-stage {
   perspective: 420px;
+  display: inline-block;
 }
 .home-logo {
-  animation: home-spin-y 8s linear infinite;
+  position: absolute;
+  inset: -7.5%; /* 15% أكبر من مكانه من غير ما يكبّر الهيدر - 15% bigger than its slot without growing the header */
   transform-style: preserve-3d;
+  animation: home-spin-y 8s linear infinite;
   will-change: transform;
+}
+.home-logo-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  filter: brightness(1.08) saturate(1.25) drop-shadow(0 0 5px rgba(255, 140, 30, 0.75)) drop-shadow(0 0 12px rgba(255, 110, 0, 0.35));
+}
+.home-logo-back {
+  transform: rotateY(180deg);
 }
 @keyframes home-spin-y {
   from { transform: rotateY(0deg); }
   to { transform: rotateY(360deg); }
-}
-.home-logo-glow {
-  position: absolute;
-  inset: -35%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(255, 122, 0, 0.7), rgba(255, 122, 0, 0.18) 55%, rgba(255, 122, 0, 0));
-  animation: home-glow 3.2s ease-in-out infinite;
-  will-change: transform, opacity;
-  pointer-events: none;
-}
-@keyframes home-glow {
-  0%, 100% { opacity: 0.45; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.08); }
 }
 
 /* 🏠 بحلقة العد في الهيدر - the 🏠 countdown button in the header */
@@ -1454,38 +1460,40 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   font-size: clamp(11px, 1.4vh, 15px);
   white-space: nowrap;
 }
-/* الدواير: 6 أعمدة × صفين (الدايرة المتقسمة واخدة عمودين) + شريط رصيد الخشب تحت
-   The circles: 6 columns x 2 rows (the split circle spans 2) + the wood stock strip at the bottom */
+/* الدواير: 6 أعمدة × صفين، كل الدواير نفس المقاس (مكان القايمة محجوز في كل خانة)، وكارت الخشب واخد عمودين
+   The circles: 6 columns x 2 rows, every circle the same size (the legend space is reserved in every cell); the wood
+   card spans 2 columns */
 .mc-grid {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) clamp(78px, 13vh, 150px);
-  gap: clamp(8px, 1.3vh, 18px) clamp(8px, 0.9vw, 18px);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: clamp(8px, 1.4vh, 18px) clamp(8px, 1vw, 20px);
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
 }
 .mc-cell {
   --accent: #ff7a00;
+  --label-h: clamp(50px, 7vh, 80px);
+  --legend-h: clamp(64px, 9.6vh, 108px);
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: clamp(4px, 0.8vh, 10px);
+  justify-content: flex-start;
+  gap: clamp(2px, 0.5vh, 6px);
   container-type: size;
   animation: lt-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(var(--i, 0) * 55ms);
 }
-/* الدايرة على قد المكان، والاسم + النسبة تحتها برّه الدايرة - the circle fits the space; title + badge below, outside it */
 .mc-ring-box {
   flex: 0 0 auto;
-  width: min(100cqw, calc(100cqh - var(--label-h)));
-  height: min(100cqw, calc(100cqh - var(--label-h)));
-  --label-h: clamp(52px, 7.4vh, 84px);
+  width: min(100cqw, calc(100cqh - var(--label-h) - var(--legend-h)));
+  height: min(100cqw, calc(100cqh - var(--label-h) - var(--legend-h)));
+  margin-top: clamp(2px, 0.6vh, 8px);
 }
 .mc-ring {
   position: relative;
@@ -1493,8 +1501,16 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   height: 100%;
   container-type: size;
   border-radius: 50%;
-  background: #0f1424;
-  box-shadow: 0 0 28px -8px color-mix(in srgb, var(--accent) 60%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 14%, rgba(20, 26, 42, 0.9)), rgba(12, 16, 28, 0.92) 70%);
+  box-shadow: 0 0 34px -10px color-mix(in srgb, var(--accent) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.mc-ring-glow {
+  position: absolute;
+  inset: -8%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
+  z-index: -1;
+  pointer-events: none;
 }
 .mc-ring-svg {
   position: absolute;
@@ -1502,24 +1518,25 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   width: 100%;
   height: 100%;
   overflow: visible;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent));
 }
 .mc-ring-arc {
   transition: stroke-dashoffset 1.4s cubic-bezier(0.22, 1, 0.36, 1), stroke-dasharray 1.4s cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* وش الدايرة: رسمة صغيرة فوق + قرص غامق سادة للرقم (مفيش أي glow ورا الرقم) - small drawing on top + solid dark disc */
-.mc-face {
+/* جوه الدايرة: الرسمة فوق والرقم تحتها (عمود، فمستحيل يركبوا على بعض) - inside: drawing on top, number below (a column, never overlapping) */
+.mc-center {
   position: absolute;
-  inset: 9%;
+  inset: 13%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3cqh;
+  gap: 2cqh;
   text-align: center;
   line-height: 1.1;
 }
 .mc-art {
-  height: 25cqh;
+  height: 28cqh;
   flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
@@ -1531,28 +1548,17 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .mc-art > .lt-packs {
   height: 100%;
   width: auto;
-  max-width: 46cqw;
+  max-width: 56cqw;
   overflow: visible;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.45));
 }
-.mc-disc {
-  width: 72cqw;
-  min-height: 30cqh;
-  padding: 2.5cqh 3cqw;
-  border-radius: 999px;
-  background: #070a13;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1cqh;
-}
+/* الرقم: ملون فاتح وواضح، ظل حاد صغير من غير blur - the number: bright color, a small crisp shadow, no blur */
 .mc-value {
   font-weight: 800;
-  font-size: min(15cqw, calc(104cqw / var(--len, 5)));
+  font-size: min(16cqw, calc(116cqw / var(--len, 5)));
   line-height: 1;
-  color: #fff;
-  text-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 55%, #000);
+  color: color-mix(in srgb, var(--accent) 48%, #fff);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
   white-space: nowrap;
 }
 .mc-value.is-neg,
@@ -1560,36 +1566,25 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   color: #fca5a5;
 }
 .mc-unit {
-  font-size: 6.4cqw;
+  font-size: 7cqw;
   font-weight: 700;
   line-height: 1.15;
-  color: color-mix(in srgb, var(--accent) 45%, #f1f5f9);
+  color: color-mix(in srgb, var(--accent) 35%, #f1f5f9);
   white-space: nowrap;
 }
 .mc-skel {
-  width: 46cqw;
-  height: 9cqh;
-}
-.mc-label {
-  flex: 0 0 auto;
-  height: var(--label-h, auto);
-  max-width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 4px;
-}
-.mc-cell > .mc-label {
-  --label-h: clamp(52px, 7.4vh, 84px);
+  width: 50cqw;
+  height: 10cqh;
 }
 .mc-title {
   font-weight: 800;
-  font-size: clamp(13px, 2.05vh, 23px);
+  font-size: clamp(13px, 2vh, 23px);
   line-height: 1.25;
   color: #fff;
   white-space: nowrap;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
 }
 .mc-trend {
@@ -1613,59 +1608,30 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   background: rgba(156, 163, 175, 0.12);
   font-family: inherit;
 }
-/* الدايرة المتقسمة (عمودين): الدايرة + القايمة جنبها - the split circle (2 columns): circle + legend beside it */
-.mc-split {
-  grid-column: span 2;
-}
-.mc-split-body {
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: clamp(8px, 1vw, 20px);
-  container-type: size;
-}
-.mc-split-col {
-  --label-h: clamp(52px, 7.4vh, 84px);
-  flex: 0 0 auto;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(4px, 0.8vh, 10px);
-}
-.mc-split-ring {
-  flex: 0 0 auto;
-  width: min(calc(100cqh - var(--label-h)), 44cqw);
-  height: min(calc(100cqh - var(--label-h)), 44cqw);
-}
+/* القايمة الصغيرة تحت الدايرة المتقسمة: نقطة + اسم + مبلغ + نسبة - the small legend under a split circle */
 .mc-legend {
-  flex: 1 1 0;
-  min-width: 0;
-  max-height: 100%;
+  width: 100%;
+  margin-top: clamp(2px, 0.5vh, 6px);
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: clamp(2px, 0.6vh, 8px);
-  font-size: clamp(11px, 1.55vh, 18px);
+  gap: clamp(1px, 0.3vh, 4px);
+  font-size: clamp(11px, 1.45vh, 16px);
+  line-height: 1.35;
 }
 .mc-legend li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 0.5em;
-  padding: 0.18em 0.6em;
-  border-radius: 10px;
+  gap: 0.45em;
+  padding: 0 0.5em;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.035);
 }
 .mc-legend-dot {
-  width: 0.75em;
-  height: 0.75em;
+  width: 0.7em;
+  height: 0.7em;
   border-radius: 50%;
   background: var(--c);
-  box-shadow: 0 0 8px var(--c);
 }
 .mc-legend-label {
   color: #e2e8f0;
@@ -1681,86 +1647,83 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .mc-legend-pct {
   color: var(--c);
   font-weight: 800;
-  min-width: 3em;
+  min-width: 2.9em;
   text-align: left;
 }
-/* شريط رصيد الخشب: العنوان + 5 دواير صغيرة جنب بعض - the wood strip: title + 5 small circles in a row */
+/* رصيد الخشب: كارت لوحده (عمودين) فيه 5 دواير صغيرة (3 + 2) - the wood stock: its own card (2 columns), 5 small circles */
 .mc-wood {
-  grid-column: 1 / -1;
+  grid-column: span 2;
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: auto repeat(5, minmax(0, 1fr));
-  align-items: center;
-  gap: clamp(8px, 1vw, 20px);
-  padding: clamp(6px, 1vh, 14px) clamp(12px, 1.4vw, 26px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.8vh, 10px);
+  padding: clamp(8px, 1.3vh, 16px) clamp(10px, 1vw, 18px);
   border-radius: clamp(18px, 2.6vh, 30px);
-  background: linear-gradient(180deg, rgba(28, 35, 56, 0.78), rgba(14, 19, 32, 0.85));
+  background: linear-gradient(180deg, rgba(28, 35, 56, 0.75), rgba(14, 19, 32, 0.8));
   border: 1px solid rgba(200, 135, 58, 0.45);
   box-shadow: 0 0 30px -14px rgba(200, 135, 58, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   animation: lt-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: 550ms;
-  container-type: size;
 }
 .mc-wood-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   font-weight: 800;
-  font-size: clamp(14px, 2.2vh, 26px);
+  font-size: clamp(13px, 2.05vh, 23px);
   color: #fff;
-  white-space: nowrap;
-}
-.mc-wood-icon {
-  height: 52cqh;
-  width: auto;
+  text-align: center;
 }
 .mc-wood-unit {
   color: #9ca3af;
   font-weight: 600;
   font-size: 0.8em;
 }
+.mc-wood-row {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: stretch;
+}
 .mc-mini {
   --accent: #c8873a;
+  flex: 0 0 33.333%;
+  height: 50%;
   min-width: 0;
-  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+}
+.mc-mini-box {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(6px, 0.7vw, 14px);
-}
-.mc-mini-ring {
-  position: relative;
-  flex: 0 0 auto;
-  height: 100cqh;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #0f1424;
   container-type: size;
-  box-shadow: 0 0 18px -8px var(--accent);
 }
-.mc-mini-disc {
-  position: absolute;
-  inset: 14%;
-  border-radius: 50%;
-  background: #070a13;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.mc-mini-box > .mc-ring {
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
 }
 .mc-mini-value {
   font-weight: 800;
-  font-size: 19cqw;
-  color: #fff;
-  text-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 55%, #000);
+  font-size: 20cqw;
+  color: color-mix(in srgb, var(--accent) 40%, #fff);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
   white-space: nowrap;
 }
 .mc-mini-title {
   font-weight: 800;
-  font-size: clamp(13px, 2vh, 22px);
-  color: color-mix(in srgb, var(--accent) 55%, #f1f5f9);
+  font-size: clamp(12px, 1.8vh, 20px);
+  line-height: 1.2;
+  color: #e2e8f0;
   white-space: nowrap;
 }
+
 /* سؤال "خلصت؟" - the "خلصت؟" prompt */
 .sh-backdrop {
   position: fixed;
@@ -1879,7 +1842,6 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @media (prefers-reduced-motion: reduce) {
   .home-blob,
   .home-logo,
-  .home-logo-glow,
   .lt-skel,
   .lt-ripple,
   .lt-art,

@@ -832,7 +832,6 @@ export default function Dashboard() {
               ? { key: launch, onHome: goHome, seconds: dashboardConfig.home.monthSummary.stayOpenSeconds, onExpire: () => setAskDone(true), paused: askDone }
               : { key: launch, onHome: goHome }
         }
-        spinLogo={pageId === HOME_PAGE_ID}
       />
 
       <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
