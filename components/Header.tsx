@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, ReactNode, RefObject } from "react";
+import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
 import { ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
@@ -113,6 +113,18 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   // صفحة برّه الداشبورد اتفتحت من كارت (العلامة في sessionStorage) - a page outside the dashboard opened from a tile
   const router = useRouter();
   const [markedLaunch, setMarkedLaunch] = useState(false);
+  // الساعة بتستخبى (visibility بس، المكان محجوز) لو هتركب على اسم الصفحة في النص (صفحات زحمة على شاشة صغيرة)
+  // The clock hides (visibility only, its space kept) when it would run into the centered page pill (busy pages on a
+  // small screen)
+  const pillRef = useRef<HTMLDivElement>(null);
+  const clockRef = useRef<HTMLDivElement>(null);
+  const [clockHidden, setClockHidden] = useState(false);
+  useEffect(() => {
+    const pill = pillRef.current?.getBoundingClientRect();
+    const clock = clockRef.current?.getBoundingClientRect();
+    const hit = !!pill && !!clock && clock.width > 0 && clock.right > pill.left - 8 && clock.left < pill.right + 8;
+    if (hit !== clockHidden) setClockHidden(hit);
+  });
   useEffect(() => {
     if (launch === undefined) setMarkedLaunch(hasLaunchMark());
   }, [launch]);
@@ -202,7 +214,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     <header className="relative shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
+        <div ref={pillRef} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
           {PageIcon && <PageIcon className="text-brandOrange shrink-0" size={sizes.pageTitleIconSize} />}
           <div className="flex flex-col items-center">
             <span
@@ -270,7 +282,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       </div>
 
       <div className="flex items-center gap-8">
-        <div className="text-left">
+        <div ref={clockRef} className="text-left" style={clockHidden ? { visibility: "hidden" } : undefined}>
           <p
             className="font-bold text-white tabular-nums"
             style={{ fontSize: `${sizes.clockFontSize}px` }}

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { House } from "lucide-react";
 
 // زرار 🏠 بحلقة عد تنازلي: لما الحلقة تخلص بيرجع لصفحة البداية لوحده، وأي لمسة / ماوس / زرار في الصفحة بيبدأ العد
 // من الأول. الحلقة CSS animation (من غير re-render كل ثانية)
 // The 🏠 button with a countdown ring: when it runs out it returns to the launcher by itself; any touch / mouse / key
 // on the page restarts it. The ring is a CSS animation (no re-render every second)
-const R = 20;
+const R = 28.5; // الحلقة على حافة الزرار (64px) - the ring on the button edge (64 px)
 const C = 2 * Math.PI * R;
 
 // onExpire = اللي بيحصل لما العد يخلص (افتراضي = الرجوع)، paused = العد واقف (الحلقة مليانة)
@@ -44,27 +45,31 @@ export default function HomeReturnButton({ seconds, onHome, onExpire, paused = f
     <button
       type="button"
       onClick={() => onHomeRef.current()}
-      className="home-return relative flex items-center justify-center shrink-0 rounded-full bg-background border border-cardBorder active:scale-95 transition-transform"
+      className="home-return"
       title={`الرجوع لصفحة البداية (لوحده بعد ${seconds} ثانية من غير لمس)`}
       aria-label="الرجوع لصفحة البداية"
     >
-      <svg viewBox="0 0 48 48" className="absolute inset-0 w-full h-full -rotate-90" aria-hidden>
-        <circle cx="24" cy="24" r={R} fill="none" stroke="#232B40" strokeWidth="3.5" />
-        <circle
-          key={paused ? "paused" : cycle}
-          cx="24"
-          cy="24"
-          r={R}
-          fill="none"
-          stroke="#FF7A00"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeDasharray={C}
-          className={paused ? undefined : "home-return-ring"}
-          style={{ animationDuration: `${seconds}s`, ["--ring" as string]: `${C}px` }}
-        />
-      </svg>
-      <span className="relative text-[22px] leading-none">🏠</span>
+      <span className="home-return-disc">
+        <svg viewBox="0 0 64 64" className="home-return-svg" aria-hidden>
+          <circle cx="32" cy="32" r={R} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="4.5" />
+          <circle
+            key={paused ? "paused" : cycle}
+            cx="32"
+            cy="32"
+            r={R}
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            strokeDasharray={C}
+            className={paused ? undefined : "home-return-ring"}
+            style={{ animationDuration: `${seconds}s`, ["--ring" as string]: `${C}px` }}
+            transform="rotate(-90 32 32)"
+          />
+        </svg>
+        <House className="home-return-icon" strokeWidth={2.4} aria-hidden />
+      </span>
+      <span className="home-return-label">الرئيسية</span>
     </button>
   );
 }
