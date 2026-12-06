@@ -1,44 +1,41 @@
 "use client";
 
 // شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): صفين دواير متساوية (حلقة مفتوحة، الرسمة فوق والرقم الكبير
-// الملون جوه الدايرة، والاسم + النسبة تحتها). المحصّل والمصروفات حلقتهم متقسمة بألوان، وتحتهم قايمة صغيرة (اسم، مبلغ،
-// نسبة). رصيد الخشب في كارت لوحده بدواير صغيرة. منتقي شهر، ومفيش ضغط على الدواير. البيانات من /api/month-summary
-// (جاهزة على السيرفر) وآخر نسخة محفوظة على الجهاز فبتظهر على طول
+// الملون جوه الدايرة، والاسم + النسبة تحتها)، وكارت رصيد الخشب بدواير صغيرة في صف واحد. منتقي شهر، ومفيش ضغط على
+// الدواير. البيانات من /api/month-summary (جاهزة على السيرفر) وآخر نسخة محفوظة على الجهاز فبتظهر على طول
 // The "ملخص الشهر" view (from the launcher tile): two rows of equal circles (an open ring, the drawing on top and the
-// big colored number inside, title + trend below). Collections and expenses have a color-segmented ring with a small
-// legend under it (name, amount, share). The wood stock sits in its own card with small circles. A month picker; the
-// circles aren't tappable. Data from /api/month-summary (ready on the server), the last copy kept on the device
+// big colored number inside, title + trend below) and the wood stock card with small circles in one row. A month
+// picker; the circles aren't tappable. Data from /api/month-summary (ready on the server), the last copy kept on the
+// device so it shows at once
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import useSWR from "swr";
 import MonthPicker from "@/components/customers/MonthPicker";
 import { formatTime12 } from "@/lib/format";
 import { currentMonth } from "@/lib/month";
 import { fetchMonthSummary, monthSummaryKey, readSavedMonthSummary } from "@/lib/month-summary-client";
-import type { CircleId, MonthSummary, SummaryCircle, SummaryPart } from "@/lib/month-summary-types";
+import type { CircleId, MonthSummary, SummaryCircle } from "@/lib/month-summary-types";
 import TileArt from "./TileArt";
 
-type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number; split?: true };
-const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number, split?: true): Meta => ({ id, title, unit, art, color, decimals, split });
+type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number };
+const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number): Meta => ({ id, title, unit, art, color, decimals });
 
-// بالترتيب: صف أول 6 دواير، صف تاني 4 دواير + كارت الخشب (عمودين) - order: row 1 = 6 circles, row 2 = 4 + the wood card
+// بالترتيب (يمين ← شمال): صف أول 6 دواير، صف تاني 4 دواير + كارت رصيد الخشب (عمودين على الشمال)
+// In order (right → left): row 1 = 6 circles, row 2 = 4 circles + the wood stock card (2 columns, on the left)
 const CIRCLES: Meta[] = [
-  C("collected", "المحصّل الشهر ده", "ج.م", "treasury", "#22C55E", 0, true),
+  C("collected", "المحصّل الشهر ده", "ج.م", "treasury", "#22C55E"),
+  C("expenses", "مصروفات الشهر الإجمالية", "ج.م", "expenses", "#EF4444"),
+  C("vehicleMaint", "صيانة عربيات", "ج.م", "vehicle", "#06B6D4"),
+  C("factoryMaint", "صيانة مصنع", "ج.م", "factory", "#F59E0B"),
   C("packets", "باكت مبيوع الشهر", "باكت", "stock", "#FF7A00"),
   C("salesValue", "قيمة المبيعات", "ج.م", "sales", "#38BDF8"),
   C("production", "إنتاج الشهر", "طن فحم", "production", "#3B82F6", 2),
+  C("sacks", "شكاير منتجة الشهر", "شكارة", "sacks", "#10B981"),
   C("woodIn", "خشب وارد", "طن", "logs", "#C8873A", 1),
   C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
-  C("expenses", "مصروفات الشهر الإجمالية", "ج.م", "expenses", "#EF4444", 0, true),
-  C("charity", "صرف الصدقات", "ج.م", "charity", "#EC4899"),
-  C("vehicleMaint", "صيانة عربيات", "ج.م", "vehicle", "#06B6D4"),
-  C("factoryMaint", "صيانة مصنع", "ج.م", "factory", "#F59E0B"),
 ];
 // ألوان أنواع الخشب - wood type colors
 const WOOD_COLORS: Record<string, string> = { برتقال: "#F97316", مانجو: "#FACC15", جوافة: "#F43F5E", بلدي: "#22C55E", "بيت نار": "#C8873A" };
 const WOOD_FALLBACK = ["#14B8A6", "#A78BFA", "#38BDF8"];
-// القايمة تحت الدايرة: أكبر 3 + الباقي "أخرى" - the legend: the top 3 + the rest as "أخرى"
-const LEGEND_MAX = 4;
-
 const REFRESH_MS = 5 * 60_000;
 const fmt = (v: number, decimals = 0) => v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
@@ -77,8 +74,6 @@ function useGrow(): number {
 }
 
 const RING_W = 11;
-const R = 100 - RING_W / 2 - 3;
-const CIRC = 2 * Math.PI * R;
 
 // حلقة واحدة بتتملي لحد frac - a single ring filled to frac
 function Ring({ frac, color, width = RING_W }: { frac: number; color: string; width?: number }) {
@@ -105,39 +100,6 @@ function Ring({ frac, color, width = RING_W }: { frac: number; color: string; wi
   );
 }
 
-// حلقة متقسمة: قطعة لكل جزء بلونه وفراغ صغير بينهم - a segmented ring: one arc per part in its color, small gaps
-function SegmentRing({ parts }: { parts: SummaryPart[] }) {
-  const k = useGrow();
-  const total = parts.reduce((n, p) => n + p.value, 0);
-  const gap = parts.length > 1 ? 5 : 0;
-  let at = 0;
-  return (
-    <svg viewBox="0 0 200 200" className="mc-ring-svg" aria-hidden>
-      <circle cx="100" cy="100" r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={RING_W} />
-      {total > 0 &&
-        parts.map((p) => {
-          const len = Math.max(0, (p.value / total) * CIRC - gap);
-          const start = at;
-          at += (p.value / total) * CIRC;
-          return (
-            <circle
-              key={p.label}
-              cx="100"
-              cy="100"
-              r={R}
-              fill="none"
-              stroke={p.color}
-              strokeWidth={RING_W}
-              strokeDasharray={`${len * k} ${CIRC}`}
-              strokeDashoffset={-start * k}
-              className="mc-ring-arc"
-              transform="rotate(-90 100 100)"
-            />
-          );
-        })}
-    </svg>
-  );
-}
 
 // ▲ أخضر / ▼ أحمر بالنسبة عن الشهر اللي فات - ▲ green / ▼ red with the % vs last month
 function Trend({ pct }: { pct: number | null | undefined }) {
@@ -150,12 +112,6 @@ function Trend({ pct }: { pct: number | null | undefined }) {
   );
 }
 
-function legendParts(parts: SummaryPart[]): SummaryPart[] {
-  if (parts.length <= LEGEND_MAX) return parts;
-  const top = parts.slice(0, LEGEND_MAX - 1);
-  const rest = parts.slice(LEGEND_MAX - 1);
-  return [...top, { label: "أخرى", color: "#64748B", value: rest.reduce((n, p) => n + p.value, 0), pct: Math.round(rest.reduce((n, p) => n + p.pct, 0) * 10) / 10 }];
-}
 
 function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
   const value = data?.value ?? null;
@@ -163,13 +119,12 @@ function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircl
   const frac = value === null ? 0 : data?.prev && data.prev > 0 ? value / data.prev : value > 0 ? 1 : 0;
   // الأرقام الطويلة بتصغر شوية عشان تفضل جوه الدايرة - long numbers shrink a little to stay inside the circle
   const len = (value === null ? "—" : fmt(value, meta.decimals)).length;
-  const parts = meta.split ? legendParts(data?.parts ?? []) : [];
   return (
     <div className="mc-cell" style={{ "--accent": meta.color, "--i": index } as CSSProperties}>
       <div className="mc-ring-box">
         <div className="mc-ring">
           <span aria-hidden className="mc-ring-glow" />
-          {meta.split && parts.length > 0 ? <SegmentRing parts={parts} /> : <Ring frac={frac} color={meta.color} />}
+          <Ring frac={frac} color={meta.color} />
           <div className="mc-center">
             <span className="mc-art">
               <TileArt art={meta.art} />
@@ -197,22 +152,6 @@ function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircl
       </div>
       <span className="mc-title">{meta.title}</span>
       {loading ? <span className="mc-trend is-flat">…</span> : <Trend pct={data?.pct} />}
-      {meta.split && parts.length > 0 && (
-        <ul className="mc-legend">
-          {parts.map((p) => (
-            <li key={p.label} style={{ "--c": p.color } as CSSProperties}>
-              <span className="mc-legend-dot" aria-hidden />
-              <span className="mc-legend-label">{p.label}</span>
-              <b dir="ltr" className="mc-legend-value font-numbers">
-                {fmt(p.value)}
-              </b>
-              <span dir="ltr" className="mc-legend-pct font-numbers">
-                {p.pct.toLocaleString("en-US", { maximumFractionDigits: 1 })}%
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

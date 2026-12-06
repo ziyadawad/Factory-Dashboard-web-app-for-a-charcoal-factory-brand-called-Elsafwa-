@@ -1460,16 +1460,15 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   font-size: clamp(11px, 1.4vh, 15px);
   white-space: nowrap;
 }
-/* الدواير: 6 أعمدة × صفين، كل الدواير نفس المقاس (مكان القايمة محجوز في كل خانة)، وكارت الخشب واخد عمودين
-   The circles: 6 columns x 2 rows, every circle the same size (the legend space is reserved in every cell); the wood
-   card spans 2 columns */
+/* الدواير: 6 أعمدة × صفين، كل الدواير نفس المقاس (على قد الخانة)، وكارت الخشب واخد عمودين
+   The circles: 6 columns x 2 rows, every circle the same size (as big as its cell); the wood card spans 2 columns */
 .mc-grid {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: clamp(8px, 1.4vh, 18px) clamp(8px, 1vw, 20px);
+  gap: clamp(6px, 1.2vh, 16px) clamp(4px, 0.5vw, 10px);
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
@@ -1477,13 +1476,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .mc-cell {
   --accent: #ff7a00;
   --label-h: clamp(50px, 7vh, 80px);
-  --legend-h: clamp(64px, 9.6vh, 108px);
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: clamp(2px, 0.5vh, 6px);
   container-type: size;
   animation: lt-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
@@ -1491,9 +1489,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .mc-ring-box {
   flex: 0 0 auto;
-  width: min(100cqw, calc(100cqh - var(--label-h) - var(--legend-h)));
-  height: min(100cqw, calc(100cqh - var(--label-h) - var(--legend-h)));
-  margin-top: clamp(2px, 0.6vh, 8px);
+  width: min(100cqw, calc(100cqh - var(--label-h)));
+  height: min(100cqw, calc(100cqh - var(--label-h)));
 }
 .mc-ring {
   position: relative;
@@ -1608,49 +1605,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   background: rgba(156, 163, 175, 0.12);
   font-family: inherit;
 }
-/* القايمة الصغيرة تحت الدايرة المتقسمة: نقطة + اسم + مبلغ + نسبة - the small legend under a split circle */
-.mc-legend {
-  width: 100%;
-  margin-top: clamp(2px, 0.5vh, 6px);
-  display: flex;
-  flex-direction: column;
-  gap: clamp(1px, 0.3vh, 4px);
-  font-size: clamp(11px, 1.45vh, 16px);
-  line-height: 1.35;
-}
-.mc-legend li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 0.45em;
-  padding: 0 0.5em;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.035);
-}
-.mc-legend-dot {
-  width: 0.7em;
-  height: 0.7em;
-  border-radius: 50%;
-  background: var(--c);
-}
-.mc-legend-label {
-  color: #e2e8f0;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mc-legend-value {
-  color: #fff;
-  font-weight: 800;
-}
-.mc-legend-pct {
-  color: var(--c);
-  font-weight: 800;
-  min-width: 2.9em;
-  text-align: left;
-}
-/* رصيد الخشب: كارت لوحده (عمودين) فيه 5 دواير صغيرة (3 + 2) - the wood stock: its own card (2 columns), 5 small circles */
+/* رصيد الخشب: كارت لوحده (عمودين) فيه 5 دواير صغيرة في صف واحد - the wood stock: its own card (2 columns), 5 small circles in one row */
 .mc-wood {
   grid-column: span 2;
   min-width: 0;
@@ -1658,7 +1613,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   display: flex;
   flex-direction: column;
   gap: clamp(4px, 0.8vh, 10px);
-  padding: clamp(8px, 1.3vh, 16px) clamp(10px, 1vw, 18px);
+  padding: clamp(8px, 1.3vh, 16px) clamp(4px, 0.5vw, 10px);
   border-radius: clamp(18px, 2.6vh, 30px);
   background: linear-gradient(180deg, rgba(28, 35, 56, 0.75), rgba(14, 19, 32, 0.8));
   border: 1px solid rgba(200, 135, 58, 0.45);
@@ -1681,33 +1636,25 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-content: stretch;
+  align-items: center;
 }
 .mc-mini {
   --accent: #c8873a;
-  flex: 0 0 33.333%;
-  height: 50%;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 2px 4px;
+  gap: clamp(4px, 0.8vh, 10px);
+  padding: 0 2px;
 }
 .mc-mini-box {
-  flex: 1 1 0;
-  min-height: 0;
   width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  container-type: size;
+  aspect-ratio: 1;
 }
 .mc-mini-box > .mc-ring {
-  width: min(100cqw, 100cqh);
-  height: min(100cqw, 100cqh);
+  width: 100%;
+  height: 100%;
 }
 .mc-mini-value {
   font-weight: 800;

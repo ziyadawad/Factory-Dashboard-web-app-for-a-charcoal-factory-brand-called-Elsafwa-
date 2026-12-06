@@ -395,6 +395,43 @@ function ExpensesArt() {
   );
 }
 
+// شكاير منتجة: 3 شكاير فحم منسوجة بحزام برتقاني ونجمة "جديد" - sacks produced: 3 woven charcoal sacks with an orange band
+function SacksArt() {
+  const id = useUid();
+  const sack = (x: number, y: number, s: number, back = false) => (
+    <g transform={`translate(${x} ${y}) scale(${s})`}>
+      <path d="M-20 0 Q-23 -22 -13 -30 L-6 -37 L6 -37 L13 -30 Q23 -22 20 0 Q0 5 -20 0 Z" fill={`url(#${id}-${back ? "b" : "s"})`} />
+      <path d="M-6 -37 L6 -37 L4.5 -42 Q0 -44 -4.5 -42 Z" fill="#8A8273" />
+      <path d="M-5 -37 Q0 -34 5 -37" stroke="#6B6457" strokeWidth="1.4" fill="none" />
+      <rect x="-21.5" y="-20" width="43" height="8" rx="1.5" fill="#FF7A00" opacity={back ? 0.7 : 0.95} />
+      <path d="M-14 -27 L14 -27 M-17 -6 L17 -6" stroke="#B9B2A3" strokeWidth="0.8" opacity="0.7" />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-s`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#D9D2C2" />
+          <stop offset="0.5" stopColor="#F4EFE3" />
+          <stop offset="1" stopColor="#C9C1B0" />
+        </linearGradient>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#B9B2A3" />
+          <stop offset="1" stopColor="#D6CFBF" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="70" cy="104" rx="54" ry="4.5" fill="#000" opacity="0.35" />
+      {sack(44, 96, 1.05, true)}
+      {sack(96, 96, 1.05, true)}
+      {sack(70, 102, 1.3)}
+      <g transform="translate(118 26)">
+        <circle r="13" fill="#10B981" stroke="#D1FAE5" strokeWidth="2" />
+        <path d="M-6 0 l4 4.5 l8 -9" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
+  );
+}
+
 // الرسمة حسب id الكارت (أو art في الكونفج) - the drawing for a tile id (or its config `art`)
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
@@ -422,6 +459,8 @@ export default function TileArt({ art }: { art: string }) {
       return <MonthArt />;
     case "rep":
       return <RepAppArt />;
+    case "sacks":
+      return <SacksArt />;
     case "logs":
       return <SuppliersArt roll={false} />;
     case "fire":

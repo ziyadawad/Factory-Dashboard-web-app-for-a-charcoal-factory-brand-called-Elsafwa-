@@ -6,7 +6,7 @@
 // summary view; the last copy is kept on the device (localStorage) so it shows at once on open, then updates quietly
 import type { MonthSummary } from "./month-summary-types";
 
-const STORE_PREFIX = "elsafwa:month-summary:";
+const STORE_PREFIX = "elsafwa:month-summary:v3:";
 
 export const monthSummaryKey = (month: string) => `/api/month-summary?month=${month}`;
 
