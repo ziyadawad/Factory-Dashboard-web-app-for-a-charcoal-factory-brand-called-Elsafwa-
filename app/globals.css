@@ -1887,9 +1887,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 
 /* ===== 🛒 /prices: منتجاتنا وأسعارنا (عامة، موبايل الأول) - our products & prices (public, mobile first) ===== */
 .pr-root {
+  /* الداشبورد قافل السكرول على body، فالصفحة دي بتسكرول لوحدها - the dashboard locks body scroll, so this page scrolls itself */
   position: relative;
-  min-height: 100dvh;
+  height: 100%;
   overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   background: radial-gradient(120% 70% at 50% 0%, #1a1208 0%, #0b0f17 55%, #07090e 100%);
   color: #fff;
   padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
