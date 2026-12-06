@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, forgetPrinter, loadDark, loadPaper, saveDark, loadPrinter, monoPreview, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally, printReceipt,
+  bluetoothSupported, forgetPrinter, loadPaper, printSmallTest, loadPrinter, monoPreview, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally, printReceipt,
   renderReceipt, savePaper, SavedPrinter, sharePdf, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
@@ -175,14 +175,12 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
 // الإعدادات: عرض الورق، الطابعة، طباعة تجربة - settings: paper width, printer, test print
 export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; companyName: string; thanks: string }) {
   const [paper, setPaper] = useState<PaperWidth>(58);
-  const [dark, setDark] = useState(true);
   const [printer, setPrinter] = useState<SavedPrinter | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [support, setSupport] = useState({ bt: false, usb: false, bluefy: false });
   useEffect(() => {
     setPaper(loadPaper());
-    setDark(loadDark());
     setPrinter(loadPrinter());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
   }, []);
@@ -199,11 +197,12 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       setBusy(false);
     }
   };
-  const test = async () => {
+  const test = async (small = false) => {
     setBusy(true);
     setMsg(null);
     try {
-      await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper);
+      if (small) await printSmallTest(paper);
+      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper);
       setMsg({ ok: true, text: "✓ ورقة التجربة اتبعتت للطابعة" });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
@@ -228,23 +227,6 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
             </button>
           ))}
         </div>
-      </section>
-
-      <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
-        <h3 className="text-[19px] font-extrabold text-white">🔥 طباعة غامقة</h3>
-        <div className="grid grid-cols-2 gap-2">
-          {[true, false].map((on) => (
-            <button
-              key={String(on)}
-              type="button"
-              onClick={() => (setDark(on), saveDark(on))}
-              className={`${btn} border text-[16px] ${dark === on ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}
-            >
-              {on ? "شغالة" : "مقفولة"}
-            </button>
-          ))}
-        </div>
-        <p className="text-[13px] leading-[1.7] text-gray-500">بتزوّد سخونة الطابعة عشان الكلام يطلع أسود. لو الطابعة طلّعت حروف غريبة فوق الفاتورة اقفلها.</p>
       </section>
 
       <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
@@ -274,19 +256,20 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
             <Usb size={22} /> طابعة USB (كابل OTG)
           </button>
         )}
-        <button type="button" disabled={busy || !printer} onClick={test} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
-          <Printer size={22} /> طباعة تجربة
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" disabled={busy || !printer} onClick={() => test(true)} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
+            🧪 طباعة تجربة صغيرة
+          </button>
+          <button type="button" disabled={busy || !printer} onClick={() => test()} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
+            <Printer size={20} /> فاتورة تجربة
+          </button>
+        </div>
         {printer && (
-          <button type="button" onClick={() => (forgetPrinter(), setPrinter(null))} className="text-[15px] font-bold text-gray-400 underline underline-offset-4">
+          <button type="button" onClick={() => (forgetPrinter(), setPrinter(null))} className="self-center rounded-lg border border-cardBorder px-3 py-1 text-[13px] font-bold text-gray-400">
             انسى الطابعة دي
           </button>
         )}
         {msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
-        <p className="text-[13px] leading-[1.7] text-gray-500">
-          لازم طابعة حرارية <b>BLE</b> (Bluetooth Low Energy) بتفهم ESC/POS — شغّل الـ Bluetooth والـ Location في الموبايل، ومتعملش pairing من
-          إعدادات أندرويد (اختارها من هنا على طول).
-        </p>
       </section>
     </div>
   );

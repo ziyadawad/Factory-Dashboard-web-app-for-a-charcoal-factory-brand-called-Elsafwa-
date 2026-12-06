@@ -32,21 +32,6 @@ export function savePaper(paper: PaperWidth) {
     window.localStorage.setItem(PAPER_KEY, String(paper));
   } catch {}
 }
-// 🔥 طباعة غامقة (أوامر الكثافة / السخونة DC2 # و GS ( K): لو الطابعة طلّعت حروف غريبة اقفلها من الإعدادات
-// Dark print (density / heat commands DC2 # and GS ( K): if the printer prints junk, turn it off in settings
-const DARK_KEY = "elsafwa:rep:dark";
-export function loadDark(): boolean {
-  try {
-    return window.localStorage.getItem(DARK_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-export function saveDark(on: boolean) {
-  try {
-    window.localStorage.setItem(DARK_KEY, on ? "1" : "0");
-  } catch {}
-}
 export function loadPrinter(): SavedPrinter | null {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
@@ -66,6 +51,7 @@ function savePrinter(p: SavedPrinter | null) {
 type BtCharacteristic = {
   properties: { write: boolean; writeWithoutResponse: boolean };
   writeValue: (data: BufferSource) => Promise<void>;
+  writeValueWithResponse?: (data: BufferSource) => Promise<void>;
   writeValueWithoutResponse?: (data: BufferSource) => Promise<void>;
 };
 type BtService = { getCharacteristics: () => Promise<BtCharacteristic[]> };
@@ -184,27 +170,34 @@ export class NoPrinterError extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function send(bytes: Uint8Array) {
+// بيبعت الأوامر حتة حتة: كل حتة ≤ 180 بايت ومستنيين ردها (writeValueWithResponse لو موجود) عشان ولا بايت يضيع —
+// بايت واحد ضايع في نص الصورة بيخلي الطابعة تطبع الباقي حروف عشوائية. bandEnds = آخر كل شريحة (راحة صغيرة بعدها)
+// Sends the commands piece by piece: each ≤ 180 bytes and awaited (writeValueWithResponse when available) so no byte is
+// lost — one lost byte mid-image makes the printer print the rest as random characters. bandEnds = where each band ends
+async function send(bytes: Uint8Array, bandEnds: number[] = []) {
   const l = await ensureLink();
   if (l.kind === "usb") {
     for (let i = 0; i < bytes.length; i += 4096) await l.device.transferOut(l.ep, bytes.slice(i, i + 4096));
     return;
   }
-  // BLE: حتت صغيرة (≤ 180 بايت، الـ MTU غالبا 185) وكل كتابة بنستناها تخلص قبل اللي بعدها، بإيقاع ثابت: البافر بتاع
-  // الطابعة ميفيضش (بايتات بتضيع) ولا يفضى في نص الصورة (الوقفة دي هي اللي بتعمل الخطوط البيضا)
-  // BLE: small chunks (≤ 180 bytes; the MTU is usually 185), each write awaited before the next, at a steady pace: the
-  // printer's buffer never overflows (lost bytes) nor runs dry mid-image (that pause is what makes the white lines)
-  const ios = isIOS();
-  const noResponse = l.ch.properties.writeWithoutResponse && !!l.ch.writeValueWithoutResponse;
-  const size = noResponse ? 180 : ios ? 160 : 180;
-  const pause = noResponse ? (ios ? 25 : 8) : 0;
-  for (let i = 0, k = 0; i < bytes.length; i += size, k++) {
-    const part = bytes.slice(i, i + size);
-    if (noResponse) await l.ch.writeValueWithoutResponse!(part);
-    else await l.ch.writeValue(part);
-    if (pause) await sleep(pause);
-    // كل ~4KB راحة صغيرة عشان الطابعة تلحق - every ~4 KB a short breather so the printer keeps up
-    if (noResponse && k % 24 === 23) await sleep(ios ? 60 : 30);
+  const ch = l.ch;
+  const withResponse = ch.properties.write;
+  const write = withResponse
+    ? (part: Uint8Array<ArrayBuffer>) => (ch.writeValueWithResponse ? ch.writeValueWithResponse(part) : ch.writeValue(part))
+    : (part: Uint8Array<ArrayBuffer>) => (ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(part) : ch.writeValue(part));
+  // من غير رد (الطابعة مش بتدعم غيره): حتت أصغر وراحة بعد كل حتة - without response (all the printer offers): smaller
+  // pieces and a pause after each
+  const size = withResponse ? 180 : isIOS() ? 100 : 120;
+  const pause = withResponse ? 0 : isIOS() ? 30 : 15;
+  const ends = [...bandEnds, bytes.length];
+  let start = 0;
+  for (const end of ends) {
+    for (let i = start; i < end; i += size) {
+      await write(bytes.slice(i, Math.min(i + size, end)));
+      if (pause) await sleep(pause);
+    }
+    start = end;
+    await sleep(withResponse ? 4 : 20); // راحة صغيرة بين الشرايح - a short pause between bands
   }
 }
 
@@ -229,16 +222,52 @@ async function fontsReady() {
   } catch {}
 }
 
+// الصورة بتتقص لحد آخر سطر، والارتفاع بيتكمل لمضاعف 24 (الشرايح كلها 24 سطر) - cut the image at the last line, height
+// padded up to a multiple of 24 (every band is 24 rows)
+function finish(big: HTMLCanvasElement, y: number): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  out.width = big.width;
+  out.height = Math.max(24, Math.ceil(y / 24) * 24);
+  const oc = out.getContext("2d")!;
+  oc.fillStyle = "#fff";
+  oc.fillRect(0, 0, out.width, out.height);
+  oc.drawImage(big, 0, 0);
+  return out;
+}
+
+// 🧪 طباعة تجربة صغيرة: 3 سطور بس (من غير ما الورق يضيع) - a small test: 3 short lines only (no wasted paper)
+export async function renderSmallTest(paper: PaperWidth): Promise<HTMLCanvasElement> {
+  await fontsReady();
+  const W = dotsFor(paper);
+  const s = W / 384;
+  const big = document.createElement("canvas");
+  big.width = W;
+  big.height = Math.round(200 * s);
+  const c = big.getContext("2d")!;
+  c.fillStyle = "#fff";
+  c.fillRect(0, 0, W, big.height);
+  c.fillStyle = "#000";
+  c.direction = "rtl";
+  c.textBaseline = "top";
+  c.textAlign = "center";
+  let y = Math.round(6 * s);
+  for (const [text, px] of [["تجربة طباعة", 26], ["مصنع الصفوة للفحم", 22], ["١٢٣٤٥ — 12345 — ABC", 20]] as const) {
+    c.font = `800 ${Math.round(px * s)}px ${FONT}`;
+    c.fillText(text, W / 2, y);
+    y += Math.round(px * s * 1.5);
+  }
+  return finish(big, y);
+}
+
 // الفاتورة صورة أبيض وأسود بعرض الورق - the receipt as a black-and-white image the width of the paper
 export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<HTMLCanvasElement> {
   await fontsReady();
   const W = dotsFor(paper);
-  // المقاس على 58mm، وأكبر 8% عشان يطلع غامق وواضح - sizes are tuned for 58 mm, 8% bigger so it prints dark and clear
-  const s = (W / 384) * 1.08;
+  const s = W / 384; // المقاس على 58mm - sizes are tuned for 58 mm
   const M = Math.round(10 * s);
   const big = document.createElement("canvas");
   big.width = W;
-  big.height = Math.round(2400 * s + r.items.length * 90 * s + (r.payments?.length ?? 0) * 90 * s + (r.customerAddress?.length ?? 0) * 2 * s);
+  big.height = Math.round(2300 * s + r.items.length * 90 * s + (r.payments?.length ?? 0) * 90 * s + (r.customerAddress?.length ?? 0) * 2 * s);
   const c = big.getContext("2d")!;
   c.fillStyle = "#fff";
   c.fillRect(0, 0, W, big.height);
@@ -246,13 +275,10 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   c.direction = "rtl";
   c.textBaseline = "top";
   let y = M;
-  let logoBox: { x: number; y: number; w: number; h: number } | null = null;
-  // الخط تقيل دايما (700 / 800) عشان الحرارية تطبعه أسود مليان - always heavy (700 / 800) so the head prints solid black
+  // الخط تقيل دايما (700 / 800) عشان يطلع أسود مليان - always a heavy weight so it prints solid black
   const font = (px: number, weight = 400) => (c.font = `${weight >= 800 ? 800 : 700} ${Math.round(px * s)}px ${FONT}`);
-  // الفواصل خط أسود 2 نقطة - separators: a solid 2-dot black line
   const line = (thick = 2) => {
-    void thick;
-    c.fillRect(M, y, W - 2 * M, 2);
+    c.fillRect(M, y, W - 2 * M, Math.max(1, Math.round(thick * s)));
     y += Math.round(10 * s);
   };
   const center = (text: string, px: number, weight = 400) => {
@@ -279,7 +305,6 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   if (img) {
     const size = Math.round(110 * s);
     c.drawImage(img, (W - size) / 2, y, size, size);
-    logoBox = { x: Math.round((W - size) / 2), y, w: size, h: size };
     y += size + Math.round(6 * s);
   }
   center(r.companyName, 26, 800);
@@ -322,17 +347,15 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
   c.textAlign = "left";
   c.fillText(`${r.repName} — ${r.van}`, M, y);
   y += Math.round(19 * s * 1.45);
-  // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر 1.3×، ولو طويل بيكمل في سطر تاني)، والعنوان تحته بالمقاس العادي
-  // The customer: the name on the SAME row as «العميل:» (bold, 1.3× bigger, wraps to a 2nd line if long), the address
-  // under it in the normal size
+  // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر 1.3×، والطويل بيكمل تحته بعرض الورقة)، والعنوان تحته بالمقاس العادي
+  // The customer: the name on the SAME row as «العميل:» (bold, 1.3×; a long one continues full width below), the
+  // address under it in the normal size
   font(19);
   c.textAlign = "right";
   c.fillText("العميل:", W - M, y + Math.round(5 * s));
   const nameX = W - M - c.measureText("العميل:").width - Math.round(8 * s);
   const nameMax = nameX - M;
   font(25, 800);
-  // السطر الأول جنب «العميل:»، والباقي بعرض الورقة كله تحته (3 سطور بالكتير) - the first line beside the label, the rest
-  // full width under it (3 lines at most)
   const nameLines: string[] = [];
   {
     let cur = "";
@@ -480,66 +503,31 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
     if (r.newBalance !== null) row(r.balanceNote ?? "رصيد العميل بعد", nf(r.newBalance), 20, 800);
   }
   line();
-  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 35 مم (203 dpi = 8 نقط للمللي) في النص - a QR to our products & prices page:
-  // about 35 mm (203 dpi = 8 dots per mm), centered
+  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 35 مم (8 نقط للمللي) في النص، بهامش أبيض - a QR to our products & prices page:
+  // about 35 mm (8 dots per mm), centered, with a white quiet zone
   const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
   const n = qr.modules.size;
   const cell = Math.max(3, Math.round(280 / n));
   const qx = Math.round((W - cell * n) / 2);
-  y += cell * 2; // هامش أبيض حوالين الـ QR عشان يتقري بسهولة - a white quiet zone so it scans easily
+  y += cell * 2;
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
   y += cell * n + cell * 2;
   center("امسح وشوف منتجاتنا وأسعارنا", 20, 800);
   line();
   center(r.thanks, 24, 800);
-  y += Math.round(10 * s);
-
-  // الارتفاع مضاعف 24 سطر (الشرايح كلها قد بعض) - the height is a multiple of 24 rows (equal bands)
-  const out = document.createElement("canvas");
-  out.width = W;
-  out.height = Math.ceil(y / 24) * 24;
-  const oc = out.getContext("2d")!;
-  oc.fillStyle = "#fff";
-  oc.fillRect(0, 0, W, out.height);
-  oc.drawImage(big, 0, 0);
-  if (logoBox) out.dataset.logo = JSON.stringify(logoBox);
-  return out;
+  return finish(big, y);
 }
 
-// أبيض وأسود: الكلام والخطوط والـ QR بـ threshold (من غير تنقيط) عشان يطلعوا أسود مليان، واللوجو الملون بس
-// بيتنقط (Floyd–Steinberg) عشان ميبقاش بقعة سودا. 1 = نقطة سودا
-// Black and white: text, lines and the QR use a plain threshold (no dithering) so they print solid black; only the
-// color logo is dithered (Floyd–Steinberg) so it isn't a black blob. 1 = a black dot
+// أبيض وأسود بـ threshold (من غير تنقيط): الكلام أسود مليان. 1 = نقطة سودا
+// Black and white by a plain threshold (no dithering): text prints solid black. 1 = a black dot
 export function monoBits(canvas: HTMLCanvasElement): Uint8Array {
   const W = canvas.width;
   const H = canvas.height;
   const px = canvas.getContext("2d")!.getImageData(0, 0, W, H).data;
-  const lum = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) lum[i] = px[i * 4 + 3] < 128 ? 255 : 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
   const bits = new Uint8Array(W * H);
-  // الحواف الرمادي (anti-aliasing) بتتحسب أسود - gray anti-aliased edges count as black
-  for (let i = 0; i < W * H; i++) bits[i] = lum[i] < 170 ? 1 : 0;
-  let box: { x: number; y: number; w: number; h: number } | null = null;
-  try {
-    box = canvas.dataset.logo ? JSON.parse(canvas.dataset.logo) : null;
-  } catch {}
-  if (box) {
-    const x0 = Math.max(0, box.x), y0 = Math.max(0, box.y), x1 = Math.min(W, box.x + box.w), y1 = Math.min(H, box.y + box.h);
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const i = y * W + x;
-        const old = lum[i];
-        const black = old < 128;
-        bits[i] = black ? 1 : 0;
-        const err = old - (black ? 0 : 255);
-        if (x + 1 < x1) lum[i + 1] += (err * 7) / 16;
-        if (y + 1 < y1) {
-          if (x > x0) lum[i + W - 1] += (err * 3) / 16;
-          lum[i + W] += (err * 5) / 16;
-          if (x + 1 < x1) lum[i + W + 1] += err / 16;
-        }
-      }
-    }
+  for (let i = 0; i < W * H; i++) {
+    const lum = px[i * 4 + 3] < 128 ? 255 : 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    bits[i] = lum < 150 ? 1 : 0;
   }
   return bits;
 }
@@ -561,50 +549,62 @@ export function monoPreview(canvas: HTMLCanvasElement): string {
   return out.toDataURL("image/png");
 }
 
-// canvas ← أوامر ESC/POS: صورة واحدة بعرض الورق، مبعوتة GS v 0 على شرايح 240 سطر (مضاعف 24) ورا بعض على طول — مفيش
-// line feed ولا ESC J ولا أي بايت بين الشرايح، والمسافة بين السطور 0 (ESC 3 0). dark = أوامر الكثافة / السخونة
-// canvas → ESC/POS: one paper-wide image sent as GS v 0 in 240-row bands (a multiple of 24) back to back — no line
-// feed, ESC J or any byte between bands; line spacing 0 (ESC 3 0). dark = density / heat commands
-const BAND = 240;
-export function escposFromCanvas(canvas: HTMLCanvasElement, dark = true): Uint8Array {
+// canvas ← أوامر ESC/POS: ESC @ مرة واحدة، وبعدين الصورة شرايح 24 سطر، كل شريحة ليها GS v 0 كامل (1D 76 30 00 xL xH yL
+// yH) وبعده بالظبط bytesPerRow × 24 بايت. كل شريحة بيتعدّ حجمها قبل الإرسال، ولو فيه أي غلط الطباعة بتتلغي (بدل ما
+// الطابعة تطبع حروف عشوائية). في الآخر 4 سطور فاضية وقص (GS V 66 0) بس
+// canvas → ESC/POS: ESC @ once, then the image in 24-row bands, each with its own complete GS v 0 header and exactly
+// bytesPerRow × 24 bytes. Every band's size is checked before sending; any mismatch aborts the print (instead of the
+// printer printing random characters). At the end only a 4-line feed and a cut (GS V 66 0)
+export class PrintDataError extends Error {}
+const BAND = 24;
+export function escposFromCanvas(canvas: HTMLCanvasElement): { bytes: Uint8Array; bandEnds: number[] } {
   const W = canvas.width;
   const H = canvas.height;
-  const bytesPerRow = Math.ceil(W / 8);
+  const bytesPerRow = W / 8;
+  if (!Number.isInteger(bytesPerRow) || (W !== 576 && W !== 384)) throw new PrintDataError(`عرض الصورة غلط (${W}) — الطباعة اتلغت`);
+  if (H % BAND !== 0 || H <= 0) throw new PrintDataError(`طول الصورة غلط (${H}) — الطباعة اتلغت`);
   const bits = monoBits(canvas);
-  const head: number[] = [0x1b, 0x40, 0x1b, 0x33, 0x00]; // ESC @ = init، ESC 3 0 = line spacing 0
-  if (dark) {
-    head.push(0x12, 0x23, 0xff); // DC2 # n = أعلى كثافة / سخونة (طابعات صيني) - max density / heat (Chinese printers)
-    head.push(0x1d, 0x28, 0x4b, 0x02, 0x00, 0x31, 0x06); // GS ( K fn=49 m=6 = أعلى كثافة (Epson) - highest density
-  }
-  const bands = Math.ceil(H / BAND);
-  const out = new Uint8Array(head.length + bands * 8 + bytesPerRow * H + 7);
+  const bandBytes = 8 + bytesPerRow * BAND;
+  const bands = H / BAND;
+  const out = new Uint8Array(2 + bands * bandBytes + 3 + 4);
   let o = 0;
-  for (const b of head) out[o++] = b;
+  out[o++] = 0x1b; // ESC @ = init (مرة واحدة - once)
+  out[o++] = 0x40;
+  const bandEnds: number[] = [];
   for (let top = 0; top < H; top += BAND) {
-    const rows = Math.min(BAND, H - top);
-    out.set([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, rows & 0xff, (rows >> 8) & 0xff], o);
+    const start = o;
+    out.set([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, BAND & 0xff, (BAND >> 8) & 0xff], o);
     o += 8;
-    for (let yy = top; yy < top + rows; yy++) {
+    for (let yy = top; yy < top + BAND; yy++) {
       const base = yy * W;
       for (let b = 0; b < bytesPerRow; b++) {
         let byte = 0;
-        for (let bit = 0; bit < 8; bit++) {
-          const x = b * 8 + bit;
-          if (x < W && bits[base + x]) byte |= 0x80 >> bit;
-        }
+        for (let bit = 0; bit < 8; bit++) if (bits[base + b * 8 + bit]) byte |= 0x80 >> bit;
         out[o++] = byte;
       }
     }
+    if (o - start !== bandBytes) throw new PrintDataError("حجم شريحة من الصورة غلط — الطباعة اتلغت");
+    bandEnds.push(o);
   }
-  // بعد الصورة بس: ESC d 4 = 4 سطور فاضية، GS V B = قص (اللي مفيهاش قطاعة بتتجاهله) - after the image only: feed + cut
-  out.set([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00], o);
-  o += 7;
-  return out.subarray(0, o);
+  out.set([0x1b, 0x64, 0x04], o); // ESC d 4 = 4 سطور فاضية بس - feed 4 lines only
+  o += 3;
+  out.set([0x1d, 0x56, 0x42, 0x00], o); // GS V 66 0 = قص - cut
+  o += 4;
+  if (o !== out.length) throw new PrintDataError("حجم أوامر الطباعة غلط — الطباعة اتلغت");
+  return { bytes: out, bandEnds };
+}
+
+async function printCanvas(canvas: HTMLCanvasElement) {
+  const { bytes, bandEnds } = escposFromCanvas(canvas); // بيرمي قبل ما أي بايت يتبعت - throws before any byte is sent
+  await send(bytes, bandEnds);
+}
+
+export async function printSmallTest(paper: PaperWidth = loadPaper()) {
+  await printCanvas(await renderSmallTest(paper));
 }
 
 export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()) {
-  const canvas = await renderReceipt(r, paper);
-  await send(escposFromCanvas(canvas, loadDark()));
+  await printCanvas(await renderReceipt(r, paper));
 }
 
 // "طباعة عادية": صفحة فيها صورة الفاتورة + window.print - a normal print: a page with the receipt image + window.print
