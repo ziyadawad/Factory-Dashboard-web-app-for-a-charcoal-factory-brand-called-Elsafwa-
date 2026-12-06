@@ -36,7 +36,8 @@ interface HeaderProps {
   // /customers) الهيدر بيعرف لوحده من علامة sessionStorage
   // A page opened from a launcher tile: 🏠 with a countdown ring (null = no). Without this prop (pages outside the
   // dashboard such as /customers) the header reads the sessionStorage mark itself
-  launch?: { key: number; onHome: () => void } | null;
+  // seconds / onExpire / paused اختياري (شاشة ملخص الشهر: 60 ثانية وبعدين بتسأل) - optional (the month summary: 60 s, then asks)
+  launch?: { key: number; onHome: () => void; seconds?: number; onExpire?: () => void; paused?: boolean } | null;
   // اللوجو بيلف (صفحة البداية) - the logo spins (the launcher page)
   spinLogo?: boolean;
 }
@@ -296,7 +297,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         {actions}
 
         {launch ? (
-          <HomeReturnButton key={launch.key} seconds={RETURN_SECONDS} onHome={launch.onHome} />
+          <HomeReturnButton key={launch.key} seconds={launch.seconds ?? RETURN_SECONDS} onHome={launch.onHome} onExpire={launch.onExpire} paused={launch.paused} />
         ) : launch === undefined && markedLaunch ? (
           <HomeReturnButton
             seconds={RETURN_SECONDS}

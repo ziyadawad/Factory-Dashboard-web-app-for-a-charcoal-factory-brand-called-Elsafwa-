@@ -564,6 +564,13 @@ export const salesRepsSection = cachedSection("sales reps", async (today) => {
   return result;
 });
 
+// باكتات المناديب في فترة (نفس حساب صفحة مبيعات المناديب) - the reps' packets in a date range (the reps page math)
+export async function repPacketsBetween(from: string, to: string): Promise<number> {
+  const products = productOfItem();
+  const rows = await loadRepRows(from, to);
+  return round(rows.reduce((n, r) => n + (products.has(r.item_code) ? packetsOf(r.item_code, r.qty ?? 0) : 0), 0));
+}
+
 // ===== مبيعات المناديب لشهر مختار (منتقي الشهر في الهيدر) - reps sales for a picked month (the header picker) =====
 // نفس حساب الشهر الحالي بالظبط، بس للشهر المختار: "الشهر اللي فات" نسبي ليه، والمديونية دايماً لحد النهارده
 // Exactly the current month's math, for the picked month: "last month" is relative to it, debt stays as of today

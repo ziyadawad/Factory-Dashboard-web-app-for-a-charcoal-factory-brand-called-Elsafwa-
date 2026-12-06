@@ -9,21 +9,27 @@ import { useEffect, useRef, useState } from "react";
 const R = 20;
 const C = 2 * Math.PI * R;
 
-export default function HomeReturnButton({ seconds, onHome }: { seconds: number; onHome: () => void }) {
+// onExpire = اللي بيحصل لما العد يخلص (افتراضي = الرجوع)، paused = العد واقف (الحلقة مليانة)
+// onExpire = what happens when the count runs out (default = go home); paused = the count is stopped (full ring)
+export default function HomeReturnButton({ seconds, onHome, onExpire, paused = false }: { seconds: number; onHome: () => void; onExpire?: () => void; paused?: boolean }) {
   const [cycle, setCycle] = useState(0);
   const onHomeRef = useRef(onHome);
   onHomeRef.current = onHome;
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
 
   useEffect(() => {
+    if (paused) return;
     const ms = seconds * 1000;
-    let timer = window.setTimeout(() => onHomeRef.current(), ms);
+    const expire = () => (onExpireRef.current ?? onHomeRef.current)();
+    let timer = window.setTimeout(expire, ms);
     let last = 0;
     const reset = () => {
       const now = Date.now();
       if (now - last < 300) return; // عجلة الماوس بتبعت كتير - the wheel fires a lot
       last = now;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => onHomeRef.current(), ms);
+      timer = window.setTimeout(expire, ms);
       setCycle((c) => c + 1);
     };
     const events = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
@@ -32,7 +38,7 @@ export default function HomeReturnButton({ seconds, onHome }: { seconds: number;
       window.clearTimeout(timer);
       events.forEach((e) => window.removeEventListener(e, reset, { capture: true }));
     };
-  }, [seconds]);
+  }, [seconds, paused]);
 
   return (
     <button
@@ -45,7 +51,7 @@ export default function HomeReturnButton({ seconds, onHome }: { seconds: number;
       <svg viewBox="0 0 48 48" className="absolute inset-0 w-full h-full -rotate-90" aria-hidden>
         <circle cx="24" cy="24" r={R} fill="none" stroke="#232B40" strokeWidth="3.5" />
         <circle
-          key={cycle}
+          key={paused ? "paused" : cycle}
           cx="24"
           cy="24"
           r={R}
@@ -54,7 +60,7 @@ export default function HomeReturnButton({ seconds, onHome }: { seconds: number;
           strokeWidth="3.5"
           strokeLinecap="round"
           strokeDasharray={C}
-          className="home-return-ring"
+          className={paused ? undefined : "home-return-ring"}
           style={{ animationDuration: `${seconds}s`, ["--ring" as string]: `${C}px` }}
         />
       </svg>

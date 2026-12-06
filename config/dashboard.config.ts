@@ -1038,12 +1038,38 @@ export const dashboardConfig = {
     // Expenses from this month's GL Entries (read-only): each number = sum(debit − credit) on these accounts. Edit the
     // names here to add / remove an account (the full name exactly as in the Chart of Accounts)
     monthSummary: {
+      // الشاشة بتفضل مفتوحة المدة دي، وبعدين بتسأل "خلصت؟" - لو محدش رد في askSeconds بترجع لصفحة البداية لوحدها
+      // The view stays open this long, then asks "خلصت؟"; no answer within askSeconds = back to the launcher
+      stayOpenSeconds: 60,
+      askSeconds: 15,
+      // تقسيم المحصّل (حسب الحساب اللي الفلوس دخلته في Payment Entry) والمصروفات (حسب الحساب اللي اتصرفت منه).
+      // accounts = أرقام الحسابات ("1110")، أو "12*" = أي حساب رقمه بيبدأ بـ 12، أو "~اهلاك" = أي حساب اسمه فيه الكلمة.
+      // أي حساب مش هنا بيروح "أخرى"
+      // Collections split by the account the money went into (Payment Entry paid_to); expenses by the account it was
+      // paid from. accounts = account numbers ("1110"), "12*" = any number starting with 12, "~text" = name contains
+      // text. Anything unmatched goes to "أخرى"
+      collectionGroups: [
+        { label: "نقدي / خزنة", color: "#22C55E", accounts: ["1110", "1115", "1116", "1117", "1118"] },
+        { label: "فودافون كاش", color: "#EF4444", accounts: ["1111", "1112", "1113", "1119", "1120"] },
+        { label: "انستاباي", color: "#A78BFA", accounts: ["1202", "1206"] },
+        { label: "فوري", color: "#FACC15", accounts: ["1114"] },
+      ],
+      expenseSourceGroups: [
+        { label: "الخزنة الرئيسية", color: "#22C55E", accounts: ["1110"] },
+        { label: "المحافظ / فودافون", color: "#EF4444", accounts: ["1111", "1112", "1113", "1119", "1120"] },
+        { label: "خزن المناديب", color: "#14B8A6", accounts: ["1115", "1116", "1117", "1118"] },
+        { label: "انستاباي / بنوك", color: "#A78BFA", accounts: ["12*"] },
+        { label: "فوري", color: "#FACC15", accounts: ["1114"] },
+        { label: "آجل (موردين)", color: "#38BDF8", accounts: ["2110"] },
+        { label: "إهلاك", color: "#94A3B8", accounts: ["~اهلاك"] },
+      ],
       accounts: {
         // صيانة عربيات - vehicle maintenance
         // (حسابات قريبة ممكن تضيفها: "5241 - محروقات - AC"، "5221 - سيارة الحاج - AC"، "5246 - ايجارات سيارات النقل - AC")
         vehicleMaintenance: ["5242 - مصاريف سيارات - AC"],
         // صيانة مصنع: الصيانة + صيانة المباني والأصول + الأفران - factory maintenance: maintenance, buildings & assets, kilns
         factoryMaintenance: ["5234 - صيانة - AC", "5247 - صيانة مباني واصول - AC", "5210 - افران - AC"],
+        // رواتب (داخلة في المصروفات الإجمالية بس، الدايرة بتاعتها اتشالت) - salaries (counted in the total only)
         // رواتب: المرتبات بتتصرف من "الأجور المستحقة" (مدين = اللي اتصرف)، + حسابات الأجور والحافز
         // Salaries: wages are paid out of "الأجور المستحقة" (debit = paid out) + the wages / overtime / bonus expense accounts
         salaries: ["2510 - الأجور المستحقة - AC", "5213 - الأجور والمرتبات - AC", "5245 - اجور اضافيه - AC", "5233 - حافز - AC"],

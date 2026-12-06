@@ -12,7 +12,6 @@ export type CircleId =
   | "charity"
   | "vehicleMaint"
   | "factoryMaint"
-  | "salaries"
   | "expenses";
 
 export interface SummaryCircle {
@@ -20,6 +19,15 @@ export interface SummaryCircle {
   prev: number | null; // نفس الفترة الشهر اللي فات (الشهر الحالي = لحد نفس اليوم) - last month's matching period
   pct: number | null; // نسبة التغيير (null = مفيش أساس) - percent change (null = nothing to compare)
   extra?: { label: string; value: number; unit?: string }; // سطر صغير جوه الدايرة (زي عدد الطرحات) - a small inner line
+  parts?: SummaryPart[]; // التقسيم (المحصّل / المصروفات) - the split (collections / expenses)
+}
+
+// جزء من التقسيم: الاسم واللون من الكونفج - a slice of the split: label and color from the config
+export interface SummaryPart {
+  label: string;
+  color: string;
+  value: number;
+  pct: number; // من الإجمالي - share of the total
 }
 
 export interface MonthSummary {

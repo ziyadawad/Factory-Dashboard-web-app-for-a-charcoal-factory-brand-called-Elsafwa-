@@ -41,6 +41,7 @@ import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
+import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 
@@ -285,6 +286,8 @@ export default function Dashboard() {
   const [launch, setLaunch] = useState<number | null>(null);
   // شاشة "ملخص الشهر" مفتوحة (من كارتها في صفحة البداية) - the "ملخص الشهر" view is open (from its launcher tile)
   const [monthView, setMonthView] = useState(false);
+  // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
+  const [askDone, setAskDone] = useState(false);
   const locked = pinned || launch !== null;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
@@ -336,6 +339,7 @@ export default function Dashboard() {
   const goHome = useCallback(() => {
     setLaunch(null);
     setMonthView(false);
+    setAskDone(false);
     setTreasuryOpen(false);
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
@@ -387,6 +391,14 @@ export default function Dashboard() {
   }, [pageId, launch, monthView]);
   // أي تقليب صفحة بيقفل شاشة ملخص الشهر - any page switch closes the month summary view
   useEffect(() => setMonthView(false), [pageIndex, switchCount]);
+  useEffect(() => {
+    if (!monthView) setAskDone(false);
+  }, [monthView]);
+  // "لا لسه": 60 ثانية كمان (حلقة جديدة) - "not yet": another 60 s (a new ring)
+  const stayLonger = useCallback(() => {
+    setAskDone(false);
+    setLaunch(Date.now());
+  }, []);
 
   // التنبيه: لو الصفحة مش متثبتة يروح لصفحة الإنتاج (والتقليب بيكمل بعده). لو متثبتة (📌) بيفضل مكانه:
   // الصوت بيشتغل وتوست صغير في الركن، والضغط عليه بيروح لصفحة الإنتاج
@@ -813,7 +825,13 @@ export default function Dashboard() {
         onPageChange={changePage}
         besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
         nav={<PageNav pages={PAGES} current={pageIndex} onChange={changePage} pinned={pinned} onTogglePin={togglePin} />}
-        launch={launch !== null ? { key: launch, onHome: goHome } : null}
+        launch={
+          launch === null
+            ? null
+            : monthView
+              ? { key: launch, onHome: goHome, seconds: dashboardConfig.home.monthSummary.stayOpenSeconds, onExpire: () => setAskDone(true), paused: askDone }
+              : { key: launch, onHome: goHome }
+        }
         spinLogo={pageId === HOME_PAGE_ID}
       />
 
@@ -823,6 +841,7 @@ export default function Dashboard() {
             <MonthSummaryView />
           </div>
         )}
+        {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className="relative h-full">

@@ -7,13 +7,16 @@
 // number (from the existing APIs every home.refreshSeconds, only while this page is shown). No scrolling: tiles split
 // the space evenly and a short last row is centered
 
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { usePolling } from "@/lib/usePolling";
 import { formatNumber } from "@/lib/format";
 import { formatTons, summarize } from "@/lib/production-stats";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { DashboardData, HomeMetric, HomeTileConfig, ProductionData, SuppliersData, WaGroupsResponse } from "@/lib/types";
 import type { CustomersData } from "@/lib/customer-types";
+import type { MonthSummary } from "@/lib/month-summary-types";
+import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
+import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
 
 const home = dashboardConfig.home;
@@ -80,6 +83,8 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
   const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, fetcher, REFRESH_MS, active, opts);
   const cust = usePolling<CustomersData>(needs.has("customers") ? "/api/customers" : null, fetcher, CUSTOMERS_REFRESH_MS, active, opts);
   const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
+  // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
+  usePolling<MonthSummary>(monthSummaryKey(currentMonth()), fetchMonthSummary, REFRESH_MS, active, opts);
 
   return useMemo(() => {
     // آخر داتا سليمة بتفضل ظاهرة لو التحديث فشل؛ مفيش داتا + فشل = "—" - the last good data stays; no data + error = "—"
@@ -151,6 +156,33 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
     out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
     return out;
   }, [dash, prod, sup, cust, wa]);
+}
+
+// آخر أرقام الكروت محفوظة على الجهاز: بتظهر على طول وقت الفتح (من غير skeleton) لحد ما الجديد يوصل، ولو طلب فشل
+// بيفضل آخر رقم بدل "—"
+// The tiles' last numbers kept on the device: shown at once on open (no skeleton) until fresh ones arrive, and kept
+// instead of "—" when a request fails
+const METRICS_KEY = "elsafwa:home-metrics";
+function useSavedMetrics(live: Record<HomeMetric, MetricState>): Record<HomeMetric, MetricState> {
+  const [saved, setSaved] = useState<Partial<Record<HomeMetric, Metric>>>({});
+  useEffect(() => {
+    try {
+      setSaved(JSON.parse(localStorage.getItem(METRICS_KEY) ?? "{}"));
+    } catch {}
+  }, []);
+  useEffect(() => {
+    const fresh = Object.fromEntries(Object.entries(live).filter(([, m]) => m)) as Partial<Record<HomeMetric, Metric>>;
+    if (Object.keys(fresh).length === 0) return;
+    try {
+      const merged = { ...JSON.parse(localStorage.getItem(METRICS_KEY) ?? "{}"), ...fresh };
+      localStorage.setItem(METRICS_KEY, JSON.stringify(merged));
+    } catch {}
+  }, [live]);
+  return useMemo(() => {
+    const out = { ...live };
+    for (const key of Object.keys(saved) as HomeMetric[]) if (!out[key] && saved[key]) out[key] = saved[key];
+    return out;
+  }, [live, saved]);
 }
 
 // ===== كارت بيتضغط (موجة + scale) - a pressable card (ripple + scale); also used by the month summary boxes =====
@@ -247,7 +279,7 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
-  const metrics = useHomeMetrics(active);
+  const metrics = useSavedMetrics(useHomeMetrics(active));
   const n = TILES.length;
   const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
   const rows = Math.max(1, Math.ceil(n / cols));
