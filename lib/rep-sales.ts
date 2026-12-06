@@ -1172,3 +1172,31 @@ export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unk
   });
   forgetLists(rep);
 }
+
+// 🛒 صفحة "منتجاتنا وأسعارنا" العامة (/prices): كل منتج بصورته ومقاسه وسعر الباكت / الكامل من قايمة الأسعار بس —
+// مفيش أرصدة ولا تكاليف ولا عملاء. The public products & prices page: each product with its photo, size and the packet /
+// full-pack price from the selling price list only — no stock, costs or customers
+export type PublicProduct = { name: string; size: string | null; image: string | null; units: { label: string; rate: number }[] };
+export async function publicPriceList(): Promise<PublicProduct[]> {
+  const images = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
+  const sizes = dashboardConfig.publicPrices.sizes;
+  const entries = Object.entries(dashboardConfig.erp.stock.packaged).map(([name, variants]) => {
+    const codes = Object.entries(variants)
+      .map(([variant, map]) => ({ variant, code: ("itemCodes" in map ? (map.itemCodes as string[]) : [])[0] }))
+      .filter((v): v is { variant: string; code: string } => !!v.code);
+    return { name, codes };
+  });
+  const priceMap = await prices(entries.flatMap((e) => e.codes.map((c) => c.code)));
+  return entries
+    .map((e) => ({
+      name: e.name,
+      size: sizes[e.name] ?? null,
+      image: images.get(e.name) ?? null,
+      units: e.codes
+        .map((c) => ({ label: c.code, rate: priceMap.get(c.code)?.rate ?? 0, full: c.variant === "كامل" }))
+        .filter((u) => u.rate > 0)
+        .sort((a, b) => Number(a.full) - Number(b.full))
+        .map(({ label, rate }) => ({ label, rate })),
+    }))
+    .filter((p) => p.units.length > 0);
+}

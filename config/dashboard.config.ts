@@ -1117,6 +1117,21 @@ export const dashboardConfig = {
   // (like the stock page); override in packetsPerUnit. Fetched once per cacheSeconds; on failure the last good
   // data stays with "غير متصل", else the card shows "غير متصل" (never fake zeros)
   // ============================================================
+  // 🛒 صفحة "منتجاتنا وأسعارنا" العامة (/prices، من غير دخول): الـ QR اللي على كل فاتورة بيفتحها. الأسعار من
+  // sales.priceList، ومفيش فيها أرصدة ولا تكاليف ولا عملاء. phone / whatsapp / address فاضيين = الزرار مش بيظهر
+  // The public "our products & prices" page (/prices, no login): the QR on every receipt opens it. Prices from
+  // sales.priceList; no stock, costs or customers. Empty phone / whatsapp / address = that button is hidden
+  publicPrices: {
+    url: "https://elsafwadashboard.vercel.app/prices",
+    revalidateSeconds: 600,
+    phone: "", // رقم الاتصال (زي 01xxxxxxxxx) - the call number
+    whatsapp: "", // رقم الواتساب (زي 2010xxxxxxxx من غير +) - the WhatsApp number (international, no +)
+    whatsappText: "السلام عليكم، عايز أطلب فحم من مصنع الصفوة",
+    address: "", // عنوان المصنع - the factory address
+    // المقاس اللي بيظهر تحت اسم كل منتج - the size shown under each product
+    sizes: { "ربع كيلو": "250 جرام", "نص كيلو": "500 جرام", كيلو: "1 كيلو", "2 كيلو": "2 كيلو", "3 كيلو": "3 كيلو" } as Record<string, string>,
+  },
+
   sales: {
     cacheSeconds: 60, // البيانات بتتجاب من ERPNext مرة كل 60 ثانية بالكتير - fetch from ERPNext at most once per 60s
     monthlyTarget: 1000, // تارجت الشهر لكل مندوب بالباكت (تقدر تغيره لمندوب لوحده بـ target) - monthly target per rep (packets)
