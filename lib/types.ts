@@ -750,6 +750,30 @@ export interface ConfigPage {
   inRotation?: boolean;
 }
 
+// كارت في شاشة البداية /home (home.tiles في الكونفج) - a tile on the /home launcher (home.tiles in the config)
+export type HomeMetric =
+  | "attendance"
+  | "wood"
+  | "production"
+  | "sales"
+  | "wallets"
+  | "treasury"
+  | "charity"
+  | "suppliers"
+  | "customers"
+  | "whatsapp"
+  | "productionMonth"
+  | "none";
+export interface HomeTileConfig {
+  id: string;
+  title: string;
+  href: string;
+  icon: string; // اسم أيقونة lucide - a lucide icon name
+  color: string; // "#RRGGBB"
+  metric: HomeMetric;
+  newTab?: boolean; // true = يفتح في تاب جديد - opens in a new tab
+}
+
 // قسم حضور في الكونفج: أكواد البصمة (attendance_device_id) - رقم لوحده أو [من، لحد]
 // An attendance section in the config: device codes, a single number or an inclusive [from, to] range
 export interface ConfigAttendanceSection {

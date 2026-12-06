@@ -2,7 +2,9 @@
 
 import { useState, useEffect, ReactNode, RefObject } from "react";
 import { Factory, HandHeart, House, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import Link from "next/link";
 import { DATE_LOCALE } from "@/lib/format";
+import { HOME_PATH, useFromHome, useIdleReturnHome } from "@/lib/home-launch";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 interface HeaderProps {
@@ -99,6 +101,10 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // اتفتحت من شاشة البداية /home: زرار 🏠 + رجوع لوحدها بعد 3 دقايق من غير لمس (التلفزيون مش بيشوف ده)
+  // Opened from the /home launcher: a 🏠 button + auto-return after 3 min without a touch (never on the TV)
+  const fromHome = useFromHome();
+  useIdleReturnHome(fromHome);
 
   useEffect(() => {
     const updateTime = () => {
@@ -267,6 +273,18 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         )}
 
         {actions}
+
+        {fromHome && (
+          <Link
+            href={HOME_PATH}
+            prefetch
+            className="flex items-center justify-center min-w-[44px] min-h-[40px] px-2 bg-background border border-brandOrange/50 rounded-xl hover:bg-cardBorder active:scale-95 transition text-[22px] leading-none"
+            title="الشاشة الرئيسية"
+            aria-label="الشاشة الرئيسية"
+          >
+            🏠
+          </Link>
+        )}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button

@@ -17,6 +17,7 @@ import type {
   ConfigErpCharity,
   ConfigErpStockMap,
   ConfigAttendanceSection,
+  HomeTileConfig,
 } from "@/lib/types";
 
 // ===== أنواع الخشب (الفحم): لون وأيقونة كل نوع - wood (charcoal) types: each one's color and icon =====
@@ -998,6 +999,38 @@ export const dashboardConfig = {
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],
+  },
+
+  // ============================================================
+  // شاشة البداية /home (لابتوب التاتش بتاع رئيس مجلس الإدارة) - كروت كبيرة، كل كارت بيفتح صفحة
+  // The /home launcher (the chairman's touch laptop) - big tiles, each opens a page
+  // - tiles = الكروت بالترتيب (من اليمين، 4 في الصف). امسح سطر = الكارت يختفي والشبكة تتظبط لوحدها
+  // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury / &open=month-summary بيفتحوا اللوحة على طول)
+  // - icon = اسم أيقونة من lucide (House, Warehouse, Factory, Truck, Wallet, Vault, HandHeart, Handshake, Users,
+  //   MessageCircle, ChartColumn, Smartphone)، color = لون الكارت، newTab = يفتح في تاب جديد
+  // - metric = الرقم الحي اللي تحت الاسم (من نفس الـ APIs، كل refreshSeconds): attendance, wood, production,
+  //   sales, wallets, treasury, charity, suppliers, customers, whatsapp, productionMonth, none
+  // - idleReturnSeconds = أي صفحة اتفتحت من هنا ترجع لـ /home لوحدها لو محدش لمسها المدة دي
+  // tiles in order (from the right, 4 per row); delete a line and the grid rebalances. A page opened from /home goes back
+  // to /home by itself after idleReturnSeconds without a touch
+  // ============================================================
+  home: {
+    refreshSeconds: 60, // الأرقام بتتحدث كل دقيقة - numbers refresh every minute
+    idleReturnSeconds: 180, // 3 دقايق من غير لمس = رجوع لـ /home - 3 min without a touch = back to /home
+    tiles: [
+      { id: "main", title: "الرئيسية", href: "/?page=main", icon: "House", color: "#FF7A00", metric: "attendance" },
+      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", icon: "Warehouse", color: "#C8873A", metric: "wood" },
+      { id: "production", title: "الإنتاج والأفران", href: "/?page=production", icon: "Factory", color: "#EF4444", metric: "production" },
+      { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", icon: "Truck", color: "#2F80ED", metric: "sales" },
+      { id: "wallets", title: "الخزن والمحافظ", href: "/?page=wallets", icon: "Wallet", color: "#22C55E", metric: "wallets" },
+      { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", icon: "Vault", color: "#FFC107", metric: "treasury" },
+      { id: "charity", title: "الصدقات", href: "/?page=charity", icon: "HandHeart", color: "#EC4899", metric: "charity" },
+      { id: "suppliers", title: "الموردين", href: "/?page=suppliers", icon: "Handshake", color: "#F97316", metric: "suppliers" },
+      { id: "customers", title: "العملاء", href: "/customers", icon: "Users", color: "#14B8A6", metric: "customers" },
+      { id: "whatsapp", title: "أرشيف الواتساب", href: "/?page=whatsapp", icon: "MessageCircle", color: "#25D366", metric: "whatsapp" },
+      { id: "month", title: "ملخص الشهر", href: "/?page=production&open=month-summary", icon: "ChartColumn", color: "#8B5CF6", metric: "productionMonth" },
+      { id: "rep", title: "أبلكيشن المناديب", href: "/rep", icon: "Smartphone", color: "#06B6D4", metric: "none", newTab: true },
+    ] as HomeTileConfig[],
   },
 
   // ============================================================

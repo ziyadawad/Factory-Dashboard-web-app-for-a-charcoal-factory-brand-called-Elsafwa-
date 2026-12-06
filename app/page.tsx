@@ -38,6 +38,7 @@ import { OfflineCard } from "@/components/OfflineBadge";
 import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
+import { useFromHome } from "@/lib/home-launch";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
 const fetcher = async (url: string) => {
@@ -215,6 +216,17 @@ export default function Dashboard() {
   // لوحة تفاصيل الخزنة (من كارت رصيد الخزنة) - the treasury details panel (from the treasury card)
   const [treasuryOpen, setTreasuryOpen] = useState(false);
   const closeTreasury = useCallback(() => setTreasuryOpen(false), []);
+  // ?open=treasury / ?open=month-summary (من كروت /home): اللوحة بتتفتح على طول مرة واحدة، وبعدين بتتشال من اللينك
+  // ?open=treasury / ?open=month-summary (from the /home tiles): opens that panel once, then drops it from the URL
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const open = url.searchParams.get("open");
+    if (!open) return;
+    if (open === "treasury") setTreasuryOpen(true);
+    if (open === "month-summary") setMonthSummaryOpen(true);
+    url.searchParams.delete("open");
+    window.history.replaceState(null, "", url);
+  }, []);
   // المحفظة المفتوحة (من كروت صفحة الخزن والمحافظ) - the open wallet (from the wallets page cards)
   const [wallet, setWallet] = useState<{ accountNumber: string; title: string } | null>(null);
   const closeWallet = useCallback(() => setWallet(null), []);
@@ -262,6 +274,10 @@ export default function Dashboard() {
       return next;
     });
   }, []);
+  // اتفتحت من شاشة البداية /home (لابتوب التاتش): الصفحة بتفضل ثابتة زي 📌 من غير ما تتسجل كتثبيت
+  // Opened from the /home launcher (the touch laptop): the page holds still like 📌 without saving a pin
+  const fromHome = useFromHome();
+  const locked = pinned || fromHome;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
@@ -308,8 +324,8 @@ export default function Dashboard() {
   // The alert: unpinned = jump to the production page (rotation resumes after). Pinned (📌) = stay put: the chime
   // still plays and a small corner toast shows; clicking it goes to production
   const productionIndex = PAGES.findIndex((p) => p.id === "production");
-  const pinnedRef = useRef(pinned);
-  pinnedRef.current = pinned;
+  const pinnedRef = useRef(locked);
+  pinnedRef.current = locked;
   const pageIndexRef = useRef(pageIndex);
   pageIndexRef.current = pageIndex;
   const toastedKiln = useRef<string | null>(null);
@@ -350,7 +366,7 @@ export default function Dashboard() {
       waReturnRef.current = null;
       return;
     }
-    if (waOn && !pinned) {
+    if (waOn && !locked) {
       if (!wasWaOn.current) waReturnRef.current = pageIndexRef.current !== whatsappIndex ? pageIndexRef.current : null;
       wasWaOn.current = true;
       if (pageIndexRef.current !== whatsappIndex) changePage(whatsappIndex, 1);
@@ -358,12 +374,12 @@ export default function Dashboard() {
       wasWaOn.current = false;
       const back = waReturnRef.current;
       waReturnRef.current = null;
-      if (back !== null && !pinned) changePage(back, -1);
+      if (back !== null && !locked) changePage(back, -1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waOn, alertOn, pinned]);
+  }, [waOn, alertOn, locked]);
   // متثبتة على صفحة تانية غير الواتساب: الكارت الكبير مستخبي - pinned on another page: the big card stays hidden
-  const waSpotHidden = pinned && pageIndex !== whatsappIndex;
+  const waSpotHidden = locked && pageIndex !== whatsappIndex;
   const toastedWa = useRef<string | null>(null);
   const waKey = waAlert.current?.card.key ?? null;
   useEffect(() => {
@@ -416,10 +432,10 @@ export default function Dashboard() {
     const seconds = PAGES[pageIndex]?.durationSeconds;
     const next = nextInRotation(pageIndex);
     // التنبيه شغال = التقليب واقف، ولما يخلص العداد بيبدأ من الأول - alert on = rotation held; afterwards the timer restarts
-    if (paused || pinned || alertOn || waOn || monthPickerOpen || !autoRotate || next === pageIndex || !(seconds > 0)) return;
+    if (paused || locked || alertOn || waOn || monthPickerOpen || !autoRotate || next === pageIndex || !(seconds > 0)) return;
     const timer = setTimeout(() => changePage(next, 1), seconds * 1000);
     return () => clearTimeout(timer);
-  }, [pageIndex, switchCount, paused, pinned, alertOn, waOn, monthPickerOpen, autoRotate, changePage]);
+  }, [pageIndex, switchCount, paused, locked, alertOn, waOn, monthPickerOpen, autoRotate, changePage]);
 
   // حركة التقليب: الجديدة بتدخل من تحت (الجاية) أو من فوق (اللي فاتت)، والقديمة بتخرج عكسها وهي بتختفي.
   // "حركة أقل" في الجهاز: من غير حركة، ظهور تدريجي بس
