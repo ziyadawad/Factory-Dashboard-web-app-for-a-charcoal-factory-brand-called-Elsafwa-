@@ -127,7 +127,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
         </div>
         {receipt.temporary && (
           <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">
-            ERPNext مش بيرد — الفاتورة محفوظة على الموبايل وهتتبعت لوحدها أول ما يرجع
+            مفيش نت دلوقتي — الفاتورة محفوظة على الموبايل وهتتبعت لوحدها أول ما النت يرجع
           </p>
         )}
         {receipt.paymentError && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">⚠ {receipt.paymentError}</p>}

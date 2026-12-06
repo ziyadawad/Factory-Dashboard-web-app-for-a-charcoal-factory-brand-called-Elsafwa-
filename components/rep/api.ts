@@ -5,22 +5,33 @@ export class RepFetchError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
     super(message);
   }
-  // ERPNext مش بيرد أو مفيش نت = الفاتورة تستنى في الطابور - ERPNext down or no network = queue the invoice
+  // مفيش نت / مفيش رد خالص (0 أو 504) أو ERPNext مش بيرد (503 queue) = الفاتورة تستنى في الطابور. ERPNext رد ورفض
+  // (502 refused / 4xx) = مش بتستنى: السبب بيبان للمندوب. الـ uuid بيمنع النسختين لو كانت اتسجلت والرد ضاع
+  // No network / no answer at all (0 or 504) or ERPNext not answering (503 queue) = the invoice waits in the queue.
+  // ERPNext answered and refused (502 refused / 4xx) = never queued: the reason shows. The uuid prevents a duplicate
   get queueable() {
-    return this.status === 0 || this.body.queue === true || this.status >= 500;
+    return this.status === 0 || this.status === 504 || this.body.queue === true;
   }
 }
 
-export async function repFetch<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+export async function repFetch<T>(url: string, init?: RequestInit & { json?: unknown; timeoutMs?: number }): Promise<T> {
   let res: Response;
+  // مهلة (الفاتورة 15 ثانية): لو خلصت = زي مفيش نت - a timeout (15 s for an invoice): running out = like no network
+  const ctrl = init?.timeoutMs ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), init!.timeoutMs) : null;
   try {
+    const { json, timeoutMs, ...rest } = init ?? {};
+    void timeoutMs;
     res = await fetch(url, {
       cache: "no-store",
-      ...init,
-      ...(init?.json !== undefined ? { method: init.method ?? "POST", body: JSON.stringify(init.json), headers: { "Content-Type": "application/json" } } : {}),
+      ...rest,
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+      ...(json !== undefined ? { method: rest.method ?? "POST", body: JSON.stringify(json), headers: { "Content-Type": "application/json" } } : {}),
     });
   } catch {
-    throw new RepFetchError("مفيش نت", 0, {});
+    throw new RepFetchError(ctrl?.signal.aborted ? "النت ضعيف — ERPNext ما ردش في 15 ثانية" : "مفيش نت", 0, {});
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.status === 401 && !url.includes("/login")) {

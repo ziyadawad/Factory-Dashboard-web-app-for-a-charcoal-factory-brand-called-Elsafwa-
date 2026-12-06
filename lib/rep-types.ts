@@ -10,6 +10,7 @@ export interface RepProduct {
   rate: number | null; // سعر قايمة الأسعار، null = مفيش سعر (مينفعش يتباع) - the price list rate; null = no price
   stock: number; // رصيد عربية المندوب - the rep's van stock
   uom: string;
+  packets?: number; // كام باكت في الوحدة (كرتونة = 10 مثلا) - packets per unit (e.g. a carton = 10)
 }
 
 export interface RepCustomer {
@@ -164,9 +165,24 @@ export interface RepInvoiceHit extends RepTodayInvoice {
   date: string;
 }
 
+// فاتورة في "فواتيري النهارده" / "فواتير الشهر": الباكتات وتقسيم الدفع وطلبات الإلغاء / التعديل
+// An invoice in today's / this month's list: packets, the payment split and cancel / edit requests
+export interface RepInvoiceRow extends RepInvoiceHit {
+  packets: number;
+  payments: { text: string; amount: number }[];
+  editRequested: boolean;
+}
+export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };
+
 export interface RepToday {
-  invoices: RepTodayInvoice[];
-  totals: { count: number; total: number; paid: number; remaining: number };
+  invoices: RepInvoiceRow[];
+  totals: RepListTotals;
+}
+
+export interface RepMonthInvoices {
+  month: string; // YYYY-MM
+  invoices: RepInvoiceRow[];
+  totals: RepListTotals;
 }
 
 // 👤 بروفايلي: بيانات المندوب بس (من غير مرتبات) - My profile: only this rep's data (no salary)

@@ -14,8 +14,9 @@ import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
 import { normalizeArabic } from "./arabic";
+import { packetsOf } from "./sales";
 import {
-  RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
+  RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
 } from "./rep-types";
 
 const SEGMENTS = ["جملة", "قطاعي"] as const;
@@ -23,6 +24,7 @@ const SEGMENTS = ["جملة", "قطاعي"] as const;
 const sales = dashboardConfig.sales;
 const app = sales.repApp;
 const CANCEL_TAG = "طلب إلغاء من تطبيق المناديب";
+const EDIT_TAG = "طلب تعديل من تطبيق المناديب";
 
 export class RepError extends Error {
   constructor(message: string, readonly status = 400, readonly extra: Record<string, unknown> = {}) {
@@ -35,6 +37,22 @@ export function erpDown(error: unknown): boolean {
   if (error instanceof ErpUnavailableError) return true;
   if (!(error instanceof ErpError)) return false;
   return /request failed|HTTP (429|5\d\d)|not JSON|are not all set/.test(error.message);
+}
+
+// رفض ERPNext بالعربي للمندوب (السبب الحقيقي، من غير مفاتيح) - ERPNext's refusal in Arabic for the rep (the real reason)
+export function erpReasonAr(raw: string): string {
+  const m = raw.replace(/^ERPNext [^:]+: /, "");
+  if (/Value missing for .*(Cost Center|Branch)/i.test(m)) return "إعدادات ERPNext ناقصة (مركز التكلفة / الفرع) — بلّغ الحسابات";
+  if (/Insufficient Stock|NegativeStock|negative stock|not available in warehouse|needed in Warehouse/i.test(m)) return "الكمية مش موجودة في المخزن";
+  if (/Customer Group/i.test(m)) return "مجموعة العميل مش متظبطة في ERPNext";
+  if (/Customer/i.test(m) && /(not found|Could not find|does not exist|LinkValidation|disabled)/i.test(m)) return "العميل مش متسجل في ERPNext (أو متقفل)";
+  if (/Mode of Payment|Paid To|paid_to|default account/i.test(m)) return "طريقة الدفع مش متظبطة في ERPNext";
+  if (/Price List|price_list/i.test(m)) return "قايمة الأسعار مش متظبطة في ERPNext";
+  if (/POS Profile/i.test(m)) return "POS Profile مش متظبط في ERPNext";
+  if (/Not permitted|PermissionError|HTTP 403|does not have doctype access/i.test(m)) return "يوزر التطبيق ملوش صلاحية في ERPNext — بلّغ الإدارة";
+  if (/HTTP 401/.test(m)) return "مفاتيح يوزر التطبيق اتغيرت — بلّغ الإدارة";
+  if (/Fiscal Year/i.test(m)) return "السنة المالية مش متظبطة في ERPNext";
+  return `ERPNext رفض: ${m.replace(/^HTTP \d+ \(/, "").replace(/\)$/, "").slice(0, 160)}`;
 }
 
 const money = (n: number) => Math.round(n * 100) / 100;
@@ -218,7 +236,7 @@ async function recentCustomers(rep: RepConfig): Promise<string[]> {
       filters: [["docstatus", "=", 1], ["posting_date", ">=", since], ["Sales Invoice Item", "warehouse", "=", rep.warehouse]],
       fields: ["name", "customer"],
       group_by: "name",
-      order_by: "posting_date desc, creation desc",
+      order_by: "`tabSales Invoice`.posting_date desc, `tabSales Invoice`.creation desc",
       limit_page_length: 400,
     });
     const out: string[] = [];
@@ -352,7 +370,10 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
     },
     payTargets: pay,
     today: erpToday(),
-    products: items.map((i) => ({ ...i, rate: priceMap.get(i.code)?.rate ?? null, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0) })),
+    products: items.map((i) => ({
+      ...i, rate: priceMap.get(i.code)?.rate ?? null, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
+      packets: dashboardConfig.sales.packetsPerUnit[i.code] ?? 1,
+    })),
     customers: all,
     recent: recent.slice(0, app.recentCustomers),
     areas: areasOf(recent, all),
@@ -757,6 +778,12 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     approved = true;
   }
   const total = money(subtotal - discount);
+  // 🧪 فاتورة تجربة (من الكونفج): متتبعتش أبدا، والموبايل بيمسحها من الطابور - a test invoice: never sent; the phone drops it
+  const madeAt = Date.parse(typeof body.createdAt === "string" ? body.createdAt : "") || 0;
+  const test = (app.blockedTestInvoices ?? []).find(
+    (t) => t.rep === rep.name && t.customer === customer && Math.round(total) === Math.round(t.total) && madeAt < Date.parse(t.madeBefore)
+  );
+  if (test) throw new RepError("فاتورة تجربة — اتمسحت ومش هتتبعت", 410, { purge: true });
   const discountNote =
     discount > 0
       ? ` — خصم ${discountMode === "percent" ? `${discountValue}%` : ""} ${discount} ج.م${discountReason ? ` — سبب الخصم: ${discountReason}` : ""}${approved ? " — بموافقة المدير" : ""}`.replace(/\s+/g, " ")
@@ -795,7 +822,13 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     ignore_pricing_rule: 1,
     update_stock: 1,
     set_warehouse: rep.warehouse,
-    items: items.map((it) => ({ item_code: it.code, qty: it.qty, rate: priceMap.get(it.code)!.rate, price_list_rate: priceMap.get(it.code)!.rate, warehouse: rep.warehouse })),
+    // مركز التكلفة والفرع (ERPNext بيطلبهم) على الفاتورة وكل سطر - cost center + branch (required) on the invoice and lines
+    cost_center: app.costCenter,
+    branch: app.branch,
+    items: items.map((it) => ({
+      item_code: it.code, qty: it.qty, rate: priceMap.get(it.code)!.rate, price_list_rate: priceMap.get(it.code)!.rate, warehouse: rep.warehouse,
+      cost_center: app.costCenter, branch: app.branch,
+    })),
     remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote} ${REF(uuid)}`,
     docstatus: 1,
   };
@@ -834,6 +867,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       pe.received_amount = amount;
       pe.reference_no = part.ref || name;
       pe.reference_date = erpToday();
+      pe.cost_center = app.costCenter;
+      pe.branch = app.branch;
       pe.remarks = `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`;
       pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: amount }));
       pe.docstatus = 1;
@@ -842,7 +877,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [] });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      failures.push(`${part.text}: ${msg}`);
+      failures.push(erpReasonAr(msg));
       partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [], failed: true });
       console.error(`[rep] payment part for ${name} failed:`, msg);
     }
@@ -852,6 +887,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   optionsSold(rep, items); // رصيد العربية في الكاش - the cached van stock
+  forgetLists(rep);
   return {
     existing: false,
     receipt: {
@@ -880,7 +916,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       paymentError: paymentError
         ? partsDone.length > 1
           ? `الفاتورة اتسجلت بس ${partsDone.filter((d) => d.failed).length === partsDone.length ? "الدفعات" : "جزء من الدفع"} ما اتسجلش — بلّغ الحسابات`
-          : "الفاتورة اتسجلت بس الدفعة ما اتسجلتش — بلّغ الحسابات"
+          : `الفاتورة اتسجلت بس الدفعة ما اتسجلتش (${failures[0]}) — بلّغ الحسابات`
         : null,
     },
   };
@@ -977,7 +1013,7 @@ export async function repInvoices(rep: RepConfig, fromRaw: unknown, toRaw: unkno
     ...(q ? { or_filters: [["name", "like", `%${q}%`], ["customer_name", "like", `%${q}%`], ["customer", "like", `%${q}%`]] } : {}),
     fields: ["name", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus"],
     group_by: "name",
-    order_by: "posting_date desc, creation desc",
+    order_by: "`tabSales Invoice`.posting_date desc, `tabSales Invoice`.creation desc",
     limit_page_length: 60,
   });
   return rows.map((r) => {
@@ -1000,51 +1036,128 @@ export async function receiptForDashboard(name: string): Promise<RepReceipt> {
   return { ...(await invoiceReceipt(rep, name)), copy: true };
 }
 
-// فواتير المندوب النهارده - the rep's invoices today
-export async function repToday(rep: RepConfig): Promise<RepToday> {
-  const rows = await listAs<{
-    name: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_time: string; docstatus: number;
-  }>({
-    doctype: "Sales Invoice",
-    filters: [["posting_date", "=", erpToday()], ["docstatus", "in", [1, 2]], ["is_return", "=", 0], ["Sales Invoice Item", "warehouse", "=", rep.warehouse]],
-    fields: ["name", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_time", "docstatus"],
-    group_by: "name",
-    order_by: "creation desc",
-  });
+// ===== فواتير المندوب (النهارده / الشهر): الباكتات وتقسيم الدفع وحالة كل فاتورة، 4 طلبات لكل الفواتير مع بعض =====
+// The rep's invoices (today / a month): packets, the payment split and each invoice's status; 4 requests for them all.
+// كاش 60 ثانية لكل مندوب وفترة، وبيتمسح لما يعمل فاتورة أو طلب - 60 s cache per rep and range, cleared on a new invoice / request
+const listCache = new Map<string, { at: number; value: Promise<RepInvoiceRow[]> }>();
+function forgetLists(rep: RepConfig) {
+  for (const key of Array.from(listCache.keys())) if (key.startsWith(`${rep.id}|`)) listCache.delete(key);
+}
+function repInvoiceRows(rep: RepConfig, from: string, to: string): Promise<RepInvoiceRow[]> {
+  const key = `${rep.id}|${from}|${to}`;
+  const hit = listCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const value = loadInvoiceRows(rep, from, to);
+  listCache.set(key, { at: Date.now(), value });
+  value.catch(() => listCache.delete(key));
+  return value;
+}
+async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promise<RepInvoiceRow[]> {
+  const SI = "`tabSales Invoice`";
+  const child = "`tabSales Invoice Item`";
+  const filters = [["posting_date", ">=", from], ["posting_date", "<=", to], ["docstatus", "in", [1, 2]], ["is_return", "=", 0], ["Sales Invoice Item", "warehouse", "=", rep.warehouse]];
+  const [rows, lines] = await Promise.all([
+    listAs<{ name: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number }>({
+      doctype: "Sales Invoice",
+      filters,
+      fields: ["name", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus"],
+      group_by: `${SI}.name`,
+      order_by: `${SI}.posting_date desc, ${SI}.posting_time desc, ${SI}.creation desc`,
+    }),
+    listAs<{ name: string; item_code: string; qty: number }>({
+      doctype: "Sales Invoice",
+      filters,
+      fields: ["name", `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`],
+      group_by: `${SI}.name, ${child}.item_code`,
+    }),
+  ]);
   const names = rows.map((r) => r.name);
-  const requested = new Set<string>();
-  if (names.length) {
-    const comments = await listAs<{ reference_name: string }>({
-      doctype: "Comment",
-      filters: [["reference_doctype", "=", "Sales Invoice"], ["reference_name", "in", names], ["content", "like", `%${CANCEL_TAG}%`]],
-      fields: ["reference_name"],
-    }).catch(() => []);
-    comments.forEach((c) => requested.add(c.reference_name));
-  }
-  const invoices = rows.map((r) => {
+  const PER = "`tabPayment Entry Reference`";
+  const [pays, comments, setup] = names.length
+    ? await Promise.all([
+        listAs<{ ref: string; mode_of_payment: string | null; paid_to: string | null; amount: number }>({
+          doctype: "Payment Entry",
+          filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]],
+          fields: [`${PER}.reference_name as ref`, "mode_of_payment", "paid_to", `sum(${PER}.allocated_amount) as amount`],
+          group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
+        }).catch(() => []),
+        listAs<{ reference_name: string; content: string }>({
+          doctype: "Comment",
+          filters: [["reference_doctype", "=", "Sales Invoice"], ["reference_name", "in", names], ["content", "like", "%من تطبيق المناديب%"]],
+          fields: ["reference_name", "content"],
+        }).catch(() => []),
+        paymentSetup().catch(() => null),
+      ])
+    : [[], [], null];
+  const packets = new Map<string, number>();
+  for (const l of lines) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
+  const labelOf = (account: string | null, mode: string | null) => {
+    const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
+    const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
+    return w ? `${w.kind === "bank" ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${w.label}` : mode ? METHOD_LABEL.cash : "دفعة";
+  };
+  const payOf = new Map<string, { text: string; amount: number }[]>();
+  for (const p of pays) payOf.set(p.ref, [...(payOf.get(p.ref) ?? []), { text: labelOf(p.paid_to, p.mode_of_payment), amount: money(num(p.amount)) }]);
+  const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
+  return rows.map((r) => {
     const total = money(num(r.rounded_total) || num(r.grand_total));
     const remaining = money(num(r.outstanding_amount));
     return {
       name: r.name,
+      date: String(r.posting_date),
       time: String(r.posting_time ?? "").slice(0, 5),
       customerName: aliasText(r.customer_name),
+      packets: Math.round(packets.get(r.name) ?? 0),
       total,
       paid: money(total - remaining),
       remaining,
+      payments: payOf.get(r.name) ?? [],
       cancelled: Number(r.docstatus) === 2,
-      cancelRequested: requested.has(r.name),
+      cancelRequested: tags(r.name).some((t) => t.includes(CANCEL_TAG)),
+      editRequested: tags(r.name).some((t) => t.includes(EDIT_TAG)),
     };
   });
-  const live = invoices.filter((i) => !i.cancelled);
+}
+const totalsOfRows = (rows: RepInvoiceRow[]) => {
+  const live = rows.filter((i) => !i.cancelled);
   return {
-    invoices,
-    totals: {
-      count: live.length,
-      total: money(live.reduce((s, i) => s + i.total, 0)),
-      paid: money(live.reduce((s, i) => s + i.paid, 0)),
-      remaining: money(live.reduce((s, i) => s + i.remaining, 0)),
-    },
+    count: live.length,
+    packets: live.reduce((s, i) => s + i.packets, 0),
+    total: money(live.reduce((s, i) => s + i.total, 0)),
+    paid: money(live.reduce((s, i) => s + i.paid, 0)),
+    remaining: money(live.reduce((s, i) => s + i.remaining, 0)),
   };
+};
+
+// فواتير المندوب النهارده - the rep's invoices today
+export async function repToday(rep: RepConfig): Promise<RepToday> {
+  const today = erpToday();
+  const invoices = await repInvoiceRows(rep, today, today);
+  return { invoices, totals: totalsOfRows(invoices) };
+}
+
+// 📅 فواتير الشهر (لحد النهارده) - this month's invoices (up to today)
+export async function repMonth(rep: RepConfig, monthRaw: unknown): Promise<RepMonthInvoices> {
+  const today = erpToday();
+  const month = typeof monthRaw === "string" && /^\d{4}-\d{2}$/.test(monthRaw) && monthRaw <= today.slice(0, 7) ? monthRaw : today.slice(0, 7);
+  const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const invoices = await repInvoiceRows(rep, `${month}-01`, last < today ? last : today);
+  return { month, invoices, totals: totalsOfRows(invoices) };
+}
+
+// ✏️ طلب تعديل فاتورة متسجلة (التطبيق مش بيعدل ولا بيلغي فواتير متسجلة): تعليق على الفاتورة في ERPNext للحسابات
+// An edit REQUEST for a submitted invoice (the app never edits / cancels submitted ones): a comment for accounts
+export async function requestEdit(rep: RepConfig, name: string, noteRaw: unknown): Promise<void> {
+  await invoiceReceipt(rep, name); // بتاعته؟ - his?
+  const note = typeof noteRaw === "string" ? noteRaw.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  if (!note) throw new RepError("اكتب التعديل المطلوب");
+  await erpPostAs(salesErpAuth(), `/api/resource/Comment`, {
+    comment_type: "Comment",
+    reference_doctype: "Sales Invoice",
+    reference_name: name,
+    content: `${EDIT_TAG} — ${rep.name} (${rep.van}): ${note}`,
+  });
+  forgetLists(rep);
 }
 
 // طلب إلغاء (مش إلغاء مباشر): تعليق على الفاتورة في ERPNext للحسابات - a cancel REQUEST: a comment on the invoice for accounts
@@ -1057,4 +1170,5 @@ export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unk
     reference_name: name,
     content: `${CANCEL_TAG} — ${rep.name} (${rep.van})${reason ? `: ${reason}` : ""}`,
   });
+  forgetLists(rep);
 }

@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { NO_STORE } from "./api-auth";
 import { ErpError } from "./erp";
-import { erpDown, RepError } from "./rep-sales";
+import { erpDown, erpReasonAr, RepError } from "./rep-sales";
 
 export function repJson(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: NO_STORE });
@@ -20,5 +20,12 @@ export function repErrorResponse(error: unknown, what: string): NextResponse {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`[rep] ${what} failed:`, message);
   // رسالة ERPNext نفسها (زي "الكمية مش كفاية") تفيد المندوب - ERPNext's own message (e.g. insufficient stock) helps
-  return repJson({ error: error instanceof ErpError ? `ERPNext رفض: ${message.replace(/^ERPNext [^:]+: /, "")}` : `${what} failed` }, 502);
+  // السبب الحقيقي بالعربي (refused = ERPNext رد ورفض، مش "مش بيرد"؛ الموبايل ميحطهاش في الطابور)
+  // The real reason in Arabic (refused = ERPNext answered and said no, not "not answering"; the phone never queues it)
+  return repJson(
+    error instanceof ErpError
+      ? { error: erpReasonAr(message), detail: message.replace(/^ERPNext [^:]+: /, "").slice(0, 300), refused: true }
+      : { error: `${what} failed` },
+    502
+  );
 }

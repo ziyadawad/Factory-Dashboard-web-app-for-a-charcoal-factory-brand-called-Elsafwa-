@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { clientIp, repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
+import { withErpTimeout } from "@/lib/erp";
 import { RepInvoiceRequest } from "@/lib/rep-types";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,8 @@ export async function POST(request: NextRequest) {
   if (!rep) return error;
   try {
     const body = (await request.json()) as RepInvoiceRequest;
-    return repJson(await createInvoice(rep, body, clientIp(request)));
+    // كل طلب لـ ERPNext مهلته 15 ثانية - every ERPNext request gets 15 s
+    return repJson(await withErpTimeout(15_000, () => createInvoice(rep, body, clientIp(request))));
   } catch (e) {
     return repErrorResponse(e, "invoice");
   }

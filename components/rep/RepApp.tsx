@@ -7,9 +7,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
-import { RepCustomer, RepInvoiceHit, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepReceipt } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
-import { dropQueued, flushQueue, newUuid, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
+import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
+import MyInvoices, { LIST_KEY } from "./MyInvoices";
 import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import MyProfile from "./MyProfile";
@@ -28,223 +29,30 @@ const nowCairo = () => {
   };
 };
 
-// 🔎 فواتيري القديمة: بالتاريخ (من / لحد) واسم العميل أو رقم الفاتورة، وكل واحدة «🖨️ إعادة طباعة» (نسخة)
-// My older invoices: by date (from / to) and customer name or invoice number; each with a reprint (marked "نسخة")
-function OldInvoices({ onReprint }: { onReprint: (r: RepReceipt) => void }) {
-  const today = nowCairo().date;
-  const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
-  const [from, setFrom] = useState(weekAgo);
-  const [to, setTo] = useState(today);
-  const [q, setQ] = useState("");
-  const [hits, setHits] = useState<RepInvoiceHit[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const search = async () => {
-    setBusy("search");
-    setError(null);
-    try {
-      const p = new URLSearchParams({ from, to, q: q.trim() });
-      setHits((await repFetch<{ invoices: RepInvoiceHit[] }>(`/api/rep/invoices?${p}`)).invoices);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "حصلت مشكلة");
-    } finally {
-      setBusy(null);
-    }
+// ✏️ فاتورة مستنية (لسه متبعتتش) ترجع للفورم زي ما اتعملت - an unsent invoice back into the form as it was made
+function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
+  const r = q.request;
+  const customer =
+    options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
+  const cart = Object.fromEntries(r.items.map((it) => [it.code, it.qty]));
+  const parts = (r.payments ?? []).filter((p) => p.amount > 0);
+  const base = { ...emptyDraft(), customer, cart };
+  const discount = {
+    discountMode: r.discountMode ?? "amount",
+    discount: r.discountValue ? String(r.discountValue) : r.discount ? String(r.discount) : "",
+    discountReason: "",
+    discountNote: r.discountReason ?? "",
+  } as const;
+  if (parts.length === 0) return { ...base, ...discount, pay: "credit" };
+  const total = q.receipt.total;
+  if (parts.length === 1 && Math.abs(parts[0].amount - total) < 0.01)
+    return { ...base, ...discount, pay: parts[0].method, partMethod: parts[0].method, target: parts[0].target ?? null, payRef: parts[0].ref ?? "" };
+  return {
+    ...base,
+    ...discount,
+    pay: "part",
+    parts: parts.map((p) => ({ method: p.method, target: p.target ?? null, amount: String(p.amount), ref: p.ref ?? "" })),
   };
-  const reprint = async (name: string) => {
-    setBusy(name);
-    try {
-      onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(name)}`)).receipt);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "حصلت مشكلة");
-    } finally {
-      setBusy(null);
-    }
-  };
-  const field = "h-12 w-full rounded-xl border border-cardBorder bg-background/60 px-3 text-[16px] text-white outline-none focus:border-brandOrange";
-  return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-card/80 p-4">
-      <p className="text-[18px] font-extrabold text-white">🔎 فواتير قديمة</p>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1 text-[13px] font-bold text-gray-400">
-          من
-          <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={`${field} font-numbers`} />
-        </label>
-        <label className="flex flex-col gap-1 text-[13px] font-bold text-gray-400">
-          لحد
-          <input type="date" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} className={`${field} font-numbers`} />
-        </label>
-      </div>
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && search()}
-        placeholder="اسم العميل أو رقم الفاتورة (اختياري)"
-        className={field}
-      />
-      <button type="button" disabled={busy === "search"} onClick={search} className="h-12 rounded-xl bg-brandBlue/90 text-[17px] font-extrabold text-white disabled:opacity-50">
-        {busy === "search" ? "بيدوّر…" : "🔎 دوّر"}
-      </button>
-      {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
-      {hits?.length === 0 && <p className="py-3 text-center text-gray-500">مفيش فواتير بالبحث ده</p>}
-      {hits?.map((inv) => (
-        <div key={inv.name} className={`flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 ${inv.cancelled ? "opacity-50" : ""}`}>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[16px] font-bold text-white">{inv.customerName}</p>
-            <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
-              {inv.name} · {inv.date} {inv.time}
-            </p>
-          </div>
-          <span className="font-numbers text-[16px] font-extrabold text-white">{money(inv.total)}</span>
-          {inv.cancelled ? (
-            <span className="text-[13px] font-bold text-statusRed">ملغية</span>
-          ) : (
-            <button type="button" disabled={busy === inv.name} onClick={() => reprint(inv.name)} className="h-10 shrink-0 rounded-lg border border-cardBorder px-2.5 text-[14px] font-bold text-gray-100 disabled:opacity-50">
-              🖨️ إعادة طباعة
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function TodayTab({ queue, onReprint, onRetry, onDrop }: { queue: QueuedInvoice[]; onReprint: (r: RepReceipt) => void; onRetry: () => void; onDrop: (uuid: string) => void }) {
-  const [data, setData] = useState<RepToday | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [asking, setAsking] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      setData(await repFetch<RepToday>("/api/rep/today"));
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "حصلت مشكلة");
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const reprint = async (name: string) => {
-    setBusy(name);
-    try {
-      onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(name)}`)).receipt);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "حصلت مشكلة");
-    } finally {
-      setBusy(null);
-    }
-  };
-  const cancel = async (name: string) => {
-    setBusy(name);
-    try {
-      await repFetch("/api/rep/cancel", { json: { name } });
-      setAsking(null);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "حصلت مشكلة");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
-  return (
-    <div className="flex flex-col gap-3">
-      {queue.length > 0 && (
-        <div className={`${card} border-statusAmber/50 flex flex-col gap-2`}>
-          <div className="flex items-center gap-2">
-            <p className="flex-1 text-[18px] font-extrabold text-statusAmber">⏳ مستنية تتبعت ({queue.length})</p>
-            <button type="button" onClick={onRetry} className="rounded-xl border border-cardBorder px-3 py-1.5 text-[15px] font-bold text-gray-200">
-              ابعت دلوقتي
-            </button>
-          </div>
-          {queue.map((q) => (
-            <div key={q.uuid} className="rounded-xl bg-background/60 px-3 py-2 flex flex-col gap-1">
-              <p className="flex justify-between gap-2 text-[16px] text-white">
-                <span className="truncate font-bold">{q.receipt.customerName}</span>
-                <span className="font-numbers">{money(q.receipt.total)}</span>
-              </p>
-              {q.status === "failed" ? (
-                <p className="text-[14px] text-statusRed">
-                  ⚠ ERPNext رفضها: {q.error}{" "}
-                  <button type="button" onClick={() => onDrop(q.uuid)} className="underline underline-offset-2 font-bold">
-                    امسحها
-                  </button>
-                </p>
-              ) : (
-                <p className="text-[14px] text-gray-400">هتتبعت لوحدها أول ما ERPNext يرد</p>
-              )}
-              <button type="button" onClick={() => onReprint(q.receipt)} className="self-start text-[14px] font-bold text-brandOrange underline underline-offset-2">
-                اطبع المؤقتة تاني
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {data && (
-        <div className={`${card} grid grid-cols-2 gap-2 text-center`}>
-          <div>
-            <p className="text-[14px] text-gray-400">فواتير</p>
-            <p className="font-numbers text-[26px] font-extrabold text-white">{data.totals.count}</p>
-          </div>
-          <div>
-            <p className="text-[14px] text-gray-400">الإجمالي</p>
-            <p className="font-numbers text-[26px] font-extrabold text-brandOrange">{money(data.totals.total)}</p>
-          </div>
-          <div>
-            <p className="text-[14px] text-gray-400">اتحصّل</p>
-            <p className="font-numbers text-[22px] font-extrabold text-statusGreen">{money(data.totals.paid)}</p>
-          </div>
-          <div>
-            <p className="text-[14px] text-gray-400">آجل</p>
-            <p className="font-numbers text-[22px] font-extrabold text-statusAmber">{money(data.totals.remaining)}</p>
-          </div>
-        </div>
-      )}
-      {error && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
-      {!data && !error && <p className="py-8 text-center text-gray-500">جاري التحميل…</p>}
-      {data?.invoices.length === 0 && <p className="py-8 text-center text-gray-500">لسه مفيش فواتير النهارده</p>}
-      {data?.invoices.map((inv) => (
-        <div key={inv.name} className={`${card} flex flex-col gap-2 ${inv.cancelled ? "opacity-50" : ""}`}>
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[18px] font-extrabold text-white">{inv.customerName}</p>
-              <p dir="ltr" className="text-end font-numbers text-[13px] text-gray-400">
-                {inv.name} · {inv.time}
-              </p>
-            </div>
-            <div className="text-end">
-              <p className="font-numbers text-[20px] font-extrabold text-white">{money(inv.total)}</p>
-              {inv.remaining > 0 && <p className="font-numbers text-[14px] text-statusAmber">باقي {money(inv.remaining)}</p>}
-            </div>
-          </div>
-          {inv.cancelled ? (
-            <p className="text-[15px] font-bold text-statusRed">ملغية</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy === inv.name} onClick={() => reprint(inv.name)} className="h-11 flex-1 rounded-xl border border-cardBorder bg-background/60 text-[16px] font-bold text-gray-100">
-                🖨️ إعادة طباعة
-              </button>
-              {inv.cancelRequested ? (
-                <span className="h-11 flex-1 rounded-xl bg-statusAmber/10 text-[15px] font-bold text-statusAmber flex items-center justify-center">طلب الإلغاء اتبعت</span>
-              ) : asking === inv.name ? (
-                <button type="button" disabled={busy === inv.name} onClick={() => cancel(inv.name)} className="h-11 flex-1 rounded-xl bg-statusRed text-[16px] font-extrabold text-white">
-                  متأكد؟ ابعت الطلب
-                </button>
-              ) : (
-                <button type="button" onClick={() => setAsking(inv.name)} className="h-11 flex-1 rounded-xl border border-statusRed/50 text-[16px] font-bold text-statusRed">
-                  طلب إلغاء
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      ))}
-      <OldInvoices onReprint={onReprint} />
-    </div>
-  );
 }
 
 export default function RepApp() {
@@ -264,6 +72,10 @@ export default function RepApp() {
   const [duplicate, setDuplicate] = useState<{ message: string; uuid: string } | null>(null);
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
+  // ✏️ بيعدل فاتورة مستنية (نفس الـ uuid = مفيش نسختين) - editing a waiting invoice (the same uuid = never two copies)
+  const [editing, setEditing] = useState<QueuedInvoice | null>(null);
+  const [deleting, setDeleting] = useState<QueuedInvoice | null>(null);
+  const [listVersion, setListVersion] = useState(0);
   const [install, setInstall] = useState<InstallEvent | null>(null);
   // شريط "ضيف التطبيق" اتقفل؟ (بيتفتكر على الموبايل) - the install banner dismissed? (remembered on the phone)
   const [installHidden, setInstallHidden] = useState(true);
@@ -328,11 +140,24 @@ export default function RepApp() {
     }
   }, []);
   const refreshQueue = useCallback(async () => setQueue(await queued()), []);
-  const flush = useCallback(async () => {
-    const r = await flushQueue();
-    await refreshQueue();
-    if (r.sent > 0) loadOptions();
-  }, [refreshQueue, loadOptions]);
+  // الطابور: لوحده = المستنية بس (لما النت يرجع / كل 30 ثانية)، "ابعت" = حتى اللي اترفضت
+  // The queue: on its own = waiting ones only (back online / every 30 s); "send" = refused ones too
+  const flush = useCallback(
+    async (manual?: { only?: string }) => {
+      const r = await flushQueue(manual ? { retryFailed: true, only: manual.only } : {});
+      await refreshQueue();
+      if (r.sent > 0) {
+        loadOptions();
+        setListVersion((v) => v + 1);
+      }
+      if (manual) {
+        if (r.sent > 0) setToast({ text: r.sent === 1 ? "✓ الفاتورة اتسجلت في ERPNext" : `✓ ${r.sent} فواتير اتسجلوا في ERPNext`, tone: "ok" });
+        else if (r.failed > 0) setToast({ text: "ERPNext رفضها — السبب مكتوب على الفاتورة", tone: "err" });
+        else if (r.left > 0) setToast({ text: "مفيش نت دلوقتي — هتتبعت لوحدها أول ما يرجع", tone: "err" });
+      }
+    },
+    [refreshQueue, loadOptions]
+  );
 
   useEffect(() => {
     // ⚡ فوري: آخر نسخة على الموبايل (العملاء والأسعار والمخزن) بتظهر على طول، والجديدة بتتجاب في الخلفية
@@ -345,7 +170,11 @@ export default function RepApp() {
     loadOptions();
     // البروفايل بيتجاب من بدري عشان يفتح على طول - the profile is prefetched so it opens at once
     fetchProfile("").catch(() => {});
-    refreshQueue().then(flush);
+    // 🧪 فواتير التجربة بتتمسح من الطابور الأول (مش بتتبعت أبدا) - test invoices are dropped first (never sent)
+    purgeTestInvoices()
+      .catch(() => 0)
+      .then(() => refreshQueue())
+      .then(() => flush());
     setOnline(navigator.onLine);
     const onNet = () => setOnline(navigator.onLine);
     window.addEventListener("offline", onNet);
@@ -357,12 +186,13 @@ export default function RepApp() {
       setInstall(e as InstallEvent);
     };
     const onOnline = () => flush();
+    const onTimer = () => flush();
     // تحديث في الخلفية: كل 5 دقايق ولما التطبيق يرجع قدامه - background refresh: every 5 min and when the app comes back
     const onVisible = () => document.visibilityState === "visible" && loadOptions();
     window.addEventListener("beforeinstallprompt", onPrompt);
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
-    const timer = setInterval(flush, 30_000);
+    const timer = setInterval(onTimer, 30_000);
     const refresh = setInterval(loadOptions, 5 * 60_000);
     return () => {
       window.removeEventListener("beforeinstallprompt", onPrompt);
@@ -396,9 +226,10 @@ export default function RepApp() {
 
   const save = async (confirmDuplicate = false, uuid?: string) => {
     if (!options || !draft.customer) return;
+    const edit = editing;
     const t = totalsOf(draft, options.products, options);
     const request = {
-      uuid: uuid ?? newUuid(),
+      uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
       items: t.lines.map((l) => ({ code: l.code, qty: l.qty })),
       paid: t.paid,
@@ -413,13 +244,22 @@ export default function RepApp() {
       discountReason: t.discount > 0 ? reasonOf(draft) || null : null,
       managerPin: draft.managerPin || null,
       confirmDuplicate,
-      createdAt: new Date().toISOString(),
+      createdAt: edit?.createdAt ?? new Date().toISOString(),
     };
     setSaving(true);
     setSaveError(null);
     try {
-      const r = await repFetch<{ receipt: RepReceipt; existing: boolean }>("/api/rep/invoice", { json: request });
-      takeStock(draft.cart);
+      // ابعت دلوقتي: طلب واحد، مهلة 15 ثانية - send now: one request, 15 s
+      const r = await repFetch<{ receipt: RepReceipt; existing: boolean }>("/api/rep/invoice", { json: request, timeoutMs: 15_000 });
+      if (edit) {
+        await dropQueued(edit.uuid);
+        await refreshQueue();
+        setEditing(null);
+        // كانت اتسجلت قبل كده (الرد كان ضاع): التعديل ما اتطبقش - it was already saved (the reply got lost): edit not applied
+        if (r.existing) setToast({ text: "الفاتورة دي كانت اتسجلت قبل كده — التعديل ما اتطبقش، اطلب تعديل من فواتيري", tone: "err" });
+      }
+      setListVersion((v) => v + 1);
+      if (!edit) takeStock(draft.cart);
       setReceipt({ r: r.receipt, auto: true });
       setDraft(emptyDraft());
       setBalance(undefined);
@@ -461,14 +301,22 @@ export default function RepApp() {
           companyName: options.companyName,
           thanks: options.thanks,
         };
-        await putQueued({ uuid: request.uuid, request: { ...request, confirmDuplicate: true }, receipt: temp, status: "waiting", tries: 0, createdAt: request.createdAt });
+        await putQueued({ uuid: request.uuid, request: { ...request, confirmDuplicate: true }, receipt: temp, status: "waiting", tries: edit?.tries ?? 0, createdAt: request.createdAt });
         await refreshQueue();
-        takeStock(draft.cart);
+        setEditing(null);
+        if (!edit) takeStock(draft.cart);
         setReceipt({ r: temp, auto: true });
         setDraft(emptyDraft());
         setBalance(undefined);
       } else {
-        setSaveError(e instanceof Error ? e.message : "حصلت مشكلة");
+        // ERPNext رد ورفض: السبب الحقيقي بالعربي، والفاتورة فاضلة في الفورم يصلحها. لو بيعدل مستنية = السبب بيتحفظ عليها
+        // ERPNext answered and refused: the real reason in Arabic; the invoice stays in the form to fix
+        const reason = e instanceof Error ? e.message : "حصلت مشكلة";
+        setSaveError(reason);
+        if (edit) {
+          await putQueued({ ...edit, request: { ...request, confirmDuplicate: true }, status: "failed", error: reason, tries: edit.tries + 1 }).catch(() => {});
+          await refreshQueue();
+        }
         if (e instanceof RepFetchError && e.status === 409) loadOptions();
       }
     } finally {
@@ -480,6 +328,7 @@ export default function RepApp() {
     // عملائه متفضلش على الموبايل لمندوب تاني - his customers never stay on the phone for another rep
     try {
       window.localStorage.removeItem(OPTIONS_KEY);
+      for (const k of Object.keys(window.localStorage)) if (k.startsWith(LIST_KEY)) window.localStorage.removeItem(k);
       forgetProfiles();
     } catch {}
     await fetch("/api/rep/login", { method: "DELETE" }).catch(() => {});
@@ -576,19 +425,44 @@ export default function RepApp() {
       <div key={tab} className="rep-tab-in">
       {tab === "new" &&
         (options ? (
-          <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
+          <>
+            {editing && (
+              <div className="mb-3 flex items-center gap-2 rounded-2xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2">
+                <p className="flex-1 text-[15px] font-extrabold text-sky-300">✏️ بتعدّل فاتورة مستنية — {editing.receipt.customerName}. «حفظ» = تتبعت وتتطبع</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(null);
+                    setDraft(emptyDraft());
+                    setSaveError(null);
+                    setTab("today");
+                  }}
+                  className="rounded-xl border border-cardBorder px-3 py-1.5 text-[14px] font-bold text-gray-200"
+                >
+                  إلغاء التعديل
+                </button>
+              </div>
+            )}
+            <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
+          </>
         ) : (
           <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
       {tab === "today" && (
-        <TodayTab
+        <MyInvoices
+          options={options}
           queue={queue}
+          refreshKey={listVersion}
           onReprint={(r) => setReceipt({ r, auto: false })}
-          onRetry={flush}
-          onDrop={async (uuid) => {
-            await dropQueued(uuid);
-            await refreshQueue();
+          onSend={(uuid) => flush({ only: uuid })}
+          onEdit={(q) => {
+            if (!options) return;
+            setEditing(q);
+            setDraft(draftFromQueued(q, options));
+            setSaveError(q.status === "failed" ? q.error ?? null : null);
+            setTab("new");
           }}
+          onDelete={setDeleting}
         />
       )}
       {tab === "profile" && customerQuery !== null && options && (
@@ -625,6 +499,40 @@ export default function RepApp() {
         </div>
       )}
 
+      {deleting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-[460px] rounded-2xl border border-statusRed/60 bg-card p-5 flex flex-col gap-4">
+            <p className="text-[19px] font-extrabold text-white">🗑️ تمسح الفاتورة دي؟</p>
+            <p className="text-[17px] text-gray-200">
+              {deleting.receipt.customerName} — <b className="font-numbers">{money(deleting.receipt.total)}</b> ج.م
+              <br />
+              <span className="text-[15px] text-gray-400">لسه متبعتتش لـ ERPNext، وهتتمسح من الموبايل خالص ومش هتتبعت.</span>
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setDeleting(null)} className="h-14 rounded-2xl border border-cardBorder text-[18px] font-bold text-gray-200">
+                لأ
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const d = deleting;
+                  setDeleting(null);
+                  await dropQueued(d.uuid);
+                  if (editing?.uuid === d.uuid) {
+                    setEditing(null);
+                    setDraft(emptyDraft());
+                  }
+                  await refreshQueue();
+                  setToast({ text: "🗑️ الفاتورة اتمسحت", tone: "ok" });
+                }}
+                className="h-14 rounded-2xl bg-statusRed text-white text-[18px] font-extrabold"
+              >
+                أيوه، امسحها
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {duplicate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-[460px] rounded-2xl border border-statusAmber/60 bg-card p-5 flex flex-col gap-4">

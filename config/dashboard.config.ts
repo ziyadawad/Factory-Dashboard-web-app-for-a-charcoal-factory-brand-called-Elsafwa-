@@ -1230,6 +1230,15 @@ export const dashboardConfig = {
       sessionDays: 30, // الدخول بيفضل 30 يوم - the login lasts 30 days
       pinMaxTries: 5, // رقم غلط 5 مرات = قفل - 5 wrong PINs = locked
       pinLockMinutes: 15,
+      // مركز التكلفة والفرع (Accounting Dimensions اللي ERPNext بقى طالبها) على الفاتورة والدفعة - زي فواتير عربيات
+      // المناديب اللي بتتعمل في ERPNext بإيدك. لو اتغيروا في ERPNext غيّرهم هنا
+      // Cost Center and Branch (dimensions ERPNext now requires) on the invoice and the payment, as on the van invoices
+      // made by hand in ERPNext. Change here if they change in ERPNext
+      costCenter: "تسويقية - تعبئة - AC",
+      branch: "مصنع التعبئة",
+      // فواتير تجربة متتبعتش لـ ERPNext أبدا (لو لسه في طابور موبايل): المندوب + العميل + الإجمالي + اتعملت قبل التاريخ ده
+      // Test invoices never sent to ERPNext (if still in a phone's queue): rep + customer + total + made before this time
+      blockedTestInvoices: [{ rep: "كريم عوض", customer: "احمد و محمد", total: 1060, madeBefore: "2026-12-07T00:00:00+02:00" }],
       duplicateMinutes: 2, // نفس المندوب + العميل + الأصناف + الإجمالي خلال دقيقتين = "متأكد؟" - same invoice within 2 min = confirm
       quickQty: [5, 10, 20], // أزرار الكمية السريعة - quick quantity buttons
       recentCustomers: 15, // عملاء المندوب الأخيرين فوق القايمة - the rep's recent customers on top
