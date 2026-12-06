@@ -7,7 +7,7 @@
 // number (from the existing APIs every home.refreshSeconds, only while this page is shown). No scrolling: tiles split
 // the space evenly and a short last row is centered
 
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { usePolling } from "@/lib/usePolling";
 import { formatNumber } from "@/lib/format";
 import { formatTons, summarize } from "@/lib/production-stats";
@@ -146,8 +146,24 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
   }, [dash, prod, sup, cust, wa]);
 }
 
-// ===== الكارت - a tile =====
-function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
+// ===== كارت بيتضغط (موجة + scale) - a pressable card (ripple + scale); also used by the month summary boxes =====
+export function PressCard({
+  color,
+  index,
+  href,
+  newTab,
+  onActivate,
+  className = "",
+  children,
+}: {
+  color: string;
+  index: number;
+  href: string;
+  newTab?: boolean;
+  onActivate: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
   const [pressed, setPressed] = useState(false);
   const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
   const ref = useRef<HTMLAnchorElement>(null);
@@ -162,6 +178,37 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
   };
   const up = () => setPressed(false);
 
+  return (
+    <a
+      ref={ref}
+      href={href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener" : undefined}
+      draggable={false}
+      onPointerDown={down}
+      onPointerUp={up}
+      onPointerLeave={up}
+      onPointerCancel={up}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        if (newTab) return; // التاب الجديد لازم يتفتح من الضغطة نفسها - a new tab must open from the tap itself
+        e.preventDefault();
+        onActivate();
+      }}
+      className={`lt-tile${pressed ? " is-pressed" : ""} ${className}`}
+      style={{ "--accent": color, "--i": index } as CSSProperties}
+    >
+      <span aria-hidden className="lt-glow" />
+      {ripples.map((r) => (
+        <span key={r.id} aria-hidden className="lt-ripple" style={{ left: r.x, top: r.y }} />
+      ))}
+      {children}
+    </a>
+  );
+}
+
+// ===== الكارت - a tile =====
+function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
   let number;
   if (tile.metric === "none") {
     number = <span className="lt-sub">{tile.newTab ? "بيفتح في تاب جديد ↗" : ""}</span>;
@@ -182,42 +229,20 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
   }
 
   return (
-    <a
-      ref={ref}
-      href={tile.href}
-      target={tile.newTab ? "_blank" : undefined}
-      rel={tile.newTab ? "noopener" : undefined}
-      draggable={false}
-      onPointerDown={down}
-      onPointerUp={up}
-      onPointerLeave={up}
-      onPointerCancel={up}
-      onContextMenu={(e) => e.preventDefault()}
-      onClick={(e) => {
-        if (tile.newTab) return; // التاب الجديد لازم يتفتح من الضغطة نفسها - a new tab must open from the tap itself
-        e.preventDefault();
-        onOpen(tile);
-      }}
-      className={`lt-tile${pressed ? " is-pressed" : ""}`}
-      style={{ "--accent": tile.color, "--i": index } as CSSProperties}
-    >
-      <span aria-hidden className="lt-glow" />
-      {ripples.map((r) => (
-        <span key={r.id} aria-hidden className="lt-ripple" style={{ left: r.x, top: r.y }} />
-      ))}
+    <PressCard color={tile.color} index={index} href={tile.href} newTab={tile.newTab} onActivate={() => onOpen(tile)}>
       <span className="lt-art">
         <TileArt art={tile.art} />
       </span>
       <span className="lt-title">{tile.title}</span>
       <span className="lt-number">{number}</span>
-    </a>
+    </PressCard>
   );
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
   const metrics = useHomeMetrics(active);
   const n = TILES.length;
-  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5;
+  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
   const rows = Math.max(1, Math.ceil(n / cols));
   return (
     <div className="lt-grid" style={{ "--cols": cols, "--rows": rows } as CSSProperties}>

@@ -1007,7 +1007,7 @@ export const dashboardConfig = {
   // صفحة البداية (الصفحة 1 في pages.list، و/home بيفتحها) - كروت كبيرة للمس، كل كارت بيفتح صفحة
   // The launcher (page 1 in pages.list; /home opens it) - big touch tiles, each opens a page
   // - tiles = الكروت بالترتيب (من اليمين، 4 في الصف). امسح سطر = الكارت يختفي والشبكة تتظبط لوحدها
-  // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury / &open=month-summary بيفتحوا اللوحة على طول)
+  // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury بيفتح لوحة الخزنة، و?view=month-summary = شاشة ملخص الشهر)
   // - art = الرسمة (attendance, stock, production, sales, wallets, treasury, charity, suppliers, customers,
   //   whatsapp, month, rep)، color = لون الكارت، newTab = يفتح في تاب جديد
   // - metric = الرقم الحي اللي تحت الاسم (من نفس الـ APIs، كل refreshSeconds): attendance, wood, production,
@@ -1029,9 +1029,7 @@ export const dashboardConfig = {
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
       { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
-      { id: "whatsapp", title: "أرشيف الواتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" },
-      { id: "month", title: "ملخص الشهر", href: "/?page=production&open=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
-      { id: "rep", title: "أبلكيشن المناديب", href: "/rep", art: "rep", color: "#06B6D4", metric: "none", newTab: true },
+      { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
   },
 

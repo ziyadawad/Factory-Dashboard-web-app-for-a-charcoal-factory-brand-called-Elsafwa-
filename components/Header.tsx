@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, ReactNode, RefObject } from "react";
-import { Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import { ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
 import { clearLaunchMark, hasLaunchMark, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
@@ -86,6 +86,7 @@ function PageDots({ current, count, titles, onPick }: { current: number; count: 
 // أيقونة كل صفحة حسب الـ id بتاعها - icon for each page id
 const PAGE_ICONS: Record<string, LucideIcon> = {
   home: House, // صفحة البداية - the launcher
+  month: ChartColumn, // شاشة ملخص الشهر - the month summary view
   main: UserCheck, // الحضور - attendance
   production: Factory,
   stock: Warehouse,
@@ -244,8 +245,9 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
       <div className="flex items-center gap-6">
         {spinLogo ? (
-          // صفحة البداية: اللوجو بيلف 360° ببطء ووراه نور برتقالي بيتنفس - the launcher: a slow 360° spin with a breathing glow
-          <span className="relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
+          // صفحة البداية: اللوجو بيلف حوالين نفسه (3D زي عملة على قاعدة) ووراه نور برتقالي بيتنفس
+          // The launcher: the logo turns around its vertical axis (3D, like a coin on a turntable) with a breathing glow
+          <span className="home-logo-stage relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
             <span aria-hidden className="home-logo-glow" />
             <img src="/logo.png" alt="الصفوة" className="home-logo relative" style={{ width: sizes.logoHeight, height: sizes.logoHeight }} />
           </span>

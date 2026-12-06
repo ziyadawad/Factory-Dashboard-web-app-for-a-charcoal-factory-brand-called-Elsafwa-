@@ -40,6 +40,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
 import LauncherPage from "@/components/home/LauncherPage";
+import MonthSummaryView from "@/components/home/MonthSummaryView";
+import type { SummaryBoxId } from "@/lib/month-summary-types";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 
@@ -282,6 +284,8 @@ export default function Dashboard() {
   // A page opened from a launcher tile: a cycle number (new on every open), null = no. While open the page holds still
   // like 📌 (without saving a pin) and alerts become small toasts; after home.returnSeconds untouched it goes home
   const [launch, setLaunch] = useState<number | null>(null);
+  // شاشة "ملخص الشهر" مفتوحة (من كارتها في صفحة البداية) - the "ملخص الشهر" view is open (from its launcher tile)
+  const [monthView, setMonthView] = useState(false);
   const locked = pinned || launch !== null;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
@@ -332,6 +336,7 @@ export default function Dashboard() {
   // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
   const goHome = useCallback(() => {
     setLaunch(null);
+    setMonthView(false);
     setTreasuryOpen(false);
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
@@ -354,6 +359,11 @@ export default function Dashboard() {
       window.setTimeout(() => {
         launchingRef.current = false;
         const url = new URL(tile.href, window.location.origin);
+        if (url.pathname === "/" && url.searchParams.get("view") === "month-summary") {
+          setMonthView(true);
+          setLaunch(Date.now());
+          return;
+        }
         if (url.pathname !== "/") {
           // صفحة تانية في الأبلكيشن (العملاء): الهيدر بتاعها بيعرف من العلامة - another route (customers): its header reads the mark
           setLaunchMark();
@@ -374,8 +384,38 @@ export default function Dashboard() {
   );
   // رجعنا لصفحة البداية بأي طريقة (النقط / الأسهم) = خلاص - back on the launcher by any means = launch over
   useEffect(() => {
-    if (pageId === HOME_PAGE_ID && launch !== null) setLaunch(null);
-  }, [pageId, launch]);
+    if (pageId === HOME_PAGE_ID && launch !== null && !monthView) setLaunch(null);
+  }, [pageId, launch, monthView]);
+  // أي تقليب صفحة بيقفل شاشة ملخص الشهر - any page switch closes the month summary view
+  useEffect(() => setMonthView(false), [pageIndex, switchCount]);
+  // مربع في ملخص الشهر: بيفتح صفحته (والـ 60 ثانية بتبدأ من الأول) - a summary box opens its page (the 60 s restart)
+  const openFromSummary = useCallback(
+    (id: SummaryBoxId) => {
+      if (id === "customers") {
+        setLaunchMark();
+        router.push("/customers");
+        return;
+      }
+      const target: Record<Exclude<SummaryBoxId, "customers">, string> = {
+        sales: "sales",
+        collection: "sales",
+        production: "production",
+        stock: "stock",
+        treasury: "main",
+        wallets: "wallets",
+        suppliers: "suppliers",
+        charity: "charity",
+        attendance: "main",
+      };
+      const index = PAGES.findIndex((p) => p.id === target[id]);
+      if (index < 0) return;
+      setMonthView(false);
+      changePage(index, 1);
+      if (id === "treasury") setTreasuryOpen(true);
+      setLaunch(Date.now());
+    },
+    [changePage, router]
+  );
 
   // التنبيه: لو الصفحة مش متثبتة يروح لصفحة الإنتاج (والتقليب بيكمل بعده). لو متثبتة (📌) بيفضل مكانه:
   // الصوت بيشتغل وتوست صغير في الركن، والضغط عليه بيروح لصفحة الإنتاج
@@ -729,7 +769,7 @@ export default function Dashboard() {
         pinned={pinned}
         waMuted={waMuted}
         isConnected={isConnected}
-        page={PAGES[pageIndex]}
+        page={monthView ? { id: "month", title: "ملخص الشهر" } : PAGES[pageIndex]}
         pageNumber={pageIndex + 1}
         pageCount={PAGES.length}
         pageTitles={PAGES.map((p) => p.title)}
@@ -807,11 +847,16 @@ export default function Dashboard() {
       />
 
       <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
+        {monthView && (
+          <div className="absolute inset-0 z-[5] p-4">
+            <MonthSummaryView onOpenBox={openFromSummary} />
+          </div>
+        )}
         {data || pageId === HOME_PAGE_ID ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className="relative h-full">
             {PAGES.map((page, index) => {
-              const active = index === pageIndex;
+              const active = index === pageIndex && !monthView;
               return (
                 <div
                   key={page.id}
