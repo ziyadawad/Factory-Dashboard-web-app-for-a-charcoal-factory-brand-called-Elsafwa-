@@ -9,6 +9,10 @@ import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import SackArt from "@/components/prices/SackArt";
 
+// ثابتة من الـ CDN: الأسعار بتتجاب بطلبات ERPNext "no-store" اللي كانت بتخلي الصفحة تتعمل مع كل فتحة، فـ force-static
+// + تتجدد كل 10 دقايق - static from the CDN: the ERPNext price requests are "no-store", which made the page render on
+// every visit, so force-static + refresh every 10 minutes
+export const dynamic = "force-static";
 export const revalidate = 600;
 const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
