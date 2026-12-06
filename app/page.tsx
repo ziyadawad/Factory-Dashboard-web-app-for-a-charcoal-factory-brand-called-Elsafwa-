@@ -63,10 +63,11 @@ const PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false
 
 // الصفحة الجاية في التقليب التلقائي: بيعدي الصفحات اللي inRotation: false (بتتفتح بالأسهم والنقط بس)
 // The next page for auto-rotation: skips inRotation: false pages (those open by arrows / dots only)
+// والصفحة 1 (الرئيسية) عمرها ما بتدخل التقليب: 2 → 3 → … → 9 → 2 - the launcher (page 1) is never in the cycle
 function nextInRotation(from: number): number {
   for (let step = 1; step <= PAGES.length; step++) {
     const index = (from + step) % PAGES.length;
-    if (PAGES[index].inRotation !== false) return index;
+    if (PAGES[index].inRotation !== false && PAGES[index].id !== HOME_PAGE_ID) return index;
   }
   return from;
 }
@@ -76,6 +77,9 @@ const TREASURY_ACCOUNT_NUMBER = treasuryField.source === "erp" ? treasuryField.a
 
 // مفتاح حفظ تثبيت الصفحة - localStorage key for the page pin
 const PIN_KEY = "elsafwa:pinned";
+// الوضع بعد الريفريش: "home" = على الرئيسية (أو صفحة مفتوحة من كارت فيها)، "rotate" = التقليب شغال من الصفحة 2+
+// The mode after a reload: "home" = on the launcher (or a page opened from its tile), "rotate" = rotating from page 2+
+const MODE_KEY = "elsafwa:mode";
 // 🔕 كتم تنبيهات الواتساب على الشاشة دي (تنبيه الطرحة مش بيتأثر) - WhatsApp alerts muted on this screen (kiln alerts unaffected)
 const WA_MUTE_KEY = "elsafwa:wa-muted";
 // الإضاءة الخفيفة ورا الكروت - ambient light settings
@@ -207,7 +211,24 @@ export default function Dashboard() {
   const [direction, setDirection] = useState<1 | -1>(1);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const prevPageRef = useRef(0);
-  useEffect(() => setPageIndex(pageFromUrl()), []);
+  // بعد الريفريش: لو كنا على الرئيسية (أو صفحة من كارت) نرجع للرئيسية، ولو التقليب كان شغال نكمل من الصفحة اللي في
+  // اللينك. صفحة متثبتة (📌) بتفضل زي ما هي - after a reload: launcher mode = back to the launcher; rotating = continue
+  // from the page in the URL. A pinned page stays as it is
+  useEffect(() => {
+    let index = pageFromUrl();
+    try {
+      const home = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
+      const mode = window.localStorage.getItem(MODE_KEY);
+      const pin = window.localStorage.getItem(PIN_KEY) === "1";
+      if (home >= 0 && mode === "home" && !pin && index !== home) {
+        index = home;
+        const url = new URL(window.location.href);
+        url.searchParams.set("page", HOME_PAGE_ID);
+        window.history.replaceState(null, "", url);
+      }
+    } catch {}
+    setPageIndex(index);
+  }, []);
   // لوحة تفاصيل مفتوحة = التقليب واقف (والأسهم كمان) - a details panel is open: rotation (and arrow keys) paused
   const [salesDetailsOpen, setSalesDetailsOpen] = useState(false);
   // تفاصيل حدث من "اللي بيحصل دلوقتي" مفتوحة - an activity event's details are open
@@ -288,7 +309,9 @@ export default function Dashboard() {
   const [monthView, setMonthView] = useState(false);
   // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
   const [askDone, setAskDone] = useState(false);
-  const locked = pinned || launch !== null;
+  // الرئيسية = ثابتة لوحدها (من غير 📌) والتنبيهات توست - the launcher holds still by itself (no 📌), alerts become toasts
+  const onLauncher = pageId === HOME_PAGE_ID && !monthView;
+  const locked = pinned || launch !== null || pageId === HOME_PAGE_ID;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
@@ -329,6 +352,18 @@ export default function Dashboard() {
     url.searchParams.set("page", PAGES[index]?.id ?? String(index + 1));
     window.history.replaceState(null, "", url);
   }, []);
+
+  // تنقل بإيد (الأسهم / النقط / الكيبورد / السحب): مش "فتحة من كارت"، فمفيش رجوع تلقائي للرئيسية — التقليب بيشتغل
+  // Manual navigation (arrows / dots / keys / swipe): not a tile launch, so no auto-return home — rotation runs
+  const navigate = useCallback(
+    (index: number, dir: 1 | -1 = 1) => {
+      setLaunch(null);
+      setMonthView(false);
+      setAskDone(false);
+      changePage(index, dir);
+    },
+    [changePage]
+  );
 
   // ===== صفحة البداية - the launcher =====
   const router = useRouter();
@@ -385,6 +420,12 @@ export default function Dashboard() {
     },
     [changePage, router]
   );
+  // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MODE_KEY, pageId === HOME_PAGE_ID || launch !== null || monthView ? "home" : "rotate");
+    } catch {}
+  }, [pageId, launch, monthView]);
   // رجعنا لصفحة البداية بأي طريقة (النقط / الأسهم) = خلاص - back on the launcher by any means = launch over
   useEffect(() => {
     if (pageId === HOME_PAGE_ID && launch !== null && !monthView) setLaunch(null);
@@ -468,12 +509,16 @@ export default function Dashboard() {
     if (!spot || whatsappIndex < 0 || !pinnedRef.current || pageIndexRef.current === whatsappIndex) return;
     if (toastedWa.current === spot.card.key) return;
     toastedWa.current = spot.card.key;
+    const last = [...spot.card.messages].reverse().find((m) => !m.deleted);
+    const preview = last?.text?.trim() || (last?.media ? (last.type === "image" ? "📷 صورة" : last.type === "audio" || last.type === "voice" ? "🎤 رسالة صوتية" : last.type === "video" ? "🎬 فيديو" : "📎 ملف") : "");
     addToast({
       icon: "💬",
-      title: `رسالة جديدة في ${spot.card.group.name}`,
-      sub: spot.card.sender,
+      title: spot.card.sender || "رسالة جديدة",
+      sub: spot.card.group.name,
+      preview: spot.card.messages.length > 1 ? `${preview}${preview ? " · " : ""}+${spot.card.messages.length - 1} رسايل` : preview,
+      kind: "wa",
       color: "#25D366",
-      onGo: () => changePage(whatsappIndex, 1),
+      onGo: () => navigate(whatsappIndex, 1),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waKey]);
@@ -501,11 +546,11 @@ export default function Dashboard() {
       const target = e.target as HTMLElement | null;
       if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       e.preventDefault();
-      changePage((pageIndex + step + PAGES.length) % PAGES.length, step);
+      navigate((pageIndex + step + PAGES.length) % PAGES.length, step);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pageIndex, paused, changePage]);
+  }, [pageIndex, paused, navigate]);
 
   // التقليب التلقائي: كل صفحة بمدتها - auto rotate, each page for its own duration
   // (the timer restarts after every switch, manual or automatic)
@@ -749,7 +794,7 @@ export default function Dashboard() {
       )}
 
       <Header
-        pinned={pinned}
+        pinned={pinned && !onLauncher}
         waMuted={waMuted}
         isConnected={isConnected}
         page={monthView ? { id: "month", title: "ملخص الشهر" } : PAGES[pageIndex]}
@@ -822,9 +867,9 @@ export default function Dashboard() {
             )}
           </>
         }
-        onPageChange={changePage}
+        onPageChange={navigate}
         besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
-        nav={<PageNav pages={PAGES} current={pageIndex} onChange={changePage} pinned={pinned} onTogglePin={togglePin} />}
+        nav={<PageNav pages={PAGES} current={pageIndex} onChange={navigate} pinned={pinned} onTogglePin={togglePin} showPin={!onLauncher} />}
         launch={
           launch === null
             ? null

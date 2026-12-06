@@ -11,11 +11,12 @@ interface PageNavProps {
   // تثبيت الصفحة: التقليب التلقائي واقف والأسهم لسه شغالة - pin: auto-rotation stopped, the arrows still work
   pinned: boolean;
   onTogglePin: () => void;
+  showPin?: boolean; // الرئيسية ثابتة لوحدها فالدبوس مستخبي - hidden on the launcher (it holds still by itself)
 }
 
 // أسهم التنقل بين الصفحات فوق بعض (▲ اللي فاتت، ▼ الجاية، وبتلف) وجنبها زرار التثبيت
 // Page navigation arrows stacked (▲ previous, ▼ next, wrapping around) with the pin button beside them
-export default function PageNav({ pages, current, onChange, pinned, onTogglePin }: PageNavProps) {
+export default function PageNav({ pages, current, onChange, pinned, onTogglePin, showPin = true }: PageNavProps) {
   const sizes = dashboardConfig.sizes.pageNav;
   const count = pages.length;
   if (count < 2) return null;
@@ -41,6 +42,7 @@ export default function PageNav({ pages, current, onChange, pinned, onTogglePin 
       </div>
 
       {/* زرار التثبيت: برتقالي وهو شغال - pin button, orange while active */}
+      {showPin && (
       <button
         onClick={onTogglePin}
         className={
@@ -53,6 +55,7 @@ export default function PageNav({ pages, current, onChange, pinned, onTogglePin 
       >
         <Pin className={pinned ? "fill-current" : ""} style={{ width: sizes.iconSize, height: sizes.iconSize }} />
       </button>
+      )}
     </div>
   );
 }
