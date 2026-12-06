@@ -503,15 +503,16 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth): Promise<H
     if (r.newBalance !== null) row(r.balanceNote ?? "رصيد العميل بعد", nf(r.newBalance), 20, 800);
   }
   line();
-  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 35 مم (8 نقط للمللي) في النص، بهامش أبيض - a QR to our products & prices page:
-  // about 35 mm (8 dots per mm), centered, with a white quiet zone
+  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 25 مم (8 نقط للمللي = 200 نقطة) في النص، تصحيح M وهامش أبيض 4 خانات فوق وتحت
+  // A QR to our products & prices page: about 25 mm (8 dots per mm = 200 dots), centered, error correction M and a
+  // 4-module white quiet zone above and below
   const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
   const n = qr.modules.size;
-  const cell = Math.max(3, Math.round(280 / n));
+  const cell = Math.max(4, Math.round(200 / n));
   const qx = Math.round((W - cell * n) / 2);
-  y += cell * 2;
+  y += cell * 3;
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
-  y += cell * n + cell * 2;
+  y += cell * n + cell * 3;
   center("امسح وشوف منتجاتنا وأسعارنا", 20, 800);
   line();
   center(r.thanks, 24, 800);

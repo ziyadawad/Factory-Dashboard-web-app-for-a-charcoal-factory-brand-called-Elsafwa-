@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // 🖼️ صور /prices (WebP صغيرة، اسمها بيتغير لو اتغيرت) بتتكاش سنة في الـ CDN والمتصفح - cached for a year (immutable)
+  async headers() {
+    return [{ source: "/prices/:file(.+\\.webp)", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] }];
+  },
   // exceljs (كشوف Excel) بيتحمّل من node_modules على السيرفر من غير bundling - loaded from node_modules, not bundled
   experimental: {
     serverComponentsExternalPackages: ["exceljs"],

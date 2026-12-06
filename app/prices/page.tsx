@@ -3,12 +3,19 @@
 // "Our products & prices": a public page (no login, read only) opened by the QR on every receipt. Products with photos,
 // sizes and selling-price-list prices — no stock, costs, customers or secrets. Static, refreshed every 10 minutes
 import type { Metadata, Viewport } from "next";
+import Image from "next/image";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
+import { PRICE_IMAGES } from "@/lib/prices-images";
+import SackArt from "@/components/prices/SackArt";
 
 export const revalidate = 600;
 const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
+const SACKS = dashboardConfig.prices.sacks;
+const LOGO = PRICE_IMAGES.logo;
+// صورة المنتج المتظبطة (WebP صغيرة + blur) من مسار الصورة الأصلية - the optimized image for a product's original path
+const imageOf = (path: string | null) => (path ? PRICE_IMAGES[path.split("/").pop()!.replace(/\.\w+$/, "")] ?? null : null);
 
 export const metadata: Metadata = {
   title: `${COMPANY} — منتجاتنا وأسعارنا`,
@@ -39,10 +46,9 @@ export default async function PricesPage() {
       <header className="pr-head">
         <span className="pr-logo-stage">
           <span className="pr-logo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/logo-round.png" alt="الصفوة" className="pr-logo-face" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/logo-round.png" alt="" aria-hidden className="pr-logo-face pr-logo-back" />
+            {/* اللوجو WebP صغير ومتحمّل من الأول (priority = preload) - a small preloaded WebP logo */}
+            <Image src={LOGO.src} width={LOGO.width} height={LOGO.height} alt="الصفوة" priority unoptimized className="pr-logo-face" />
+            <Image src={LOGO.src} width={LOGO.width} height={LOGO.height} alt="" aria-hidden unoptimized className="pr-logo-face pr-logo-back" />
           </span>
         </span>
         <h1 className="pr-title">{COMPANY}</h1>
@@ -56,12 +62,15 @@ export default async function PricesPage() {
           {products.map((p, i) => (
             <article key={p.name} className="pr-card" style={{ animationDelay: `${i * 70}ms` }}>
               <div className="pr-photo">
-                {p.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.image} alt={p.name} loading={i < 2 ? "eager" : "lazy"} />
-                ) : (
-                  <span className="pr-photo-ph">🔥</span>
-                )}
+                {(() => {
+                  const img = imageOf(p.image);
+                  // أول 3 فوق الشاشة = preload؛ الباقي بيتحمل بدري والـ blur مكانه لحد ما يوصل - the first 3 are preloaded
+                  return img ? (
+                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                  ) : (
+                    <span className="pr-photo-ph">🔥</span>
+                  );
+                })()}
               </div>
               <div className="pr-info">
                 <h2 className="pr-name">{p.name}</h2>
@@ -80,6 +89,37 @@ export default async function PricesPage() {
             </article>
           ))}
         </section>
+      )}
+
+      {SACKS.length > 0 && (
+        <>
+          <h2 className="pr-section">🛍️ شكاير</h2>
+          <section className="pr-grid">
+            {SACKS.map((sack, i) => (
+              <article key={`${sack.name}-${sack.price}`} className="pr-card" style={{ animationDelay: `${(i + 5) * 70}ms` }}>
+                <div className="pr-photo pr-photo-art" style={{ background: `radial-gradient(circle at 50% 40%, ${sack.accent}44, ${sack.accent}08 70%)` }}>
+                  <SackArt accent={sack.accent} id={`s${i}`} />
+                </div>
+                <div className="pr-info">
+                  <h3 className="pr-name">{sack.name}</h3>
+                  {sack.grade && (
+                    <p className="pr-grade" style={{ color: sack.accent, borderColor: `${sack.accent}88`, background: `${sack.accent}1f` }}>
+                      {sack.grade}
+                    </p>
+                  )}
+                  <ul className="pr-units">
+                    <li>
+                      <span className="pr-unit">الشكارة</span>
+                      <b className="pr-price">
+                        <span className="font-numbers">{money(sack.price)}</span> <small>ج.م</small>
+                      </b>
+                    </li>
+                  </ul>
+                </div>
+              </article>
+            ))}
+          </section>
+        </>
       )}
 
       <footer className="pr-foot">

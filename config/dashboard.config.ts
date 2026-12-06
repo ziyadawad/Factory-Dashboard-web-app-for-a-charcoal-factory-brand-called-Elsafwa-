@@ -1132,6 +1132,20 @@ export const dashboardConfig = {
     sizes: { "ربع كيلو": "250 جرام", "نص كيلو": "500 جرام", كيلو: "1 كيلو", "2 كيلو": "2 كيلو", "3 كيلو": "3 كيلو" } as Record<string, string>,
   },
 
+  // 💰 أسعار يدوية في صفحة /prices (مش من ERPNext). sacks = قسم "شكاير" تحت الباكتات: name، price (ج.م)، grade =
+  // كلمة صغيرة تحت الاسم تفرق بين الأنواع (ناعم / خشن / مكمورة…، فاضية = مش بتظهر)، accent = لون الشكارة في الرسمة
+  // Manual prices on /prices (not from ERPNext). sacks = the "شكاير" section under the packets: name, price (EGP),
+  // grade = a small sub-label telling types apart (empty = hidden), accent = the sack color in the drawing
+  prices: {
+    sacks: [
+      { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },
+      { name: "شكارة مانجو", price: 575, grade: "", accent: "#F5B800" },
+      // ⚠ البرتقال: اكتب الدرجة لكل سعر (500 / 600) - orange: fill in the grade for each price
+      { name: "شكارة برتقال", price: 500, grade: "", accent: "#F97316" },
+      { name: "شكارة برتقال", price: 600, grade: "", accent: "#EA580C" },
+    ] as { name: string; price: number; grade: string; accent: string }[],
+  },
+
   sales: {
     cacheSeconds: 60, // البيانات بتتجاب من ERPNext مرة كل 60 ثانية بالكتير - fetch from ERPNext at most once per 60s
     monthlyTarget: 1000, // تارجت الشهر لكل مندوب بالباكت (تقدر تغيره لمندوب لوحده بـ target) - monthly target per rep (packets)
