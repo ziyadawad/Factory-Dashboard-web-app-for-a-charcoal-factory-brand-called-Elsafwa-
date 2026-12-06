@@ -10,6 +10,7 @@ import { useId } from "react";
 import MoneyIllustration from "@/components/MoneyIllustration";
 import KilnIllustration from "@/components/KilnIllustration";
 import VanIllustration from "@/components/VanIllustration";
+import FactoryIllustration from "@/components/FactoryIllustration";
 import { BankTransferArt, CashWalletArt } from "@/components/WalletsSection";
 import { PlasticRollIcon } from "@/components/SuppliersPage";
 
@@ -127,7 +128,7 @@ function CharityArt() {
 }
 
 // الموردين: كومة خشب + رول البلاستيك (نفس أيقونة صفحة الموردين) - suppliers: a log pile + the plastic roll icon
-function SuppliersArt() {
+function SuppliersArt({ roll = true }: { roll?: boolean }) {
   const id = useUid();
   const Log = ({ x, y }: { x: number; y: number }) => (
     <g>
@@ -150,9 +151,11 @@ function SuppliersArt() {
       <Log x={40} y={88} />
       <Log x={24} y={68} />
       <Log x={36} y={48} />
-      <g transform="translate(92 52) scale(1.45)">
-        <PlasticRollIcon size={32} />
-      </g>
+      {roll && (
+        <g transform="translate(92 52) scale(1.45)">
+          <PlasticRollIcon size={32} />
+        </g>
+      )}
     </svg>
   );
 }
@@ -280,6 +283,118 @@ function RepAppArt() {
   );
 }
 
+// مفتاح ربط صغير (شارة صيانة) - a small wrench badge (maintenance)
+function WrenchBadge({ x, y, r = 17 }: { x: number; y: number; r?: number }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r={r} fill="#F59E0B" stroke="#FEF3C7" strokeWidth="2" />
+      <g transform={`rotate(-45) scale(${r / 17})`}>
+        <rect x="-2.6" y="-4" width="5.2" height="15" rx="2.2" fill="#1F2937" />
+        <path d="M-7 -6 a7.5 7.5 0 1 0 14 0 l-3.5 0 l0 3 l-7 0 l0 -3 z" fill="#1F2937" />
+      </g>
+    </g>
+  );
+}
+
+// خشب مستهلك: كومة خشب والنار طالعة منها - wood used: a log pile with flames rising from it
+function FireLogsArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <radialGradient id={`${id}-f`} cx="50%" cy="85%" r="75%">
+          <stop offset="0%" stopColor="#FFE08A" />
+          <stop offset="45%" stopColor="#FF8A00" />
+          <stop offset="100%" stopColor="#D61F1F" />
+        </radialGradient>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#B7793F" />
+          <stop offset="1" stopColor="#5B3A1E" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="70" cy="104" rx="52" ry="4.5" fill="#000" opacity="0.35" />
+      <path className="lt-flame" d="M70 8 C84 30 98 40 92 62 C88 76 78 82 70 82 C58 82 46 74 46 60 C46 46 58 42 58 28 C64 36 66 40 66 46 C72 36 72 22 70 8 Z" fill={`url(#${id}-f)`} />
+      <path d="M70 46 C76 56 80 62 76 72 C73 78 67 78 64 74 C60 68 64 60 70 46 Z" fill="#FFF3C4" opacity="0.9" />
+      <g transform="rotate(-14 70 90)">
+        <rect x="22" y="80" width="96" height="16" rx="8" fill={`url(#${id}-b)`} />
+        <ellipse cx="118" cy="88" rx="6" ry="8" fill="#E8B47A" stroke="#8B5A2B" />
+      </g>
+      <g transform="rotate(14 70 90)">
+        <rect x="22" y="80" width="96" height="16" rx="8" fill={`url(#${id}-b)`} />
+        <ellipse cx="22" cy="88" rx="6" ry="8" fill="#E8B47A" stroke="#8B5A2B" />
+      </g>
+    </svg>
+  );
+}
+
+// صيانة عربيات: عربية المندوب + مفتاح - vehicle maintenance: the rep van + a wrench
+function VehicleArt() {
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <g transform="translate(14 0)">
+        <VanIllustration number="" color="#2F80ED" width={104} />
+      </g>
+      <WrenchBadge x={116} y={84} />
+    </svg>
+  );
+}
+
+// صيانة مصنع: المصنع + مفتاح - factory maintenance: the factory + a wrench
+function FactoryArt() {
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <svg x="6" y="4" width="118" height="94" viewBox="0 0 100 80">
+        <FactoryIllustration color="#F59E0B" />
+      </svg>
+      <WrenchBadge x={118} y={84} />
+    </svg>
+  );
+}
+
+// رواتب: ظرف مرتب طالع منه فلوس - salaries: a pay envelope with notes sticking out
+function SalaryArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-n`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#4ADE80" />
+          <stop offset="1" stopColor="#15803D" />
+        </linearGradient>
+        <linearGradient id={`${id}-e`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FDE68A" />
+          <stop offset="1" stopColor="#D97706" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="70" cy="104" rx="52" ry="4.5" fill="#000" opacity="0.35" />
+      <rect x="34" y="14" width="62" height="34" rx="5" fill={`url(#${id}-n)`} transform="rotate(-10 65 31)" />
+      <rect x="44" y="10" width="62" height="34" rx="5" fill={`url(#${id}-n)`} stroke="#0F5132" transform="rotate(6 75 27)" />
+      <circle cx="75" cy="28" r="8" fill="#DCFCE7" opacity="0.5" />
+      <rect x="20" y="40" width="100" height="60" rx="8" fill={`url(#${id}-e)`} />
+      <path d="M20 46 L70 76 L120 46" fill="none" stroke="#92400E" strokeWidth="2.5" strokeLinejoin="round" />
+      <rect x="54" y="80" width="32" height="12" rx="6" fill="#92400E" opacity="0.85" />
+      <text x="70" y="89.5" textAnchor="middle" fontSize="9" fontWeight={800} fill="#FEF3C7">مرتب</text>
+    </svg>
+  );
+}
+
+// مصروفات: فاتورة طويلة وسهم أحمر نازل - expenses: a long receipt with a red arrow going down
+function ExpensesArt() {
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <ellipse cx="70" cy="104" rx="46" ry="4.5" fill="#000" opacity="0.35" />
+      <path d="M34 6 h62 v90 l-7.75 -5 -7.75 5 -7.75 -5 -7.75 5 -7.75 -5 -7.75 5 -7.75 -5 -7.75 5 z" fill="#F8FAFC" />
+      <rect x="42" y="16" width="30" height="6" rx="3" fill="#EF4444" />
+      <path d="M42 34 h46 M42 44 h38 M42 54 h46 M42 64 h30" stroke="#94A3B8" strokeWidth="3" strokeLinecap="round" />
+      <path d="M42 78 h46" stroke="#0F172A" strokeWidth="3.5" strokeLinecap="round" />
+      <g transform="translate(108 66)">
+        <circle r="18" fill="#EF4444" stroke="#FEE2E2" strokeWidth="2" />
+        <path d="M0 -9 v16 M-7 1 l7 7 7 -7" fill="none" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
+  );
+}
+
 // الرسمة حسب id الكارت (أو art في الكونفج) - the drawing for a tile id (or its config `art`)
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
@@ -307,6 +422,18 @@ export default function TileArt({ art }: { art: string }) {
       return <MonthArt />;
     case "rep":
       return <RepAppArt />;
+    case "logs":
+      return <SuppliersArt roll={false} />;
+    case "fire":
+      return <FireLogsArt />;
+    case "vehicle":
+      return <VehicleArt />;
+    case "factory":
+      return <FactoryArt />;
+    case "salary":
+      return <SalaryArt />;
+    case "expenses":
+      return <ExpensesArt />;
     default:
       return <MonthArt />;
   }

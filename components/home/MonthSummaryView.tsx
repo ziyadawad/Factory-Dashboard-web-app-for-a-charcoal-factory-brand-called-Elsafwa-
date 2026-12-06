@@ -1,30 +1,35 @@
 "use client";
 
-// شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): 10 مربعات (5 × 2) لكل قسم رقم كبير وسطرين ونسبة عن
-// الشهر اللي فات، ومنتقي شهر. البيانات من /api/month-summary (كاش 5 دقايق). الضغط على مربع بيفتح صفحته
-// The "ملخص الشهر" view (from the launcher tile): 10 boxes (5 x 2), each with a big number, two lines and a trend vs
-// last month, plus a month picker. Data from /api/month-summary (5 min cache). Tapping a box opens its page
-import { useState, type CSSProperties } from "react";
+// شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): دواير كبيرة متحركة (حلقة بتتملي + الرقم بيعد) لكل رقم،
+// ومجموعة دواير صغيرة لرصيد الخشب بالنوع. منتقي شهر، ومفيش ضغط على الدواير. البيانات من /api/month-summary (كاش 5 دقايق)
+// The "ملخص الشهر" view (from the launcher tile): big animated circles (a filling ring + a counting number), one per
+// figure, and a group of small circles for the wood stock by type. A month picker; the circles aren't tappable.
+// Data from /api/month-summary (5 min cache)
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import useSWR from "swr";
 import MonthPicker from "@/components/customers/MonthPicker";
-import { formatNumber, formatTime12 } from "@/lib/format";
+import { formatTime12 } from "@/lib/format";
 import { currentMonth } from "@/lib/month";
-import type { MonthSummary, SummaryBox, SummaryBoxId } from "@/lib/month-summary-types";
-import { PressCard } from "./LauncherPage";
+import type { CircleId, MonthSummary, SummaryCircle } from "@/lib/month-summary-types";
 import TileArt from "./TileArt";
 
-const BOXES: { id: SummaryBoxId; title: string; art: string; color: string }[] = [
-  { id: "sales", title: "المبيعات", art: "sales", color: "#38BDF8" },
-  { id: "collection", title: "التحصيل والمديونية", art: "rep", color: "#06B6D4" },
-  { id: "production", title: "الإنتاج", art: "production", color: "#3B82F6" },
-  { id: "stock", title: "المخازن", art: "stock", color: "#C8873A" },
-  { id: "treasury", title: "الخزنة الرئيسية", art: "treasury", color: "#22C55E" },
-  { id: "wallets", title: "الخزن والمحافظ", art: "wallets", color: "#A78BFA" },
-  { id: "suppliers", title: "الموردين", art: "suppliers", color: "#F59E0B" },
-  { id: "charity", title: "الصدقات", art: "charity", color: "#EC4899" },
-  { id: "attendance", title: "الحضور", art: "attendance", color: "#FF7A00" },
-  { id: "customers", title: "العملاء", art: "customers", color: "#14B8A6" },
+// الحلقة بتتملي على قد الرقم مقارنة بنفس الفترة الشهر اللي فات (أكتر منها = مليانة) - the ring fills relative to last month
+const CIRCLES: { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number }[] = [
+  { id: "packets", title: "باكت مبيوع الشهر", unit: "باكت", art: "stock", color: "#FF7A00" },
+  { id: "salesValue", title: "قيمة المبيعات", unit: "ج.م", art: "sales", color: "#38BDF8" },
+  { id: "collected", title: "المحصّل الشهر ده", unit: "ج.م", art: "treasury", color: "#22C55E" },
+  { id: "production", title: "إنتاج الشهر", unit: "طن فحم", art: "production", color: "#3B82F6", decimals: 2 },
+  { id: "woodIn", title: "خشب وارد", unit: "طن", art: "logs", color: "#C8873A", decimals: 1 },
+  { id: "woodUsed", title: "خشب مستهلك", unit: "طن", art: "fire", color: "#F97316", decimals: 1 },
+  { id: "charity", title: "صرف الصدقات", unit: "ج.م", art: "charity", color: "#EC4899" },
+  { id: "vehicleMaint", title: "صيانة عربيات", unit: "ج.م", art: "vehicle", color: "#06B6D4" },
+  { id: "factoryMaint", title: "صيانة مصنع", unit: "ج.م", art: "factory", color: "#F59E0B" },
+  { id: "salaries", title: "رواتب لحد النهارده", unit: "ج.م", art: "salary", color: "#A78BFA" },
+  { id: "expenses", title: "مصروفات الشهر الإجمالية", unit: "ج.م", art: "expenses", color: "#EF4444" },
 ];
+// ألوان أنواع الخشب (زي ألوان الأنواع في الإنتاج) - wood type colors (like the production type colors)
+const WOOD_COLORS: Record<string, string> = { برتقال: "#F97316", مانجو: "#FACC15", جوافة: "#F43F5E", بلدي: "#22C55E", "بيت نار": "#C8873A" };
+const WOOD_FALLBACK = ["#14B8A6", "#A78BFA", "#38BDF8"];
 
 const REFRESH_MS = 5 * 60_000;
 const fetcher = async (url: string): Promise<MonthSummary> => {
@@ -33,34 +38,164 @@ const fetcher = async (url: string): Promise<MonthSummary> => {
   return res.json();
 };
 
-const fmt = (v: number | null | undefined, decimals = 0) =>
-  v === null || v === undefined || !Number.isFinite(v)
-    ? "—"
-    : decimals > 0
-      ? v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
-      : formatNumber(Math.round(v));
+const fmt = (v: number, decimals = 0) => v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
-function Trend({ trend, note }: { trend: SummaryBox["trend"]; note?: string }) {
-  if (!trend) return <span className="ms-trend-label">{note ?? ""}</span>;
-  if (trend.pct === null) return <span className="ms-trend-label">مفيش مقارنة بالشهر اللي فات</span>;
-  const up = trend.pct > 0;
-  const flat = trend.pct === 0;
-  const good = flat ? null : up === (trend.goodWhenUp !== false);
+// الرقم بيعد من القديم للجديد (~1.2 ثانية) - the number counts from the old value to the new one (~1.2 s)
+function useCountTo(target: number | null): number | null {
+  const [shown, setShown] = useState<number | null>(target === null ? null : 0);
+  const from = useRef(0);
+  useEffect(() => {
+    if (target === null) {
+      setShown(null);
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setShown(target);
+      from.current = target;
+      return;
+    }
+    const start = performance.now();
+    const a = from.current;
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / 1200);
+      const eased = 1 - (1 - t) ** 3;
+      setShown(a + (target - a) * eased);
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  return shown;
+}
+
+// حلقة: بتبدأ فاضية وتتملي لحد frac - a ring that starts empty and fills to frac
+function Ring({ frac, color, width = 11 }: { frac: number; color: string; width?: number }) {
+  const R = 100 - width / 2 - 4;
+  const C = 2 * Math.PI * R;
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setShown(Math.max(0, Math.min(1, frac))));
+    return () => cancelAnimationFrame(id);
+  }, [frac]);
   return (
-    <span className="ms-trend-row">
-      <span className={`ms-trend font-numbers ${good === null ? "is-flat" : good ? "is-good" : "is-bad"}`} dir="ltr">
-        {flat ? "■" : up ? "▲" : "▼"} {Math.abs(trend.pct).toLocaleString("en-US", { maximumFractionDigits: 1 })}
-        {trend.points ? "" : "%"}
-      </span>
-      <span className="ms-trend-label">
-        {trend.points ? "نقطة · " : ""}
-        {trend.label ? `${trend.label} · ` : ""}عن الشهر اللي فات
-      </span>
+    <svg viewBox="0 0 200 200" className="mc-ring-svg" aria-hidden>
+      <circle cx="100" cy="100" r={R} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth={width} />
+      <circle
+        cx="100"
+        cy="100"
+        r={R}
+        fill="none"
+        stroke={color}
+        strokeWidth={width}
+        strokeLinecap="round"
+        strokeDasharray={C}
+        strokeDashoffset={C * (1 - shown)}
+        className="mc-ring-arc"
+        transform="rotate(-90 100 100)"
+      />
+    </svg>
+  );
+}
+
+// ▲ أخضر / ▼ أحمر بالنسبة عن الشهر اللي فات - ▲ green / ▼ red with the % vs last month
+function Trend({ pct }: { pct: number | null | undefined }) {
+  if (pct === null || pct === undefined) return <span className="mc-trend is-flat">— مفيش مقارنة</span>;
+  const up = pct > 0;
+  return (
+    <span className={`mc-trend font-numbers ${pct === 0 ? "is-flat" : up ? "is-up" : "is-down"}`} dir="ltr">
+      {pct === 0 ? "■" : up ? "▲" : "▼"} {Math.abs(pct).toLocaleString("en-US", { maximumFractionDigits: 1 })}%
     </span>
   );
 }
 
-export default function MonthSummaryView({ onOpenBox }: { onOpenBox: (id: SummaryBoxId) => void }) {
+function BigCircle({ meta, data, loading, index }: { meta: (typeof CIRCLES)[number]; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
+  const value = data?.value ?? null;
+  const shown = useCountTo(value);
+  const frac = value === null ? 0 : data?.prev && data.prev > 0 ? value / data.prev : value > 0 ? 1 : 0;
+  const text = shown === null ? "—" : fmt(shown, meta.decimals);
+  // الأرقام الطويلة بتصغر شوية عشان تفضل جوه الدايرة - long numbers shrink a little to stay inside the circle
+  const len = (value === null ? "—" : fmt(value, meta.decimals)).length;
+  return (
+    <div className="mc-cell" style={{ "--accent": meta.color, "--i": index } as CSSProperties}>
+      <div className="mc-ring-box">
+        <div className="mc-ring">
+          <span aria-hidden className="mc-ring-glow" />
+          <Ring frac={frac} color={meta.color} />
+          <div className="mc-center">
+            <span className="mc-art">
+              <TileArt art={meta.art} />
+            </span>
+            {loading ? (
+              <span className="lt-skel mc-skel" aria-busy="true" />
+            ) : (
+              <>
+                <b dir="ltr" className={`mc-value font-numbers${value !== null && value < 0 ? " lt-neg" : ""}`} style={{ "--len": Math.max(len, 5) } as CSSProperties}>
+                  {text}
+                </b>
+                <span className="mc-unit">{meta.unit}</span>
+                {data?.extra && (
+                  <span className="mc-extra">
+                    <b className="font-numbers">{fmt(data.extra.value)}</b> {data.extra.label}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+      <span className="mc-title">{meta.title}</span>
+      {!loading && <Trend pct={data?.pct} />}
+    </div>
+  );
+}
+
+function WoodGroup({ wood, loading }: { wood: MonthSummary["wood"] | undefined; loading: boolean }) {
+  const types = wood?.types ?? [];
+  const max = Math.max(1, ...types.map((t) => t.qty));
+  return (
+    <div className="mc-wood" style={{ "--accent": "#C8873A" } as CSSProperties}>
+      <span className="mc-wood-title">
+        🪵 رصيد الخشب الحالي <span className="mc-wood-unit">({wood?.unit ?? "طن"})</span>
+      </span>
+      <div className="mc-wood-row">
+        {loading || types.length === 0
+          ? Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="mc-mini">
+                <div className="mc-ring-box">
+                  <div className="mc-ring">
+                    <Ring frac={0} color="#C8873A" width={14} />
+                    <div className="mc-center">{loading ? <span className="lt-skel mc-skel" /> : <b className="mc-mini-value">—</b>}</div>
+                  </div>
+                </div>
+              </div>
+            ))
+          : types.map((t, i) => {
+              const color = WOOD_COLORS[t.name] ?? WOOD_FALLBACK[i % WOOD_FALLBACK.length];
+              return (
+                <div key={t.name} className="mc-mini" style={{ "--accent": color } as CSSProperties}>
+                  <div className="mc-ring-box">
+                    <div className="mc-ring">
+                      <span aria-hidden className="mc-ring-glow" />
+                      <Ring frac={t.qty / max} color={color} width={14} />
+                      <div className="mc-center">
+                        <b dir="ltr" className={`mc-mini-value font-numbers${t.qty < 0 ? " lt-neg" : ""}`}>
+                          {fmt(t.qty, 1)}
+                        </b>
+                      </div>
+                    </div>
+                  </div>
+                  <span className="mc-mini-title">{t.name}</span>
+                </div>
+              );
+            })}
+      </div>
+    </div>
+  );
+}
+
+export default function MonthSummaryView() {
   const [month, setMonth] = useState(currentMonth());
   const { data, error, isValidating } = useSWR<MonthSummary>(`/api/month-summary?month=${month}`, fetcher, {
     refreshInterval: REFRESH_MS,
@@ -69,59 +204,21 @@ export default function MonthSummaryView({ onOpenBox }: { onOpenBox: (id: Summar
     errorRetryInterval: 30_000,
   });
   const view = data && data.month === month ? data : undefined;
-  const stale = !!data && data.month !== month;
+  const loading = !view && !error;
 
   return (
     <div className="ms-root">
       <div className="ms-bar">
         <span className="ms-bar-title">📊 ملخص الشهر</span>
         <MonthPicker variant="header" value={month} onChange={setMonth} loading={isValidating && !view} />
-        {data && <span className="ms-bar-updated">آخر تحديث {formatTime12(data.updatedAt)}</span>}
-        {view?.isCurrent && <span className="ms-bar-updated">· الشهر الحالي بيتقارن بنفس الأيام من الشهر اللي فات</span>}
+        {view && <span className="ms-bar-updated">آخر تحديث {formatTime12(view.updatedAt)}</span>}
+        {view?.isCurrent && <span className="ms-bar-updated">· النسبة = مقارنة بنفس الأيام من الشهر اللي فات</span>}
       </div>
-      <div className={`lt-grid ms-grid${stale ? " is-stale" : ""}`} style={{ "--cols": 5, "--rows": 2 } as CSSProperties}>
-        {BOXES.map((b, i) => {
-          const box = (view ?? (stale ? data : undefined))?.boxes[b.id];
-          const loading = !data && !error;
-          return (
-            <PressCard key={b.id} color={b.color} index={i} href="#" onActivate={() => onOpenBox(b.id)} className="ms-box">
-              <span className="lt-art">
-                <TileArt art={b.art} />
-              </span>
-              <span className="lt-title">{b.title}</span>
-              {loading ? (
-                <span className="lt-number">
-                  <span className="lt-skel" aria-busy="true" />
-                </span>
-              ) : (
-                <span className="lt-number ms-number">
-                  <span className="lt-value">
-                    <b dir="ltr" className={`font-numbers${box?.main != null && box.main < 0 ? " lt-neg" : ""}`}>
-                      {fmt(box?.main, box?.decimals)}
-                    </b>
-                    {box && <span className="lt-unit">{box.unit}</span>}
-                  </span>
-                  {(box?.lines ?? []).map((line) => (
-                    <span key={line.label} className="ms-line">
-                      <span className="ms-line-label">{line.label}:</span>{" "}
-                      {line.text !== undefined ? (
-                        <b>{line.text}</b>
-                      ) : (
-                        <>
-                          <b dir="ltr" className={`font-numbers${line.value != null && line.value < 0 ? " lt-neg" : ""}`}>
-                            {fmt(line.value)}
-                          </b>{" "}
-                          {line.unit}
-                        </>
-                      )}
-                    </span>
-                  ))}
-                  {box ? <Trend trend={box.trend} note={box.note} /> : null}
-                </span>
-              )}
-            </PressCard>
-          );
-        })}
+      <div className="mc-grid">
+        {CIRCLES.map((c, i) => (
+          <BigCircle key={c.id} meta={c} data={view?.circles[c.id]} loading={loading} index={i} />
+        ))}
+        <WoodGroup wood={view?.wood} loading={loading} />
       </div>
     </div>
   );

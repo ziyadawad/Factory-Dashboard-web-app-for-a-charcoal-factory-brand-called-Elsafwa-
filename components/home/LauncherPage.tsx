@@ -69,7 +69,7 @@ const money = (v: number) => formatNumber(Math.round(v));
 
 function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
   const needs = useMemo(() => new Set(TILES.map((t) => t.metric)), []);
-  const needDashboard = ["attendance", "wood", "sales", "wallets", "treasury", "charity"].some((m) => needs.has(m as HomeMetric));
+  const needDashboard = ["attendance", "wood", "packaged", "sales", "wallets", "treasury", "charity"].some((m) => needs.has(m as HomeMetric));
   const needProduction = needs.has("production") || needs.has("productionMonth");
   const opts = { revalidateOnReconnect: true, refreshWhenOffline: true, shouldRetryOnError: true, errorRetryInterval: 20_000 };
 
@@ -111,6 +111,13 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
       const total = wood.types.reduce((n, t) => n + (t.subTypes ? t.subTypes.reduce((s, x) => s + q(x.quantity), 0) : q(t.quantity)), 0);
       return { value: formatNumber(Math.round(total * 10) / 10), unit: wood.unit || "طن", negative: total < 0, sub: "إجمالي الخشب" };
     });
+    // كل المنتجات المعبأة مع بعض (عادي + كامل) بالباكت - every packaged product together (regular + full), in packets
+    out.packaged = state(dash, (d) => {
+      const packaged = d.stock?.packaged;
+      if (!packaged) return null;
+      const total = packaged.reduce((n, p) => n + p.variants.reduce((s, v) => s + (Number.isFinite(v.quantity) ? v.quantity : 0), 0), 0);
+      return { value: formatNumber(Math.round(total)), unit: "باكت", negative: total < 0, sub: "إجمالي المنتجات المعبأة" };
+    });
     out.sales = state(dash, (d) => {
       if (!d.sales) return null;
       const target = d.sales.totalTarget > 0 ? d.sales.totalTarget : SALES_TARGET_FALLBACK;
@@ -140,7 +147,7 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
       const owe = d.suppliers.filter((s) => s.balance >= settle).reduce((n, s) => n + s.balance, 0);
       return { value: money(owe), unit: "ج.م", sub: "لهم عندنا" };
     });
-    out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.filter((c) => c.activity === "active").length), unit: "عميل", sub: "نشط" }));
+    out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
     out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
     return out;
   }, [dash, prod, sup, cust, wa]);

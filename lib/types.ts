@@ -754,6 +754,7 @@ export interface ConfigPage {
 export type HomeMetric =
   | "attendance"
   | "wood"
+  | "packaged"
   | "production"
   | "sales"
   | "wallets"

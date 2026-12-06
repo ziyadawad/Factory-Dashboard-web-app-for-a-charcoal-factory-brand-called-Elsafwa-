@@ -41,7 +41,6 @@ import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
-import type { SummaryBoxId } from "@/lib/month-summary-types";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 
@@ -388,34 +387,6 @@ export default function Dashboard() {
   }, [pageId, launch, monthView]);
   // أي تقليب صفحة بيقفل شاشة ملخص الشهر - any page switch closes the month summary view
   useEffect(() => setMonthView(false), [pageIndex, switchCount]);
-  // مربع في ملخص الشهر: بيفتح صفحته (والـ 60 ثانية بتبدأ من الأول) - a summary box opens its page (the 60 s restart)
-  const openFromSummary = useCallback(
-    (id: SummaryBoxId) => {
-      if (id === "customers") {
-        setLaunchMark();
-        router.push("/customers");
-        return;
-      }
-      const target: Record<Exclude<SummaryBoxId, "customers">, string> = {
-        sales: "sales",
-        collection: "sales",
-        production: "production",
-        stock: "stock",
-        treasury: "main",
-        wallets: "wallets",
-        suppliers: "suppliers",
-        charity: "charity",
-        attendance: "main",
-      };
-      const index = PAGES.findIndex((p) => p.id === target[id]);
-      if (index < 0) return;
-      setMonthView(false);
-      changePage(index, 1);
-      if (id === "treasury") setTreasuryOpen(true);
-      setLaunch(Date.now());
-    },
-    [changePage, router]
-  );
 
   // التنبيه: لو الصفحة مش متثبتة يروح لصفحة الإنتاج (والتقليب بيكمل بعده). لو متثبتة (📌) بيفضل مكانه:
   // الصوت بيشتغل وتوست صغير في الركن، والضغط عليه بيروح لصفحة الإنتاج
@@ -849,7 +820,7 @@ export default function Dashboard() {
       <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
         {monthView && (
           <div className="absolute inset-0 z-[5] p-4">
-            <MonthSummaryView onOpenBox={openFromSummary} />
+            <MonthSummaryView />
           </div>
         )}
         {data || pageId === HOME_PAGE_ID ? (

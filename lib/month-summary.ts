@@ -1,20 +1,17 @@
-// ملخص الشهر (للوحة "ملخص الشهر" من صفحة البداية) - قراية بس من ERPNext، من نفس دوال الداشبورد + شوية مجاميع
-// GL Entry / Payment Entry / Purchase Invoice. كاش 5 دقايق لكل شهر، وكل قسم لوحده: لو فشل بيرجع null (المربع "—")
-// The month summary (the launcher's "ملخص الشهر" view) - read-only from ERPNext: the dashboard's own loaders plus a few
-// GL Entry / Payment Entry / Purchase Invoice sums. Cached 5 min per month; each area on its own (failure = null box)
+// ملخص الشهر (دواير شاشة "ملخص الشهر" من صفحة البداية) - قراية بس من ERPNext: دوال الداشبورد نفسها + مجاميع
+// GL Entry (المصروفات) / Payment Entry (التحصيل) / Stock Ledger Entry (الخشب). كاش 5 دقايق لكل شهر، وكل رقم لوحده:
+// لو فشل بيرجع null (الدايرة "—")
+// The month summary circles - read-only from ERPNext: the dashboard's own loaders plus GL Entry (expenses) / Payment
+// Entry (collections) / Stock Ledger Entry (wood) sums. Cached 5 min per month; each number on its own (failure = null)
 import { dashboardConfig } from "@/config/dashboard.config";
-import { erpBalanceOn, erpGet, erpPost, erpToday } from "./erp";
+import { erpGet, erpPost, erpToday } from "./erp";
 import { isMonth, lastDayOf, prevMonthOf } from "./month";
 import { customersData } from "./customers";
-import { salesRepsForMonth } from "./sales";
-import { suppliersData } from "./suppliers";
 import { charityDetails } from "./charity-details";
-import { attendanceDetails } from "./attendance-details";
 import { getDashboardData } from "./data-source";
 import { doctypeInfo } from "./production";
 import { groupBatches, type BatchMember } from "./batches";
-import type { AttendanceSectionKey } from "./data-source";
-import type { MonthSummary, SummaryBox, SummaryBoxId } from "./month-summary-types";
+import type { CircleId, MonthSummary, SummaryCircle } from "./month-summary-types";
 
 const CACHE_MS = 5 * 60_000;
 const round = (v: number, d = 0) => Math.round(v * 10 ** d) / 10 ** d;
@@ -45,57 +42,34 @@ function periods(month: string, today: string) {
   return { isCurrent, prev, cur, before };
 }
 
-// ===== كل قسم - each area =====
+// ===== كل رقم - each number =====
+const circle = (value: number, prev: number, decimals = 0, extra?: SummaryCircle["extra"]): SummaryCircle => ({
+  value: round(value, decimals),
+  prev: round(prev, decimals),
+  pct: pct(value, prev),
+  ...(extra ? { extra } : {}),
+});
 
-async function salesAndCustomers(month: string, prev: string, isCurrent: boolean) {
-  // lastMonth / lastMonthToDate في بيانات العملاء محسوبين من النهارده: صح للشهر الحالي بس، ولشهر قديم بنجيب الشهر اللي قبله لوحده
-  // The customers data's lastMonth / lastMonthToDate are relative to today: right for the current month only; a past
-  // month is compared with its own previous month's data
-  const [data, reps, prevData] = await Promise.all([
-    customersData(month),
-    salesRepsForMonth(month).catch(() => null),
-    isCurrent ? Promise.resolve(null) : customersData(prev),
-  ]);
-  let packets = 0, amount = 0, prevPackets = 0, debt = 0, debtors = 0, active = 0, prevActive = 0, isNew = 0, stopped = 0;
+// المبيعات من بيانات العملاء (كل الفواتير). lastMonth / lastMonthToDate هناك محسوبين من النهارده: صح للشهر الحالي بس،
+// ولشهر قديم بنجيب الشهر اللي قبله لوحده
+// Sales from the customers data (every invoice). Its lastMonth / lastMonthToDate are relative to today: right for the
+// current month only; a past month is compared with its previous month's own data
+async function sales(month: string, prev: string, isCurrent: boolean) {
+  const [data, prevData] = await Promise.all([customersData(month), isCurrent ? Promise.resolve(null) : customersData(prev)]);
+  let packets = 0, amount = 0, prevPackets = 0, prevAmount = 0;
   for (const c of data.customers) {
     packets += c.month.packets;
     amount += c.month.amount;
-    if (c.debt > 0) {
-      debt += c.debt;
-      debtors += 1;
-    }
-    if (c.month.invoices > 0) active += 1;
-    if (c.isNew) isNew += 1;
-    if (c.activity === "stopped") stopped += 1;
   }
   for (const c of prevData ? prevData.customers : data.customers) {
     const t = prevData ? c.month : c.lastMonthToDate;
     prevPackets += t.packets;
-    if (t.invoices > 0) prevActive += 1;
+    prevAmount += t.amount;
   }
-  const top = reps?.reps.reduce<(typeof reps.reps)[number] | null>((best, r) => (!best || r.monthPackets > best.monthPackets ? r : best), null);
-  const sales: SummaryBox = {
-    main: round(packets),
-    unit: "باكت",
-    lines: [
-      { label: "القيمة", value: round(amount), unit: "ج.م" },
-      { label: "أعلى مندوب", text: top && top.monthPackets > 0 ? `${top.name} (${Math.round(top.monthPackets).toLocaleString("en-US")})` : "—" },
-    ],
-    trend: { pct: pct(packets, prevPackets) },
-  };
-  const customers: SummaryBox = {
-    main: active,
-    unit: "عميل اشترى",
-    lines: [
-      { label: "جديد", value: isNew, unit: "عميل" },
-      { label: "متوقف", value: stopped, unit: "عميل" },
-    ],
-    trend: { pct: pct(active, prevActive) },
-  };
-  return { sales, customers, debt: { total: round(debt), debtors } };
+  return { packets: circle(packets, prevPackets), salesValue: circle(amount, prevAmount) };
 }
 
-async function collection(cur: Period, before: Period, debt: { total: number; debtors: number } | null): Promise<SummaryBox> {
+async function collected(cur: Period, before: Period): Promise<SummaryCircle> {
   const filters = (p: Period) => [
     ["docstatus", "=", 1],
     ["payment_type", "=", "Receive"],
@@ -103,18 +77,26 @@ async function collection(cur: Period, before: Period, debt: { total: number; de
     ["posting_date", "between", [p.from, p.to]],
   ];
   const [now, prev] = await Promise.all([sumOf("Payment Entry", "paid_amount", filters(cur)), sumOf("Payment Entry", "paid_amount", filters(before))]);
-  return {
-    main: round(now),
-    unit: "ج.م",
-    lines: [
-      { label: "إجمالي المديونية", value: debt ? debt.total : null, unit: "ج.م" },
-      { label: "عملاء عليهم فلوس", value: debt ? debt.debtors : null, unit: "عميل" },
-    ],
-    trend: { pct: pct(now, prev), label: "المحصّل" },
-  };
+  return circle(now, prev);
 }
 
-async function production(cur: Period, before: Period): Promise<SummaryBox> {
+// الخشب: وارد = فواتير / إيصالات الشراء، مستهلك = Stock Entry (التصنيع؛ التحويل بين المخازن بيلغي نفسه) - من Stock Ledger Entry
+// Wood: in = purchase invoices / receipts, used = Stock Entries (manufacture; warehouse transfers cancel out), from SLE
+const WOOD_ITEMS = Object.values(dashboardConfig.erp.stock.wood).flatMap((f) => (f.source === "erp" ? f.itemCodes : []));
+async function woodFlows(cur: Period, before: Period) {
+  const sum = (p: Period, types: string[]) =>
+    sumOf("Stock Ledger Entry", "actual_qty", [
+      ["item_code", "in", WOOD_ITEMS],
+      ["voucher_type", "in", types],
+      ["posting_date", "between", [p.from, p.to]],
+      ["is_cancelled", "=", 0],
+    ]);
+  const buy = ["Purchase Invoice", "Purchase Receipt"];
+  const [inNow, inPrev, useNow, usePrev] = await Promise.all([sum(cur, buy), sum(before, buy), sum(cur, ["Stock Entry"]), sum(before, ["Stock Entry"])]);
+  return { woodIn: circle(inNow, inPrev, 1), woodUsed: circle(-useNow, -usePrev, 1) };
+}
+
+async function production(cur: Period, before: Period): Promise<SummaryCircle> {
   const mapping = dashboardConfig.erp.batches;
   if (mapping.source !== "erp") throw new Error("erp.batches is manual");
   const info = await doctypeInfo(mapping);
@@ -147,171 +129,60 @@ async function production(cur: Period, before: Period): Promise<SummaryBox> {
     };
   });
   const inP = (d: string, p: Period) => d >= p.from && d <= p.to;
-  const kgIn = (p: Period) => exits.filter((e) => inP(e.date, p)).reduce((n, e) => n + (e.kg ?? 0), 0);
+  const tonsIn = (p: Period) => exits.filter((e) => inP(e.date, p)).reduce((n, e) => n + (e.kg ?? 0), 0) / 1000;
   const rules = { windowMinutes: dashboardConfig.production.batchWindowMinutes, maxTrolleys: dashboardConfig.production.maxTrolleysPerBatch };
   const batches = groupBatches(exits, rules).filter((b) => inP(b.date, cur)).length;
-  const tons = kgIn(cur) / 1000;
-  const days = new Set(exits.filter((e) => inP(e.date, cur)).map((e) => e.date)).size;
-  return {
-    main: round(tons, 2),
-    unit: "طن",
-    decimals: 2,
-    lines: [
-      { label: "الطرحات", value: batches, unit: "طرحة" },
-      { label: "متوسط يوم الشغل", value: days ? round(tons / days, 2) : 0, unit: "طن" },
-    ],
-    trend: { pct: pct(tons, kgIn(before) / 1000) },
-  };
+  return circle(tonsIn(cur), tonsIn(before), 2, { label: "طرحة", value: batches });
 }
 
-async function stock(): Promise<SummaryBox> {
-  const d = await getDashboardData();
-  const q = (v?: number) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const packaged = d.stock.packaged.reduce((n, p) => n + p.variants.reduce((s, v) => s + q(v.quantity), 0), 0);
-  const sacks = d.stock.sacks.reduce((n, p) => n + p.variants.reduce((s, v) => s + q(v.quantity), 0), 0);
-  const wood = d.stock.rawMaterials.wood;
-  const woodTotal = wood.types.reduce((n, t) => n + (t.subTypes ? t.subTypes.reduce((s, x) => s + q(x.quantity), 0) : q(t.quantity)), 0);
-  return {
-    main: round(packaged),
-    unit: d.stock.packaged[0]?.unit || "باكت",
-    lines: [
-      { label: "الخشب", value: round(woodTotal, 1), unit: wood.unit || "طن" },
-      { label: "الشكاير", value: round(sacks), unit: d.stock.sacks[0]?.unit || "شكارة" },
-    ],
-    trend: null,
-    note: "الرصيد دلوقتي",
-  };
+async function charity(month: string, prev: string, before: Period): Promise<SummaryCircle> {
+  const [now, last] = await Promise.all([charityDetails(null, month), charityDetails(null, prev)]);
+  const prevOut = last.ops.filter((o) => o.type === "out" && o.date <= before.to).reduce((n, o) => n + o.amount, 0);
+  return circle(now.totalOut, prevOut);
 }
 
-type Flow = { debit: number; credit: number };
-async function glFlows(accounts: string[], p: Period): Promise<Map<string, Flow>> {
-  if (accounts.length === 0) return new Map();
-  const rows = await getList<{ account: string; debit: number | null; credit: number | null }>("GL Entry", {
+// المصروفات: (مدين − دائن) على حسابات الكونفج - expenses: (debit − credit) on the configured accounts
+const ACC = dashboardConfig.home.monthSummary.accounts;
+let groupAccounts: { at: number; names: string[] } | null = null;
+async function totalExpenseAccounts(): Promise<string[]> {
+  if (groupAccounts && Date.now() - groupAccounts.at < 60 * 60_000) return groupAccounts.names;
+  const rows = await getList<{ name: string }>("Account", {
+    filters: [
+      ["parent_account", "in", ACC.totalExpenseGroups],
+      ["is_group", "=", 0],
+    ],
+    fields: ["name"],
+  });
+  const names = Array.from(new Set([...rows.map((r) => r.name), ...ACC.vehicleMaintenance, ...ACC.factoryMaintenance, ...ACC.salaries]));
+  groupAccounts = { at: Date.now(), names };
+  return names;
+}
+async function glNet(accounts: string[], p: Period): Promise<number> {
+  if (accounts.length === 0) return 0;
+  const rows = await getList<{ net: number | null }>("GL Entry", {
     filters: [
       ["account", "in", accounts],
       ["posting_date", "between", [p.from, p.to]],
       ["is_cancelled", "=", 0],
     ],
-    fields: ["account", "sum(debit) as debit", "sum(credit) as credit"],
-    group_by: "account",
+    fields: ["sum(debit) - sum(credit) as net"],
   });
-  return new Map(rows.map((r) => [r.account, { debit: Number(r.debit ?? 0), credit: Number(r.credit ?? 0) }]));
+  return Number(rows[0]?.net ?? 0);
+}
+async function expense(accounts: string[] | Promise<string[]>, cur: Period, before: Period): Promise<SummaryCircle> {
+  const list = await accounts;
+  const [now, prev] = await Promise.all([glNet(list, cur), glNet(list, before)]);
+  return circle(now, prev);
 }
 
-async function treasury(cur: Period, before: Period): Promise<SummaryBox> {
-  const field = dashboardConfig.erp.treasury.balance;
-  if (field.source !== "erp") throw new Error("treasury is manual");
-  const account = field.account;
-  const [flows, balance, prevBalance] = await Promise.all([glFlows([account], cur), erpBalanceOn(account, cur.to), erpBalanceOn(account, before.to)]);
-  const f = flows.get(account) ?? { debit: 0, credit: 0 };
+// رصيد الخشب دلوقتي بالنوع (نفس كروت صفحة المخازن) - wood stock now by type (the stock page cards)
+async function woodStock(): Promise<MonthSummary["wood"]> {
+  const d = await getDashboardData();
+  const wood = d.stock.rawMaterials.wood;
+  const q = (v?: number) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   return {
-    main: round(balance),
-    unit: "ج.م",
-    lines: [
-      { label: "وارد الشهر", value: round(f.debit), unit: "ج.م" },
-      { label: "منصرف الشهر", value: round(f.credit), unit: "ج.م" },
-    ],
-    trend: { pct: pct(balance, prevBalance), label: "الرصيد" },
-  };
-}
-
-async function wallets(cur: Period, before: Period): Promise<SummaryBox> {
-  const cfg = dashboardConfig.wallets;
-  const numbers = cfg.accounts.map((a) => a.accountNumber).filter(Boolean);
-  const found = await getList<{ name: string }>("Account", {
-    filters: [
-      ["account_number", "in", numbers],
-      ["company", "=", cfg.company],
-      ["is_group", "=", 0],
-    ],
-    fields: ["name"],
-  });
-  const accounts = found.map((a) => a.name);
-  const [now, prev, balances] = await Promise.all([glFlows(accounts, cur), glFlows(accounts, before), Promise.all(accounts.map((a) => erpBalanceOn(a, cur.to)))]);
-  const sum = (m: Map<string, Flow>, k: keyof Flow) => Array.from(m.values()).reduce((n, f) => n + f[k], 0);
-  const total = balances.reduce((n, b) => n + (Number.isFinite(b) ? b : 0), 0);
-  return {
-    main: round(total),
-    unit: "ج.م",
-    lines: [
-      { label: "وارد الشهر", value: round(sum(now, "debit")), unit: "ج.م" },
-      { label: "منصرف الشهر", value: round(sum(now, "credit")), unit: "ج.م" },
-    ],
-    trend: { pct: pct(sum(now, "debit"), sum(prev, "debit")), label: "الوارد" },
-  };
-}
-
-async function suppliers(cur: Period, before: Period): Promise<SummaryBox> {
-  const data = await suppliersData();
-  const settle = dashboardConfig.suppliers.settleThreshold;
-  const owe = data.suppliers.filter((s) => s.balance >= settle).reduce((n, s) => n + s.balance, 0);
-  const names = data.suppliers.map((s) => s.name);
-  if (names.length === 0) return { main: round(owe), unit: "ج.م", lines: [], trend: null };
-  const supplied = (p: Period) =>
-    sumOf("Purchase Invoice", "grand_total", [
-      ["docstatus", "=", 1],
-      ["supplier", "in", names],
-      ["posting_date", "between", [p.from, p.to]],
-    ]);
-  const paid = (p: Period) =>
-    sumOf("Payment Entry", "paid_amount", [
-      ["docstatus", "=", 1],
-      ["payment_type", "=", "Pay"],
-      ["party_type", "=", "Supplier"],
-      ["party", "in", names],
-      ["posting_date", "between", [p.from, p.to]],
-    ]);
-  const [supNow, supPrev, paidNow] = await Promise.all([supplied(cur), supplied(before), paid(cur)]);
-  return {
-    main: round(owe),
-    unit: "ج.م",
-    lines: [
-      { label: "توريد الشهر", value: round(supNow), unit: "ج.م" },
-      { label: "المدفوع الشهر ده", value: round(paidNow), unit: "ج.م" },
-    ],
-    trend: { pct: pct(supNow, supPrev), label: "التوريد" },
-  };
-}
-
-async function charity(month: string, prev: string, before: Period): Promise<SummaryBox> {
-  const [now, last] = await Promise.all([charityDetails(null, month), charityDetails(null, prev)]);
-  const prevOut = last.ops.filter((o) => o.type === "out" && o.date <= before.to).reduce((n, o) => n + o.amount, 0);
-  return {
-    main: round(now.totalOut),
-    unit: "ج.م",
-    lines: [
-      { label: "الأرصدة", value: round(now.balance), unit: "ج.م" },
-      { label: "إيداع الشهر", value: round(now.totalIn), unit: "ج.م" },
-    ],
-    trend: { pct: pct(now.totalOut, prevOut), label: "الصرف" },
-  };
-}
-
-async function attendance(month: string, prev: string): Promise<SummaryBox> {
-  const keys = Object.keys(dashboardConfig.attendance.sections) as AttendanceSectionKey[];
-  const rate = async (m: string) => {
-    const all = await Promise.all(keys.map((k) => attendanceDetails(k, m).catch(() => null)));
-    if (all.every((x) => x === null)) throw new Error("attendance failed");
-    const people = new Map<string, { present: number; absent: number }>();
-    for (const d of all) for (const p of d?.people ?? []) people.set(p.id, { present: p.presentDays, absent: p.absentDays });
-    let present = 0, absent = 0;
-    people.forEach((p) => {
-      present += p.present;
-      absent += p.absent;
-    });
-    return { rate: present + absent > 0 ? (present / (present + absent)) * 100 : null, absent, people: people.size };
-  };
-  const [now, last] = await Promise.all([rate(month), rate(prev).catch(() => null)]);
-  const diff = now.rate !== null && last?.rate != null ? round(now.rate - last.rate, 1) : null;
-  return {
-    main: now.rate === null ? null : round(now.rate, 1),
-    unit: "%",
-    decimals: 1,
-    lines: [
-      { label: "أيام الغياب", value: now.absent, unit: "يوم" },
-      { label: "عدد الموظفين", value: now.people, unit: "موظف" },
-    ],
-    trend: { pct: diff, points: true },
+    unit: wood.unit || "طن",
+    types: wood.types.map((t) => ({ name: t.name, qty: round(t.subTypes ? t.subTypes.reduce((s, x) => s + q(x.quantity), 0) : q(t.quantity), 1) })),
   };
 }
 
@@ -328,30 +199,32 @@ const settle = async <T>(name: string, p: Promise<T>): Promise<T | null> => {
 async function build(month: string): Promise<MonthSummary> {
   const today = erpToday();
   const { isCurrent, prev, cur, before } = periods(month, today);
-  const sc = await settle("sales/customers", salesAndCustomers(month, prev, isCurrent));
-  const [col, prod, stk, trs, wal, sup, cha, att] = await Promise.all([
-    settle("collection", collection(cur, before, sc?.debt ?? null)),
+  const [sal, col, wood, prod, cha, veh, fac, wages, exp, stock] = await Promise.all([
+    settle("sales", sales(month, prev, isCurrent)),
+    settle("collected", collected(cur, before)),
+    settle("wood flows", woodFlows(cur, before)),
     settle("production", production(cur, before)),
-    settle("stock", stock()),
-    settle("treasury", treasury(cur, before)),
-    settle("wallets", wallets(cur, before)),
-    settle("suppliers", suppliers(cur, before)),
     settle("charity", charity(month, prev, before)),
-    settle("attendance", attendance(month, prev)),
+    settle("vehicle maintenance", expense(ACC.vehicleMaintenance, cur, before)),
+    settle("factory maintenance", expense(ACC.factoryMaintenance, cur, before)),
+    settle("salaries", expense(ACC.salaries, cur, before)),
+    settle("expenses", expense(totalExpenseAccounts(), cur, before)),
+    settle("wood stock", woodStock()),
   ]);
-  const boxes: Record<SummaryBoxId, SummaryBox | null> = {
-    sales: sc?.sales ?? null,
-    collection: col,
+  const circles: Record<CircleId, SummaryCircle | null> = {
+    packets: sal?.packets ?? null,
+    salesValue: sal?.salesValue ?? null,
+    collected: col,
+    woodIn: wood?.woodIn ?? null,
+    woodUsed: wood?.woodUsed ?? null,
     production: prod,
-    stock: stk,
-    treasury: trs,
-    wallets: wal,
-    suppliers: sup,
     charity: cha,
-    attendance: att,
-    customers: sc?.customers ?? null,
+    vehicleMaint: veh,
+    factoryMaint: fac,
+    salaries: wages,
+    expenses: exp,
   };
-  return { month, today, isCurrent, updatedAt: new Date().toISOString(), boxes };
+  return { month, today, isCurrent, updatedAt: new Date().toISOString(), circles, wood: stock };
 }
 
 const cache = new Map<string, { at: number; value: MonthSummary }>();
@@ -368,7 +241,7 @@ export async function monthSummary(monthRaw: string | null): Promise<MonthSummar
     pending = build(month)
       .then((value) => {
         // كله فشل = منكيّشش (المحاولة الجاية تسأل تاني) - everything failed = don't cache
-        if (Object.values(value.boxes).some(Boolean)) cache.set(month, { at: Date.now(), value });
+        if (Object.values(value.circles).some(Boolean) || value.wood) cache.set(month, { at: Date.now(), value });
         return value;
       })
       .finally(() => inFlight.delete(month));

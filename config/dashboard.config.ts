@@ -1011,26 +1011,49 @@ export const dashboardConfig = {
   // - art = الرسمة (attendance, stock, production, sales, wallets, treasury, charity, suppliers, customers,
   //   whatsapp, month, rep)، color = لون الكارت، newTab = يفتح في تاب جديد
   // - metric = الرقم الحي اللي تحت الاسم (من نفس الـ APIs، كل refreshSeconds): attendance, wood, production,
-  //   sales, wallets, treasury, charity, suppliers, customers, whatsapp, productionMonth, none
+  //   packaged, sales, wallets, treasury, charity, suppliers, customers (كل العملاء), whatsapp, productionMonth, none
   // - returnSeconds = الصفحة اللي اتفتحت من كارت بتفضل المدة دي وبعدين ترجع لصفحة البداية (أي لمسة بتبدأ العد من الأول)
   // tiles in order (from the right, 4 per row); delete a line and the grid rebalances (a short last row is centered).
   // A page opened from a tile stays returnSeconds, then goes back to the launcher (any touch restarts the count)
   // ============================================================
   home: {
     refreshSeconds: 60, // الأرقام بتتحدث كل دقيقة - numbers refresh every minute
-    returnSeconds: 60, // دقيقة من غير لمس = رجوع لصفحة البداية - 1 min without a touch = back to the launcher
+    returnSeconds: 15, // 15 ثانية من غير لمس = رجوع لصفحة البداية (وملخص الشهر كمان) - 15 s untouched = back (month summary too)
     tiles: [
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
-      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "wood" },
+      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
       { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
       { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
-      { id: "wallets", title: "الخزن والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
+      { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
       { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
+
+    // ===== ملخص الشهر (الدواير) - the month summary circles =====
+    // المصروفات من GL Entry الشهر ده (قراية بس): كل رقم = مجموع (مدين − دائن) على الحسابات دي. غيّر الأسامي هنا لو عايز
+    // تضيف أو تشيل حساب (لازم الاسم الكامل زي ما هو في دليل الحسابات)
+    // Expenses from this month's GL Entries (read-only): each number = sum(debit − credit) on these accounts. Edit the
+    // names here to add / remove an account (the full name exactly as in the Chart of Accounts)
+    monthSummary: {
+      accounts: {
+        // صيانة عربيات - vehicle maintenance
+        // (حسابات قريبة ممكن تضيفها: "5241 - محروقات - AC"، "5221 - سيارة الحاج - AC"، "5246 - ايجارات سيارات النقل - AC")
+        vehicleMaintenance: ["5242 - مصاريف سيارات - AC"],
+        // صيانة مصنع: الصيانة + صيانة المباني والأصول + الأفران - factory maintenance: maintenance, buildings & assets, kilns
+        factoryMaintenance: ["5234 - صيانة - AC", "5247 - صيانة مباني واصول - AC", "5210 - افران - AC"],
+        // رواتب: المرتبات بتتصرف من "الأجور المستحقة" (مدين = اللي اتصرف)، + حسابات الأجور والحافز
+        // Salaries: wages are paid out of "الأجور المستحقة" (debit = paid out) + the wages / overtime / bonus expense accounts
+        salaries: ["2510 - الأجور المستحقة - AC", "5213 - الأجور والمرتبات - AC", "5245 - اجور اضافيه - AC", "5233 - حافز - AC"],
+        // مصروفات الشهر الإجمالية = كل الحسابات تحت المجموعات دي + حسابات الرواتب والصيانة اللي فوق (من غير تكرار).
+        // "5100 - مصاريف مباشرة" (تكلفة البضاعة المباعة وتسوية المخزون) مش داخلة عمدا
+        // Total = every account under these groups + the salary / maintenance accounts above (no double counting).
+        // "5100 - مصاريف مباشرة" (cost of goods sold, stock adjustments) is left out on purpose
+        totalExpenseGroups: ["5200 - مصاريف غير مباشرة - AC", "5300 - مصاريف الاهلاك - AC", "5400 - مصروفات مستحقة - AC"],
+      },
+    },
   },
 
   // ============================================================
