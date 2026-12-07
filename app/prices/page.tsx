@@ -17,6 +17,16 @@ export const revalidate = 600;
 const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
 const SACKS = dashboardConfig.prices.sacks;
+const CONTACTS = dashboardConfig.company.contacts;
+
+// لوجو واتساب صغير (SVG) - a small WhatsApp glyph
+function WhatsAppIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="currentColor">
+      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91A9.85 9.85 0 0 0 12.04 2Zm5.8 14.07c-.24.68-1.42 1.3-1.95 1.35-.5.05-.98.23-3.3-.69-2.79-1.1-4.56-3.95-4.7-4.13-.13-.18-1.12-1.49-1.12-2.85 0-1.35.71-2.02.96-2.29.25-.27.55-.34.73-.34l.52.01c.17 0 .39-.06.61.47.24.56.8 1.93.87 2.07.07.14.12.3.02.48-.09.18-.14.3-.27.46-.14.16-.29.36-.41.48-.14.14-.28.29-.12.56.16.27.71 1.17 1.52 1.9 1.05.93 1.93 1.22 2.2 1.36.27.14.43.11.59-.07.16-.18.68-.79.86-1.07.18-.27.36-.23.61-.14.25.09 1.58.75 1.85.88.27.14.45.2.52.32.07.11.07.66-.17 1.33Z" />
+    </svg>
+  );
+}
 const LOGO = PRICE_IMAGES.logo;
 // صورة المنتج المتظبطة (WebP صغيرة + blur) من مسار الصورة الأصلية - the optimized image for a product's original path
 const imageOf = (path: string | null) => (path ? PRICE_IMAGES[path.split("/").pop()!.replace(/\.\w+$/, "")] ?? null : null);
@@ -41,8 +51,6 @@ async function load(): Promise<PublicProduct[] | null> {
 
 export default async function PricesPage() {
   const products = await load();
-  const wa = cfg.whatsapp ? `https://wa.me/${cfg.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(cfg.whatsappText)}` : null;
-  const tel = cfg.phone ? `tel:${cfg.phone.replace(/[^\d+]/g, "")}` : null;
   return (
     <main className="pr-root" dir="rtl">
       <span aria-hidden className="pr-glow pr-glow-a" />
@@ -60,7 +68,7 @@ export default async function PricesPage() {
       </header>
 
       {products === null || products.length === 0 ? (
-        <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{tel ? " أو كلمنا" : ""}</p>
+        <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>
       ) : (
         <section className="pr-grid">
           {products.map((p, i) => (
@@ -126,21 +134,37 @@ export default async function PricesPage() {
         </>
       )}
 
+      {/* 📞 للتواصل والطلبات: كل رقم صف كبير فيه "اتصل" و"واتساب" - each number a big row with call + WhatsApp */}
+      {CONTACTS.length > 0 && (
+        <section className="pr-contact">
+          <h2 className="pr-contact-title">📞 للتواصل والطلبات</h2>
+          <ul className="pr-contact-list">
+            {CONTACTS.map((c) => (
+              <li key={c.tel} className="pr-contact-row">
+                <span dir="ltr" className="pr-contact-num font-numbers">
+                  {c.display}
+                </span>
+                <div className="pr-contact-btns">
+                  <a href={`tel:${c.tel}`} className="pr-btn pr-call" aria-label={`اتصل ${c.display}`}>
+                    📞 اتصل
+                  </a>
+                  <a
+                    href={`https://wa.me/${c.whatsapp}?text=${encodeURIComponent(dashboardConfig.company.whatsappText)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pr-btn pr-wa"
+                    aria-label={`واتساب ${c.display}`}
+                  >
+                    <WhatsAppIcon /> WhatsApp
+                  </a>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <footer className="pr-foot">
-        {(wa || tel) && (
-          <div className="pr-actions">
-            {wa && (
-              <a href={wa} target="_blank" rel="noopener noreferrer" className="pr-btn pr-wa">
-                💬 اطلب دلوقتي
-              </a>
-            )}
-            {tel && (
-              <a href={tel} className="pr-btn pr-call">
-                📞 اتصل بينا
-              </a>
-            )}
-          </div>
-        )}
         {cfg.address && <p className="pr-address">📍 {cfg.address}</p>}
         <p className="pr-note">الأسعار بتتحدث أول بأول · {COMPANY}</p>
       </footer>

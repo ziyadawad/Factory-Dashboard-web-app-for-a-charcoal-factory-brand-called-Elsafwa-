@@ -1023,15 +1023,17 @@ export const dashboardConfig = {
     // An event while on the launcher (kiln / WhatsApp): jump to its page, hold this long, then back to the launcher
     eventSeconds: 15,
     tiles: [
+      // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، الموردين، الصدقات - row 1 (right → left)
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
-      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
-      { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
-      { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
-      { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
-      { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
+      { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
+      { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
+      // الصف التاني: الإنتاج، المخازن، العملاء، المناديب، ملخص الشهر - row 2
+      { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
+      { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
+      { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
 
@@ -1043,7 +1045,7 @@ export const dashboardConfig = {
     monthSummary: {
       // الشاشة بتفضل مفتوحة المدة دي، وبعدين بتسأل "خلصت؟" - لو محدش رد في askSeconds بترجع لصفحة البداية لوحدها
       // The view stays open this long, then asks "خلصت؟"; no answer within askSeconds = back to the launcher
-      stayOpenSeconds: 60,
+      stayOpenSeconds: 120, // دقيقتين - 2 minutes
       askSeconds: 15,
       accounts: {
         // صيانة عربيات - vehicle maintenance
@@ -1121,18 +1123,27 @@ export const dashboardConfig = {
   // data stays with "غير متصل", else the card shows "غير متصل" (never fake zeros)
   // ============================================================
   // 🛒 صفحة "منتجاتنا وأسعارنا" العامة (/prices، من غير دخول): الـ QR اللي على كل فاتورة بيفتحها. الأسعار من
-  // sales.priceList، ومفيش فيها أرصدة ولا تكاليف ولا عملاء. phone / whatsapp / address فاضيين = الزرار مش بيظهر
+  // sales.priceList، ومفيش فيها أرصدة ولا تكاليف ولا عملاء. أرقام التواصل في company.contacts. address فاضي = مش بيظهر
   // The public "our products & prices" page (/prices, no login): the QR on every receipt opens it. Prices from
-  // sales.priceList; no stock, costs or customers. Empty phone / whatsapp / address = that button is hidden
+  // sales.priceList; no stock, costs or customers. Contact numbers in company.contacts. Empty address = hidden
   publicPrices: {
     url: "https://elsafwadashboard.vercel.app/prices",
     revalidateSeconds: 600,
-    phone: "", // رقم الاتصال (زي 01xxxxxxxxx) - the call number
-    whatsapp: "", // رقم الواتساب (زي 2010xxxxxxxx من غير +) - the WhatsApp number (international, no +)
-    whatsappText: "السلام عليكم، عايز أطلب فحم من مصنع الصفوة",
     address: "", // عنوان المصنع - the factory address
     // المقاس اللي بيظهر تحت اسم كل منتج - the size shown under each product
     sizes: { "ربع كيلو": "250 جرام", "نص كيلو": "500 جرام", كيلو: "1 كيلو", "2 كيلو": "2 كيلو", "3 كيلو": "3 كيلو" } as Record<string, string>,
+  },
+
+  // 📞 أرقام التواصل (كارت "للتواصل والطلبات" في /prices): display = اللي بيتكتب، tel = رقم الاتصال الدولي،
+  // whatsapp = رقم wa.me (دولي من غير +). whatsappText = الرسالة اللي بتتكتب لوحدها في واتساب
+  // Contact numbers (the "للتواصل والطلبات" card on /prices): display = as shown, tel = international call number,
+  // whatsapp = the wa.me number (international, no +). whatsappText = the prefilled WhatsApp message
+  company: {
+    contacts: [
+      { display: "0101 779 1711", tel: "+201017791711", whatsapp: "201017791711" },
+      { display: "0100 971 4089", tel: "+201009714089", whatsapp: "201009714089" },
+    ] as { display: string; tel: string; whatsapp: string }[],
+    whatsappText: "السلام عليكم، عايز أطلب من منتجات الصفوة",
   },
 
   // 💰 أسعار يدوية في صفحة /prices (مش من ERPNext). sacks = قسم "شكاير" تحت الباكتات: name، price (ج.م)، grade =
@@ -1143,9 +1154,7 @@ export const dashboardConfig = {
     sacks: [
       { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },
       { name: "شكارة مانجو", price: 575, grade: "", accent: "#F5B800" },
-      // ⚠ البرتقال: اكتب الدرجة لكل سعر (500 / 600) - orange: fill in the grade for each price
-      { name: "شكارة برتقال", price: 500, grade: "", accent: "#F97316" },
-      { name: "شكارة برتقال", price: 600, grade: "", accent: "#EA580C" },
+      { name: "شكارة برتقال", price: 600, grade: "", accent: "#F97316" },
     ] as { name: string; price: number; grade: string; accent: string }[],
   },
 

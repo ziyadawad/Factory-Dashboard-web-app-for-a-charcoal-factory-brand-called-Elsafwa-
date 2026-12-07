@@ -1961,3 +1961,11 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   align-items: center;
   justify-content: center;
 }
+/* 📞 كارت التواصل في /prices - the contact card on /prices */
+.pr-contact { position: relative; max-width: 560px; margin: 30px auto 0; padding: 18px 16px 16px; border-radius: 24px; background: linear-gradient(160deg, rgba(255, 138, 31, 0.14), rgba(20, 24, 34, 0.92) 45%); border: 1px solid rgba(255, 138, 31, 0.4); box-shadow: 0 0 28px rgba(255, 122, 0, 0.16), 0 12px 30px rgba(0, 0, 0, 0.4); }
+.pr-contact-title { text-align: center; font-size: 22px; font-weight: 900; color: #fdba74; margin-bottom: 14px; }
+.pr-contact-list { display: flex; flex-direction: column; gap: 12px; }
+.pr-contact-row { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 12px; border-radius: 18px; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.07); }
+.pr-contact-num { text-align: center; font-size: 30px; font-weight: 900; letter-spacing: 0.04em; color: #fff; line-height: 1.1; }
+.pr-contact-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pr-contact-btns .pr-btn { gap: 8px; height: 56px; font-size: 18px; }
