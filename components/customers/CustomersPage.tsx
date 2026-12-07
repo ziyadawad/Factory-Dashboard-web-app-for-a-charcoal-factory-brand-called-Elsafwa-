@@ -2809,13 +2809,14 @@ export default function CustomersPage() {
       <Header
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
+        besidePill={data ? <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} /> : undefined}
         actions={
           <>
-            {/* "آخر تحديث" ← منتقي الشهر (نفس ارتفاع الأزرار) ← التحديث - last updated, then the month picker (button height), then refresh */}
+            {/* "آخر تحديث" (بيستخبى لو المكان ضيق) ← التحديث؛ منتقي الشهر جنب حبة الصفحة (زي صفحة المناديب)
+                Last updated (hidden when tight), then refresh; the month picker sits beside the page pill (like the reps page) */}
             {data && (
               <div className="flex items-center gap-3 max-[1599px]:gap-2">
-                <span className="text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
-                <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} />
+                <span className="hdr-long text-gray-400 text-[13px] whitespace-nowrap">آخر تحديث {formatTime12(data.updatedAt)}</span>
                 <button
                   type="button"
                   onClick={() => mutate()}

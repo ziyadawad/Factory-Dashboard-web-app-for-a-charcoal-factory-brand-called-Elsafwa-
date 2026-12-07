@@ -885,7 +885,6 @@ export default function Dashboard() {
             {/* منتقي الشهر: جنب الساعة بنفس ارتفاع أزرار الهيدر (زي صفحات العملاء). تحت 1800 عرض مفيش مكان جنب الساعة
                 (الساعة كانت هتتزق تحت حبة الصفحة) فبيظهر جنب الحبة من اليمين - the month picker next to the clock at button
                 height (like the customers pages); under 1800 wide there's no room there, so it sits right of the page pill */}
-            {pageId === "sales" && <div className="hidden min-[1800px]:block">{monthPicker}</div>}
             {/* صفحة الإنتاج: "📱 شاشة الأوبريتر" وتحته "📊 ملخص الشهر" (فوق بعض، عشان الساعة والتاريخ يفضلوا باينين)
                 The production page: the operator button with the month summary under it (stacked, so the clock stays visible) */}
             {/* صفحة المناديب: "📱 أبلكيشن المناديب" (QR) وتحته "👥 العملاء" (صفحة /customers كاملة) - the rep app QR, with the customers page under it */}
@@ -899,7 +898,9 @@ export default function Dashboard() {
                   className="px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
                   title="قاعدة بيانات العملاء بالمندوب والمنطقة"
                 >
-                  👥 العملاء
+                  <span className="hdr-long">👥 العملاء</span>
+                  <span className="hdr-short">👥 العملاء</span>
+                  <span className="hdr-icon">👥</span>
                 </Link>
               </div>
             )}
@@ -913,7 +914,9 @@ export default function Dashboard() {
                     className="flex-1 px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap"
                     title="ملخص الشهر والإنتاج بالساعة"
                   >
-                    📊 ملخص الشهر
+                    <span className="hdr-long">📊 ملخص الشهر</span>
+                    <span className="hdr-short">📊 الشهر</span>
+                    <span className="hdr-icon">📊</span>
                   </button>
                   {chime.needsUnlock && (
                     <button
@@ -932,7 +935,7 @@ export default function Dashboard() {
           </>
         }
         onPageChange={(i, dir) => navigate(NUMBERED[i], dir)}
-        besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
+        besidePill={pageId === "sales" ? monthPicker : undefined}
         nav={
           <PageNav
             pages={NUMBERED_PAGES}

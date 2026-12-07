@@ -1955,7 +1955,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 /* مكان 🏠 محجوز على الرئيسية (نفس عرضه) - the 🏠 slot kept on the launcher (same width) */
 .home-return-slot {
   flex-shrink: 0;
-  min-width: 56px;
+  width: 56px;
   height: 56px;
   display: flex;
   align-items: center;
@@ -1969,3 +1969,15 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-contact-num { text-align: center; font-size: 30px; font-weight: 900; letter-spacing: 0.04em; color: #fff; line-height: 1.1; }
 .pr-contact-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pr-contact-btns .pr-btn { gap: 8px; height: 56px; font-size: 18px; }
+
+/* ساعة الهيدر: عرض ثابت (نفس المكان في كل الصفحات) - the header clock: fixed width (same spot on every page) */
+.hdr-clock { width: 180px; }
+@media (max-width: 1599px) { .hdr-clock { width: 160px; } }
+/* مكان ▲▼📌 في الصفحات اللي مفيهاش (نفس عرضها) - the ▲▼📌 slot on pages without it (same width) */
+.hdr-nav-slot { flex-shrink: 0; width: 76px; height: 1px; }
+/* أزرار الصفحة بتصغر لو المكان ضيق - the page buttons shrink when space is tight */
+.hdr-actions .hdr-short, .hdr-actions .hdr-icon { display: none; }
+.hdr-actions[data-fit="short"] .hdr-long { display: none; }
+.hdr-actions[data-fit="short"] .hdr-short { display: inline; }
+.hdr-actions[data-fit="icon"] .hdr-long, .hdr-actions[data-fit="icon"] .hdr-short { display: none; }
+.hdr-actions[data-fit="icon"] .hdr-icon { display: inline; }

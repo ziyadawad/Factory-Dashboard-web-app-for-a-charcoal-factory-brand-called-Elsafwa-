@@ -119,18 +119,25 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   // صفحة برّه الداشبورد اتفتحت من كارت (العلامة في sessionStorage) - a page outside the dashboard opened from a tile
   const router = useRouter();
   const [markedLaunch, setMarkedLaunch] = useState(false);
-  // الساعة بتستخبى (visibility بس، المكان محجوز) لو هتركب على اسم الصفحة في النص (صفحات زحمة على شاشة صغيرة)
-  // The clock hides (visibility only, its space kept) when it would run into the centered page pill (busy pages on a
-  // small screen)
+  // الساعة ثابتة في نفس المكان على كل الصفحات. أزرار الصفحة (بين الساعة وحبة الصفحة) بتصغر لو هتخبط في الحبة:
+  // long = الاسم كامل، short = اسم قصير، icon = الأيقونة بس. بترجع long لما الصفحة أو عرض الشاشة يتغير
+  // The clock is fixed on every page. The page's buttons (between the clock and the page pill) shrink if they would
+  // hit the pill: long = full label, short = short label, icon = icon only. Back to long on page or width change
   const pillRef = useRef<HTMLDivElement>(null);
-  const clockRef = useRef<HTMLDivElement>(null);
-  const [clockHidden, setClockHidden] = useState(false);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<"long" | "short" | "icon">("long");
   useEffect(() => {
     const pill = pillRef.current?.getBoundingClientRect();
-    const clock = clockRef.current?.getBoundingClientRect();
-    const hit = !!pill && !!clock && clock.width > 0 && clock.right > pill.left - 8 && clock.left < pill.right + 8;
-    if (hit !== clockHidden) setClockHidden(hit);
+    const box = actionsRef.current?.getBoundingClientRect();
+    if (!pill || !box || box.width === 0) return;
+    if (box.right > pill.left - 8 && fit !== "icon") setFit(fit === "long" ? "short" : "icon");
   });
+  useEffect(() => {
+    setFit("long");
+    const onResize = () => setFit("long");
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [page?.id, page?.title]);
   useEffect(() => {
     if (launch === undefined) setMarkedLaunch(hasLaunchMark());
   }, [launch]);
@@ -218,18 +225,18 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   // 🔕 كتم الرئيسية (في مكان 🏠 على الرئيسية): الجرس مشطوب + "مكتوم" بالأحمر وهو شغال
   // The launcher mute (in the 🏠 spot on the launcher): crossed bell + red "مكتوم" when on
   const launcherMuteButton = launcherMute ? (
-          <button
-            type="button"
-            onClick={launcherMute.onToggle}
-            aria-pressed={launcherMute.muted}
-            className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 ${
-              launcherMute.muted ? "bg-statusRed/15 border-statusRed/70 text-statusRed hover:bg-statusRed/25" : "bg-background border-cardBorder text-gray-300 hover:bg-cardBorder"
-            }`}
-            title={launcherMute.muted ? "مكتوم: مفيش تنقل ولا صوت على الرئيسية — اضغط عشان ترجّع التنبيهات" : "كتم الرئيسية (مفيش تنقل ولا توست ولا صوت)"}
-          >
-            {launcherMute.muted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
-            {launcherMute.muted && <span className="text-[14px] font-extrabold leading-none">مكتوم</span>}
-          </button>
+    <button
+      type="button"
+      onClick={launcherMute.onToggle}
+      aria-pressed={launcherMute.muted}
+      className={`w-[56px] h-[52px] rounded-xl border transition-colors flex flex-col items-center justify-center gap-0.5 ${
+        launcherMute.muted ? "bg-statusRed/15 border-statusRed/70 text-statusRed hover:bg-statusRed/25" : "bg-background border-cardBorder text-gray-300 hover:bg-cardBorder"
+      }`}
+      title={launcherMute.muted ? "مكتوم: مفيش تنقل ولا صوت على الرئيسية — اضغط عشان ترجّع التنبيهات" : "كتم الرئيسية (مفيش تنقل ولا توست ولا صوت)"}
+    >
+      {launcherMute.muted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
+      <span className="text-[11px] font-extrabold leading-none">{launcherMute.muted ? "مكتوم" : "كتم"}</span>
+    </button>
   ) : null;
 
   return (
@@ -304,28 +311,27 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         </div>
       </div>
 
-      {/* مسافات أصغر شوية عشان الساعة متستخباش في الصفحات الزحمة - slightly tighter so the clock stays visible on busy pages */}
+      {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص
+          Left (from the edge): ▲▼📌, fullscreen, 🏠, a gap, the clock (fixed on every page), then the page's buttons */}
       <div className="flex items-center gap-5 max-[1599px]:gap-3">
-        <div ref={clockRef} className="text-left" style={clockHidden ? { visibility: "hidden" } : undefined}>
-          <p
-            // أصغر شوية تحت 1600 عرض (عشان تفضل باينة جنب 🏠 في الصفحات الزحمة) - a bit smaller under 1600 wide (stays visible beside 🏠)
-            className="font-bold text-white tabular-nums max-[1599px]:!text-[26px]"
-            style={{ fontSize: `${sizes.clockFontSize}px` }}
-          >
-            {currentTime}
-          </p>
-          <p className="text-gray-400 text-sm">{currentDate}</p>
+        {/* أزرار الصفحة + "غير متصل": بين الساعة وحبة الصفحة - the page buttons + "offline": between the clock and the pill */}
+        <div ref={actionsRef} data-fit={fit} className="hdr-actions flex items-center gap-3 max-[1599px]:gap-2">
+          {!isConnected && (
+            <div className="flex items-center gap-2 bg-statusRed/10 px-3 py-1.5 rounded-xl border border-statusRed/50 whitespace-nowrap">
+              <div className="w-2.5 h-2.5 rounded-full bg-statusRed" />
+              <span className="text-statusRed text-sm font-semibold">غير متصل</span>
+            </div>
+          )}
+          {actions}
         </div>
 
-        {/* بيظهر بس لو البيانات فشلت تتجاب - shown only when the data fetch fails */}
-        {!isConnected && (
-          <div className="flex items-center gap-2 bg-statusRed/10 px-3 py-1.5 rounded-xl border border-statusRed/50">
-            <div className="w-2.5 h-2.5 rounded-full bg-statusRed" />
-            <span className="text-statusRed text-sm font-semibold">غير متصل</span>
-          </div>
-        )}
-
-        {actions}
+        {/* الساعة في صندوق عرضه ثابت (الثواني مش بتزقها) - the clock in a fixed-width box (seconds never shift it) */}
+        <div className="hdr-clock text-left ml-6 shrink-0">
+          <p className="font-bold text-white tabular-nums whitespace-nowrap max-[1599px]:!text-[26px]" style={{ fontSize: `${sizes.clockFontSize}px` }}>
+            {currentTime}
+          </p>
+          <p className="text-gray-400 text-sm whitespace-nowrap">{currentDate}</p>
+        </div>
 
         {/* 🏠 دايما في نفس المكان (جنب ملء الشاشة) على كل الصفحات، وعلى الرئيسية مكانه محجوز فاضي عشان مفيش حاجة تتحرك.
             الحلقة بتظهر بس لو الصفحة اتفتحت من كارت
@@ -362,7 +368,9 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           )}
         </button>
 
-        {nav}
+        {/* مفيش ▲▼ (صفحة برّه التقليب): مكانها محجوز عشان الساعة و🏠 يفضلوا في نفس المكان
+            No ▲▼ (a page outside the rotation): its space is kept so the clock and 🏠 stay put */}
+        {nav ?? <span aria-hidden className="hdr-nav-slot" />}
       </div>
     </header>
   );

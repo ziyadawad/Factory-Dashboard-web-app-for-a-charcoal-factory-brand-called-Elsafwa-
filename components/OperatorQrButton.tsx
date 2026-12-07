@@ -14,7 +14,7 @@ import { useIdleClose } from "@/lib/useIdleClose";
 const OPERATOR_URL = dashboardConfig.it.operatorUrl || "/operator";
 
 // تطبيق على الموبايل (QR + زرار يفتحه): شاشة الأوبريتر وفواتير المناديب - a phone app (QR + open button)
-export type QrApp = { url: string; localPath: string; title: string; subtitle: string; openLabel: string; buttonLabel: string };
+export type QrApp = { url: string; localPath: string; title: string; subtitle: string; openLabel: string; buttonLabel: string; shortLabel: string; icon: string };
 const OPERATOR_APP: QrApp = {
   url: OPERATOR_URL,
   localPath: "/operator",
@@ -22,6 +22,8 @@ const OPERATOR_APP: QrApp = {
   subtitle: "امسح الكود بالموبايل — شغالة من أي مكان بالرقم السري",
   openLabel: "افتح شاشة الأوبريتر",
   buttonLabel: "📱 شاشة الأوبريتر",
+  shortLabel: "الأوبريتر", // لو المكان ضيق - when space is tight
+  icon: "📱",
 };
 
 function OperatorQrPopup({ onClose, app }: { onClose: () => void; app: QrApp }) {
@@ -89,6 +91,8 @@ export const REP_APP: QrApp = {
   subtitle: "امسح الكود بموبايل المندوب — كل مندوب برقمه السري",
   openLabel: "افتح التطبيق",
   buttonLabel: "📱 أبلكيشن المناديب",
+  shortLabel: "أبلكيشن",
+  icon: "📱",
 };
 
 // open بيتمسك في الصفحة عشان التقليب يقف والـ QR مفتوح - open lives in the page so rotation pauses while the QR is shown
@@ -101,7 +105,12 @@ export default function OperatorQrButton({ open, setOpen, app = OPERATOR_APP, cl
         className={`${className} px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap`}
         title={app.url}
       >
-        {app.buttonLabel}
+        {/* الاسم كامل / قصير / أيقونة بس حسب المكان (Header data-fit) - full / short / icon by space */}
+        <span className="hdr-long">{app.buttonLabel}</span>
+        <span className="hdr-short">
+          {app.icon} {app.shortLabel}
+        </span>
+        <span className="hdr-icon">{app.icon}</span>
       </button>
       {open && <OperatorQrPopup app={app} onClose={() => setOpen(false)} />}
     </>
