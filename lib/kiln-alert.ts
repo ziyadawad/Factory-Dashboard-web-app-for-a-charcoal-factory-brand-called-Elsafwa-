@@ -165,7 +165,22 @@ export type KilnAlert = {
 
 // production = بيانات الإنتاج (ERPNext + المباشر). blocked = لوحة تفاصيل مفتوحة (التنبيه بيستنى)
 // production = the merged production data. blocked = a details panel is open (the alert waits)
-export function useKilnExitAlerts(production: ProductionData | null, blocked: boolean, play: () => void): KilnAlert {
+// opts.silent = مكتوم (الرئيسية 🔕): الطرحات الجديدة بتتعلم إنها اتشافت ومش بتظهر ولا بترن. opts.holdSeconds = مدة الوقوف
+// على الطرحة الأخيرة (الرئيسية = 15 ثانية)، وإلا alertHoldSeconds
+// opts.silent = muted (launcher 🔕): new exits are marked seen, never shown or chimed. opts.holdSeconds = how long the
+// last exit holds (launcher = 15 s), else alertHoldSeconds
+export function useKilnExitAlerts(
+  production: ProductionData | null,
+  blocked: boolean,
+  play: () => void,
+  opts: { silent?: boolean; holdSeconds?: () => number | null } = {}
+): KilnAlert {
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  // آخر الطرحات اللي اتعرضت (فرن + نوع + وقت): نفس الطرحة جاية من مصدرين بمفتاحين مختلفين خلال دقيقة = مرة واحدة
+  // Recently shown exits (kiln + type + time): the same exit arriving from two sources with different keys within a
+  // minute = shown once
+  const recent = useRef<{ sig: string; at: number }[]>([]);
   const openedAt = useRef(0);
   const seen = useRef<Set<string> | null>(null);
   const [queue, setQueue] = useState<ProductionExit[]>([]);
@@ -190,13 +205,23 @@ export function useKilnExitAlerts(production: ProductionData | null, blocked: bo
     }
     const since = cairoStamp(openedAt.current);
     const fresh: ProductionExit[] = [];
+    const now = Date.now();
+    recent.current = recent.current.filter((r) => now - r.at < 10 * 60_000);
     for (const e of today) {
       const keys = exitKeys(e);
       const isNew = !keys.some((k) => known.has(k));
       keys.forEach((k) => known.add(k));
-      if (isNew && `${e.date} ${e.time}` >= since) fresh.push(e);
+      if (!isNew || `${e.date} ${e.time}` < since) continue;
+      const sig = `${e.kiln}|${e.type ?? ""}`;
+      const at = Date.parse(`${e.date}T${e.time}:00`) || now;
+      if (recent.current.some((r) => r.sig === sig && Math.abs(r.at - at) <= 60_000)) continue; // نفس الطرحة - the same exit
+      if (fresh.some((f) => `${f.kiln}|${f.type ?? ""}` === sig && Math.abs((Date.parse(`${f.date}T${f.time}:00`) || now) - at) <= 60_000)) continue;
+      recent.current.push({ sig, at });
+      fresh.push(e);
     }
     if (fresh.length === 0) return;
+    // 🔕 مكتوم: اتعلم عليها بس - muted: only marked seen
+    if (optsRef.current.silent) return;
     // الأقدم الأول - oldest first
     fresh.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     setQueue((q) => [...q, ...fresh]);
@@ -213,7 +238,7 @@ export function useKilnExitAlerts(production: ProductionData | null, blocked: bo
         setQueue(rest);
         setCurrent(next);
         shownAt.current = now;
-        holdUntil.current = now + cfg.alertHoldSeconds * 1000;
+        holdUntil.current = now + (optsRef.current.holdSeconds?.() ?? cfg.alertHoldSeconds) * 1000;
         play();
         return;
       }

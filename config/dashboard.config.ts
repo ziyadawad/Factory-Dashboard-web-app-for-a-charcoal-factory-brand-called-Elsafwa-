@@ -1019,6 +1019,9 @@ export const dashboardConfig = {
   home: {
     refreshSeconds: 60, // الأرقام بتتحدث كل دقيقة - numbers refresh every minute
     returnSeconds: 15, // 15 ثانية من غير لمس = رجوع لصفحة البداية (وملخص الشهر كمان) - 15 s untouched = back (month summary too)
+    // حدث وإحنا على الرئيسية (طرحة / واتساب): الشاشة بتروح لصفحته وتقف عليه المدة دي وبعدين ترجع للرئيسية
+    // An event while on the launcher (kiln / WhatsApp): jump to its page, hold this long, then back to the launcher
+    eventSeconds: 15,
     tiles: [
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
       { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },

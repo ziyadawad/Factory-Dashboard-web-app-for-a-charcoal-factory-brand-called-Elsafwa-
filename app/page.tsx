@@ -80,6 +80,8 @@ const PIN_KEY = "elsafwa:pinned";
 // الوضع بعد الريفريش: "home" = على الرئيسية (أو صفحة مفتوحة من كارت فيها)، "rotate" = التقليب شغال من الصفحة 2+
 // The mode after a reload: "home" = on the launcher (or a page opened from its tile), "rotate" = rotating from page 2+
 const MODE_KEY = "elsafwa:mode";
+// 🔕 كتم الرئيسية: لا تنقل ولا توست ولا صوت وإحنا على الرئيسية - launcher mute: no jumps, toasts or sounds on the launcher
+const LAUNCHER_MUTE_KEY = "elsafwa:launcher-muted";
 // 🔕 كتم تنبيهات الواتساب على الشاشة دي (تنبيه الطرحة مش بيتأثر) - WhatsApp alerts muted on this screen (kiln alerts unaffected)
 const WA_MUTE_KEY = "elsafwa:wa-muted";
 // الإضاءة الخفيفة ورا الكروت - ambient light settings
@@ -285,6 +287,20 @@ export default function Dashboard() {
     });
   }, []);
   // 🔕 كتم الواتساب (محفوظ لكل شاشة) - WhatsApp mute (remembered per screen)
+  const [launcherMuted, setLauncherMuted] = useState(false);
+  useEffect(() => {
+    try {
+      setLauncherMuted(window.localStorage.getItem(LAUNCHER_MUTE_KEY) === "1");
+    } catch {}
+  }, []);
+  const toggleLauncherMute = useCallback(() => {
+    setLauncherMuted((was) => {
+      try {
+        window.localStorage.setItem(LAUNCHER_MUTE_KEY, was ? "0" : "1");
+      } catch {}
+      return !was;
+    });
+  }, []);
   const [waMuted, setWaMuted] = useState(false);
   useEffect(() => {
     try {
@@ -309,16 +325,30 @@ export default function Dashboard() {
   const [monthView, setMonthView] = useState(false);
   // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
   const [askDone, setAskDone] = useState(false);
-  // الرئيسية = ثابتة لوحدها (من غير 📌) والتنبيهات توست - the launcher holds still by itself (no 📌), alerts become toasts
+  // الرئيسية ثابتة لوحدها (من غير 📌): التقليب مش بيبدأ منها. locked = التقليب واقف
+  // The launcher holds still by itself (no 📌): rotation never starts from it. locked = rotation held
   const onLauncher = pageId === HOME_PAGE_ID && !monthView;
   const locked = pinned || launch !== null || pageId === HOME_PAGE_ID;
+  // الأحداث: على الرئيسية (مش مكتومة) بتتصرف زي صفحة مش متثبتة = بتروح لصفحة الحدث وترجع. 📌 / صفحة من كارت = توست
+  // Events: on the launcher (unmuted) they act like on an unpinned page = jump to the event's page and come back.
+  // 📌 / a tile-opened page = a toast
+  const eventLocked = pinned || launch !== null;
+  // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
+  const silentHere = onLauncher && launcherMuted;
   const paused =
     salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
+  // نفس التوست (نفس العنوان والسطر التاني) خلال دقيقة = مرة واحدة - the same toast within a minute = once
+  const toastSeen = useRef<{ sig: string; at: number }[]>([]);
   const addToast = useCallback((toast: Omit<AlertToast, "id">) => {
-    const id = `${Date.now()}-${Math.random()}`;
+    const now = Date.now();
+    const sig = `${toast.icon}|${toast.title}|${toast.sub ?? ""}`;
+    toastSeen.current = toastSeen.current.filter((t) => now - t.at < 60_000);
+    if (toastSeen.current.some((t) => t.sig === sig)) return;
+    toastSeen.current.push({ sig, at: now });
+    const id = `${now}-${Math.random()}`;
     setToasts((prev) => [...prev, { ...toast, id }]);
   }, []);
   const removeToast = useCallback((id: string) => {
@@ -327,10 +357,17 @@ export default function Dashboard() {
 
   // تنبيه طرحة جديدة: بيستنى لو لوحة تفاصيل مفتوحة - the new kiln exit alert; waits while a details panel is open
   const chime = useChime();
-  const alert = useKilnExitAlerts(production, paused, chime.play);
+  // من الرئيسية: الوقوف على الحدث home.eventSeconds (15 ثانية) - from the launcher: hold home.eventSeconds (15 s)
+  const fromHomeRef = useRef(false);
+  const onLauncherRef = useRef(onLauncher);
+  onLauncherRef.current = onLauncher;
+  const alert = useKilnExitAlerts(production, paused, chime.play, {
+    silent: silentHere,
+    holdSeconds: () => (onLauncherRef.current || fromHomeRef.current ? dashboardConfig.home.eventSeconds : null),
+  });
   const alertOn = alert.current !== null;
   // تنبيه الواتساب: بعد الطرحة (الطرحة ليها الأولوية)، وبيستنى لو لوحة أو شات مفتوح - the WhatsApp alert (kiln first)
-  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft, muted: waMuted });
+  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft, muted: waMuted || silentHere });
   const waOn = waAlert.active;
   // الضغط على الكارت بيفتح الشات بتاعه في صفحة الواتساب - clicking the card opens its chat on the WhatsApp page
   const [waOpenRequest, setWaOpenRequest] = useState<{ group: WaSpotGroup; nonce: number } | null>(null);
@@ -357,6 +394,7 @@ export default function Dashboard() {
   // Manual navigation (arrows / dots / keys / swipe): not a tile launch, so no auto-return home — rotation runs
   const navigate = useCallback(
     (index: number, dir: 1 | -1 = 1) => {
+      fromHomeRef.current = false;
       setLaunch(null);
       setMonthView(false);
       setAskDone(false);
@@ -446,8 +484,8 @@ export default function Dashboard() {
   // The alert: unpinned = jump to the production page (rotation resumes after). Pinned (📌) = stay put: the chime
   // still plays and a small corner toast shows; clicking it goes to production
   const productionIndex = PAGES.findIndex((p) => p.id === "production");
-  const pinnedRef = useRef(locked);
-  pinnedRef.current = locked;
+  const pinnedRef = useRef(eventLocked);
+  pinnedRef.current = eventLocked;
   const pageIndexRef = useRef(pageIndex);
   pageIndexRef.current = pageIndex;
   const toastedKiln = useRef<string | null>(null);
@@ -456,7 +494,10 @@ export default function Dashboard() {
     const cur = alert.current;
     if (!cur) return;
     if (!pinnedRef.current) {
-      if (pageIndexRef.current !== productionIndex) changePage(productionIndex, 1);
+      if (pageIndexRef.current !== productionIndex) {
+        if (PAGES[pageIndexRef.current]?.id === HOME_PAGE_ID) fromHomeRef.current = true;
+        changePage(productionIndex, 1);
+      }
       return;
     }
     // توست واحد لكل طرحة، ومش لو احنا أصلا على صفحة الإنتاج - one toast per exit, none when already on production
@@ -488,20 +529,32 @@ export default function Dashboard() {
       waReturnRef.current = null;
       return;
     }
-    if (waOn && !locked) {
+    if (waOn && !eventLocked) {
       if (!wasWaOn.current) waReturnRef.current = pageIndexRef.current !== whatsappIndex ? pageIndexRef.current : null;
       wasWaOn.current = true;
-      if (pageIndexRef.current !== whatsappIndex) changePage(whatsappIndex, 1);
+      if (pageIndexRef.current !== whatsappIndex) {
+        if (PAGES[pageIndexRef.current]?.id === HOME_PAGE_ID) fromHomeRef.current = true;
+        changePage(whatsappIndex, 1);
+      }
     } else if (wasWaOn.current) {
       wasWaOn.current = false;
       const back = waReturnRef.current;
       waReturnRef.current = null;
-      if (back !== null && !locked) changePage(back, -1);
+      if (back !== null && !eventLocked && !fromHomeRef.current) changePage(back, -1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waOn, alertOn, locked]);
+  }, [waOn, alertOn, eventLocked]);
+  // الأحداث اللي جت من الرئيسية خلصت (كلها، واحدة ورا التانية) = رجوع للرئيسية - events from the launcher all done = home
+  useEffect(() => {
+    if (alertOn || waOn || !fromHomeRef.current) return;
+    fromHomeRef.current = false;
+    if (eventLocked) return; // اتثبتت أو اتفتحت من كارت في النص - pinned / opened from a tile meanwhile
+    if (homeIndex >= 0 && pageIndexRef.current !== homeIndex) changePage(homeIndex, -1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertOn, waOn]);
+  // تنقل بإيد في النص = خلاص مش راجعين للرئيسية - manual navigation meanwhile = no return home
   // متثبتة على صفحة تانية غير الواتساب: الكارت الكبير مستخبي - pinned on another page: the big card stays hidden
-  const waSpotHidden = locked && pageIndex !== whatsappIndex;
+  const waSpotHidden = eventLocked && pageIndex !== whatsappIndex;
   const toastedWa = useRef<string | null>(null);
   const waKey = waAlert.current?.card.key ?? null;
   useEffect(() => {
@@ -795,6 +848,7 @@ export default function Dashboard() {
 
       <Header
         pinned={pinned && !onLauncher}
+        launcherMute={onLauncher ? { muted: launcherMuted, onToggle: toggleLauncherMute } : undefined}
         waMuted={waMuted}
         isConnected={isConnected}
         page={monthView ? { id: "month", title: "ملخص الشهر" } : PAGES[pageIndex]}

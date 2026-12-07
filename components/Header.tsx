@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
-import { ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import { Bell, BellOff, ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
 import { clearLaunchMark, hasLaunchMark, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
@@ -22,6 +22,8 @@ interface HeaderProps {
   pinned?: boolean;
   // 🔕 تنبيهات الواتساب مكتومة على الشاشة دي - WhatsApp alerts are muted on this screen
   waMuted?: boolean;
+  // 🔕 كتم الرئيسية (بيظهر على الرئيسية بس، جنب ملء الشاشة) - the launcher mute (launcher only, next to fullscreen)
+  launcherMute?: { muted: boolean; onToggle: () => void };
   // الضغط على نقطة صفحة بيروح لها (index من 0) - clicking a page dot goes to that page (0-based index)
   onPageChange?: (index: number, dir: 1 | -1) => void;
   // أسامي الصفحات (للتلميح على النقط) - page titles (dot tooltips)
@@ -105,7 +107,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -313,6 +315,22 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             }}
           />
         ) : null}
+
+        {/* 🔕 كتم الرئيسية: الجرس مشطوب + "مكتوم" بالأحمر وهو شغال - launcher mute: crossed bell + red "مكتوم" when on */}
+        {launcherMute && (
+          <button
+            type="button"
+            onClick={launcherMute.onToggle}
+            aria-pressed={launcherMute.muted}
+            className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 ${
+              launcherMute.muted ? "bg-statusRed/15 border-statusRed/70 text-statusRed hover:bg-statusRed/25" : "bg-background border-cardBorder text-gray-300 hover:bg-cardBorder"
+            }`}
+            title={launcherMute.muted ? "مكتوم: مفيش تنقل ولا صوت على الرئيسية — اضغط عشان ترجّع التنبيهات" : "كتم الرئيسية (مفيش تنقل ولا توست ولا صوت)"}
+          >
+            {launcherMute.muted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
+            {launcherMute.muted && <span className="text-[14px] font-extrabold leading-none">مكتوم</span>}
+          </button>
+        )}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button
