@@ -60,6 +60,15 @@ const KILN_OVERRIDE_MS = 3 * 60_000;
 
 // الصفحات الشغالة بس (enabled: false = متوقفة) - enabled pages only
 const PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
+// الصفحات المتعدّة (من غير الرئيسية): الحضور 1/8 ... - the numbered pages (launcher excluded): الحضور 1/8 ...
+const NUMBERED = PAGES.map((_, i) => i).filter((i) => PAGES[i].id !== HOME_PAGE_ID);
+const NUMBERED_PAGES = NUMBERED.map((i) => PAGES[i]);
+// خطوة بين الصفحات المتعدّة (من الرئيسية: الجاية = الأولى، اللي فاتت = الأخيرة) - a step among the numbered pages
+function stepNumbered(from: number, step: 1 | -1): number {
+  const pos = NUMBERED.indexOf(from);
+  if (pos < 0) return NUMBERED[step > 0 ? 0 : NUMBERED.length - 1];
+  return NUMBERED[(pos + step + NUMBERED.length) % NUMBERED.length];
+}
 
 // الصفحة الجاية في التقليب التلقائي: بيعدي الصفحات اللي inRotation: false (بتتفتح بالأسهم والنقط بس)
 // The next page for auto-rotation: skips inRotation: false pages (those open by arrows / dots only)
@@ -599,7 +608,7 @@ export default function Dashboard() {
       const target = e.target as HTMLElement | null;
       if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       e.preventDefault();
-      navigate((pageIndex + step + PAGES.length) % PAGES.length, step);
+      navigate(stepNumbered(pageIndex, step as 1 | -1), step as 1 | -1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -852,9 +861,10 @@ export default function Dashboard() {
         waMuted={waMuted}
         isConnected={isConnected}
         page={monthView ? { id: "month", title: "ملخص الشهر" } : PAGES[pageIndex]}
-        pageNumber={pageIndex + 1}
-        pageCount={PAGES.length}
-        pageTitles={PAGES.map((p) => p.title)}
+        pageNumber={monthView || NUMBERED.indexOf(pageIndex) < 0 ? undefined : NUMBERED.indexOf(pageIndex) + 1}
+        pageCount={NUMBERED.length}
+        pageTitles={NUMBERED_PAGES.map((p) => p.title)}
+        onHome={goHome}
         actions={
           <>
             {/* المتصفح مانع الصوت: ضغطة واحدة بتفعله - the browser blocks sound: one click enables it */}
@@ -921,9 +931,18 @@ export default function Dashboard() {
             )}
           </>
         }
-        onPageChange={navigate}
+        onPageChange={(i, dir) => navigate(NUMBERED[i], dir)}
         besidePill={pageId === "sales" ? <div className="min-[1800px]:hidden">{monthPicker}</div> : undefined}
-        nav={<PageNav pages={PAGES} current={pageIndex} onChange={navigate} pinned={pinned} onTogglePin={togglePin} showPin={!onLauncher} />}
+        nav={
+          <PageNav
+            pages={NUMBERED_PAGES}
+            current={NUMBERED.indexOf(pageIndex)}
+            onChange={(i, dir) => navigate(NUMBERED[i], dir)}
+            pinned={pinned}
+            onTogglePin={togglePin}
+            showPin={!onLauncher}
+          />
+        }
         launch={
           launch === null
             ? null

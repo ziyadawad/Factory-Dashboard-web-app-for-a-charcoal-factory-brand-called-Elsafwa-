@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
 import { Bell, BellOff, ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
-import { clearLaunchMark, hasLaunchMark, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
+import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
 import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
 
@@ -40,10 +40,14 @@ interface HeaderProps {
   // dashboard such as /customers) the header reads the sessionStorage mark itself
   // seconds / onExpire / paused اختياري (شاشة ملخص الشهر: 60 ثانية وبعدين بتسأل) - optional (the month summary: 60 s, then asks)
   launch?: { key: number; onHome: () => void; seconds?: number; onExpire?: () => void; paused?: boolean } | null;
+  // 🏠 من غير عد (الصفحة متفتحتش من كارت) - 🏠 without a countdown (the page wasn't opened from a tile)
+  onHome?: () => void;
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
 const DOT_SLOT = 18;
+// نفس ارتفاع الحبة في كل الصفحات (الرئيسية من غير نقط) - the same pill height on every page (the launcher has no dots)
+const PILL_MIN_HEIGHT = 65;
 
 // نقط الصفحات: نقطة لكل صفحة، والحالية حبة برتقاني بتتزحلق لمكانها - page dots; the current one is an orange pill that slides
 function PageDots({ current, count, titles, onPick }: { current: number; count: number; titles?: string[]; onPick?: (index: number) => void }) {
@@ -107,7 +111,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome }: HeaderProps) {
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -211,12 +215,28 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   }, []);
 
   const PageIcon = page ? PAGE_ICONS[page.id] : undefined;
+  // 🔕 كتم الرئيسية (في مكان 🏠 على الرئيسية): الجرس مشطوب + "مكتوم" بالأحمر وهو شغال
+  // The launcher mute (in the 🏠 spot on the launcher): crossed bell + red "مكتوم" when on
+  const launcherMuteButton = launcherMute ? (
+          <button
+            type="button"
+            onClick={launcherMute.onToggle}
+            aria-pressed={launcherMute.muted}
+            className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 ${
+              launcherMute.muted ? "bg-statusRed/15 border-statusRed/70 text-statusRed hover:bg-statusRed/25" : "bg-background border-cardBorder text-gray-300 hover:bg-cardBorder"
+            }`}
+            title={launcherMute.muted ? "مكتوم: مفيش تنقل ولا صوت على الرئيسية — اضغط عشان ترجّع التنبيهات" : "كتم الرئيسية (مفيش تنقل ولا توست ولا صوت)"}
+          >
+            {launcherMute.muted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
+            {launcherMute.muted && <span className="text-[14px] font-extrabold leading-none">مكتوم</span>}
+          </button>
+  ) : null;
 
   return (
     <header className="relative shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
-        <div ref={pillRef} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
+        <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
           {PageIcon && <PageIcon className="text-brandOrange shrink-0" size={sizes.pageTitleIconSize} />}
           <div className="flex flex-col items-center">
             <span
@@ -245,7 +265,8 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           </div>
           {/* "متثبتة" على شمال الحبة عشان متزحمش الرقم - the pinned chip on the pill's left so it doesn't crowd the number */}
           {pinned && (
-            <span className="rounded-full bg-brandOrange/15 px-2 py-0.5 text-[13px] font-bold text-brandOrange whitespace-nowrap">📌 متثبتة</span>
+            // تحت 1600 عرض مستخبي (زرار 📌 البرتقاني كفاية) عشان الساعة متستخباش - hidden under 1600 wide (the orange 📌 button says it) so the clock stays
+            <span className="rounded-full bg-brandOrange/15 px-2 py-0.5 text-[13px] font-bold text-brandOrange whitespace-nowrap max-[1599px]:hidden">📌 متثبتة</span>
           )}
           {waMuted && (
             <span className="text-[16px] leading-none" title="تنبيهات الواتساب مكتومة على الشاشة دي" aria-label="الواتساب مكتوم">
@@ -283,10 +304,12 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         </div>
       </div>
 
-      <div className="flex items-center gap-8">
+      {/* مسافات أصغر شوية عشان الساعة متستخباش في الصفحات الزحمة - slightly tighter so the clock stays visible on busy pages */}
+      <div className="flex items-center gap-5 max-[1599px]:gap-3">
         <div ref={clockRef} className="text-left" style={clockHidden ? { visibility: "hidden" } : undefined}>
           <p
-            className="font-bold text-white tabular-nums"
+            // أصغر شوية تحت 1600 عرض (عشان تفضل باينة جنب 🏠 في الصفحات الزحمة) - a bit smaller under 1600 wide (stays visible beside 🏠)
+            className="font-bold text-white tabular-nums max-[1599px]:!text-[26px]"
             style={{ fontSize: `${sizes.clockFontSize}px` }}
           >
             {currentTime}
@@ -304,32 +327,25 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
         {actions}
 
-        {launch ? (
+        {/* 🏠 دايما في نفس المكان (جنب ملء الشاشة) على كل الصفحات، وعلى الرئيسية مكانه محجوز فاضي عشان مفيش حاجة تتحرك.
+            الحلقة بتظهر بس لو الصفحة اتفتحت من كارت
+            🏠 always in the same spot (next to fullscreen) on every page; on the launcher its space is kept empty so nothing
+            shifts. The ring shows only when the page was opened from a tile */}
+        {page?.id === HOME_PAGE_ID ? (
+          <span className="home-return-slot">{launcherMuteButton}</span>
+        ) : launch ? (
           <HomeReturnButton key={launch.key} seconds={launch.seconds ?? RETURN_SECONDS} onHome={launch.onHome} onExpire={launch.onExpire} paused={launch.paused} />
-        ) : launch === undefined && markedLaunch ? (
+        ) : launch === undefined ? (
           <HomeReturnButton
-            seconds={RETURN_SECONDS}
+            key={markedLaunch ? "marked" : "plain"}
+            seconds={markedLaunch ? RETURN_SECONDS : undefined}
             onHome={() => {
               clearLaunchMark();
               router.push(HOME_URL);
             }}
           />
-        ) : null}
-
-        {/* 🔕 كتم الرئيسية: الجرس مشطوب + "مكتوم" بالأحمر وهو شغال - launcher mute: crossed bell + red "مكتوم" when on */}
-        {launcherMute && (
-          <button
-            type="button"
-            onClick={launcherMute.onToggle}
-            aria-pressed={launcherMute.muted}
-            className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 ${
-              launcherMute.muted ? "bg-statusRed/15 border-statusRed/70 text-statusRed hover:bg-statusRed/25" : "bg-background border-cardBorder text-gray-300 hover:bg-cardBorder"
-            }`}
-            title={launcherMute.muted ? "مكتوم: مفيش تنقل ولا صوت على الرئيسية — اضغط عشان ترجّع التنبيهات" : "كتم الرئيسية (مفيش تنقل ولا توست ولا صوت)"}
-          >
-            {launcherMute.muted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
-            {launcherMute.muted && <span className="text-[14px] font-extrabold leading-none">مكتوم</span>}
-          </button>
+        ) : (
+          <HomeReturnButton key="plain" onHome={onHome ?? (() => router.push(HOME_URL))} />
         )}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}

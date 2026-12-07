@@ -11,8 +11,11 @@ const R = 28.5; // الحلقة على حافة الزرار (64px) - the ring o
 const C = 2 * Math.PI * R;
 
 // onExpire = اللي بيحصل لما العد يخلص (افتراضي = الرجوع)، paused = العد واقف (الحلقة مليانة)
+// seconds مش موجود = زرار عادي (من غير حلقة ولا عد) - الصفحة متفتحتش من كارت
 // onExpire = what happens when the count runs out (default = go home); paused = the count is stopped (full ring)
-export default function HomeReturnButton({ seconds, onHome, onExpire, paused = false }: { seconds: number; onHome: () => void; onExpire?: () => void; paused?: boolean }) {
+// no seconds = a plain button (no ring, no countdown): the page wasn't opened from a tile
+export default function HomeReturnButton({ seconds, onHome, onExpire, paused = false }: { seconds?: number; onHome: () => void; onExpire?: () => void; paused?: boolean }) {
+  const counting = seconds !== undefined && seconds > 0;
   const [cycle, setCycle] = useState(0);
   const onHomeRef = useRef(onHome);
   onHomeRef.current = onHome;
@@ -20,7 +23,7 @@ export default function HomeReturnButton({ seconds, onHome, onExpire, paused = f
   onExpireRef.current = onExpire;
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || !counting || seconds === undefined) return;
     const ms = seconds * 1000;
     const expire = () => (onExpireRef.current ?? onHomeRef.current)();
     let timer = window.setTimeout(expire, ms);
@@ -39,17 +42,18 @@ export default function HomeReturnButton({ seconds, onHome, onExpire, paused = f
       window.clearTimeout(timer);
       events.forEach((e) => window.removeEventListener(e, reset, { capture: true }));
     };
-  }, [seconds, paused]);
+  }, [seconds, paused, counting]);
 
   return (
     <button
       type="button"
       onClick={() => onHomeRef.current()}
-      className="home-return"
-      title={`الرجوع لصفحة البداية (لوحده بعد ${seconds} ثانية من غير لمس)`}
+      className={counting ? "home-return" : "home-return home-return--plain"}
+      title={counting ? `الرجوع لصفحة البداية (لوحده بعد ${seconds} ثانية من غير لمس)` : "الرجوع لصفحة البداية"}
       aria-label="الرجوع لصفحة البداية"
     >
       <span className="home-return-disc">
+        {counting && (
         <svg viewBox="0 0 64 64" className="home-return-svg" aria-hidden>
           <circle cx="32" cy="32" r={R} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="4.5" />
           <circle
@@ -67,6 +71,7 @@ export default function HomeReturnButton({ seconds, onHome, onExpire, paused = f
             transform="rotate(-90 32 32)"
           />
         </svg>
+        )}
         <House className="home-return-icon" strokeWidth={2.4} aria-hidden />
       </span>
       <span className="home-return-label">الرئيسية</span>

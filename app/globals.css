@@ -1208,8 +1208,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .home-return-disc {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1228,8 +1228,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .home-return-icon {
   position: relative;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   margin-top: -5px;
   color: #fff;
   filter: drop-shadow(0 1px 1px rgba(120, 40, 0, 0.6));
@@ -1251,6 +1251,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 0 10px -2px rgba(255, 122, 0, 0.7);
+}
+/* من غير عد: زرار هادي من غير نبضة - no countdown: a calm button, no pulse */
+.home-return--plain .home-return-disc {
+  animation: none;
 }
 .home-return:active .home-return-disc {
   animation: none;
@@ -1947,4 +1951,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-note { font-size: 12px; color: #6b7280; }
 @media (prefers-reduced-motion: reduce) {
   .pr-logo, .pr-glow-a, .pr-card { animation: none; }
+}
+/* مكان 🏠 محجوز على الرئيسية (نفس عرضه) - the 🏠 slot kept on the launcher (same width) */
+.home-return-slot {
+  flex-shrink: 0;
+  min-width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
