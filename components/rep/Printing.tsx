@@ -6,8 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, forgetPrinter, loadPaper, printSmallTest, loadPrinter, monoPreview, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally, printReceipt,
-  renderReceipt, savePaper, SavedPrinter, sharePdf, testReceipt, usbSupported,
+  bluetoothSupported, CHUNK_SIZES, forgetPrinter, loadChunkOverride, loadPaced, loadPaper, printSmallTest, loadPrinter, monoPreview, needsBluefy, NoPrinterError, PaperWidth,
+  pickPrinter, printNormally, printReceipt, renderReceipt, saveChunkOverride, savedChunk, savePaced, savePaper, SavedPrinter, sharePdf, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
 
@@ -63,6 +63,22 @@ export function BluefyGuide() {
   );
 }
 
+// شريط "جاري الطباعة…" بالنسبة - the "printing…" bar with a percentage
+function PrintProgress({ value }: { value: number }) {
+  const pct = Math.round(value * 100);
+  return (
+    <div className="flex flex-col gap-1" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <p className="flex justify-between text-[16px] font-bold text-white">
+        <span>جاري الطباعة…</span>
+        <span className="font-numbers">{pct}%</span>
+      </p>
+      <div className="h-3 overflow-hidden rounded-full bg-cardBorder">
+        <div className="h-full rounded-full bg-brandOrange transition-[width] duration-150" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
 
 // بعد "حفظ وطباعة": بتطبع لوحدها لو فيه طابعة محفوظة - after "حفظ وطباعة": prints on its own when a printer is saved
@@ -71,6 +87,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [noPrinter, setNoPrinter] = useState(false);
   const [bluefy, setBluefy] = useState(false);
   useEffect(() => setBluefy(needsBluefy()), []);
@@ -89,9 +106,10 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     setBusy(true);
     setError(null);
     setNoPrinter(false);
-    setStatus("بيطبع…");
+    setStatus(null);
+    setProgress(0);
     try {
-      await printReceipt(receipt);
+      await printReceipt(receipt, undefined, setProgress);
       setStatus("✓ اتطبعت");
     } catch (e) {
       setStatus(null);
@@ -99,6 +117,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       setError(e instanceof NoPrinterError ? e.message : `الطباعة فشلت: ${errText(e)}`);
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }, [receipt]);
 
@@ -135,6 +154,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {preview ? <img src={preview} alt="الفاتورة" className="mx-auto w-full max-w-[384px]" /> : <p className="py-10 text-center text-gray-500">بيجهز الفاتورة…</p>}
         </div>
+        {progress !== null && <PrintProgress value={progress} />}
         {status && <p className="text-center text-[17px] font-bold text-statusGreen">{status}</p>}
         {error && (
           <p className="text-center text-[16px] font-bold text-statusRed">
@@ -179,9 +199,16 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [support, setSupport] = useState({ bt: false, usb: false, bluefy: false });
+  const [progress, setProgress] = useState<number | null>(null);
+  const [chunk, setChunk] = useState(0);
+  const [paced, setPaced] = useState(false);
+  const [autoChunk, setAutoChunk] = useState(0);
   useEffect(() => {
     setPaper(loadPaper());
     setPrinter(loadPrinter());
+    setChunk(loadChunkOverride());
+    setPaced(loadPaced());
+    setAutoChunk(savedChunk());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
   }, []);
 
@@ -200,14 +227,17 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const test = async (small = false) => {
     setBusy(true);
     setMsg(null);
+    setProgress(0);
     try {
-      if (small) await printSmallTest(paper);
-      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper);
+      if (small) await printSmallTest(paper, setProgress);
+      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper, setProgress);
       setMsg({ ok: true, text: "✓ ورقة التجربة اتبعتت للطابعة" });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(false);
+      setProgress(null);
+      setAutoChunk(savedChunk());
     }
   };
 
@@ -269,7 +299,32 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
             انسى الطابعة دي
           </button>
         )}
+        {progress !== null && <PrintProgress value={progress} />}
         {msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
+      </section>
+
+      {/* سرعة الإرسال: تلقائي، أو مقاس ثابت لو الطابعة طلّعت حروف غريبة - send speed: automatic, or a fixed size if the printer garbles */}
+      <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
+        <h3 className="text-[19px] font-extrabold text-white">سرعة الإرسال</h3>
+        <div className="grid grid-cols-5 gap-1">
+          {[0, ...CHUNK_SIZES].map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => (setChunk(n), saveChunkOverride(n))}
+              className={`h-11 rounded-xl border text-[14px] font-bold ${chunk === n ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
+            >
+              {n ? <span className="font-numbers">{n}</span> : "تلقائي"}
+            </button>
+          ))}
+        </div>
+        <p className="text-[13px] text-gray-400">
+          حجم الحتة بالبايت{!chunk && autoChunk ? <> — شغال دلوقتي على <span className="font-numbers">{autoChunk}</span></> : null}. لو الفاتورة طلعت حروف غريبة: اختار رقم أصغر أو شغّل التهدئة.
+        </p>
+        <label className="flex items-center gap-2 text-[15px] font-bold text-gray-200">
+          <input type="checkbox" checked={paced} onChange={(e) => (setPaced(e.target.checked), savePaced(e.target.checked))} className="h-5 w-5 accent-brandOrange" />
+          تهدئة (راحة صغيرة كل 4KB)
+        </label>
       </section>
     </div>
   );
