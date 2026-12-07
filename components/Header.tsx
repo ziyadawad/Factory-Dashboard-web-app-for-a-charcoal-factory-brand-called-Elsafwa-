@@ -125,12 +125,13 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   // hit the pill: long = full label, short = short label, icon = icon only. Back to long on page or width change
   const pillRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState<"long" | "short" | "icon">("long");
+  const [fit, setFit] = useState<"long" | "short" | "icon" | "min">("long");
   useEffect(() => {
     const pill = pillRef.current?.getBoundingClientRect();
     const box = actionsRef.current?.getBoundingClientRect();
     if (!pill || !box || box.width === 0) return;
-    if (box.right > pill.left - 8 && fit !== "icon") setFit(fit === "long" ? "short" : "icon");
+    // ولو الأيقونات مش كفاية: الحاجات الاختيارية (زي "فعّل الصوت") بتستخبى - if icons aren't enough: optional items hide
+    if (box.right > pill.left - 8 && fit !== "min") setFit(fit === "long" ? "short" : fit === "short" ? "icon" : "min");
   });
   useEffect(() => {
     setFit("long");

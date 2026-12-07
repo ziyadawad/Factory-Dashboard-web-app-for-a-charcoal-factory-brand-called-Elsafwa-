@@ -16,6 +16,8 @@ import ProductionMonthPanel from "@/components/ProductionMonthPanel";
 import CharitySection from "@/components/CharitySection";
 import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/CharityDetailsPanel";
 import SalesRepsSection from "@/components/SalesRepsSection";
+import ReceiptQrModal from "@/components/ReceiptQrModal";
+import { QrCode } from "lucide-react";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
 import AccountDetailsPanel from "@/components/AccountDetailsPanel";
@@ -192,6 +194,7 @@ export default function Dashboard() {
   }, [productionRaw, productionError, liveExits.exits, kilnOverrides]);
   const [operatorQrOpen, setOperatorQrOpen] = useState(false);
   // QR تطبيق فواتير المناديب (صفحة مبيعات المناديب) - the rep invoices app QR (reps sales page)
+  const [receiptQrOpen, setReceiptQrOpen] = useState(false);
   const [repQrOpen, setRepQrOpen] = useState(false);
   // لوحة "📊 ملخص الشهر" (زرار في هيدر صفحة الإنتاج) - the "📊 ملخص الشهر" panel (production page header button)
   const [monthSummaryOpen, setMonthSummaryOpen] = useState(false);
@@ -345,7 +348,7 @@ export default function Dashboard() {
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -874,12 +877,15 @@ export default function Dashboard() {
                 onClick={chime.unlock}
                 // صفحة الإنتاج على شاشة أضيق من 1600: الزرار ده بيستخبى وبيظهر 🔔 صغير جوه عمود الأزرار (عشان الساعة متتغطاش)
                 // On the production page under 1600 wide this one hides; a small 🔔 shows in the button stack instead
-                className={`px-3 py-1.5 rounded-xl border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-sm font-bold whitespace-nowrap hover:bg-brandOrange/20 transition-colors ${
+                // hdr-optional = أول حاجة بتستخبى لو المكان مش مكفي حتى بالأيقونات - the first thing hidden if even icons don't fit
+                className={`hdr-optional px-3 py-1.5 rounded-xl border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-sm font-bold whitespace-nowrap hover:bg-brandOrange/20 transition-colors ${
                   pageId === "production" ? "hidden min-[1600px]:inline-block" : ""
                 }`}
                 title="المتصفح مانع الصوت - اضغط عشان صوت الطرحة الجديدة يشتغل"
               >
-                🔔 فعّل الصوت
+                <span className="hdr-long">🔔 فعّل الصوت</span>
+                <span className="hdr-short">🔔 الصوت</span>
+                <span className="hdr-icon">🔔</span>
               </button>
             )}
             {/* منتقي الشهر: جنب الساعة بنفس ارتفاع أزرار الهيدر (زي صفحات العملاء). تحت 1800 عرض مفيش مكان جنب الساعة
@@ -903,6 +909,27 @@ export default function Dashboard() {
                   <span className="hdr-icon">👥</span>
                 </Link>
               </div>
+            )}
+            {/* 🔳 QR الفاتورة (نفس اللي على الفواتير ← /prices): صورة / PDF - the receipt QR (→ /prices): PNG / PDF */}
+            {pageId === "sales" && (
+              <button
+                type="button"
+                onClick={() => setReceiptQrOpen(true)}
+                className="self-stretch px-2 min-[1600px]:px-3 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap"
+                title="QR صفحة منتجاتنا وأسعارنا (اللي على الفواتير) — تحميل صورة أو PDF"
+              >
+                <span className="hdr-long">
+                  <QrCode size={15} className="inline -mt-0.5 me-1" />
+                  QR الفاتورة
+                </span>
+                <span className="hdr-short">
+                  <QrCode size={15} className="inline -mt-0.5 me-1" />
+                  QR
+                </span>
+                <span className="hdr-icon">
+                  <QrCode size={16} className="inline -mt-0.5" />
+                </span>
+              </button>
             )}
             {pageId === "production" && (
               <div className="flex flex-col items-stretch gap-1">
@@ -961,6 +988,7 @@ export default function Dashboard() {
             <MonthSummaryView />
           </div>
         )}
+        {receiptQrOpen && <ReceiptQrModal onClose={() => setReceiptQrOpen(false)} />}
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible

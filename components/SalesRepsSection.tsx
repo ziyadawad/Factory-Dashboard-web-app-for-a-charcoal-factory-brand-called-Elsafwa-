@@ -11,6 +11,14 @@ import RepAvatar from "./RepAvatar";
 import { useCallback, useEffect, useState } from "react";
 import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } from "./SalesCommon";
 import { currentMonth } from "@/lib/month";
+import { usePolling } from "@/lib/usePolling";
+import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
+
+const jsonFetcher = async (url: string) => {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+};
 
 type Sizes = Omit<typeof dashboardConfig.sizes.salesPage, "compact">;
 
@@ -103,7 +111,7 @@ const REP_META = new Map(
 );
 
 // كارت مندوب - one rep's card
-function RepCard({ rep, offline, sizes, month, pastMonth, onOpen }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void }) {
+function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
@@ -148,6 +156,8 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen }: { rep: RepSa
           </span>
         )}
         <div className="ms-auto flex items-center gap-2 shrink-0">
+          {/* 🗑️ طلبات إلغاء مستنية (الضغط بيفتح اللستة مش التفاصيل) - pending cancel requests (opens the list, not the details) */}
+          <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} />
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
@@ -262,7 +272,13 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   const { ref, sizes } = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
   // اللوحة بتتفتح بالضغط بس - the panel opens only on click
   const [openRep, setOpenRep] = useState<string | null>(null);
-  useEffect(() => onDetailsChange?.(openRep !== null), [openRep, onDetailsChange]);
+  // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
+  const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
+  const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const pendingOf = (repId: string | undefined) =>
+    (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
+  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined), [openRep, cancelsFor, onDetailsChange]);
+  const closeCancels = useCallback(() => setCancelsFor(undefined), []);
   const closeDetails = useCallback(() => setOpenRep(null), []);
   const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) : undefined;
 
@@ -311,17 +327,38 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
           className={`font-extrabold ${percent >= 100 ? "text-statusGreen" : "text-brandOrange"}`}
           style={{ fontSize: sizes.summaryNumberFontSize * 0.8 }}
         />
+        {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
+        <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={17} />
         {data.offline && <OfflineBadge />}
       </SummaryStrip>
 
       {/* 4 كروت 2×2 - 4 equal cards */}
       <div ref={ref} className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
         {data.reps.map((rep) => (
-          <RepCard key={rep.name} rep={rep} offline={data.offline} sizes={sizes} month={month ?? data.month} pastMonth={pastMonth} onOpen={() => setOpenRep(rep.name)} />
+          <RepCard
+            key={rep.name}
+            rep={rep}
+            offline={data.offline}
+            sizes={sizes}
+            month={month ?? data.month}
+            pastMonth={pastMonth}
+            onOpen={() => setOpenRep(rep.name)}
+            cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
+            onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}
+          />
         ))}
       </div>
 
       {detailsRep && <RepDetailsPanel rep={detailsRep} onClose={closeDetails} />}
+      {cancelsFor !== undefined && (
+        <CancelRequestsPanel
+          data={cancels.data}
+          repId={cancelsFor}
+          repName={cancelsFor ? dashboardConfig.sales.reps.find((r) => r.id === cancelsFor)?.name : undefined}
+          onClose={closeCancels}
+          onChanged={() => cancels.mutate()}
+        />
+      )}
     </div>
   );
 }

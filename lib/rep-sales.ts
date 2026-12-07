@@ -4,6 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
+import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStatus } from "./cancel-requests";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import { redis, redisSettings } from "./redis";
@@ -23,7 +24,6 @@ const SEGMENTS = ["جملة", "قطاعي"] as const;
 
 const sales = dashboardConfig.sales;
 const app = sales.repApp;
-const CANCEL_TAG = "طلب إلغاء من تطبيق المناديب";
 const EDIT_TAG = "طلب تعديل من تطبيق المناديب";
 
 export class RepError extends Error {
@@ -1113,7 +1113,8 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       remaining,
       payments: payOf.get(r.name) ?? [],
       cancelled: Number(r.docstatus) === 2,
-      cancelRequested: tags(r.name).some((t) => t.includes(CANCEL_TAG)),
+      cancelRequested: false, // من قاعدة بياناتنا (withCancelStatus) - from our database (withCancelStatus)
+      cancelStatus: null,
       editRequested: tags(r.name).some((t) => t.includes(EDIT_TAG)),
     };
   });
@@ -1129,10 +1130,23 @@ const totalsOfRows = (rows: RepInvoiceRow[]) => {
   };
 };
 
+// حالة طلبات الإلغاء من قاعدة بياناتنا فوق الفواتير (مش متكاشة، عشان قرار الداشبورد يبان على طول)
+// The cancel request statuses from our database over the rows (not cached, so a dashboard decision shows at once)
+async function withCancelStatus(rows: RepInvoiceRow[]): Promise<RepInvoiceRow[]> {
+  const statuses = await cancelStatuses(rows.map((r) => r.name)).catch((e) => {
+    console.error("[rep] cancel statuses failed:", e instanceof Error ? e.message : e);
+    return new Map<string, CancelStatus>();
+  });
+  return rows.map((r) => {
+    const status = statuses.get(r.name) ?? null;
+    return { ...r, cancelStatus: status, cancelRequested: status !== null };
+  });
+}
+
 // فواتير المندوب النهارده - the rep's invoices today
 export async function repToday(rep: RepConfig): Promise<RepToday> {
   const today = erpToday();
-  const invoices = await repInvoiceRows(rep, today, today);
+  const invoices = await withCancelStatus(await repInvoiceRows(rep, today, today));
   return { invoices, totals: totalsOfRows(invoices) };
 }
 
@@ -1141,7 +1155,7 @@ export async function repMonth(rep: RepConfig, monthRaw: unknown): Promise<RepMo
   const today = erpToday();
   const month = typeof monthRaw === "string" && /^\d{4}-\d{2}$/.test(monthRaw) && monthRaw <= today.slice(0, 7) ? monthRaw : today.slice(0, 7);
   const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  const invoices = await repInvoiceRows(rep, `${month}-01`, last < today ? last : today);
+  const invoices = await withCancelStatus(await repInvoiceRows(rep, `${month}-01`, last < today ? last : today));
   return { month, invoices, totals: totalsOfRows(invoices) };
 }
 
@@ -1160,17 +1174,30 @@ export async function requestEdit(rep: RepConfig, name: string, noteRaw: unknown
   forgetLists(rep);
 }
 
-// طلب إلغاء (مش إلغاء مباشر): تعليق على الفاتورة في ERPNext للحسابات - a cancel REQUEST: a comment on the invoice for accounts
-export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unknown): Promise<void> {
-  await invoiceReceipt(rep, name); // بتاعته؟ - his?
-  const reason = typeof reasonRaw === "string" ? reasonRaw.trim().slice(0, 300) : "";
-  await erpPostAs(salesErpAuth(), `/api/resource/Comment`, {
-    comment_type: "Comment",
-    reference_doctype: "Sales Invoice",
-    reference_name: name,
-    content: `${CANCEL_TAG} — ${rep.name} (${rep.van})${reason ? `: ${reason}` : ""}`,
+// 🗑️ طلب إلغاء (مش إلغاء): بيتحفظ في قاعدة بياناتنا بس — مفيش أي كتابة في ERPNext. الحسابات بتلغي بنفسها
+// A cancel REQUEST (not a cancel): stored in our database only — nothing is written to ERPNext; accounts cancel themselves
+export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unknown): Promise<CancelStatus> {
+  if (!cancelStoreAvailable()) throw new RepError("طلبات الإلغاء مش متاحة دلوقتي (DATABASE_URL)", 503);
+  const receipt = await invoiceReceipt(rep, name); // بتاعته؟ (قراية بس) - his? (a read only)
+  if (receipt.cancelled) throw new RepError("الفاتورة دي اتلغت خلاص");
+  const reason = typeof reasonRaw === "string" ? reasonRaw.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  // الباكتات وتقسيم الدفع زي القايمة - packets and the payment split as in the list
+  const row = (await repInvoiceRows(rep, receipt.date, receipt.date).catch(() => [] as RepInvoiceRow[])).find((r) => r.name === name);
+  const saved = await addCancelRequest({
+    invoice: name,
+    repId: rep.id,
+    repName: rep.name,
+    van: rep.van,
+    customer: receipt.customerName,
+    postedAt: `${receipt.date} ${receipt.time}`.trim(),
+    packets: row?.packets ?? 0,
+    amount: receipt.total,
+    payments: row?.payments ?? (receipt.payments ?? []).map((p) => ({ text: p.text, amount: p.amount })),
+    remaining: receipt.remaining,
+    reason,
   });
-  forgetLists(rep);
+  if (!saved) throw new RepError("طلبات الإلغاء مش متاحة دلوقتي (DATABASE_URL)", 503);
+  return saved.request.status;
 }
 
 // 🛒 صفحة "منتجاتنا وأسعارنا" العامة (/prices): كل منتج بصورته ومقاسه وسعر الباكت / الكامل من قايمة الأسعار بس —

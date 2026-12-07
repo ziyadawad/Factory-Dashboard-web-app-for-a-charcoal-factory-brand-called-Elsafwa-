@@ -169,6 +169,8 @@ export interface RepInvoiceHit extends RepTodayInvoice {
 // An invoice in today's / this month's list: packets, the payment split and cancel / edit requests
 export interface RepInvoiceRow extends RepInvoiceHit {
   packets: number;
+  // طلب الإلغاء (من قاعدة بياناتنا): مستني / اتلغت / اترفض - the cancel request (from our database)
+  cancelStatus: "pending" | "approved" | "rejected" | null;
   payments: { text: string; amount: number }[];
   editRequested: boolean;
 }

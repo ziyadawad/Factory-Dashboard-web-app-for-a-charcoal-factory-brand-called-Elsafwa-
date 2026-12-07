@@ -154,11 +154,21 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
           <b className="font-numbers text-[19px] text-white">{money(inv.total)}</b>
         </span>
         <PayChips parts={inv.payments} remaining={inv.remaining} />
-        {(inv.cancelRequested || inv.editRequested) && (
-          <span className="text-[12px] font-bold text-statusAmber">
-            {[inv.cancelRequested && "طلب الإلغاء اتبعت", inv.editRequested && "طلب التعديل اتبعت"].filter(Boolean).join(" · ")}
+        {/* حالة طلب الإلغاء (من الداشبورد) - the cancel request status (decided on the dashboard) */}
+        {inv.cancelStatus && (
+          <span
+            className={`self-start rounded-full border px-2.5 py-0.5 text-[13px] font-extrabold ${
+              inv.cancelStatus === "pending"
+                ? "border-statusAmber/60 bg-statusAmber/10 text-statusAmber"
+                : inv.cancelStatus === "approved"
+                  ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen"
+                  : "border-statusRed/60 bg-statusRed/10 text-statusRed"
+            }`}
+          >
+            {inv.cancelStatus === "pending" ? "⏳ طلب إلغاء مستني المراجعة" : inv.cancelStatus === "approved" ? "✅ اتلغت" : "❌ اترفض"}
           </span>
         )}
+        {inv.editRequested && <span className="text-[12px] font-bold text-statusAmber">طلب التعديل اتبعت</span>}
       </button>
       {open && !inv.cancelled && (
         <div className="flex flex-col gap-2 border-t border-white/5 p-3">
@@ -204,7 +214,8 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
               </button>
               <button
                 type="button"
-                disabled={inv.cancelRequested}
+                // طلب واحد بس لكل فاتورة - one request per invoice
+                disabled={inv.cancelStatus !== null}
                 onClick={() => setMode("cancel")}
                 className="h-11 rounded-xl border border-statusRed/50 text-[14px] font-bold text-statusRed disabled:opacity-40"
               >
