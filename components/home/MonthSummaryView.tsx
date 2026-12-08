@@ -150,7 +150,7 @@ function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircl
           </div>
         </div>
       </div>
-      <span className="mc-title">{meta.title}</span>
+      <span className={`mc-title${meta.title.length > 18 ? " is-long" : ""}`}>{meta.title}</span>
       {loading ? <span className="mc-trend is-flat">…</span> : <Trend pct={data?.pct} />}
     </div>
   );
