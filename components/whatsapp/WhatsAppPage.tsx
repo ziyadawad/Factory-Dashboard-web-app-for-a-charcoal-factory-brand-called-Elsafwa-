@@ -19,6 +19,7 @@ import AllMessagesModal from "./AllMessagesModal";
 import { SendLogButton } from "./WaSendBox";
 import { sectionOf } from "@/lib/wa-sections";
 import { WaFlash, WaSpotGroup } from "@/lib/wa-alert";
+import { useOnGoHome } from "@/lib/go-home";
 import {
   asWaGroup,
   pinIndex,
@@ -250,6 +251,11 @@ export default function WhatsAppPage({
   const [allMessagesOpen, setAllMessagesOpen] = useState(false);
   const [sendLogOpen, setSendLogOpen] = useState(false);
   useEffect(() => setSeenState(loadSeen()), []);
+  useOnGoHome(() => {
+    setOpen(null);
+    setAllMessagesOpen(false);
+    setSendLogOpen(false);
+  });
   useEffect(() => onOverlayChange(open !== null || allMessagesOpen || sendLogOpen), [open, allMessagesOpen, sendLogOpen, onOverlayChange]);
   // الصفحة اتقفلت (صفحة تانية) = الشات يتقفل - leaving the page closes the chat
   useEffect(() => {

@@ -19,17 +19,20 @@ import TileArt from "./TileArt";
 type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number };
 const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number): Meta => ({ id, title, unit, art, color, decimals });
 
-// بالترتيب (يمين ← شمال): صف أول 6 دواير، صف تاني 4 دواير + كارت رصيد الخشب (عمودين على الشمال)
-// In order (right → left): row 1 = 6 circles, row 2 = 4 circles + the wood stock card (2 columns, on the left)
+// بالترتيب (يمين ← شمال): صف أول 7 دواير (الفلوس والمبيعات والشكاير)، صف تاني 4 دواير الخشب والأفران + كارت رصيد
+// الخشب (3 أعمدة على الشمال)
+// In order (right → left): row 1 = 7 circles (money, sales, sacks), row 2 = 4 wood / kiln circles + the wood stock
+// card (3 columns, on the left)
 const CIRCLES: Meta[] = [
-  C("collected", "المحصّل الشهر ده", "ج.م", "treasury", "#22C55E"),
-  C("expenses", "مصروفات الشهر الإجمالية", "ج.م", "expenses", "#EF4444"),
+  C("collected", "إجمالي الوارد", "ج.م", "treasury", "#22C55E"),
+  C("expenses", "إجمالي المنصرف", "ج.م", "expenses", "#EF4444"),
   C("vehicleMaint", "صيانة عربيات", "ج.م", "vehicle", "#06B6D4"),
   C("factoryMaint", "صيانة مصنع", "ج.م", "factory", "#F59E0B"),
   C("packets", "باكت مبيوع الشهر", "باكت", "stock", "#FF7A00"),
   C("salesValue", "قيمة المبيعات", "ج.م", "sales", "#38BDF8"),
-  C("production", "إنتاج الشهر", "طن فحم", "production", "#3B82F6", 2),
   C("sacks", "شكاير منتجة الشهر", "شكارة", "sacks", "#10B981"),
+  C("production", "خشب دخل الأفران", "طن خشب", "production", "#3B82F6", 2),
+  C("charcoal", "فحم طالع من الأفران", "طن فحم", "charcoal", "#94A3B8", 1),
   C("woodIn", "خشب وارد", "طن", "logs", "#C8873A", 1),
   C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
 ];
@@ -213,6 +216,13 @@ export default function MonthSummaryView() {
   });
   const view = data && data.month === month ? data : undefined;
   const loading = !view && !error;
+  // تفاصيل إجمالي الوارد / المنصرف لكل حساب في الكونسول (للمراجعة) - the per-account in / out breakdown in the console
+  const money = view?.money;
+  useEffect(() => {
+    if (!money) return;
+    console.log(`[ملخص الشهر] الفلوس ${money.from} → ${money.to}: وارد ${money.totalIn} · منصرف ${money.totalOut} · تحويلات داخلية متشالة ${money.transfers}`);
+    console.table(money.accounts);
+  }, [money]);
 
   return (
     <div className="ms-root">

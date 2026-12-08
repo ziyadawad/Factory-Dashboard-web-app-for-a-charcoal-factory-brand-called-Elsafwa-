@@ -9,6 +9,7 @@ export type CircleId =
   | "woodIn"
   | "woodUsed"
   | "production"
+  | "charcoal"
   | "sacks"
   | "vehicleMaint"
   | "factoryMaint"
@@ -28,4 +29,27 @@ export interface MonthSummary {
   updatedAt: string;
   circles: Record<CircleId, SummaryCircle | null>; // null = الرقم ده فشل - this number failed
   wood: { types: { name: string; qty: number }[]; unit: string } | null; // رصيد الخشب دلوقتي - wood stock now
+  // تفاصيل إجمالي الوارد / المنصرف لكل حساب (بتتطبع في الكونسول للمراجعة) - the in / out breakdown per account (console)
+  money?: MoneyBreakdown | null;
+}
+
+// gross = كل المدين / الدائن على الحساب، transfer = اللي منه كان تحويل بين حساباتنا، in / out = الباقي (داخل في الإجمالي)
+// gross = all debits / credits on the account, transfer = the part that was a move between our own accounts,
+// in / out = the rest (counted in the totals)
+export interface MoneyAccountRow {
+  account: string;
+  grossIn: number;
+  grossOut: number;
+  transferIn: number;
+  transferOut: number;
+  in: number;
+  out: number;
+}
+export interface MoneyBreakdown {
+  from: string;
+  to: string;
+  totalIn: number;
+  totalOut: number;
+  transfers: number; // مجموع التحويلات الداخلية اللي اتشالت - the internal transfers left out
+  accounts: MoneyAccountRow[];
 }

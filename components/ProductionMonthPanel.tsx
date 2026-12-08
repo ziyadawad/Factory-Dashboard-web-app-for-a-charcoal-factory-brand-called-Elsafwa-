@@ -147,7 +147,7 @@ export default function ProductionMonthPanel({
         </div>
 
         <div className="shrink-0 flex items-stretch gap-3 px-5 py-3 border-b border-cardBorder">
-          <Box label="إنتاج الشهر (صافي)" value={formatTons(m.kg)} unit="طن" color="text-brandOrange" />
+          <Box label="خشب دخل الأفران (صافي)" value={formatTons(m.kg)} unit="طن خشب" color="text-brandOrange" />
           <Box label="عدد الطرحات" value={formatNumber(m.batches)} />
           <Box label="عدد الترولات" value={formatNumber(m.count)} />
           <Box label="متوسط وزن الطرحة" value={m.weighedBatches ? formatTons(m.batchKg / m.weighedBatches) : "—"} unit={m.weighedBatches ? "طن" : undefined} />
@@ -174,8 +174,8 @@ export default function ProductionMonthPanel({
           {/* النهارده بالساعة - today, hour by hour */}
           <div className="min-h-0 rounded-xl bg-background/60 border border-cardBorder p-3 flex flex-col">
             <h3 className="shrink-0 flex items-center gap-2 font-bold text-white mb-1">
-              <Clock size={20} className="text-brandOrange" /> الإنتاج بالساعة النهارده
-              <span className="text-gray-500 font-normal text-[0.85em]">{s.today.weighed > 0 ? "(طن في الساعة)" : "(عدد الترولات — مفيش أوزان)"}</span>
+              <Clock size={20} className="text-brandOrange" /> خشب دخل الأفران بالساعة النهارده
+              <span className="text-gray-500 font-normal text-[0.85em]">{s.today.weighed > 0 ? "(طن خشب في الساعة)" : "(عدد الترولات — مفيش أوزان)"}</span>
             </h3>
             <HourlyChart s={s} />
           </div>

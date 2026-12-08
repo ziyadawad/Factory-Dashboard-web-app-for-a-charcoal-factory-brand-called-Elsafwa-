@@ -571,6 +571,38 @@ export async function repPacketsBetween(from: string, to: string): Promise<numbe
   return round(rows.reduce((n, r) => n + (products.has(r.item_code) ? packetsOf(r.item_code, r.qty ?? 0) : 0), 0));
 }
 
+// كل الباكت المبيوع في فترة: كل فواتير البيع المعتمدة (مناديب + موزعين + أي فاتورة تانية)، المرتجع بيتطرح
+// (stock_qty بالسالب) - every packet sold in a date range: all submitted sales invoices (reps + distributors + any
+// other invoice); returns subtract (negative stock_qty)
+export async function allPacketsBetween(from: string, to: string): Promise<number> {
+  const products = productOfItem();
+  const child = "`tabSales Invoice Item`";
+  const rows = await getList<{ item_code: string; qty: number | null }>({
+    filters: [
+      ["docstatus", "=", 1],
+      ["posting_date", ">=", from],
+      ["posting_date", "<=", to],
+      ["Sales Invoice Item", "item_code", "in", Array.from(products.keys())],
+    ],
+    fields: [`${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`],
+    group_by: `${child}.item_code`,
+  });
+  return round(rows.reduce((n, r) => n + packetsOf(r.item_code, Number(r.qty ?? 0)), 0));
+}
+
+// قيمة كل فواتير البيع المعتمدة في فترة (المرتجع بالسالب) - the value of every submitted sales invoice in a range (returns negative)
+export async function salesValueBetween(from: string, to: string): Promise<number> {
+  const rows = await getList<{ grand_total: number | null; rounded_total: number | null }>({
+    filters: [
+      ["docstatus", "=", 1],
+      ["posting_date", ">=", from],
+      ["posting_date", "<=", to],
+    ],
+    fields: ["grand_total", "rounded_total"],
+  });
+  return rows.reduce((n, r) => n + (Number(r.rounded_total) || Number(r.grand_total) || 0), 0);
+}
+
 // ===== مبيعات المناديب لشهر مختار (منتقي الشهر في الهيدر) - reps sales for a picked month (the header picker) =====
 // نفس حساب الشهر الحالي بالظبط، بس للشهر المختار: "الشهر اللي فات" نسبي ليه، والمديونية دايماً لحد النهارده
 // Exactly the current month's math, for the picked month: "last month" is relative to it, debt stays as of today

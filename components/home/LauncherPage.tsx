@@ -143,10 +143,9 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
       return { value: money(d.charity.totalBalance), unit: "ج.م", negative: d.charity.totalBalance < 0 };
     });
     out.production = state(prod, (d) => {
-      const working = d.kilns.filter((k) => k.status === "working").length;
-      return { value: formatTons(summarize(d).today.kg), unit: "طن", sub: `النهارده · أفران شغالة ${working}/${d.kilns.length}` };
+      return { value: formatTons(summarize(d).today.kg), unit: "طن خشب", sub: "خشب دخل الأفران النهارده" };
     });
-    out.productionMonth = state(prod, (d) => ({ value: formatTons(summarize(d).month.kg), unit: "طن", sub: "إنتاج الشهر" }));
+    out.productionMonth = state(prod, (d) => ({ value: formatTons(summarize(d).month.kg), unit: "طن خشب", sub: "خشب دخل الأفران الشهر ده" }));
     out.suppliers = state(sup, (d) => {
       const settle = dashboardConfig.suppliers.settleThreshold;
       const owe = d.suppliers.filter((s) => s.balance >= settle).reduce((n, s) => n + s.balance, 0);

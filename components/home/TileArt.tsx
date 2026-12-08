@@ -327,6 +327,39 @@ function FireLogsArt() {
   );
 }
 
+// فحم طالع من الأفران: كومة فحم سودا بحواف بتولّع برتقالي - charcoal out of the kilns: a black lump pile with glowing edges
+function CharcoalArt() {
+  const id = useUid();
+  const lumps: [string, number][] = [
+    ["M18 96 L26 74 L48 70 L56 88 L46 100 Z", 0],
+    ["M50 100 L56 80 L78 74 L92 86 L86 102 Z", 1],
+    ["M86 102 L92 82 L112 78 L124 92 L116 104 Z", 0],
+    ["M34 74 L44 52 L66 50 L74 70 L56 80 Z", 1],
+    ["M68 72 L80 50 L102 52 L108 74 L90 82 Z", 0],
+    ["M54 50 L64 28 L84 30 L88 50 L70 56 Z", 1],
+  ];
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-a`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#4B5563" />
+          <stop offset="0.55" stopColor="#1F2937" />
+          <stop offset="1" stopColor="#0B0F17" />
+        </linearGradient>
+        <linearGradient id={`${id}-b`} x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#374151" />
+          <stop offset="1" stopColor="#111827" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="70" cy="104" rx="56" ry="4.5" fill="#000" opacity="0.35" />
+      {lumps.map(([d, k], i) => (
+        <path key={i} d={d} fill={`url(#${id}-${k ? "b" : "a"})`} stroke="#FF8A00" strokeOpacity={0.55} strokeWidth="1.6" strokeLinejoin="round" />
+      ))}
+      <path d="M58 46 L66 34 M76 66 L86 58 M40 86 L48 78 M98 90 L108 86" stroke="#FFB020" strokeWidth="2" strokeLinecap="round" opacity="0.8" />
+    </svg>
+  );
+}
+
 // صيانة عربيات: عربية المندوب + مفتاح - vehicle maintenance: the rep van + a wrench
 function VehicleArt() {
   return (
@@ -465,6 +498,8 @@ export default function TileArt({ art }: { art: string }) {
       return <SuppliersArt roll={false} />;
     case "fire":
       return <FireLogsArt />;
+    case "charcoal":
+      return <CharcoalArt />;
     case "vehicle":
       return <VehicleArt />;
     case "factory":

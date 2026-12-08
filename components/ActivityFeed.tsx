@@ -8,6 +8,7 @@ import { agoText, cairoTime, useCompact } from "@/lib/production-stats";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
 import ActivityDetailsPanel from "./ActivityDetailsPanel";
+import { useOnGoHome } from "@/lib/go-home";
 
 // ⚡ اللي بيحصل دلوقتي (كارت الرئيسية): أي حاجة بتتعمل في ERPNext بعد ما الصفحة فتحت بتظهر في الصندوق الكبير
 // وتنبض pulseCount مرة وبعدين تنزل للقايمة. الأحداث اللي بتيجي مع بعض بتستنى في طابور (FIFO) وبتتعرض واحدة واحدة
@@ -184,6 +185,7 @@ export default function ActivityFeed({ active = true, onDetailsChange }: { activ
   const [freshId, setFreshId] = useState<string | null>(null);
   // الحدث المفتوح في لوحة التفاصيل: الطابور بيقف لحد ما تتقفل - the event open in the details panel: the queue waits until it closes
   const [opened, setOpened] = useState<ActivityEvent | null>(null);
+  useOnGoHome(() => setOpened(null));
   const closeDetails = useCallback(() => setOpened(null), []);
   // أحداث IT ملهاش مستند ERPNext فمش بتفتح لوحة - IT events have no ERPNext document, so no panel
   const openDetails = useCallback((event: ActivityEvent) => {

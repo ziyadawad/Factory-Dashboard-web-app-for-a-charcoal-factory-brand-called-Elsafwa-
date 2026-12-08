@@ -41,6 +41,7 @@ import { useLastGood } from "@/lib/useLastGood";
 import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
+import { announceGoHome } from "@/lib/go-home";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
@@ -436,6 +437,14 @@ export default function Dashboard() {
     setProductionTarget(null);
     setOperatorQrOpen(false);
     setRepQrOpen(false);
+    setReceiptQrOpen(false);
+    setSalesDetailsOpen(false);
+    setActivityDetailsOpen(false);
+    setWaChatOpen(false);
+    setKilnEditing(false);
+    // اللوحات اللي جوه الصفحات نفسها (المناديب، الأحداث، الواتساب، حالة الفرن) بتقفل من الحدث ده
+    // Modals owned by the pages themselves (reps, activity, WhatsApp, kiln status) close on this event
+    announceGoHome();
     if (homeIndex >= 0) changePage(homeIndex, -1);
   }, [homeIndex, changePage]);
   // الضغط على كارت: الضغطة بتبان الأول (~170ms) وبعدين الصفحة (أو اللوحة) بتفتح - a tap shows first, then the page opens

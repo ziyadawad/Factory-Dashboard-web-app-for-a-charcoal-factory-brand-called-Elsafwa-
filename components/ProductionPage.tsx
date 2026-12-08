@@ -27,6 +27,7 @@ import TrolleyIllustration from "./TrolleyIllustration";
 import ScaleScene from "./ScaleScene";
 import { GREEN_CHIP, TypeBadge, TypeIcon } from "./TypeBadge";
 import { progressText } from "@/lib/batches";
+import { useOnGoHome } from "@/lib/go-home";
 
 // صفحة الإنتاج والأفران: الأفران (يمين)، طرحات النهارده (الكارت الكبير في النص)، آخر وزنة والأرقام (شمال).
 // الترولات بتتوزن وهي داخلة الفرن، والطرحة = 2 أو 3 ترولات. ملخص الشهر والإنتاج بالساعة في لوحة "📊 ملخص الشهر"
@@ -105,9 +106,11 @@ function Kpi({ label, children, sub, accent = false }: { label: string; children
   );
 }
 
-// الأرقام تحت "آخر وزنة" في عمود الشمال: "إنتاج النهارده" كبير، وتحته صف واحد من 3 كروت صغيرة
-// (عدد الطرحات، متوسط وزن الطرحة، إنتاج الشهر) - the KPIs under "آخر وزنة": a big "إنتاج النهارده", then one row of 3
-function KpiStack({ s, sizes }: { s: ProductionSummary; sizes: Sizes }) {
+// الأرقام تحت "آخر وزنة" في عمود الشمال: "خشب دخل الأفران النهارده" كبير (وزن الخشب اللي دخل، مش فحم)، وتحته صف
+// من 3 كروت صغيرة (عدد الطرحات، متوسط وزن الطرحة، خشب الشهر)، وتحتهم "فحم طالع من الأفران" (من Stock Entry)
+// The KPIs under "آخر وزنة": a big "خشب دخل الأفران النهارده" (the wood weight put in, not charcoal), a row of 3
+// small cards (batches, average batch, this month's wood), then "فحم طالع من الأفران" (from Stock Entry)
+function KpiStack({ s, sizes, charcoal }: { s: ProductionSummary; sizes: Sizes; charcoal: ProductionData["charcoal"] }) {
   const unweighed = s.today.count - s.today.weighed;
   const small = (label: string, value: ReactNode, sub: ReactNode) => (
     <div className="min-w-0 rounded-2xl border border-cardBorder bg-card px-2 py-2 flex flex-col items-center justify-center text-center gap-0.5">
@@ -125,14 +128,14 @@ function KpiStack({ s, sizes }: { s: ProductionSummary; sizes: Sizes }) {
   return (
     <>
       <div className="flex-1 min-h-0 grid">
-        <Kpi label="إنتاج النهارده" accent sub={unweighed > 0 ? `${unweighed} ترول بدون وزن` : undefined}>
+        <Kpi label="خشب دخل الأفران النهارده" accent sub={unweighed > 0 ? `${unweighed} ترول بدون وزن` : undefined}>
           <span
             className="font-extrabold bg-gradient-to-r from-brandYellow via-brandOrange to-brandDeepOrange bg-clip-text text-transparent"
             style={{ fontSize: sizes.kpiTonsFontSize }}
           >
             {num(tons(s.today))}
           </span>
-          <span className="text-gray-300 font-bold text-[22px] min-[1600px]:text-[30px]"> طن</span>
+          <span className="text-gray-300 font-bold text-[22px] min-[1600px]:text-[30px]"> طن خشب</span>
         </Kpi>
       </div>
       <div className="shrink-0 grid grid-cols-3 gap-2 min-[1600px]:gap-3" style={{ height: sizes.kpiSmallHeight }}>
@@ -150,13 +153,45 @@ function KpiStack({ s, sizes }: { s: ProductionSummary; sizes: Sizes }) {
           "النهارده"
         )}
         {small(
-          "إنتاج الشهر",
+          "خشب الشهر",
           <>
             {big(tons(s.month))}
             {unit}
           </>,
           `${formatNumber(s.month.batches)} طرحة`
         )}
+      </div>
+      {/* فحم طالع من الأفران: الشهر ده + آخر يوم اتسجل (الفحم بيتسجل في ERPNext بعد الفرز، فالنهارده غالبا لسه)
+          Charcoal out of the kilns: this month + the last recorded day (recorded in ERPNext after sorting, so today is usually not in yet) */}
+      <div
+        className="shrink-0 min-w-0 rounded-2xl border border-cardBorder bg-card px-3 flex items-center gap-2 whitespace-nowrap"
+        style={{ height: Math.round(sizes.kpiSmallHeight * 0.62) }}
+        title="من أذون التصنيع في ERPNext (الخشب ← شكاير فحم)، بالوزن"
+      >
+        <div className="min-w-0 flex-1 flex flex-col leading-tight">
+          <span className="truncate text-gray-300 font-bold text-[13px] min-[1600px]:text-[16px]">فحم طالع من الأفران</span>
+          <span className="truncate text-gray-500 text-[11px] min-[1600px]:text-[13px]">
+            {charcoal?.last ? (
+              <>
+                الشهر ده · آخر تسجيل {num(shortDate(charcoal.last.date))}: {num(formatTons(charcoal.last.kg))} طن
+              </>
+            ) : charcoal ? (
+              "الشهر ده · مفيش تسجيل لسه"
+            ) : (
+              "غير متاح"
+            )}
+          </span>
+        </div>
+        <span className="shrink-0">
+          {charcoal ? (
+            <>
+              {big(formatTons(charcoal.monthKg))}
+              <span className="text-gray-400 font-bold text-[13px] min-[1600px]:text-[17px]"> طن فحم</span>
+            </>
+          ) : (
+            <span className="font-extrabold text-gray-600" style={{ fontSize: sizes.kpiFontSize }}>—</span>
+          )}
+        </span>
       </div>
     </>
   );
@@ -167,6 +202,8 @@ const fs = (px: number) => ({ "--fs": `${px}px` }) as CSSProperties;
 // خط بيصغر مع عرض الكارت (كلاس cq-fs + cq-box على الكارت): base = العرض اللي المقاس ده معمول عليه
 // A font that shrinks with its card (cq-fs class + cq-box on the card): base = the width this size is made for
 const cqf = (px: number, base: number) => ({ "--px": `${px}px`, "--cq": `${((px * 100) / base).toFixed(3)}cqi` }) as CSSProperties;
+
+const KILN_ROW_SCALE = 0.88;
 
 // "الطرحة التالتة": ترتيب الطرحة في يومها بالوقت (production.batchOrdinals) - a batch's order in its day, by time
 function batchOrdinal(batch: ProductionBatch, batches: ProductionBatch[]): string {
@@ -369,15 +406,16 @@ function KilnTile({
       {/* أطنان النهارده · الطرحات · ساعة آخر طرحة - today tons · batches · last batch time */}
       {/* الخط بيصغر مع عرض الكارت، والساعة عمرها ما تتقص (التاريخ جنبها بيظهر بس لو فيه مكان)
           Fonts shrink with the tile width; the time is never cut (the date next to it shows only when it fits) */}
+      {/* "طن خشب" أطول من "طن": السطر كله أصغر 12% عشان الساعة متتقصش - "طن خشب" is longer than "طن": the row is 12% smaller so the time is never cut */}
       <p
         className="cq-fs shrink-0 flex items-baseline gap-2 min-[1600px]:gap-3 whitespace-nowrap min-w-0 text-gray-400"
-        style={cqf(sizes.kilnStatFontSize, sizes.kilnRowWidth)}
+        style={cqf(sizes.kilnStatFontSize * KILN_ROW_SCALE, sizes.kilnRowWidth)}
       >
         <span className="shrink-0">
-          <span className={`cq-fs font-extrabold ${active ? "text-white" : "text-gray-600"}`} style={cqf(sizes.kilnTonsFontSize, sizes.kilnRowWidth)}>
+          <span className={`cq-fs font-extrabold ${active ? "text-white" : "text-gray-600"}`} style={cqf(sizes.kilnTonsFontSize * KILN_ROW_SCALE, sizes.kilnRowWidth)}>
             {num(tons(kiln.today))}
           </span>{" "}
-          طن
+          طن خشب
         </span>
         <span className={`shrink-0 ${active ? "text-gray-100 font-bold" : ""}`}>{num(formatNumber(kiln.today.batches))} طرحة</span>
         <span className="ms-auto shrink-0" title="آخر طرحة دخلت">
@@ -788,6 +826,7 @@ export default function ProductionPage({
   const left: LeftSizes = compact ? dashboardConfig.sizes.production.compact : dashboardConfig.sizes.production;
   // تغيير حالة فرن (البوب أوفر من الشارة) - changing a kiln's status (the popover from its chip)
   const [editing, setEditing] = useState<{ kiln: string; status: KilnStatus; anchor: DOMRect } | null>(null);
+  useOnGoHome(() => setEditing(null));
   const editingOpen = editing !== null;
   useEffect(() => {
     onEditingChange?.(editingOpen);
@@ -868,7 +907,7 @@ export default function ProductionPage({
       {/* شمال: "آخر وزنة" صغيرة فوق، والأرقام تحتها - left: the small "آخر وزنة" on top, the KPIs under it */}
       <div className="prod-left min-h-0 min-w-0 flex flex-col" style={{ gridColumn: 3, gridRow: 1, gap }}>
         <LastExitCard data={data} last={s.last} batches={s.batches} sizes={left} />
-        <KpiStack s={s} sizes={sizes} />
+        <KpiStack s={s} sizes={sizes} charcoal={data.charcoal} />
       </div>
 
       {/* التنبيه: الكارت الكبير فوق الأفران والنص (القايمة الشمال باينة وسطرها منور) - the alert card over the kilns and middle */}

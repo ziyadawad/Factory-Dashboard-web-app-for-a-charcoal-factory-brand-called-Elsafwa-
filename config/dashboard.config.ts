@@ -1018,7 +1018,7 @@ export const dashboardConfig = {
   // ============================================================
   home: {
     refreshSeconds: 60, // الأرقام بتتحدث كل دقيقة - numbers refresh every minute
-    returnSeconds: 15, // 15 ثانية من غير لمس = رجوع لصفحة البداية (وملخص الشهر كمان) - 15 s untouched = back (month summary too)
+    returnSeconds: 120, // دقيقتين من غير لمس = رجوع لصفحة البداية (ملخص الشهر ليه stayOpenSeconds + "خلصت؟") - 2 min untouched = back
     // حدث وإحنا على الرئيسية (طرحة / واتساب): الشاشة بتروح لصفحته وتقف عليه المدة دي وبعدين ترجع للرئيسية
     // An event while on the launcher (kiln / WhatsApp): jump to its page, hold this long, then back to the launcher
     eventSeconds: 15,
@@ -1038,30 +1038,72 @@ export const dashboardConfig = {
     ] as HomeTileConfig[],
 
     // ===== ملخص الشهر (الدواير) - the month summary circles =====
-    // المصروفات من GL Entry الشهر ده (قراية بس): كل رقم = مجموع (مدين − دائن) على الحسابات دي. غيّر الأسامي هنا لو عايز
+    // الصيانة من GL Entry الشهر ده (قراية بس): كل رقم = مجموع (مدين − دائن) على الحسابات دي. غيّر الأسامي هنا لو عايز
     // تضيف أو تشيل حساب (لازم الاسم الكامل زي ما هو في دليل الحسابات)
-    // Expenses from this month's GL Entries (read-only): each number = sum(debit − credit) on these accounts. Edit the
-    // names here to add / remove an account (the full name exactly as in the Chart of Accounts)
+    // Maintenance from this month's GL Entries (read-only): each number = sum(debit − credit) on these accounts. Edit
+    // the names here to add / remove an account (the full name exactly as in the Chart of Accounts)
     monthSummary: {
       // الشاشة بتفضل مفتوحة المدة دي، وبعدين بتسأل "خلصت؟" - لو محدش رد في askSeconds بترجع لصفحة البداية لوحدها
       // The view stays open this long, then asks "خلصت؟"; no answer within askSeconds = back to the launcher
       stayOpenSeconds: 120, // دقيقتين - 2 minutes
       askSeconds: 15,
+      // ===== إجمالي الوارد / إجمالي المنصرف =====
+      // كل جنيه دخل / خرج من الحسابات دي الشهر ده (من GL Entry). التحويل بين حسابين من دول (خزنة ← محفظة، بنك ← بنك)
+      // مش بيتحسب لا وارد ولا منصرف: كل مستند بيتصفّى على كل الحسابات دي مع بعض (المدين − الدائن)، فاللي اتنقل جوه
+      // بيلغي نفسه. الشيكات (1320 أوراق القبض، 1330 تحت التحصيل، 1340 مرتدة) مش هنا: الفلوس بتتحسب لما تنزل البنك.
+      // التفاصيل لكل حساب بتتطبع في الكونسول (السيرفر + المتصفح) مع كل تحديث
+      // Total in / total out: every pound into / out of these accounts this month (GL Entry). A transfer between two of
+      // them (treasury → wallet, bank → bank) counts as neither: each voucher is netted across all of them together
+      // (debit − credit), so internal moves cancel out. Cheques (1320 / 1330 / 1340) are left out: the money counts
+      // when it lands in a bank. The per-account breakdown is printed in the console (server + browser) on every update
+      moneyAccounts: [
+        // الخزنة والكاش وفوري وخزن المحافظ - the treasury, cash wallets, Fawry and the wallet boxes
+        "1110 - الخزينة - AC",
+        "1111 - كاش حمادة شاهين - AC",
+        "1112 - كاش الحاج اشرف - AC",
+        "1113 - كاش كريم عوض - AC",
+        "1114 - ماكينة فوري - AC",
+        "1115 - خزنة كريم عوض - AC",
+        "1116 - خزنة مصطفي اليمني - AC",
+        "1117 - خزنة ابراهيم وصفى - AC",
+        "1118 - خزنة مصطفى الصافورى - AC",
+        "1119 - كاش زياد عوض - AC",
+        "1120 - كاش يوسف عاطف - AC",
+        // البنوك (انستاباي = 1202 / 1206) - the banks (InstaPay = 1202 / 1206)
+        "1201 - 1013 الاستثمار العربي - AC",
+        "1202 - الاهلى العائد اليومى - AC",
+        "1203 - الاهلي الخانكة - AC",
+        "1204 - الاهلي الموردين - AC",
+        "1205 - الاهلي النقدي - AC",
+        "1206 - الاهلي بلاتنيوم - AC",
+        "1207 - الاهلي شهاده - AC",
+        "1208 - الاهلي جاري بدون عائد - AC",
+        "1209 - العربي الشخصي - AC",
+        "1210 - العربي ايسي جرو - AC",
+        "1211 - العربي مصنع - AC",
+        "1212 - القاهرة ائتمان - AC",
+        "1213 - المشرق - AC",
+        "1214 - المشرق فائدة - AC",
+        "1215 - بنك البركة - AC",
+        "1216 - بنك كريداجري كول - AC",
+        "1217 - سي اي بي - AC",
+        "1218 - بنك الاستثمار 1001 - AC",
+        "سي اي بي شخصي - AC",
+        "Bank Account - AC",
+      ] as string[],
+      // ===== فحم طالع من الأفران =====
+      // من Stock Entry "Manufacture" اللي بتصرف خشب (الخشب ← شكاير فحم): كل صنف من مجموعة itemGroup طلع منها بالكيلو
+      // (من وحدة "كيلو جرام" في الصنف، زي شيكارة 14 ك = 14 كيلو)، ناقص أي فحم من نفس المجموعة اتصرف في نفس المستند
+      // Charcoal out of the kilns: from "Manufacture" Stock Entries that consume wood (wood → charcoal sacks): every
+      // itemGroup item they produce, in kg (from the item's "كيلو جرام" UOM, e.g. شيكارة 14 ك = 14 kg), minus any
+      // charcoal of that group the same entry consumes
+      charcoal: { itemGroup: "منتج تام", kgUom: "كيلو جرام" },
       accounts: {
         // صيانة عربيات - vehicle maintenance
         // (حسابات قريبة ممكن تضيفها: "5241 - محروقات - AC"، "5221 - سيارة الحاج - AC"، "5246 - ايجارات سيارات النقل - AC")
         vehicleMaintenance: ["5242 - مصاريف سيارات - AC"],
         // صيانة مصنع: الصيانة + صيانة المباني والأصول + الأفران - factory maintenance: maintenance, buildings & assets, kilns
         factoryMaintenance: ["5234 - صيانة - AC", "5247 - صيانة مباني واصول - AC", "5210 - افران - AC"],
-        // رواتب (داخلة في المصروفات الإجمالية بس، الدايرة بتاعتها اتشالت) - salaries (counted in the total only)
-        // رواتب: المرتبات بتتصرف من "الأجور المستحقة" (مدين = اللي اتصرف)، + حسابات الأجور والحافز
-        // Salaries: wages are paid out of "الأجور المستحقة" (debit = paid out) + the wages / overtime / bonus expense accounts
-        salaries: ["2510 - الأجور المستحقة - AC", "5213 - الأجور والمرتبات - AC", "5245 - اجور اضافيه - AC", "5233 - حافز - AC"],
-        // مصروفات الشهر الإجمالية = كل الحسابات تحت المجموعات دي + حسابات الرواتب والصيانة اللي فوق (من غير تكرار).
-        // "5100 - مصاريف مباشرة" (تكلفة البضاعة المباعة وتسوية المخزون) مش داخلة عمدا
-        // Total = every account under these groups + the salary / maintenance accounts above (no double counting).
-        // "5100 - مصاريف مباشرة" (cost of goods sold, stock adjustments) is left out on purpose
-        totalExpenseGroups: ["5200 - مصاريف غير مباشرة - AC", "5300 - مصاريف الاهلاك - AC", "5400 - مصروفات مستحقة - AC"],
       },
     },
   },

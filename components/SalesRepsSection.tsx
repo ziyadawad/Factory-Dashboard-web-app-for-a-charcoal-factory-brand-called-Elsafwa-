@@ -13,6 +13,7 @@ import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } f
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
 import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
+import { useOnGoHome } from "@/lib/go-home";
 
 const jsonFetcher = async (url: string) => {
   const res = await fetch(url);
@@ -274,6 +275,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   const [openRep, setOpenRep] = useState<string | null>(null);
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
+  useOnGoHome(() => {
+    setOpenRep(null);
+    setCancelsFor(undefined);
+  });
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;

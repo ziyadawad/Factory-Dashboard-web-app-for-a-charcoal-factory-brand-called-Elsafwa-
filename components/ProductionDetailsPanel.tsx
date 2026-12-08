@@ -153,7 +153,7 @@ export default function ProductionDetailsPanel({ data, target, onClose }: { data
         </div>
 
         <div className="shrink-0 flex items-stretch gap-3 px-5 py-3 border-b border-cardBorder">
-          <Box label="إنتاج الشهر (صافي)" value={formatTons(total.kg)} unit="طن" color="text-brandOrange" />
+          <Box label="خشب دخل الأفران (صافي)" value={formatTons(total.kg)} unit="طن خشب" color="text-brandOrange" />
           <Box label="عدد الطرحات" value={formatNumber(total.batches)} />
           <Box label="عدد الترولات" value={formatNumber(total.count)} />
           <Box
@@ -194,7 +194,7 @@ export default function ProductionDetailsPanel({ data, target, onClose }: { data
                             {n(formatNumber(day.tally.batches))} طرحة · {n(formatNumber(day.tally.count))} ترول
                           </span>
                           <span className="text-gray-500"> · </span>
-                          <span className="text-brandOrange">{n(formatTons(day.tally.kg))} طن</span>
+                          <span className="text-brandOrange">{n(formatTons(day.tally.kg))} طن خشب</span>
                           {day.tally.count > day.tally.weighed && (
                             <span className="text-gray-500 font-normal"> ({day.tally.count - day.tally.weighed} ترول بدون وزن)</span>
                           )}

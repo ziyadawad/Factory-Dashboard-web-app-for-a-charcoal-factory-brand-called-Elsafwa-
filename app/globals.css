@@ -1189,6 +1189,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
    every few seconds, "الرئيسية" beside it. The touch area is bigger than the drawing (::before) without growing the header */
 .home-return {
   position: relative;
+  /* فوق أي لوحة / بوب أب (z-50 … z-100) عشان 🏠 يفضل باين ويتداس في كل حتة - above every modal / popup (z-50 … z-100) so 🏠 stays visible and tappable */
+  z-index: 120;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1539,13 +1541,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   font-size: clamp(11px, 1.4vh, 15px);
   white-space: nowrap;
 }
-/* الدواير: 6 أعمدة × صفين، كل الدواير نفس المقاس (على قد الخانة)، وكارت الخشب واخد عمودين
-   The circles: 6 columns x 2 rows, every circle the same size (as big as its cell); the wood card spans 2 columns */
+/* الدواير: 7 أعمدة × صفين، كل الدواير نفس المقاس (على قد الخانة)، وكارت الخشب واخد 3 أعمدة
+   The circles: 7 columns x 2 rows, every circle the same size (as big as its cell); the wood card spans 3 columns */
 .mc-grid {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: clamp(6px, 1.2vh, 16px) clamp(4px, 0.5vw, 10px);
   user-select: none;
@@ -1690,7 +1692,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 /* رصيد الخشب: كارت لوحده (عمودين) فيه 5 دواير صغيرة في صف واحد - the wood stock: its own card (2 columns), 5 small circles in one row */
 .mc-wood {
-  grid-column: span 2;
+  grid-column: span 3;
   min-width: 0;
   min-height: 0;
   display: flex;

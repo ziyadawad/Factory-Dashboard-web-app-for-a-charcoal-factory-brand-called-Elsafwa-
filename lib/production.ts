@@ -6,6 +6,7 @@
 // The summaries (today's tons, per kiln / type / hour) are computed in the UI from this list (lib/production-stats.ts)
 
 import { erpGet, erpToday } from "./erp";
+import { charcoalSummary } from "./charcoal";
 import { loadKilns, normalizeArabic } from "./data-source";
 import { ConfigErpBatches, ProductionData, ProductionExit, ProductionType } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -85,6 +86,11 @@ async function loadProduction(): Promise<ProductionData> {
   const yesterday = addDays(today, -1);
   const monthStart = `${today.slice(0, 7)}-01`;
   const from = yesterday < monthStart ? yesterday : monthStart;
+  // الفحم الطالع (Stock Entry): لوحده، ولو فشل الكارت بيكتب "—" والصفحة تكمل - charcoal out: on its own; a failure = "—"
+  const charcoalP = charcoalSummary(today).catch((error) => {
+    console.error("[erp] charcoal failed:", error instanceof Error ? error.message : error);
+    return null;
+  });
   const [info, kilns] = await Promise.all([doctypeInfo(mapping), loadKilns()]);
   // حقل الوزن بيتطلب بس لو موجود في الـ DocType (السجلات القديمة من غير وزن = null)
   // The weight field is requested only when the DocType has it (old records without a weight = null)
@@ -131,6 +137,7 @@ async function loadProduction(): Promise<ProductionData> {
     types,
     kilns: kilns.map((k) => ({ name: k.name, status: k.status })),
     exits,
+    charcoal: await charcoalP,
     updatedAt: new Date().toISOString(),
     offline: false,
   };

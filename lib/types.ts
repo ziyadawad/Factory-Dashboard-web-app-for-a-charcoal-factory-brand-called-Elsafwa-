@@ -364,6 +364,8 @@ export interface ProductionData {
   types: ProductionType[];
   kilns: { name: string; status: KilnStatus }[];
   exits: ProductionExit[];
+  // فحم طالع من الأفران (من Stock Entry، بالكيلو)؛ null = فشل - charcoal out of the kilns (Stock Entry, kg); null = failed
+  charcoal?: { todayKg: number; monthKg: number; last: { date: string; kg: number } | null } | null;
   updatedAt: string;
   offline: boolean;
 }
