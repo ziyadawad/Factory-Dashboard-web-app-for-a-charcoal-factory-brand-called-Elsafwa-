@@ -176,7 +176,7 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 below-hdr z-[60] flex items-center justify-center bg-black/90 p-4" onClick={onClose} role="dialog" aria-modal="true">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt="" className="max-h-full max-w-full object-contain" />
       <div className="absolute top-4 start-4 flex gap-2">
@@ -379,7 +379,7 @@ export default function WhatsAppChat({ group, active, onClose }: { group: WaGrou
   const input = "h-10 rounded-xl border border-cardBorder bg-background/80 px-3 text-[15px] text-white placeholder:text-gray-500 focus:border-emerald-400/60 outline-none";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label={info.name}>
+    <div className="fixed inset-0 below-hdr z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label={info.name}>
       <div aria-hidden className="pointer-events-none fixed -top-40 left-1/2 -translate-x-1/2 h-[360px] w-[720px] rounded-full opacity-20 blur-[120px]" style={{ background: color }} />
       {/* الهيدر - the header */}
       <header className="relative shrink-0 flex flex-wrap items-center gap-3 border-b border-cardBorder bg-card/90 px-4 py-3">

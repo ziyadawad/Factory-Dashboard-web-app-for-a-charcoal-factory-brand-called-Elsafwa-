@@ -2948,8 +2948,8 @@ export default function CustomersPage() {
       )}
       {/* ➕ عميل جديد - a new customer */}
       {newFor !== null && data && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3" onClick={() => !creating && setNewFor(null)} role="dialog" aria-modal="true" aria-label="عميل جديد">
-          <div className="w-[min(760px,96vw)] max-h-[92vh] overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 below-hdr z-[60] flex items-center justify-center bg-black/70 p-3" onClick={() => !creating && setNewFor(null)} role="dialog" aria-modal="true" aria-label="عميل جديد">
+          <div className="w-[min(760px,96vw)] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="mb-4 text-[22px] font-extrabold text-white">
               ➕ عميل جديد — <span className="text-brandOrange">{moveApi.label(newFor)}</span>
             </h2>

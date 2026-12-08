@@ -124,6 +124,22 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   // The clock is fixed on every page. The page's buttons (between the clock and the page pill) shrink if they would
   // hit the pill: long = full label, short = short label, icon = icon only. Back to long on page or width change
   const pillRef = useRef<HTMLDivElement>(null);
+  // ارتفاع الهيدر في --hdr-h: كل اللوحات والبوب أب بتبدأ تحته، فالهيدر (و🏠) دايما باين ويتداس
+  // The header height in --hdr-h: every modal / popup starts below it, so the header (and 🏠) stays visible and tappable
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty("--hdr-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--hdr-h");
+    };
+  }, []);
   const actionsRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<"long" | "short" | "icon" | "min">("long");
   useEffect(() => {
@@ -241,7 +257,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   ) : null;
 
   return (
-    <header className="relative shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
+    <header ref={headerRef} className="relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
         <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">

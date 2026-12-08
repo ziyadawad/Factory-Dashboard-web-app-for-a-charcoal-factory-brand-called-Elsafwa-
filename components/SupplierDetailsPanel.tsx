@@ -116,7 +116,7 @@ export default function SupplierDetailsPanel({ name, onClose }: { name: string; 
   const td = "px-3 py-1.5 border-b border-cardBorder/60";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={name}>
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={name}>
       <div
         className="w-full h-full max-w-[1600px] bg-card border rounded-2xl flex flex-col overflow-hidden shadow-2xl text-[15px] min-[1600px]:text-[16px]"
         style={{ borderColor: `${color}66` }}

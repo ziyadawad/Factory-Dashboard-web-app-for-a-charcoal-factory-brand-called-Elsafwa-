@@ -457,7 +457,7 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -799,7 +799,7 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
           />
         )}
         {copy && (
-          <div className="fixed inset-0 z-[60]" onClick={(e) => e.stopPropagation()}>
+          <div className="fixed inset-0 below-hdr z-[60]" onClick={(e) => e.stopPropagation()}>
             <ReceiptSheet receipt={copy} autoPrint={false} onClose={() => setCopy(null)} onSettings={() => setCopy(null)} />
           </div>
         )}

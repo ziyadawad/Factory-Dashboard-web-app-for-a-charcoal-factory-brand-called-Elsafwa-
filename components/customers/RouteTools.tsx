@@ -571,7 +571,7 @@ export function GroupPrint({ head, job, onClose }: { head: PrintHead; job: Print
   const headCell = "border border-gray-400 bg-gray-100 px-1.5 py-1 font-bold text-[10px]";
   const dateText = `${fmtDate(head.today)} — ${formatTime12(new Date(), true)}`;
   return createPortal(
-    <div className="print-root fixed inset-0 z-[95] overflow-auto bg-black/80" dir="rtl">
+    <div className="print-root fixed inset-0 below-hdr z-[95] overflow-auto bg-black/80" dir="rtl">
       <div className="print-toolbar sticky top-0 z-[1] flex items-center gap-2 bg-card border-b border-cardBorder px-4 py-2">
         <button type="button" onClick={onClose} className="flex items-center gap-1 px-2.5 py-1 rounded-xl border border-cardBorder bg-background text-gray-200 font-bold text-[14px]">
           <ArrowRight size={16} /> رجوع للمراجعة
@@ -691,8 +691,8 @@ function ComparePopup({ sheetData, customer, onClose, onConfirm, onUndo }: {
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 below-hdr z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-2xl w-full max-h-full overflow-auto" onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 bg-card/95 backdrop-blur px-4 py-3 border-b border-cardBorder flex items-center justify-between">
           <h3 className="text-[18px] font-extrabold text-white">🔗 مقارنة العميلين</h3>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-white">
@@ -801,8 +801,8 @@ function CustomerPicker({ routeId, onSelect, onClose }: {
   }, [query, routeId]);
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 below-hdr z-[100] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="bg-card rounded-2xl border border-cardBorder shadow-2xl max-w-md w-full max-h-full overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 px-4 py-3 border-b border-cardBorder flex items-center gap-2">
           <Search size={18} className="text-gray-400" />
           <input
@@ -2358,8 +2358,8 @@ function MergeDialog({ rows, reps, routeName, linkedOf, defaultKeep, onClose, on
   const fills = (d: CustomerRow) =>
     [!keep.mobile && d.mobile ? "الموبايل" : "", !keep.areaKey && d.area ? "المنطقة" : "", !(keep.addr?.line1 || keep.address) && (d.addr?.line1 || d.address) ? "العنوان" : ""].filter(Boolean);
   return createPortal(
-    <div className="fixed inset-0 z-[96] flex items-center justify-center bg-black/70 p-4" dir="rtl" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="w-[min(760px,96vw)] max-h-[90vh] overflow-y-auto rounded-2xl border border-cardBorder bg-card p-4 shadow-2xl">
+    <div className="fixed inset-0 below-hdr z-[96] flex items-center justify-center bg-black/70 p-4" dir="rtl" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="w-[min(760px,96vw)] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-4 shadow-2xl">
         <h3 className="text-[19px] font-extrabold text-white">🔀 دول نفس العميل — ادمجهم</h3>
         <p className="text-[13px] text-gray-400 mt-1">اختار الأساسي ⭐ (اللي هيفضل). الدمج بيحصل في ERPNext بـ Rename + Merge: الفواتير والدفعات بتتنقل للأساسي زي ما هي، من غير ما حاجة تتلغي.</p>
         <div className="mt-3 flex flex-col gap-1.5">
@@ -2472,7 +2472,7 @@ export function RouteReport({ routeName, rep, reps, badge, rows, issues, inactiv
   const head = "border border-gray-400 bg-gray-100 px-1.5 py-1 font-bold text-[10px]";
 
   const sheet = (
-    <div className="print-root fixed inset-0 z-[60] overflow-auto bg-black/80" dir="rtl">
+    <div className="print-root fixed inset-0 below-hdr z-[60] overflow-auto bg-black/80" dir="rtl">
       {/* شريط فوق التقرير (مش بيتطبع) - the bar above the report (not printed) */}
       <div className="print-toolbar sticky top-0 z-[1] flex items-center gap-2 bg-card border-b border-cardBorder px-4 py-2">
         <button type="button" onClick={onBackRoutes} className="flex items-center gap-1 px-2.5 py-1 rounded-xl border border-cardBorder bg-background text-gray-200 font-bold text-[14px]">

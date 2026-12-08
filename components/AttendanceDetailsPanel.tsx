@@ -1428,7 +1428,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
   const pill = "flex items-center gap-2 rounded-full px-4 font-bold text-[18px] leading-[1.9]";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
       <div
         className="w-full h-full max-w-[1880px] bg-card border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}

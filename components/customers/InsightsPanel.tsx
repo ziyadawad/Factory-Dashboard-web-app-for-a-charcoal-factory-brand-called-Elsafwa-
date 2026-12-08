@@ -94,14 +94,14 @@ export default function InsightsPanel({ insights, scope, repId, reps, inactiveDa
 
   return (
     <div
-      className={inline ? "h-full" : "fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3"}
+      className={inline ? "h-full" : "fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-3"}
       onClick={inline ? undefined : onClose}
       role={inline ? undefined : "dialog"}
       aria-modal={inline ? undefined : true}
       aria-label="تحليل واقتراحات"
     >
       <div
-        className={`relative flex flex-col rounded-2xl border border-cardBorder bg-card overflow-hidden ${inline ? "w-full h-full bg-card/90" : "w-[min(1400px,97vw)] h-[94vh] shadow-2xl"}`}
+        className={`relative flex flex-col rounded-2xl border border-cardBorder bg-card overflow-hidden ${inline ? "w-full h-full bg-card/90" : "w-[min(1400px,97vw)] h-full shadow-2xl"}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 flex flex-wrap items-center gap-3 px-5 py-3 border-b border-cardBorder">

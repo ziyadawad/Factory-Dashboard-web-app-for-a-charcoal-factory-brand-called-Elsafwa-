@@ -281,7 +281,7 @@ export default function HrReportsPanel({ onClose }: { onClose: () => void }) {
   const weekLabel = `${formatDayName(week)} ← ${formatDayName(addDays(week, 6))}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/80 p-4" onClick={onClose} role="dialog" aria-modal="true">
       <div
         className="relative w-full h-full max-w-[1880px] bg-background border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl text-[15px] min-[1600px]:text-[17px]"
         onClick={(e) => e.stopPropagation()}

@@ -1182,6 +1182,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   to { transform: rotateY(360deg); }
 }
 
+/* اللوحات والبوب أب بتبدأ تحت الهيدر (--hdr-h من Header.tsx)، والهيدر z-[110] فوقها: 🏠 والساعة دايما باينين
+   Modals / popups start below the header (--hdr-h from Header.tsx); the header (z-[110]) sits above them, so 🏠 and the
+   clock always show. Pages without the dashboard header (rep / operator apps) have no --hdr-h = full screen as before */
+.below-hdr {
+  top: var(--hdr-h, 0px) !important;
+}
+
 /* 🏠 بحلقة العد في الهيدر - the 🏠 countdown button in the header */
 /* زرار 🏠: قرص برتقالي 64px بأيقونة بيضا، حلقة العد بيضا على الحافة، نور برتقالي ونبضة كل شوية، وكلمة "الرئيسية" جنبه.
    مساحة اللمس أكبر من الشكل (::before) من غير ما تكبّر الهيدر
@@ -1189,8 +1196,6 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
    every few seconds, "الرئيسية" beside it. The touch area is bigger than the drawing (::before) without growing the header */
 .home-return {
   position: relative;
-  /* فوق أي لوحة / بوب أب (z-50 … z-100) عشان 🏠 يفضل باين ويتداس في كل حتة - above every modal / popup (z-50 … z-100) so 🏠 stays visible and tappable */
-  z-index: 120;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1760,6 +1765,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .sh-backdrop {
   position: fixed;
   inset: 0;
+  top: var(--hdr-h, 0px);
   z-index: 100;
   display: flex;
   align-items: center;

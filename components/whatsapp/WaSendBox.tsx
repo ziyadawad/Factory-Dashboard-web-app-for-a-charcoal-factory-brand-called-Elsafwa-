@@ -160,7 +160,7 @@ export function SendLogButton({ onOpenChange }: { onOpenChange?: (open: boolean)
       </button>
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
+          <div className="fixed inset-0 below-hdr z-40" onClick={() => setOpen(false)} aria-hidden />
           <div className="absolute top-full mt-2 start-0 z-50 w-[min(560px,90vw)] max-h-[60vh] overflow-auto rounded-2xl border border-cardBorder bg-card shadow-2xl p-3 flex flex-col gap-1.5">
             <p className="text-[15px] font-extrabold text-white px-1">سجل الإرسال <span className="text-gray-500 font-semibold text-[13px]">(آخر 50)</span></p>
             {error && <p className="text-[14px] text-statusRed px-1">⚠ {error}</p>}
@@ -390,7 +390,7 @@ export default function WaSendBox({
 
       {/* التأكيد - the confirm */}
       {confirming && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" onClick={() => !busy && setConfirming(false)}>
+        <div className="fixed inset-0 below-hdr z-[70] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" onClick={() => !busy && setConfirming(false)}>
           <div className="w-full max-w-[560px] rounded-2xl border border-emerald-400/50 bg-card p-5 flex flex-col gap-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <p className="text-[18px] font-extrabold text-white">
               هتبعت لـ <span className="text-emerald-300">{groupName}</span>:

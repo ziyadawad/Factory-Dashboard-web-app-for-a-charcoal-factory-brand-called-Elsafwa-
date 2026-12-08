@@ -403,29 +403,9 @@ export default function Dashboard() {
     window.history.replaceState(null, "", url);
   }, []);
 
-  // تنقل بإيد (الأسهم / النقط / الكيبورد / السحب): مش "فتحة من كارت"، فمفيش رجوع تلقائي للرئيسية — التقليب بيشتغل
-  // Manual navigation (arrows / dots / keys / swipe): not a tile launch, so no auto-return home — rotation runs
-  const navigate = useCallback(
-    (index: number, dir: 1 | -1 = 1) => {
-      fromHomeRef.current = false;
-      setLaunch(null);
-      setMonthView(false);
-      setAskDone(false);
-      changePage(index, dir);
-    },
-    [changePage]
-  );
-
-  // ===== صفحة البداية - the launcher =====
-  const router = useRouter();
-  const homeIndex = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
-  // العلامة دي للصفحات اللي برّه الداشبورد بس (/customers)؛ هنا الحالة في الـ state - the mark is for pages outside only
-  useEffect(() => clearLaunchMark(), []);
-  // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
-  const goHome = useCallback(() => {
-    setLaunch(null);
-    setMonthView(false);
-    setAskDone(false);
+  // كل اللوحات والبوب أب بتتقفل (🏠، أو تنقل بالأسهم / النقط من الهيدر وهو باين فوق اللوحة)
+  // Close every panel / popup (🏠, or arrows / dots in the header, which stays visible above an open panel)
+  const closePanels = useCallback(() => {
     setTreasuryOpen(false);
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
@@ -445,8 +425,35 @@ export default function Dashboard() {
     // اللوحات اللي جوه الصفحات نفسها (المناديب، الأحداث، الواتساب، حالة الفرن) بتقفل من الحدث ده
     // Modals owned by the pages themselves (reps, activity, WhatsApp, kiln status) close on this event
     announceGoHome();
+  }, []);
+
+  // تنقل بإيد (الأسهم / النقط / الكيبورد / السحب): مش "فتحة من كارت"، فمفيش رجوع تلقائي للرئيسية — التقليب بيشتغل
+  // Manual navigation (arrows / dots / keys / swipe): not a tile launch, so no auto-return home — rotation runs
+  const navigate = useCallback(
+    (index: number, dir: 1 | -1 = 1) => {
+      fromHomeRef.current = false;
+      setLaunch(null);
+      setMonthView(false);
+      setAskDone(false);
+      closePanels();
+      changePage(index, dir);
+    },
+    [changePage, closePanels]
+  );
+
+  // ===== صفحة البداية - the launcher =====
+  const router = useRouter();
+  const homeIndex = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
+  // العلامة دي للصفحات اللي برّه الداشبورد بس (/customers)؛ هنا الحالة في الـ state - the mark is for pages outside only
+  useEffect(() => clearLaunchMark(), []);
+  // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
+  const goHome = useCallback(() => {
+    setLaunch(null);
+    setMonthView(false);
+    setAskDone(false);
+    closePanels();
     if (homeIndex >= 0) changePage(homeIndex, -1);
-  }, [homeIndex, changePage]);
+  }, [homeIndex, changePage, closePanels]);
   // الضغط على كارت: الضغطة بتبان الأول (~170ms) وبعدين الصفحة (أو اللوحة) بتفتح - a tap shows first, then the page opens
   const launchingRef = useRef(false);
   const openFromLauncher = useCallback(

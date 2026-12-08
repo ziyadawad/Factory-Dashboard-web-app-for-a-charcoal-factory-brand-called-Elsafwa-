@@ -195,9 +195,9 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
   const link = "inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-cardBorder bg-card hover:bg-cardBorder text-gray-200 font-bold text-[14px]";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label={row.name}>
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label={row.name}>
       <div
-        className="relative w-[min(1200px,97vw)] h-[94vh] flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl overflow-hidden"
+        className="relative w-[min(1200px,97vw)] h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* الاسم والمندوب والحالة - name, rep and status */}

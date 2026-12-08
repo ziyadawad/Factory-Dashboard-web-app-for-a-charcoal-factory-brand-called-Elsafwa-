@@ -215,7 +215,7 @@ export default function WaSpotlight({
 
   return (
     <div
-      className={`fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-6 ${leaving ? "wa-spot-fade-out" : "wa-spot-fade-in"}`}
+      className={`fixed inset-0 below-hdr z-[70] flex items-center justify-center bg-black/70 p-6 ${leaving ? "wa-spot-fade-out" : "wa-spot-fade-in"}`}
       onClick={onDismiss}
       role="alert"
     >
@@ -226,7 +226,7 @@ export default function WaSpotlight({
           onOpen(card.group);
         }}
         title="اضغط لفتح الشات"
-        className={`relative w-[min(1100px,94vw)] max-h-[88vh] cursor-pointer rounded-3xl border-2 bg-card flex flex-col overflow-hidden ${leaving ? "wa-spot-out" : "wa-spot-in"}`}
+        className={`relative w-[min(1100px,94vw)] max-h-full cursor-pointer rounded-3xl border-2 bg-card flex flex-col overflow-hidden ${leaving ? "wa-spot-out" : "wa-spot-in"}`}
         style={{ "--c": color, borderColor: color } as CSSProperties}
       >
         {/* الهيدر - header */}

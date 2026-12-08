@@ -156,7 +156,7 @@ export default function CancelRequestsPanel({ data, repId, repName, onClose, onC
   const pending = all.filter((r) => r.status === "pending");
   const decided = all.filter((r) => r.status !== "pending").slice(0, 10);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="طلبات الإلغاء">
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="طلبات الإلغاء">
       <div className="relative w-full max-w-[1000px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-cardBorder px-5 py-4">
           <h2 className="text-[24px] font-extrabold text-white">🗑️ طلبات إلغاء الفواتير{repName ? ` — ${toEnglishDigits(repName)}` : ""}</h2>

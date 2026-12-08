@@ -149,7 +149,7 @@ export default function KilnStatusEditor({
   const kilnName = toEnglishDigits(kiln);
 
   return (
-    <div className="fixed inset-0 z-[60]" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 below-hdr z-[60]" onClick={onClose} role="presentation">
       <div
         ref={box}
         role="dialog"

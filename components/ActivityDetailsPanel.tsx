@@ -30,7 +30,7 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
   const td = "px-3 py-1 border-b border-cardBorder/60 align-top";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
       <div
         className="w-full h-full max-w-[1300px] bg-card border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl text-[15px] min-[1600px]:text-[17px]"
         style={{ borderTopColor: color, borderTopWidth: 4 }}
