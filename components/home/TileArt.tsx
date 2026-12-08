@@ -440,8 +440,10 @@ function SacksArt() {
       <path d="M-14 -27 L14 -27 M-17 -6 L17 -6" stroke="#B9B2A3" strokeWidth="0.8" opacity="0.7" />
     </g>
   );
+  // الإطار مقصوص على الشكاير نفسها (كانت في تلت الرسمة اللي تحت بس) فبتبان قد الرسومات التانية ~1.6 مرة
+  // The frame is cropped to the sacks themselves (they filled only the lower part), so they show ~1.6x, like the other drawings
   return (
-    <svg viewBox="0 0 140 110" aria-hidden>
+    <svg viewBox="14 40 112 70" aria-hidden>
       <defs>
         <linearGradient id={`${id}-s`} x1="0" y1="0" x2="1" y2="0">
           <stop offset="0" stopColor="#D9D2C2" />
@@ -457,7 +459,7 @@ function SacksArt() {
       {sack(44, 96, 1.05, true)}
       {sack(96, 96, 1.05, true)}
       {sack(70, 102, 1.3)}
-      <g transform="translate(118 26)">
+      <g transform="translate(113 52) scale(0.85)">
         <circle r="13" fill="#10B981" stroke="#D1FAE5" strokeWidth="2" />
         <path d="M-6 0 l4 4.5 l8 -9" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
       </g>

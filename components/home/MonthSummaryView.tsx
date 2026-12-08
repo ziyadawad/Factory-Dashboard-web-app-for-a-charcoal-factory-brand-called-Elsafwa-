@@ -32,9 +32,9 @@ const CIRCLES: Meta[] = [
   C("salesValue", "قيمة المبيعات", "ج.م", "sales", "#38BDF8"),
   C("sacks", "شكاير منتجة الشهر", "شكارة", "sacks", "#10B981"),
   C("production", "خشب دخل الأفران", "طن خشب", "production", "#3B82F6", 2),
+  C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
   C("charcoal", "فحم طالع من الأفران", "طن فحم", "charcoal", "#94A3B8", 1),
   C("woodIn", "خشب وارد", "طن", "logs", "#C8873A", 1),
-  C("woodUsed", "خشب مستهلك", "طن", "fire", "#F97316", 1),
 ];
 // ألوان أنواع الخشب - wood type colors
 const WOOD_COLORS: Record<string, string> = { برتقال: "#F97316", مانجو: "#FACC15", جوافة: "#F43F5E", بلدي: "#22C55E", "بيت نار": "#C8873A" };
@@ -106,7 +106,9 @@ function Ring({ frac, color, width = RING_W }: { frac: number; color: string; wi
 
 // ▲ أخضر / ▼ أحمر بالنسبة عن الشهر اللي فات - ▲ green / ▼ red with the % vs last month
 function Trend({ pct }: { pct: number | null | undefined }) {
-  if (pct === null || pct === undefined) return <span className="mc-trend is-flat">— مفيش مقارنة</span>;
+  // مفيش مقارنة = مفيش شارة (مكانها محجوز فاضي عشان الاسم يفضل على نفس خط الباقيين)
+  // No comparison = no badge (its space is kept empty so the title stays level with the others)
+  if (pct === null || pct === undefined) return <span className="mc-trend is-flat" style={{ visibility: "hidden" }} aria-hidden>&nbsp;</span>;
   const up = pct > 0;
   return (
     <span className={`mc-trend font-numbers ${pct === 0 ? "is-flat" : up ? "is-up" : "is-down"}`} dir="ltr">
