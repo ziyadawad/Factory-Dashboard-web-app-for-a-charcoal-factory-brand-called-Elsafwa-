@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Share2, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, forgetPrinter, loadPaper, loadPrintMethod, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
+  bluetoothSupported, forgetPrinter, loadPaper, loadPrintMethod, loadSendMode, PrintBusyError, saveSendMode, SendMode, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
   printReceipt, PrintMethod, ReceiptFiles, receiptFiles, savePaper, savePrintMethod, SavedPrinter, shareReceiptFiles, ShareResult, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
@@ -88,6 +88,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   const [noPrinter, setNoPrinter] = useState(false);
   const [bluefy, setBluefy] = useState(false);
   const autoShared = useRef(false);
+  const busyRef = useRef(false);
   useEffect(() => {
     setBluefy(needsBluefy());
     setMethod(loadPrintMethod());
@@ -135,6 +136,8 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   }, [autoPrint, method, files, share]);
 
   const thermal = useCallback(async () => {
+    if (busyRef.current) return; // ضغطة تانية وهي بتطبع = بتتجاهل - a second tap while printing is ignored
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setNoPrinter(false);
@@ -143,10 +146,12 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       await printReceipt(receipt);
       setStatus("✓ اتطبعت");
     } catch (e) {
+      if (e instanceof PrintBusyError) return;
       setStatus(null);
       setNoPrinter(e instanceof NoPrinterError && bluetoothSupported());
       setError(e instanceof NoPrinterError ? e.message : `الطباعة فشلت: ${errText(e)}`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }, [receipt]);
@@ -250,8 +255,11 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const [busy, setBusy] = useState(false);
   const [support, setSupport] = useState({ bt: false, usb: false, bluefy: false });
   const [testFiles, setTestFiles] = useState<ReceiptFiles | null>(null);
+  const [sendMode, setSendMode] = useState<SendMode>("original");
+  const busyRef = useRef(false);
   useEffect(() => {
     setMethod(loadPrintMethod());
+    setSendMode(loadSendMode());
     setPaper(loadPaper());
     setPrinter(loadPrinter());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
@@ -284,18 +292,26 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       setBusy(false);
     }
   };
-  const test = async (small = false) => {
+  // small = 🧪 طباعة اختبار القصيرة بطريقة إرسال معينة - the short test in a given send mode
+  const test = async (small: boolean, mode: SendMode = sendMode) => {
+    if (busyRef.current) return; // ضغطة تانية وهي بتطبع = بتتجاهل - a second tap while printing is ignored
+    busyRef.current = true;
     setBusy(true);
     setMsg(null);
     try {
-      if (small) await printSmallTest(paper);
-      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper);
-      setMsg({ ok: true, text: "✓ ورقة التجربة اتبعتت للطابعة" });
+      if (small) await printSmallTest(paper, mode);
+      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper, mode);
+      setMsg({ ok: true, text: `✓ ورقة التجربة اتبعتت (${mode === "lines" ? "سطر بسطر" : "الطريقة الأصلية"})` });
     } catch (e) {
-      setMsg({ ok: false, text: errText(e) });
+      if (!(e instanceof PrintBusyError)) setMsg({ ok: false, text: errText(e) });
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
+  };
+  const chooseSend = (m: SendMode) => {
+    setSendMode(m);
+    saveSendMode(m);
   };
   const test4Barcode = () => {
     if (!testFiles) return;
@@ -351,6 +367,37 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
             </div>
           </section>
 
+          {/* طريقة الإرسال + 🧪 اختبار قصير لكل واحدة (تقارنهم) - the send mode + a short test for each (to compare) */}
+          <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
+            <h3 className="text-[19px] font-extrabold text-white">طريقة الإرسال</h3>
+            <div className="grid grid-cols-2 gap-2">
+              {([["lines", "سطر بسطر (بدون خطوط)"], ["original", "الطريقة الأصلية"]] as [SendMode, string][]).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => chooseSend(m)}
+                  className={`${btn} border text-[15px] ${sendMode === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {([["lines", "🧪 اختبار: سطر بسطر"], ["original", "🧪 اختبار: الأصلية"]] as [SendMode, string][]).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={busy || !printer}
+                  onClick={() => test(true, m)}
+                  className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[15px]`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[13px] text-gray-400">🧪 طباعة اختبار قصيرة: عنوان + 3 سطور + مربع + QR صغير. قارن الاتنين واختار اللي بيطلع أحسن.</p>
+          </section>
+
           <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
             <h3 className="text-[19px] font-extrabold text-white">الطابعة</h3>
             <p className="text-[16px] text-gray-300">
@@ -378,14 +425,9 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
                 <Usb size={22} /> طابعة USB (كابل OTG)
               </button>
             )}
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={busy || !printer} onClick={() => test(true)} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
-                🧪 جرّب البلوتوث
-              </button>
-              <button type="button" disabled={busy || !printer} onClick={() => test()} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
-                <Printer size={20} /> فاتورة تجربة
-              </button>
-            </div>
+            <button type="button" disabled={busy || !printer} onClick={() => test(false)} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
+              <Printer size={20} /> {busy ? "بيطبع…" : "فاتورة تجربة"}
+            </button>
             {printer && (
               <button type="button" onClick={() => (forgetPrinter(), setPrinter(null))} className="self-center rounded-lg border border-cardBorder px-3 py-1 text-[13px] font-bold text-gray-400">
                 انسى الطابعة دي
