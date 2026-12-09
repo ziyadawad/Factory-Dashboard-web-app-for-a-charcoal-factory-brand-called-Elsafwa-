@@ -170,25 +170,6 @@ export class NoPrinterError extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// ===== طريقة الإرسال (بلوتوث مباشر بس) - the send mode (direct Bluetooth only) =====
-// original = الطريقة الأصلية بالظبط (commit 1ebd3dd، 3 ديسمبر): GS v 0 شرايح 128 سطر ونفس الإرسال
-// lines = "سطر بسطر": ESC * 33 (24 نقطة) سطر سطر مع ESC 3 24، وكل كتابة مستنية ردها
-// original = exactly the original way (commit 1ebd3dd, Dec 3); lines = ESC * 33 line by line, every write awaited
-export type SendMode = "original" | "lines";
-const SEND_MODE_KEY = "elsafwa:rep:bt-send-mode";
-export function loadSendMode(): SendMode {
-  try {
-    return localStorage.getItem(SEND_MODE_KEY) === "lines" ? "lines" : "original";
-  } catch {
-    return "original";
-  }
-}
-export function saveSendMode(mode: SendMode) {
-  try {
-    localStorage.setItem(SEND_MODE_KEY, mode);
-  } catch {}
-}
-
 // شغلانة طباعة واحدة بس في المرة: الضغطة التانية بتتجاهل - one print job at a time: a second tap is ignored
 export class PrintBusyError extends Error {}
 let printing = false;
@@ -202,57 +183,74 @@ async function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-type SendStats = { writes: number };
+// نتيجة الطباعة (بتظهر في «🧪 اختبار السرعة» وفي الكونسول) - the print stats (shown by the speed test and in the console)
+export type PrintStats = { bytes: number; chunk: number; writes: number; seconds: number; withResponse: boolean };
 
-// الإرسال الأصلي بالظبط (1ebd3dd) - the original sending, exactly as in 1ebd3dd
-async function sendOriginal(bytes: Uint8Array, stats: SendStats) {
+// حجم الحتة: 180 الأول، ولو الكتابة فشلت 100 وبعدين 20، واللي اشتغل بيتحفظ لكل طابعة (عمره ما بيعدي 180)
+// The piece size: 180 first; if a write fails 100, then 20; the working size is remembered per printer (never above 180)
+const CHUNKS = [180, 100, 20] as const;
+const chunkKey = (id: string) => `elsafwa:rep:bt-chunk:${id}`;
+function savedChunk(id: string): number {
+  try {
+    const n = Number(localStorage.getItem(chunkKey(id)));
+    return (CHUNKS as readonly number[]).includes(n) ? n : CHUNKS[0];
+  } catch {
+    return CHUNKS[0];
+  }
+}
+function saveChunk(id: string, n: number) {
+  try {
+    localStorage.setItem(chunkKey(id), String(n));
+  } catch {}
+}
+
+// كل كتابة بتأكيد (writeValueWithResponse) ومستنية ردها، واحدة ورا التانية، من غير أي راحة: الرد هو اللي بيظبط السرعة،
+// فولا بايت بيضيع (= مفيش حروف غريبة)
+// Every write with response, awaited, one after another, no sleeps: the response is the only pacing, so no byte is lost
+async function sendBytes(bytes: Uint8Array, stats: PrintStats) {
   const l = await ensureLink();
   if (l.kind === "usb") {
     for (let i = 0; i < bytes.length; i += 4096) {
       await l.device.transferOut(l.ep, bytes.slice(i, i + 4096));
       stats.writes++;
     }
-    return;
-  }
-  // BLE: حتت صغيرة (أغلب الطابعات 20–180 بايت) مع راحة صغيرة عشان البافر ميفيضش - small chunks with a pause so the buffer never overflows
-  // الآيفون (Bluefy): الـ MTU غالبا 185 فالحتة ≤ 180، وراحة أطول بعد كل حتة (iOS بيرمي الكتابة من غير رد لو الطابور اتملا)
-  // iPhone (Bluefy): the MTU is usually 185, so chunks ≤ 180, and a longer pause after each one (iOS drops writes without
-  // response when its queue is full)
-  const ios = isIOS();
-  const noResponse = l.ch.properties.writeWithoutResponse && !!l.ch.writeValueWithoutResponse;
-  const size = ios ? (noResponse ? 180 : 160) : noResponse ? 180 : 100;
-  const pause = ios ? (noResponse ? 30 : 8) : noResponse ? 12 : 0;
-  for (let i = 0; i < bytes.length; i += size) {
-    const part = bytes.slice(i, i + size);
-    if (noResponse) await l.ch.writeValueWithoutResponse!(part);
-    else await l.ch.writeValue(part);
-    stats.writes++;
-    if (pause) await sleep(pause);
-  }
-}
-
-// سطر بسطر: كل سطر بيتبعت كله (حتت مستنية ردها) قبل اللي بعده - line by line: each line fully sent (awaited pieces)
-// before the next. الطابعة بتطبع السطر بس لما يوصلها كله، فمفيش وقفة في نص صورة = مفيش خطوط بيضا
-// The printer prints a line only once it has all of it, so no pause mid-image = no white lines
-async function sendLines(lines: Uint8Array<ArrayBuffer>[], stats: SendStats) {
-  const l = await ensureLink();
-  if (l.kind === "usb") {
-    for (const line of lines) {
-      await l.device.transferOut(l.ep, line);
-      stats.writes++;
-    }
+    stats.chunk = 4096;
     return;
   }
   const ch = l.ch;
-  if (!ch.properties.write) throw new PrintDataError("الطابعة دي مش بتقبل كتابة بتأكيد — استخدم «الطريقة الأصلية»");
-  const write = (part: Uint8Array<ArrayBuffer>) => (ch.writeValueWithResponse ? ch.writeValueWithResponse(part) : ch.writeValue(part));
-  const size = isIOS() ? 160 : 100; // نفس حجم الحتة الأصلي مع التأكيد - the original piece size with response
-  for (const line of lines) {
-    for (let i = 0; i < line.length; i += size) {
-      await write(line.slice(i, i + size));
+  if (!ch.properties.write) {
+    // الطابعة مش بتقبل كتابة بتأكيد خالص: الإرسال الأصلي بالظبط (1ebd3dd) - no write-with-response at all: the original
+    stats.withResponse = false;
+    const size = 180;
+    const pause = isIOS() ? 30 : 12;
+    stats.chunk = size;
+    for (let i = 0; i < bytes.length; i += size) {
+      await (ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(bytes.slice(i, i + size)) : ch.writeValue(bytes.slice(i, i + size)));
       stats.writes++;
+      await sleep(pause);
     }
+    return;
   }
+  const write = (part: Uint8Array<ArrayBuffer>) => (ch.writeValueWithResponse ? ch.writeValueWithResponse(part) : ch.writeValue(part));
+  const id = loadPrinter()?.id ?? "";
+  let level = Math.max(0, (CHUNKS as readonly number[]).indexOf(savedChunk(id)));
+  let i = 0;
+  while (i < bytes.length) {
+    const part = bytes.slice(i, i + CHUNKS[level]);
+    try {
+      await write(part);
+    } catch (error) {
+      // الكتابة فشلت = مكتبتش حاجة: نفس المكان بحتة أصغر - a failed write wrote nothing: same offset, smaller piece
+      if (level === CHUNKS.length - 1) throw error;
+      level++;
+      console.warn(`[print] write of ${part.length} bytes failed, trying ${CHUNKS[level]}:`, error);
+      continue;
+    }
+    stats.writes++;
+    i += part.length;
+  }
+  stats.chunk = CHUNKS[level];
+  saveChunk(id, CHUNKS[level]);
 }
 
 // ===== الرسم - drawing =====
@@ -657,112 +655,122 @@ function ditherBits(canvas: HTMLCanvasElement): Uint8Array {
 
 export class PrintDataError extends Error {}
 const FEED_AND_CUT = [0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]; // ESC d 4 (4 سطور) + GS V B (قص) - feed 4 + cut
+const STRIPE = 128; // صورة GS v 0 بحد أقصى 128 سطر زي الأصل - a GS v 0 image of at most 128 rows, like the original
+const MIN_FEED = 4; // سطور بيضا ورا بعض من 4 وأكتر = تقديم ورق بدل صورة - 4+ white rows in a row = a paper feed, not image
+const MAX_GAP = 40; // مسافة بيضا أطول من كده بتتقصر لـ 40 نقطة (5 مم) - a longer white gap is shortened to 40 dots (5 mm)
 
-// الطريقة الأصلية بالظبط (1ebd3dd): ESC @ وبعدين GS v 0 شرايح 128 سطر ورا بعض، و4 سطور وقص.
-// كل شريحة بيتعدّ حجمها قبل الإرسال؛ أي غلط = الطباعة بتتلغي قبل ما ولا بايت يتبعت
-// The original exactly (1ebd3dd): ESC @, then GS v 0 in 128-row stripes back to back, feed 4 + cut. Every stripe's size
-// is checked before sending; any mismatch aborts before a single byte goes out
-export function escposOriginal(canvas: HTMLCanvasElement): Uint8Array {
+// نفس الأوامر الأصلية (ESC @ + صور GS v 0 بحد أقصى 128 سطر + ESC d 4 + قص، أبيض وأسود Floyd–Steinberg) بس بايتات أقل:
+// السطور البيضا فوق وتحت بتتشال، والمسافات البيضا جوه الفاتورة بتتبعت تقديم ورق (ESC J n) بدل صورة فاضية، والطويلة
+// بتتقصر لـ 5 مم. كل حتة بيتعدّ حجمها والمجموع كمان قبل ما أي بايت يتبعت؛ أي غلط = الطباعة بتتلغي
+// The same original commands (ESC @ + GS v 0 images of ≤ 128 rows + ESC d 4 + cut, Floyd–Steinberg black and white) but
+// fewer bytes: white rows at the top/bottom are dropped, white gaps inside are sent as a paper feed (ESC J n) instead of an
+// empty image, and long ones are shortened to 5 mm. Every piece and the total are counted before any byte goes out
+export function escposFromCanvas(canvas: HTMLCanvasElement): Uint8Array {
   const W = canvas.width;
   const H = canvas.height;
   if (W !== 576 && W !== 384) throw new PrintDataError(`عرض الصورة غلط (${W}) — الطباعة اتلغت`);
   if (H <= 0) throw new PrintDataError("الصورة فاضية — الطباعة اتلغت");
-  const bytesPerRow = Math.ceil(W / 8);
+  const bytesPerRow = W / 8;
   const bits = ditherBits(canvas);
-  const STRIPE = 128;
-  const stripes = Math.ceil(H / STRIPE);
-  const out = new Uint8Array(2 + stripes * 8 + bytesPerRow * H + FEED_AND_CUT.length);
-  let o = 0;
-  out[o++] = 0x1b; // ESC @ = init
-  out[o++] = 0x40;
-  for (let top = 0; top < H; top += STRIPE) {
-    const rows = Math.min(STRIPE, H - top);
-    const start = o;
-    out.set([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, rows & 0xff, (rows >> 8) & 0xff], o);
-    o += 8;
-    for (let yy = top; yy < top + rows; yy++) {
-      for (let b = 0; b < bytesPerRow; b++) {
-        let byte = 0;
-        for (let bit = 0; bit < 8; bit++) {
-          const x = b * 8 + bit;
-          if (x < W && bits[yy * W + x]) byte |= 0x80 >> bit;
-        }
-        out[o++] = byte;
+  // كل سطر كبايتات + هل هو أبيض كله - every row as bytes + whether it is all white
+  const rows = new Uint8Array(bytesPerRow * H);
+  const white = new Uint8Array(H);
+  for (let y = 0; y < H; y++) {
+    let any = 0;
+    for (let b = 0; b < bytesPerRow; b++) {
+      let byte = 0;
+      for (let bit = 0; bit < 8; bit++) if (bits[y * W + b * 8 + bit]) byte |= 0x80 >> bit;
+      rows[y * bytesPerRow + b] = byte;
+      any |= byte;
+    }
+    white[y] = any ? 0 : 1;
+  }
+  let top = 0;
+  while (top < H && white[top]) top++;
+  let bottom = H;
+  while (bottom > top && white[bottom - 1]) bottom--;
+  if (top >= bottom) throw new PrintDataError("الصورة فاضية — الطباعة اتلغت");
+
+  const parts: Uint8Array[] = [Uint8Array.from([0x1b, 0x40])]; // ESC @ = init
+  let expected = 2;
+  const image = (from: number, count: number) => {
+    for (let s = from; s < from + count; s += STRIPE) {
+      const n = Math.min(STRIPE, from + count - s);
+      const part = new Uint8Array(8 + bytesPerRow * n);
+      part.set([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, n & 0xff, (n >> 8) & 0xff], 0);
+      part.set(rows.subarray(s * bytesPerRow, (s + n) * bytesPerRow), 8);
+      if (part.length !== 8 + bytesPerRow * n || part[4] + part[5] * 256 !== bytesPerRow || part[6] + part[7] * 256 !== n) {
+        throw new PrintDataError("حجم صورة من الفاتورة غلط — الطباعة اتلغت");
+      }
+      parts.push(part);
+      expected += 8 + bytesPerRow * n;
+    }
+  };
+  const feed = (dots: number) => {
+    for (let left = dots; left > 0; left -= 255) {
+      parts.push(Uint8Array.from([0x1b, 0x4a, Math.min(255, left)])); // ESC J n = قدّم الورق n نقطة - feed n dots
+      expected += 3;
+    }
+  };
+  let y = top;
+  while (y < bottom) {
+    let end = y;
+    if (white[y]) {
+      while (end < bottom && white[end]) end++;
+      const run = end - y;
+      if (run >= MIN_FEED) {
+        feed(Math.min(run, MAX_GAP));
+        y = end;
+        continue;
       }
     }
-    if (o - start !== 8 + bytesPerRow * rows) throw new PrintDataError("حجم شريحة من الصورة غلط — الطباعة اتلغت");
+    // صورة لحد أول مسافة بيضا طويلة - an image up to the next long white gap
+    end = y;
+    while (end < bottom) {
+      if (white[end]) {
+        let g = end;
+        while (g < bottom && white[g]) g++;
+        if (g - end >= MIN_FEED) break;
+        end = g;
+      } else end++;
+    }
+    image(y, end - y);
+    y = end;
   }
-  out.set(FEED_AND_CUT, o);
-  o += FEED_AND_CUT.length;
-  if (o !== out.length) throw new PrintDataError("حجم أوامر الطباعة غلط — الطباعة اتلغت");
+  parts.push(Uint8Array.from(FEED_AND_CUT));
+  expected += FEED_AND_CUT.length;
+  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  if (o !== expected || out.length !== expected) throw new PrintDataError("حجم أوامر الطباعة غلط — الطباعة اتلغت");
   return out;
 }
 
-// سطر بسطر: ESC @ + ESC 3 24 (المسافة بين السطور = 24 نقطة بالظبط فالسطور لازقة)، وبعدين كل 24 نقطة طول = سطر:
-// ESC * 33 nL nH + (العرض × 3 بايت: كل عمود 24 نقطة من فوق لتحت) + LF. وفي الآخر ESC 2 (المسافة العادية) + 4 سطور وقص
-// Line by line: ESC @ + ESC 3 24 (line spacing exactly 24 dots so the lines touch), then every 24 rows = one line:
-// ESC * 33 nL nH + (width × 3 bytes: each column 24 dots top to bottom) + LF. At the end ESC 2 + feed 4 + cut
-export function escposLines(canvas: HTMLCanvasElement): Uint8Array<ArrayBuffer>[] {
-  const W = canvas.width;
-  const H = canvas.height;
-  if (W !== 576 && W !== 384) throw new PrintDataError(`عرض الصورة غلط (${W}) — الطباعة اتلغت`);
-  if (H <= 0) throw new PrintDataError("الصورة فاضية — الطباعة اتلغت");
-  const bits = ditherBits(canvas);
-  const lineBytes = 5 + W * 3 + 1;
-  const lines: Uint8Array<ArrayBuffer>[] = [Uint8Array.from([0x1b, 0x40, 0x1b, 0x33, 24])];
-  for (let top = 0; top < H; top += 24) {
-    const line = new Uint8Array(lineBytes);
-    let o = 0;
-    line.set([0x1b, 0x2a, 33, W & 0xff, (W >> 8) & 0xff], o);
-    o += 5;
-    for (let x = 0; x < W; x++) {
-      for (let k = 0; k < 3; k++) {
-        let byte = 0;
-        for (let bit = 0; bit < 8; bit++) {
-          const y = top + k * 8 + bit;
-          if (y < H && bits[y * W + x]) byte |= 0x80 >> bit;
-        }
-        line[o++] = byte;
-      }
-    }
-    line[o++] = 0x0a; // LF = اطبع السطر - print the line
-    if (o !== lineBytes || line[0] !== 0x1b || line[1] !== 0x2a || line[3] + line[4] * 256 !== W) {
-      throw new PrintDataError("حجم سطر من الصورة غلط — الطباعة اتلغت");
-    }
-    lines.push(line);
-  }
-  lines.push(Uint8Array.from([0x1b, 0x32, ...FEED_AND_CUT])); // ESC 2 = المسافة العادية - default spacing
-  const total = lines.reduce((s, l) => s + l.length, 0);
-  if (total !== 5 + Math.ceil(H / 24) * lineBytes + 2 + FEED_AND_CUT.length) throw new PrintDataError("حجم أوامر الطباعة غلط — الطباعة اتلغت");
-  return lines;
-}
-
-// الأوامر بتتجهز وتتعدّ كلها قبل ما أي بايت يتبعت، واللوج: الطريقة والبايتات وعدد الكتابات والثواني
-// Commands are built and counted before any byte is sent; log: mode, bytes, writes, seconds
-async function printCanvas(canvas: HTMLCanvasElement, mode: SendMode = loadSendMode()) {
-  await oneAtATime(async () => {
-    const stats: SendStats = { writes: 0 };
+// الأوامر كلها بتتجهز وتتعدّ قبل ما الطابعة تتوصل أو أي بايت يتبعت (الرسم عمره ما يوقف الطابعة في النص).
+// اللوج: البايتات وحجم الحتة وعدد الكتابات والثواني
+// Everything is built and counted before connecting or sending (rendering never pauses the printer).
+// Log: bytes, piece size, writes, seconds
+async function printCanvas(canvas: HTMLCanvasElement): Promise<PrintStats> {
+  return oneAtATime(async () => {
+    const data = escposFromCanvas(canvas);
+    const stats: PrintStats = { bytes: data.length, chunk: 0, writes: 0, seconds: 0, withResponse: true };
     const started = performance.now();
-    let bytes: number;
-    if (mode === "lines") {
-      const lines = escposLines(canvas);
-      bytes = lines.reduce((s, l) => s + l.length, 0);
-      await sendLines(lines, stats);
-    } else {
-      const data = escposOriginal(canvas);
-      bytes = data.length;
-      await sendOriginal(data, stats);
-    }
-    console.log(`[print] mode=${mode} bytes=${bytes} writes=${stats.writes} seconds=${((performance.now() - started) / 1000).toFixed(1)}`);
+    await sendBytes(data, stats);
+    stats.seconds = Math.round((performance.now() - started) / 100) / 10;
+    console.log(`[print] bytes=${stats.bytes} chunk=${stats.chunk} writes=${stats.writes} seconds=${stats.seconds} withResponse=${stats.withResponse}`);
+    return stats;
   });
 }
 
-export async function printSmallTest(paper: PaperWidth = loadPaper(), mode?: SendMode) {
-  await printCanvas(await renderSmallTest(paper), mode);
+export async function printSmallTest(paper: PaperWidth = loadPaper()): Promise<PrintStats> {
+  return printCanvas(await renderSmallTest(paper));
 }
 
-export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper(), mode?: SendMode) {
-  await printCanvas(await renderReceipt(r, paper), mode);
+export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<PrintStats> {
+  return printCanvas(await renderReceipt(r, paper));
 }
 
 // "طباعة عادية": صفحة فيها صورة الفاتورة + window.print - a normal print: a page with the receipt image + window.print
