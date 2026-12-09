@@ -17,7 +17,7 @@ import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-syn
 import { normalizeArabic } from "./arabic";
 import { packetsOf } from "./sales";
 import {
-  RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepProductGroup, RepReceipt, RepToday,
+  RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
 
 const SEGMENTS = ["جملة", "قطاعي"] as const;
@@ -81,33 +81,39 @@ function cached<T>(ms: number) {
 const CACHE_MS = app.cacheMinutes * 60_000;
 
 // ===== الأصناف (من erp.stock زي صفحة المخازن) - the items (from erp.stock, like the stock page) =====
-type CatalogItem = Omit<RepProduct, "rate" | "stock" | "uom">;
+type CatalogItem = Omit<RepProduct, "rate" | "stock" | "uom" | "registered">;
+// أصناف التطبيق = منتجات صفحة /prices (prices.products بكود ERPNext) بأقسامها (prices.sections) وبنفس الترتيب. مفيش
+// شكاير ولا خامات ولا تغليف. الصورة = صورة المقاس من data.stock.packaged
+// The app's items = the /prices products (prices.products by ERPNext code) in their sections (prices.sections), same
+// order. No sacks, raw materials or packaging. The picture = the size's picture from data.stock.packaged
 export function catalog(): CatalogItem[] {
-  const { packaged, sacks } = dashboardConfig.erp.stock;
+  const { products, sections } = dashboardConfig.prices;
   const images = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
+  const byCode = new Map(products.map((p) => [p.itemCode, p]));
   const out: CatalogItem[] = [];
   const seen = new Set<string>();
-  // المجموعات المستبعدة (sales.repApp.excludeGroups، زي الشكاير) - excluded groups (e.g. sacks)
-  const excluded = new Set<RepProductGroup>(app.excludeGroups);
-  const add = (code: string, name: string, group: RepProductGroup, image: string | null) => {
-    if (!code || seen.has(code) || excluded.has(group)) return;
-    seen.add(code);
-    out.push({ code, name, group, image });
-  };
-  for (const [product, variants] of Object.entries(packaged)) {
-    for (const [variant, map] of Object.entries(variants)) {
-      const codes = "itemCodes" in map ? (map.itemCodes as string[]) : [];
-      const group: RepProductGroup = variant === "كامل" ? "cartons" : "packets";
-      codes.forEach((code, i) => add(code, i === 0 ? (group === "cartons" ? `${product} كامل` : product) : code, group, images.get(product) ?? null));
+  sections.forEach((sec, section) => {
+    for (const code of sec.itemCodes) {
+      const p = byCode.get(code);
+      if (!p || seen.has(code)) continue;
+      seen.add(code);
+      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? null, section });
     }
-  }
-  for (const [sack, variants] of Object.entries(sacks)) {
-    for (const [variant, map] of Object.entries(variants)) {
-      const codes = "itemCodes" in map ? (map.itemCodes as string[]) : [];
-      codes.forEach((code, i) => add(code, i === 0 ? `${sack} ${variant}` : code, "sacks", null));
-    }
-  }
+  });
   return out;
+}
+export const catalogSections = () => dashboardConfig.prices.sections.map((s) => s.title);
+
+// الأكواد الموجودة في ERPNext ومش موقوفة (لو القراية فشلت: null = منعرفش) - the codes that exist in ERPNext and aren't
+// disabled (null = unknown when the read fails)
+async function existingItems(codes: string[]): Promise<Set<string> | null> {
+  try {
+    const rows = await list<{ name: string; disabled: number | null }>({ doctype: "Item", filters: [["name", "in", codes]], fields: ["name", "disabled"] });
+    return new Set(rows.filter((r) => !num(r.disabled)).map((r) => r.name));
+  } catch (e) {
+    console.error("[rep] items check failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
 const pricesCache = cached<Map<string, { rate: number; uom: string }>>(CACHE_MS);
@@ -355,8 +361,8 @@ function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
 async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const items = catalog();
   const codes = items.map((i) => i.code);
-  const [priceMap, stock, route, recentAll, pay] = await Promise.all([
-    prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep),
+  const [priceMap, stock, route, recentAll, pay, existing] = await Promise.all([
+    prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep), existingItems(codes),
   ]);
   const territories = (await masters().catch(() => ({ territories: [] as { name: string }[] }))).territories.map((t) => t.name).filter((t) => !/^All Territories$/i.test(t));
   const all = route.list;
@@ -370,10 +376,15 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
     },
     payTargets: pay,
     today: erpToday(),
-    products: items.map((i) => ({
-      ...i, rate: priceMap.get(i.code)?.rate ?? null, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
-      packets: dashboardConfig.sales.packetsPerUnit[i.code] ?? 1,
-    })),
+    products: items.map((i) => {
+      const rate = priceMap.get(i.code)?.rate ?? null;
+      return {
+        ...i, rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
+        packets: dashboardConfig.sales.packetsPerUnit[i.code] ?? 1,
+        registered: (existing === null || existing.has(i.code)) && rate !== null && rate > 0,
+      };
+    }),
+    sections: catalogSections(),
     customers: all,
     recent: recent.slice(0, app.recentCustomers),
     areas: areasOf(recent, all),

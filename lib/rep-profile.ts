@@ -11,7 +11,7 @@ import { repAttendance } from "./rep-attendance";
 import type { RepConfig } from "./rep-auth";
 import { payTargets, routeCustomers } from "./rep-sales";
 import type { RepProfile, RepProfileCalendarDay } from "./rep-types";
-import { repDetails } from "./sales";
+import { cartonLabels, regularLabels, repDetails } from "./sales";
 
 const sales = dashboardConfig.sales;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -60,9 +60,10 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     const best = selling.reduce<{ date: string; packets: number } | null>((b, d) => (!b || d.packets > b.packets ? d : b), null);
     const n = sales.products.length;
     const cols = details.total.columns;
+    // كل صنف باسمه (من prices.products): العادي بالباكت وبعدين الكامل - each item by its name: regular, then full packs
     const products = [
-      ...sales.products.map((p, i) => ({ label: p.label, packets: r2(cols[i] ?? 0) })),
-      { label: "كامل", packets: r2(cols.slice(n).reduce((s, v) => s + v, 0)) },
+      ...regularLabels().map((label, i) => ({ label, packets: r2(cols[i] ?? 0) })),
+      ...cartonLabels().map((label, i) => ({ label, packets: r2(cols[n + i] ?? 0) })),
     ];
     const packets = r2(details.total.packets);
     salesPart = {

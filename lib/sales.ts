@@ -73,6 +73,19 @@ export const packetsOf = (itemCode: string, stockQty: number) => stockQty * (sal
 
 const emptyProducts = (): ProductPackets[] => sales.products.map((p) => ({ label: p.label, packets: 0 }));
 
+// اسم الصنف من prices.products (نفس مصدر /prices وتطبيق المناديب) بكود ERPNext، وإلا الاسم القديم من الكونفج
+// The item's name from prices.products (same source as /prices and the rep app) by ERPNext code, else the config label
+const nameByCode = new Map(dashboardConfig.prices.products.map((p) => [p.itemCode, p.name]));
+const variantName = (stockName: string, variant: string, fallback: string) => {
+  const field = dashboardConfig.erp.stock.packaged[stockName]?.[variant];
+  const code = field?.source === "erp" ? field.itemCodes[0] : undefined;
+  return (code && nameByCode.get(code)) || fallback;
+};
+// صف الكارت الأول (العادي: صغير / وسط / كبير / جامبو / 3 كيلو) والتاني (الكامل: ربع / نص / كيلو / 2 كيلو)
+// The card's first row (regular items) and second row (the full packs)
+export const regularLabels = (): string[] => sales.products.map((p) => variantName(p.stockName, "عادي", p.label));
+export const cartonLabels = (): string[] => sales.cartons.map((c) => variantName(c.stockName, "كامل", c.label));
+
 const round = (value: number) => Math.round(value);
 
 // تارجت المندوب لشهر: monthTargets["YYYY-MM"] لو موجود، وإلا target بتاعه، وإلا التارجت العام
@@ -128,8 +141,8 @@ export function repsFrom(rows: RepRow[], month: string, prevMonth: string, debts
     const own = rows.filter((row) => row.warehouse === rep.warehouse);
     const breakdown = emptyProducts();
     // الإجمالي بالباكت زي الأول (الكراتين جواه)، والصف الأول من غير الكراتين - packet total as before (cartons included); row 1 without cartons
-    const regular = emptyProducts();
-    const cartons: ProductPackets[] = sales.cartons.map((c) => ({ label: c.label, packets: 0 }));
+    const regular: ProductPackets[] = regularLabels().map((label) => ({ label, packets: 0 }));
+    const cartons: ProductPackets[] = cartonLabels().map((label) => ({ label, packets: 0 }));
     const byDay = new Map<string, number>();
     let lastMonthPackets = 0;
     for (const row of own) {
@@ -694,7 +707,7 @@ async function loadDetailRows(warehouse: string, from: string, to: string): Prom
 }
 
 // الأعمدة: الأصناف العادي (بالباكت) وبعدها الكراتين (بعددها) زي صفين الكارت - columns: regular products, then cartons, like the card's two chip rows
-export const detailColumns = (): string[] => [...sales.products.map((p) => p.label), ...sales.cartons.map((c) => c.label)];
+export const detailColumns = (): string[] => [...regularLabels(), ...cartonLabels()];
 
 function detailsFrom(
   rep: (typeof sales.reps)[number],

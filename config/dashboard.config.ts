@@ -1335,9 +1335,7 @@ export const dashboardConfig = {
       // طريقة الدفع للكاش لو المندوب ملوش خزنة ("Cash" متقفلة في ERPNext، فالخزينة = نفس حساب 1110)
       // The cash Mode of Payment for a rep without his own cash box ("Cash" is disabled in ERPNext; الخزينة = account 1110)
       modeOfPayment: "الخزينة",
-      // مجموعات أصناف مش بتظهر في التطبيق: "sacks" = الشكاير (المناديب مش بيبيعوا شكاير). الباقي: packets (باكتات عادي)
-      // و cartons (كامل / كراتين) - item groups hidden in the app: sacks (reps don't sell them); the others: packets, cartons
-      excludeGroups: ["sacks"] as ("packets" | "cartons" | "sacks")[],
+      // أصناف التطبيق = prices.products بأقسامها (prices.sections) — مفيش شكاير - the app items = prices.products by section; no sacks
       // طرق الدفع: كاش = خزنة المندوب، فودافون كاش = محافظ الكاش (wallets.accounts اللي kind "cash")، انستاباي = حسابات
       // البنك (kind "bank"). كل محفظة / حساب بيتربط بالـ Mode of Payment اللي حسابه الافتراضي في الشركة هو نفس الحساب
       // Payment methods: cash = the rep's cash box, Vodafone Cash = the cash wallets (wallets.accounts kind "cash"),

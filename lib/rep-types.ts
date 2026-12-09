@@ -11,6 +11,10 @@ export interface RepProduct {
   stock: number; // رصيد عربية المندوب - the rep's van stock
   uom: string;
   packets?: number; // كام باكت في الوحدة (كرتونة = 10 مثلا) - packets per unit (e.g. a carton = 10)
+  section?: number; // رقم القسم في options.sections - the index in options.sections
+  // false = الكود مش موجود في ERPNext (أو موقوف) أو مالوش سعر: بيظهر رمادي "مش متسجل في السيستم" ومينفعش يتضاف
+  // false = the code isn't in ERPNext (or is disabled) or has no price: greyed "مش متسجل في السيستم", can't be added
+  registered?: boolean;
 }
 
 export interface RepCustomer {
@@ -83,6 +87,7 @@ export interface RepOptions {
   payTargets: RepPayTargets;
   today: string;
   products: RepProduct[];
+  sections?: string[]; // عناوين أقسام الأصناف (من prices.sections) - the product section titles
   customers: RepCustomer[];
   recent: string[]; // عملاء المندوب الأخيرين (ids، الأحدث الأول) - the rep's recent customers (newest first)
   areas: string[]; // مناطق عملاء خط المندوب (الأكتر الأول) - his route customers' areas (most first)

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
-import { RepCustomer, RepOptions, RepPayMethod, RepPayTarget, RepProduct, RepProductGroup } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepPayMethod, RepPayTarget, RepProduct } from "@/lib/rep-types";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 
@@ -71,11 +71,6 @@ function InstapayAccount({ options }: { options: RepOptions }) {
   );
 }
 
-const GROUPS: { id: RepProductGroup; label: string }[] = [
-  { id: "packets", label: "باكتات عادي" },
-  { id: "cartons", label: "كامل (كراتين)" },
-  { id: "sacks", label: "شكاير" },
-];
 
 // الإجماليات من الأسعار اللي على الموبايل (السيرفر بيحسبها تاني من قايمة الأسعار) - totals from the phone's prices
 export function totalsOf(draft: Draft, products: RepProduct[], options?: RepOptions) {
@@ -185,7 +180,8 @@ function CustomerPicker({
 
 function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[] }) {
   const max = Math.floor(p.stock);
-  const disabled = p.rate === null || max <= 0;
+  const unregistered = p.registered === false || p.rate === null;
+  const disabled = unregistered || max <= 0;
   const set = (q: number) => onQty(Math.max(0, Math.min(max, q)));
   return (
     <div className={`rounded-2xl border p-3 flex flex-col gap-2 ${qty > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${disabled ? "opacity-45" : ""}`}>
@@ -197,9 +193,15 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-300">
-            {p.rate === null ? <span className="text-statusAmber">مفيش سعر</span> : <><b className="font-numbers text-brandOrange">{money(p.rate)}</b> ج.م</>}
-            <span className="text-gray-500"> · في العربية </span>
-            <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
+            {unregistered || p.rate === null ? (
+              <span className="font-bold text-statusAmber">مش متسجل في السيستم</span>
+            ) : (
+              <>
+                <b className="font-numbers text-brandOrange">{money(p.rate)}</b> ج.م
+                <span className="text-gray-500"> · في العربية </span>
+                <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -240,7 +242,6 @@ export default function InvoiceForm({
   saving: boolean;
   error: string | null;
 }) {
-  const [group, setGroup] = useState<RepProductGroup>("packets");
   const [picking, setPicking] = useState(false);
   // تحذير بعد عميل جديد (زي "العنوان ما اتسجلش") - a warning after a new customer (e.g. the address didn't save)
   const [notice, setNotice] = useState<string | null>(null);
@@ -254,14 +255,13 @@ export default function InvoiceForm({
     setTimeout(() => setCopied((c) => (c === n ? null : c)), 2000);
   };
   const t = totalsOf(draft, options.products, options);
-  const shown = options.products.filter((p) => p.group === group);
-  // المجموعات اللي فيها أصناف بس (الشكاير مستبعدة من الكونفج) - only groups that have items (sacks are excluded in config)
-  const groups = GROUPS.filter((g) => options.products.some((p) => p.group === g.id));
-  const counts = (g: RepProductGroup) => options.products.filter((p) => p.group === g && (draft.cart[p.code] ?? 0) > 0).length;
-  useEffect(() => {
-    // مجموعة فاضية: روح لأول واحدة فيها أصناف - an empty group: jump to the first one with items
-    if (!options.products.some((p) => p.group === group)) setGroup(GROUPS.find((g) => options.products.some((p) => p.group === g.id))?.id ?? "packets");
-  }, [options.products, group]);
+  // الأصناف في أقسام بعناوين (نفس /prices): صغير · وسط · كبير · جامبو، وبعدين ربع · نص · كيلو · 2 كيلو · 3 كيلو
+  // The items in titled sections (same as /prices)
+  const sectionTitles = options.sections ?? [];
+  const sections = (sectionTitles.length ? sectionTitles : [""]).map((title, k) => ({
+    title,
+    items: options.products.filter((p) => (sectionTitles.length ? (p.section ?? 0) === k : true)),
+  }));
 
   const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
   // طول شريط الحفظ (بيكبر مع سطر الغلط) - the save bar's height (grows with an error line)
@@ -305,26 +305,18 @@ export default function InvoiceForm({
       </button>
 
       {notice && <p className="rounded-2xl border border-statusAmber/50 bg-statusAmber/10 px-4 py-2 text-[14px] font-bold text-statusAmber">⚠ {notice}</p>}
-      {/* الأصناف - the items */}
-      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(1, groups.length)}, minmax(0, 1fr))` }}>
-        {groups.map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            onClick={() => setGroup(g.id)}
-            className={`relative h-12 rounded-xl border text-[15px] font-extrabold ${group === g.id ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-card/80 text-gray-300"}`}
-          >
-            {g.label}
-            {counts(g.id) > 0 && <span className="absolute -top-2 -start-2 h-6 min-w-6 rounded-full bg-brandOrange px-1.5 font-numbers text-[13px] leading-6 text-white">{counts(g.id)}</span>}
-          </button>
+      {/* الأصناف بأقسامها - the items by section */}
+      {options.products.length === 0 && <p className="py-6 text-center text-gray-500">مفيش أصناف</p>}
+      {sections
+        .filter((sec) => sec.items.length > 0)
+        .map((sec) => (
+          <section key={sec.title || "all"} className="flex flex-col gap-3">
+            {sec.title && <h3 className="pt-1 text-[19px] font-extrabold text-brandOrange">{sec.title}</h3>}
+            {sec.items.map((p) => (
+              <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
+            ))}
+          </section>
         ))}
-      </div>
-      <div className="flex flex-col gap-3">
-        {shown.length === 0 && <p className="py-6 text-center text-gray-500">مفيش أصناف هنا</p>}
-        {shown.map((p) => (
-          <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
-        ))}
-      </div>
 
       {/* الدفع - payment */}
       <div className={`${card} flex flex-col gap-3`}>
