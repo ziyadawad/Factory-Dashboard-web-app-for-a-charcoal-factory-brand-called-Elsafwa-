@@ -1,13 +1,13 @@
 "use client";
 
-// الطباعة في تطبيق المناديب: شاشة الفاتورة بعد الحفظ (معاينة + اطبع / طباعة عادية / PDF)، وإعدادات الطابعة
-// Printing in the rep app: the receipt sheet after saving (preview + print / normal print / PDF) and printer settings
-import { useCallback, useEffect, useState } from "react";
-import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Usb, X } from "lucide-react";
+// الطباعة في تطبيق المناديب: الأساسي = ملف الفاتورة بيتشارك لأبلكيشن 4Barcode، والاحتياطي = بلوتوث مباشر
+// Printing in the rep app: main = the receipt file shared to the 4Barcode app; backup = direct Bluetooth
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Share2, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, CHUNK_SIZES, forgetPrinter, loadChunkOverride, loadPaced, loadPaper, printSmallTest, loadPrinter, monoPreview, needsBluefy, NoPrinterError, PaperWidth,
-  pickPrinter, printNormally, printReceipt, renderReceipt, saveChunkOverride, savedChunk, savePaced, savePaper, SavedPrinter, sharePdf, testReceipt, usbSupported,
+  bluetoothSupported, forgetPrinter, loadPaper, loadPrintMethod, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
+  printReceipt, PrintMethod, ReceiptFiles, receiptFiles, savePaper, savePrintMethod, SavedPrinter, shareReceiptFiles, ShareResult, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
 
@@ -63,53 +63,84 @@ export function BluefyGuide() {
   );
 }
 
-// شريط "جاري الطباعة…" بالنسبة - the "printing…" bar with a percentage
-function PrintProgress({ value }: { value: number }) {
-  const pct = Math.round(value * 100);
-  return (
-    <div className="flex flex-col gap-1" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-      <p className="flex justify-between text-[16px] font-bold text-white">
-        <span>جاري الطباعة…</span>
-        <span className="font-numbers">{pct}%</span>
-      </p>
-      <div className="h-3 overflow-hidden rounded-full bg-cardBorder">
-        <div className="h-full rounded-full bg-brandOrange transition-[width] duration-150" style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
-
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
 
-// بعد "حفظ وطباعة": بتطبع لوحدها لو فيه طابعة محفوظة - after "حفظ وطباعة": prints on its own when a printer is saved
+
+// رسالة نتيجة المشاركة - the share result message
+function shareMessage(result: ShareResult): { ok: boolean; text: string } | null {
+  if (result === "shared") return { ok: true, text: "✓ اتبعتت لـ 4Barcode" };
+  if (result === "downloaded") return { ok: true, text: "الملف نزل — افتح الملف من 4Barcode" };
+  if (result === "blocked") return { ok: false, text: "اضغط «🖨️ اطبع (4Barcode)» واختار 4Barcode" };
+  return null; // cancelled
+}
+
+// بعد "حفظ وطباعة" (وأي إعادة طباعة): 4Barcode = الملف بيتجهز وقائمة المشاركة بتفتح على طول (ولو اتقفلت الزرار الكبير
+// موجود)؛ بلوتوث مباشر = بتطبع لوحدها لو فيه طابعة محفوظة
+// After "حفظ وطباعة" (and any reprint): 4Barcode = the file is prepared and the share sheet opens right away (the big
+// button stays in case it was dismissed); direct Bluetooth = prints on its own when a printer is saved
 export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { receipt: RepReceipt; autoPrint: boolean; onClose: () => void; onSettings: () => void }) {
+  const [method, setMethod] = useState<PrintMethod | null>(null);
+  const [files, setFiles] = useState<ReceiptFiles | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
   const [noPrinter, setNoPrinter] = useState(false);
   const [bluefy, setBluefy] = useState(false);
-  useEffect(() => setBluefy(needsBluefy()), []);
+  const autoShared = useRef(false);
+  useEffect(() => {
+    setBluefy(needsBluefy());
+    setMethod(loadPrintMethod());
+  }, []);
 
+  // الملف بيتجهز قبل الضغطة (الآيفون والأندرويد لازم share جوه الضغطة على طول) - the file is ready before the tap
   useEffect(() => {
     let stopped = false;
-    renderReceipt(receipt, loadPaper())
-      .then((c) => !stopped && setPreview(monoPreview(c)))
-      .catch(() => {});
+    setFiles(null);
+    receiptFiles(receipt)
+      .then((f) => {
+        if (stopped) return;
+        setFiles(f);
+        setPreview(f.preview);
+      })
+      .catch((e) => !stopped && setError(`مقدرتش أجهز ملف الفاتورة: ${errText(e)}`));
     return () => {
       stopped = true;
     };
   }, [receipt]);
 
+  const share = useCallback(
+    (f: ReceiptFiles | null = files) => {
+      if (!f) return;
+      setError(null);
+      setStatus(null);
+      // من غير await قبل share - no await before share
+      shareReceiptFiles(f)
+        .then((result) => {
+          const m = shareMessage(result);
+          if (!m) return;
+          if (m.ok) setStatus(m.text);
+          else setError(m.text);
+        })
+        .catch((e) => setError(`المشاركة فشلت: ${errText(e)}`));
+    },
+    [files]
+  );
+
+  // 4Barcode: قائمة المشاركة بتفتح لوحدها أول ما الملف يجهز (مرة واحدة) - opens by itself once the file is ready
+  useEffect(() => {
+    if (!autoPrint || method !== "4barcode" || !files || autoShared.current) return;
+    autoShared.current = true;
+    share(files);
+  }, [autoPrint, method, files, share]);
+
   const thermal = useCallback(async () => {
     setBusy(true);
     setError(null);
     setNoPrinter(false);
-    setStatus(null);
-    setProgress(0);
+    setStatus("بيطبع…");
     try {
-      await printReceipt(receipt, undefined, setProgress);
+      await printReceipt(receipt);
       setStatus("✓ اتطبعت");
     } catch (e) {
       setStatus(null);
@@ -117,13 +148,12 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       setError(e instanceof NoPrinterError ? e.message : `الطباعة فشلت: ${errText(e)}`);
     } finally {
       setBusy(false);
-      setProgress(null);
     }
   }, [receipt]);
 
   useEffect(() => {
-    if (autoPrint && loadPrinter() && !needsBluefy()) thermal();
-  }, [autoPrint, thermal]);
+    if (autoPrint && method === "bluetooth" && loadPrinter() && !needsBluefy()) thermal();
+  }, [autoPrint, method, thermal]);
   // وصّل الطابعة تاني واطبع (ضغطة واحدة؛ Bluefy مش بيفتكر الطابعة بعد ما الصفحة تتقفل) - reconnect and print in one tap
   const reconnect = async () => {
     setError(null);
@@ -134,6 +164,12 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       if (!(e instanceof Error && e.name === "NotFoundError")) setError(errText(e));
     }
   };
+
+  const shareButton = (
+    <button type="button" disabled={!files} onClick={() => share()} className={`${btn} h-16 text-[21px] bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
+      {files ? "🖨️ اطبع (4Barcode)" : "بيجهز الفاتورة…"}
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur" role="dialog" aria-modal="true">
@@ -154,35 +190,47 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {preview ? <img src={preview} alt="الفاتورة" className="mx-auto w-full max-w-[384px]" /> : <p className="py-10 text-center text-gray-500">بيجهز الفاتورة…</p>}
         </div>
-        {progress !== null && <PrintProgress value={progress} />}
         {status && <p className="text-center text-[17px] font-bold text-statusGreen">{status}</p>}
         {error && (
           <p className="text-center text-[16px] font-bold text-statusRed">
             {error}{" "}
-            <button type="button" onClick={onSettings} className="underline underline-offset-4">
-              الإعدادات
-            </button>
+            {method === "bluetooth" && (
+              <button type="button" onClick={onSettings} className="underline underline-offset-4">
+                الإعدادات
+              </button>
+            )}
           </p>
         )}
-        {noPrinter && (
-          <button type="button" disabled={busy} onClick={reconnect} className={`${btn} bg-brandBlue/90 text-white`}>
-            <Bluetooth size={22} /> وصّل الطابعة واطبع
-          </button>
-        )}
-        {bluefy ? (
-          <BluefyGuide />
-        ) : (
-          <button type="button" disabled={busy} onClick={thermal} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
-            <Printer size={22} /> اطبع
-          </button>
+        {method === "4barcode" && shareButton}
+        {method === "bluetooth" && (
+          <>
+            {noPrinter && (
+              <button type="button" disabled={busy} onClick={reconnect} className={`${btn} bg-brandBlue/90 text-white`}>
+                <Bluetooth size={22} /> وصّل الطابعة واطبع
+              </button>
+            )}
+            {bluefy ? (
+              <BluefyGuide />
+            ) : (
+              <button type="button" disabled={busy} onClick={thermal} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
+                <Printer size={22} /> اطبع (بلوتوث)
+              </button>
+            )}
+          </>
         )}
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => printNormally(receipt).catch((e) => setError(errText(e)))} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
             <Printer size={20} /> طباعة عادية
           </button>
-          <button type="button" onClick={() => sharePdf(receipt).catch((e) => setError(errText(e)))} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
-            <FileDown size={20} /> مشاركة PDF
-          </button>
+          {method === "bluetooth" ? (
+            <button type="button" disabled={!files} onClick={() => share()} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
+              <Share2 size={20} /> 4Barcode
+            </button>
+          ) : (
+            <button type="button" disabled={!files} onClick={() => share()} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
+              <FileDown size={20} /> مشاركة PDF
+            </button>
+          )}
         </div>
         <button type="button" onClick={onClose} className={`${btn} bg-statusGreen/90 text-black`}>
           {receipt.copy ? "قفل" : "فاتورة جديدة"}
@@ -192,26 +240,38 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   );
 }
 
-// الإعدادات: عرض الورق، الطابعة، طباعة تجربة - settings: paper width, printer, test print
+// الإعدادات: طريقة الطباعة (4Barcode / بلوتوث مباشر) + 🧪 جرّب لكل واحدة، وللبلوتوث: عرض الورق والطابعة
+// Settings: the print method (4Barcode / direct Bluetooth) + 🧪 a test for each; for Bluetooth: paper width and printer
 export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; companyName: string; thanks: string }) {
+  const [method, setMethod] = useState<PrintMethod>("4barcode");
   const [paper, setPaper] = useState<PaperWidth>(58);
   const [printer, setPrinter] = useState<SavedPrinter | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [support, setSupport] = useState({ bt: false, usb: false, bluefy: false });
-  const [progress, setProgress] = useState<number | null>(null);
-  const [chunk, setChunk] = useState(0);
-  const [paced, setPaced] = useState(false);
-  const [autoChunk, setAutoChunk] = useState(0);
+  const [testFiles, setTestFiles] = useState<ReceiptFiles | null>(null);
   useEffect(() => {
+    setMethod(loadPrintMethod());
     setPaper(loadPaper());
     setPrinter(loadPrinter());
-    setChunk(loadChunkOverride());
-    setPaced(loadPaced());
-    setAutoChunk(savedChunk());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
   }, []);
+  // ملف التجربة جاهز قبل الضغطة - the test file is ready before the tap
+  useEffect(() => {
+    let stopped = false;
+    receiptFiles(testReceipt(rep.name, rep.van, companyName, thanks))
+      .then((f) => !stopped && setTestFiles(f))
+      .catch(() => {});
+    return () => {
+      stopped = true;
+    };
+  }, [rep.name, rep.van, companyName, thanks]);
 
+  const choose = (m: PrintMethod) => {
+    setMethod(m);
+    savePrintMethod(m);
+    setMsg(null);
+  };
   const pick = async (kind: "bluetooth" | "usb") => {
     setBusy(true);
     setMsg(null);
@@ -227,105 +287,114 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const test = async (small = false) => {
     setBusy(true);
     setMsg(null);
-    setProgress(0);
     try {
-      if (small) await printSmallTest(paper, setProgress);
-      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper, setProgress);
+      if (small) await printSmallTest(paper);
+      else await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper);
       setMsg({ ok: true, text: "✓ ورقة التجربة اتبعتت للطابعة" });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(false);
-      setProgress(null);
-      setAutoChunk(savedChunk());
     }
   };
+  const test4Barcode = () => {
+    if (!testFiles) return;
+    setMsg(null);
+    shareReceiptFiles(testFiles)
+      .then((result) => setMsg(shareMessage(result)))
+      .catch((e) => setMsg({ ok: false, text: errText(e) }));
+  };
+  const option = (m: PrintMethod, label: string) => (
+    <button
+      type="button"
+      onClick={() => choose(m)}
+      className={`${btn} border text-[16px] ${method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className="flex flex-col gap-4">
       <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
-        <h3 className="text-[19px] font-extrabold text-white">عرض الورق</h3>
+        <h3 className="text-[19px] font-extrabold text-white">طريقة الطباعة</h3>
         <div className="grid grid-cols-2 gap-2">
-          {([58, 80] as PaperWidth[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => (setPaper(p), savePaper(p))}
-              className={`${btn} border ${paper === p ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}
-            >
-              <span className="font-numbers">{p}mm</span>
-            </button>
-          ))}
+          {option("4barcode", "4Barcode (موصى بيه)")}
+          {option("bluetooth", "بلوتوث مباشر")}
         </div>
+        {method === "4barcode" && (
+          <>
+            <p className="text-[15px] leading-[1.7] text-gray-300">بعد «حفظ وطباعة» قائمة المشاركة بتفتح: اختار 4Barcode واطبع.</p>
+            <button type="button" disabled={!testFiles} onClick={test4Barcode} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
+              {testFiles ? "🧪 جرّب 4Barcode" : "بيجهز ملف التجربة…"}
+            </button>
+          </>
+        )}
+        {method === "4barcode" && msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
       </section>
 
-      <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
-        <h3 className="text-[19px] font-extrabold text-white">الطابعة</h3>
-        <p className="text-[16px] text-gray-300">
-          {printer ? (
-            <>
-              {printer.kind === "bluetooth" ? "🔵 Bluetooth" : "🔌 USB"}: <b className="text-white">{printer.name}</b>
-            </>
-          ) : (
-            "مفيش طابعة محفوظة"
-          )}
-        </p>
-        {support.bt ? (
-          <button type="button" disabled={busy} onClick={() => pick("bluetooth")} className={`${btn} bg-brandBlue/90 text-white`}>
-            <Bluetooth size={22} /> اختار طابعة Bluetooth
-          </button>
-        ) : support.bluefy ? (
-          <BluefyGuide />
-        ) : (
-          <p className="rounded-xl bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">
-            الـ Bluetooth شغال على Chrome أندرويد بس (مش آيفون). استخدم «طباعة عادية» أو «مشاركة PDF».
-          </p>
-        )}
-        {support.usb && (
-          <button type="button" disabled={busy} onClick={() => pick("usb")} className={`${btn} border border-cardBorder bg-background/60 text-gray-100`}>
-            <Usb size={22} /> طابعة USB (كابل OTG)
-          </button>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" disabled={busy || !printer} onClick={() => test(true)} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
-            🧪 طباعة تجربة صغيرة
-          </button>
-          <button type="button" disabled={busy || !printer} onClick={() => test()} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
-            <Printer size={20} /> فاتورة تجربة
-          </button>
-        </div>
-        {printer && (
-          <button type="button" onClick={() => (forgetPrinter(), setPrinter(null))} className="self-center rounded-lg border border-cardBorder px-3 py-1 text-[13px] font-bold text-gray-400">
-            انسى الطابعة دي
-          </button>
-        )}
-        {progress !== null && <PrintProgress value={progress} />}
-        {msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
-      </section>
+      {method === "bluetooth" && (
+        <>
+          <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
+            <h3 className="text-[19px] font-extrabold text-white">عرض الورق</h3>
+            <div className="grid grid-cols-2 gap-2">
+              {([58, 80] as PaperWidth[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => (setPaper(p), savePaper(p))}
+                  className={`${btn} border ${paper === p ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}
+                >
+                  <span className="font-numbers">{p}mm</span>
+                </button>
+              ))}
+            </div>
+          </section>
 
-      {/* سرعة الإرسال: تلقائي، أو مقاس ثابت لو الطابعة طلّعت حروف غريبة - send speed: automatic, or a fixed size if the printer garbles */}
-      <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
-        <h3 className="text-[19px] font-extrabold text-white">سرعة الإرسال</h3>
-        <div className="grid grid-cols-5 gap-1">
-          {[0, ...CHUNK_SIZES].map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => (setChunk(n), saveChunkOverride(n))}
-              className={`h-11 rounded-xl border text-[14px] font-bold ${chunk === n ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
-            >
-              {n ? <span className="font-numbers">{n}</span> : "تلقائي"}
-            </button>
-          ))}
-        </div>
-        <p className="text-[13px] text-gray-400">
-          حجم الحتة بالبايت{!chunk && autoChunk ? <> — شغال دلوقتي على <span className="font-numbers">{autoChunk}</span></> : null}. لو الفاتورة طلعت حروف غريبة: اختار رقم أصغر أو شغّل التهدئة.
-        </p>
-        <label className="flex items-center gap-2 text-[15px] font-bold text-gray-200">
-          <input type="checkbox" checked={paced} onChange={(e) => (setPaced(e.target.checked), savePaced(e.target.checked))} className="h-5 w-5 accent-brandOrange" />
-          تهدئة (راحة صغيرة كل 4KB)
-        </label>
-      </section>
+          <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
+            <h3 className="text-[19px] font-extrabold text-white">الطابعة</h3>
+            <p className="text-[16px] text-gray-300">
+              {printer ? (
+                <>
+                  {printer.kind === "bluetooth" ? "🔵 Bluetooth" : "🔌 USB"}: <b className="text-white">{printer.name}</b>
+                </>
+              ) : (
+                "مفيش طابعة محفوظة"
+              )}
+            </p>
+            {support.bt ? (
+              <button type="button" disabled={busy} onClick={() => pick("bluetooth")} className={`${btn} bg-brandBlue/90 text-white`}>
+                <Bluetooth size={22} /> اختار طابعة Bluetooth
+              </button>
+            ) : support.bluefy ? (
+              <BluefyGuide />
+            ) : (
+              <p className="rounded-xl bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">
+                الـ Bluetooth شغال على Chrome أندرويد بس (مش آيفون). استخدم 4Barcode.
+              </p>
+            )}
+            {support.usb && (
+              <button type="button" disabled={busy} onClick={() => pick("usb")} className={`${btn} border border-cardBorder bg-background/60 text-gray-100`}>
+                <Usb size={22} /> طابعة USB (كابل OTG)
+              </button>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={busy || !printer} onClick={() => test(true)} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
+                🧪 جرّب البلوتوث
+              </button>
+              <button type="button" disabled={busy || !printer} onClick={() => test()} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
+                <Printer size={20} /> فاتورة تجربة
+              </button>
+            </div>
+            {printer && (
+              <button type="button" onClick={() => (forgetPrinter(), setPrinter(null))} className="self-center rounded-lg border border-cardBorder px-3 py-1 text-[13px] font-bold text-gray-400">
+                انسى الطابعة دي
+              </button>
+            )}
+            {msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
+          </section>
+        </>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedIn
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
 import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
+import { warmUpReceiptFiles } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
@@ -79,6 +80,8 @@ export default function RepApp() {
   const [install, setInstall] = useState<InstallEvent | null>(null);
   // شريط "ضيف التطبيق" اتقفل؟ (بيتفتكر على الموبايل) - the install banner dismissed? (remembered on the phone)
   const [installHidden, setInstallHidden] = useState(true);
+  // ملف 4Barcode يجهز بسرعة بعد الحفظ (jsPDF + الخط + اللوجو متحملين من الأول) - the 4Barcode file is ready fast after saving
+  useEffect(() => warmUpReceiptFiles(), []);
   useEffect(() => {
     try {
       setInstallHidden(window.localStorage.getItem("elsafwa:rep:install-hidden") === "1");
@@ -453,7 +456,7 @@ export default function RepApp() {
           options={options}
           queue={queue}
           refreshKey={listVersion}
-          onReprint={(r) => setReceipt({ r, auto: false })}
+          onReprint={(r) => setReceipt({ r, auto: true })}
           onSend={(uuid) => flush({ only: uuid })}
           onEdit={(q) => {
             if (!options) return;
