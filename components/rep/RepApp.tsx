@@ -119,6 +119,41 @@ export default function RepApp() {
     });
   }, []);
 
+  // 🔄 تحديث لوحده: لما الأبلكيشن يرجع قدام وكل 5 دقايق بنسأل عن النسخة الشغالة؛ لو اتغيرت بيعمل reload — بس لما مفيش
+  // فاتورة بتتكتب / بتتحفظ / بتتعدل ولا فاتورة مفتوحة للطباعة (الطابور في IndexedDB، مش بيضيع)
+  // Self-update: on returning to the foreground and every 5 minutes ask for the live version; when it changed, reload —
+  // only when no invoice is being written / saved / edited and no receipt is open (the queue lives in IndexedDB)
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    const mine = process.env.NEXT_PUBLIC_BUILD_ID;
+    if (!mine || mine === "dev") return;
+    const check = async () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      try {
+        const res = await fetch("/api/rep/version", { cache: "no-store" });
+        const { version } = (await res.json()) as { version?: string };
+        // مرة واحدة بس لكل نسخة (لو الصفحة الجديدة لسه ما وصلتش، مفيش reload ورا بعض) - once per version (no reload loop)
+        if (version && version !== "dev" && version !== mine && sessionStorage.getItem("elsafwa:rep:reloaded-for") !== version) {
+          sessionStorage.setItem("elsafwa:rep:reloaded-for", version);
+          setUpdateReady(true);
+        }
+      } catch {}
+    };
+    check();
+    const id = setInterval(check, 5 * 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+  const busyWithInvoice = saving || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
+  useEffect(() => {
+    if (updateReady && !busyWithInvoice) window.location.reload();
+  }, [updateReady, busyWithInvoice]);
+
   // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل 60 ثانية، لما يرجع قدام، وبعد كل فاتورة
   // Pending transfers (the tab badge): on open, every 60 s, when the app comes back to the foreground, after each invoice
   const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
@@ -409,6 +444,11 @@ export default function RepApp() {
           <LogOut size={20} />
         </button>
       </header>
+      {updateReady && busyWithInvoice && (
+        <p className="mb-3 rounded-full border border-sky-400/40 bg-sky-400/10 px-3 py-1.5 text-center text-[13px] font-bold text-sky-300">
+          🔄 فيه تحديث جاهز — هيتحمل لوحده أول ما تخلص الفاتورة
+        </p>
+      )}
       {install && !installHidden && (
         <div className="mb-3 flex items-center gap-1 rounded-full border border-brandOrange/40 bg-brandOrange/10 ps-3 pe-1 text-[13px] font-bold text-brandOrange">
           <button type="button" onClick={() => install.prompt().then(() => setInstall(null))} className="flex-1 py-1.5 text-start">
