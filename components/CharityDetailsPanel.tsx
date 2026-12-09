@@ -229,13 +229,17 @@ const link = "inline-flex items-center gap-1 font-bold text-brandOrange hover:un
 // صندوق التحذيرات: المتسجلة مرتين + صدقة من غير صندوق - the warnings box: recorded twice + no fund
 function IssuesBox({ duplicates, unfunded, startOpen }: { duplicates: CharityDuplicatePair[]; unfunded: UnfundedCharity[] | null; startOpen: boolean }) {
   const [open, setOpen] = useState(startOpen);
-  const noFund = unfunded ?? [];
-  if (duplicates.length === 0 && noFund.length === 0) return null;
+  const all = unfunded ?? [];
+  // من غير صندوق / مش واضحة (صندوقين أو "خارجية" من غير رقم) - no box / unclear (two boxes or no box number)
+  const noFund = all.filter((u) => u.reason === "none");
+  const unclear = all.filter((u) => u.reason !== "none");
+  if (duplicates.length === 0 && all.length === 0) return null;
   return (
     <div className="shrink-0 border-b border-cardBorder px-5 py-2 max-h-[40%] overflow-auto">
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-3 font-bold">
         {duplicates.length > 0 && <span className="rounded-full bg-statusRed/15 text-statusRed px-3 leading-[1.9]">⚠ {n(duplicates.length)} صدقات مكررة</span>}
         {noFund.length > 0 && <span className="rounded-full bg-statusAmber/15 text-statusAmber px-3 leading-[1.9]">⚠ {n(noFund.length)} صدقة من غير صندوق</span>}
+        {unclear.length > 0 && <span className="rounded-full bg-statusAmber/15 text-statusAmber px-3 leading-[1.9]">⚠ {n(unclear.length)} صدقة مش واضحة</span>}
         <ChevronDown size={20} className={`text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
@@ -279,21 +283,22 @@ function IssuesBox({ duplicates, unfunded, startOpen }: { duplicates: CharityDup
               )}
             </p>
           ))}
-          {noFund.map((u, i) => (
+          {[...unclear, ...noFund].map((u, i) => (
             <p key={`${u.voucherNo}-${i}`} className="rounded-lg border border-statusAmber/40 bg-statusAmber/[0.06] px-3 py-1 flex flex-wrap items-center gap-x-3">
-              <b className="text-statusAmber">⚠ صدقة من غير صندوق</b>
+              <b className="text-statusAmber">{u.reason === "none" ? "⚠ صدقة من غير صندوق" : "⚠ صدقة مش واضحة"}</b>
               <span className="text-gray-300">{shortDate(u.date)}</span>
               <span className={u.type === "in" ? "text-statusGreen" : "text-statusRed"}>
                 {u.type === "in" ? "إيداع" : "صرف"} {n(u.amount)} ج.م
               </span>
               <span className="text-gray-200 min-w-0 break-words">{u.text ? toEnglishDigits(u.text) : "مفيش بيان"}</span>
-              {u.reason === "many" && <span className="text-gray-400">(فيه أكتر من صندوق: {u.funds.join(" و ")})</span>}
+              {u.reason === "many" && <span className="text-gray-400">(فيه أكتر من صندوق: {u.funds.map(toEnglishDigits).join(" و ")})</span>}
+              {u.reason === "unclear" && <span className="text-gray-400">(&quot;خارجية&quot; من غير رقم: 1 ولا 2؟)</span>}
               <a href={u.url} target="_blank" rel="noopener noreferrer" className={link}>
                 <ExternalLink size={14} /> افتح <span dir="ltr" className="font-numbers">{u.voucherNo}</span>
               </a>
             </p>
           ))}
-          {noFund.length > 0 && (
+          {all.length > 0 && (
             <p className="text-gray-500 text-[0.9em]">
               اكتب اسم الصندوق في بيان المستند (انتاج / تعبئة / خارجية 1 / خارجية 2) أو سجّلها بإيدك في Charity Transaction.
             </p>

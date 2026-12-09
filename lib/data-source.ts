@@ -343,7 +343,7 @@ async function loadCharityRows(): Promise<CharityRow[]> {
 
 // الصناديق من العمليات: الرصيد من الأول، والصرف بتوقيت القاهرة (اليوم = today، الشهر = أول 7 حروف)
 // Funds from the operations: all-time balance; spending by Cairo date (month = first 7 chars of today)
-function charityFrom(rows: CharityRow[], funds: string[], today: string): Omit<Charity, "offline" | "unfunded"> {
+function charityFrom(rows: CharityRow[], funds: string[], today: string): Omit<Charity, "offline" | "unfunded" | "unclear"> {
   const month = today.slice(0, 7);
   // المتسجلة مرتين: اليدوية مش بتتحسب (التلقائية بس) - recorded twice: the manual copy is not counted
   const dups = charityDuplicates(rows);
@@ -419,14 +419,20 @@ async function charitySection(results: ErpStatus[]): Promise<Charity | null> {
     lastGoodCharityRows = rows;
     results.push({ fromErp: true, failed: false });
     const unfunded = await unfundedPromise;
-    return { ...charityFrom(rows, funds, today), offline: false, unfunded: unfunded?.length ?? null };
+    // من غير صندوق (none) / مش واضحة (صندوقين أو "خارجية" من غير رقم) - no box / unclear
+    return {
+      ...charityFrom(rows, funds, today),
+      offline: false,
+      unfunded: unfunded ? unfunded.filter((u) => u.reason === "none").length : null,
+      unclear: unfunded ? unfunded.filter((u) => u.reason !== "none").length : null,
+    };
   } catch (error) {
     console.error(
       `[erp] charity failed, showing ${lastGoodCharityRows ? "last good value" : '"غير متصل"'}:`,
       error instanceof Error ? error.message : error
     );
     results.push({ fromErp: true, failed: true, error: errorText(error) });
-    return lastGoodCharityRows && { ...charityFrom(lastGoodCharityRows, funds, today), offline: true, unfunded: null };
+    return lastGoodCharityRows && { ...charityFrom(lastGoodCharityRows, funds, today), offline: true, unfunded: null, unclear: null };
   }
 }
 

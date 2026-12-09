@@ -212,7 +212,7 @@ export default function CharitySection({ data, onOpen }: CharitySectionProps) {
           </div>
         )}
         {/* تحذيرات: متسجلة مرتين / من غير صندوق (الضغط بيفتح التفاصيل) - warnings; a click opens the details */}
-        {(data.duplicates > 0 || (data.unfunded ?? 0) > 0) && (
+        {(data.duplicates > 0 || (data.unfunded ?? 0) > 0 || (data.unclear ?? 0) > 0) && (
           <div className="shrink-0 flex flex-col justify-center gap-2">
             {data.duplicates > 0 && (
               <button
@@ -230,6 +230,16 @@ export default function CharitySection({ data, onOpen }: CharitySectionProps) {
                 className="rounded-full border border-statusAmber/60 bg-statusAmber/15 text-statusAmber font-bold text-[14px] min-[1600px]:text-lg px-3 min-[1600px]:px-4 py-0.5 min-[1600px]:py-1 whitespace-nowrap hover:bg-statusAmber/25"
               >
                 ⚠ <Count value={data.unfunded ?? 0} /> صدقة من غير صندوق
+              </button>
+            )}
+            {/* صندوقين أو "خارجية" من غير رقم: مش بنخمن - two boxes or no box number: not guessed */}
+            {(data.unclear ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={onOpen && (() => onOpen({ fund: null, filter: "all", todayOnly: false, issues: true }))}
+                className="rounded-full border border-statusAmber/60 bg-statusAmber/15 text-statusAmber font-bold text-[14px] min-[1600px]:text-lg px-3 min-[1600px]:px-4 py-0.5 min-[1600px]:py-1 whitespace-nowrap hover:bg-statusAmber/25"
+              >
+                ⚠ <Count value={data.unclear ?? 0} /> صدقة مش واضحة
               </button>
             )}
           </div>

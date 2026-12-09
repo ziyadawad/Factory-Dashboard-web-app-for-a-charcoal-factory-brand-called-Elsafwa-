@@ -405,6 +405,7 @@ export interface Charity {
   offline: boolean;
   duplicates: number; // "⚠ X صدقات مكررة" (يدوي + تلقائي لنفس العملية) - charity recorded twice
   unfunded: number | null; // "⚠ صدقة من غير صندوق" (null = مقدرناش نقرا) - treasury charity with no fund word
+  unclear: number | null; // "⚠ صدقة مش واضحة" (صندوقين أو "خارجية" من غير رقم) - two boxes or no box number
 }
 
 // مستند الخزنة اللي العملية اتسجلت منه لوحدها - the treasury voucher an automatic operation came from
@@ -438,7 +439,8 @@ export interface UnfundedCharity {
   amount: number;
   text: string; // البيان - the voucher text
   funds: string[]; // الصناديق اللي اتلقت (أكتر من واحد = "many") - funds found
-  reason: "none" | "many";
+  // none = مفيش صندوق، many = أكتر من صندوق، unclear = "خارجية" من غير رقم - no box / several boxes / no number
+  reason: "none" | "many" | "unclear";
 }
 
 // باكتات منتج واحد (ربع / نص / كيلو / 2 كيلو / 3 كيلو) - packets of one product
@@ -722,7 +724,12 @@ export type ConfigErpCharity = {
   doctype: string;
   funds: string[];
   // صدقات الخزنة التلقائية - treasury charity recorded automatically
-  auto: { treasuryAccounts: string[]; since: string; fundWords: Record<string, string[]> };
+  auto: { treasuryAccounts: string[]; cashAccountTypes: string[]; since: string };
+  // الصناديق وكلماتها - the boxes and their words (lib/charity-match.ts)
+  boxes: { fund: string; keywords: string[]; charityKeywords?: string[] }[];
+  unclearWords: string[]; // "خارجية" من غير رقم - a box word with no number
+  unclearContext: string[]; // لازم يبقى معاها كلمة من دول - must come with one of these
+  vouchersSince: string; // مستندات الكاش من التاريخ ده (لو مفيش رصيد افتتاحي) - cash vouchers from this date
   expenseClaimTypes: string[]; // أنواع مصروفات الموظفين اللي بتتحسب صدقة - Expense Claim Types counted as charity
   expenseClaimSince: string; // من التاريخ ده بس في الأرصدة - counted in the balances from this date
   excludeKeywords: string[]; // مش صدقة للصناديق (بتتشال من الصفحة) - not charity for the funds (removed from the page)

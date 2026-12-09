@@ -343,7 +343,7 @@ export const dashboardConfig = {
       // ===== صدقات الخزنة اللي بتتسجل لوحدها (Server Scripts في reports/erpnext-scripts/charity-auto.md) =====
       // مستند خزنة (Payment Entry / Journal Entry / سطر صدقات في Expense Claim) يبقى صدقة لو فيه سطر على
       // accounts.charityAccounts (5222 - صدقات) وفي نفس الوقت دخل أو خرج من treasuryAccounts.
-      // الصندوق من كلام المستند (البيان / الملاحظات / المرجع / اسم الحساب) بعد توحيد العربي، بالكلمات دي.
+      // الصندوق من كلام المستند (البيان / الملاحظات / المرجع / اسم الحساب) بعد توحيد العربي، بكلمات boxes تحت.
       // لو مفيش كلمة (أو أكتر من صندوق) مفيش حاجة بتتسجل، وبيظهر على الداشبورد "⚠ صدقة من غير صندوق".
       // ⚠️ لو غيرت الكلمات هنا لازم تولّد السكربتات تاني وتلزقها في ERPNext عشان يفضلوا زي بعض
       // Treasury charity recorded automatically (Server Scripts): a voucher is charity when it has a line on
@@ -351,20 +351,42 @@ export const dashboardConfig = {
       // (normalized Arabic) by these words; no word (or several funds) = nothing created, listed as "صدقة من غير صندوق"
       auto: {
         treasuryAccounts: ["1110 - الخزينة - AC"], // الخزنة - the treasury
+        // حسابات الكاش: كل حساب نوعه كده في ERPNext + treasuryAccounts - cash accounts: every account of these types
+        cashAccountTypes: ["Cash"] as string[],
         // من التاريخ ده بس بيتعرض "صدقة من غير صندوق" (يوم ما السكربتات اتلزقت) - only from this date
         since: "2026-11-17",
-        fundWords: {
-          "خزينة حصة الانتاج": ["انتاج"], // خزينة حصة الانتاج
-          "خزينة حصة التعبئة": ["تعبئه", "تعبيه"], // خزينة حصة التعبئة
-          // خارجية 1 / خارجيه1 / خارجيه١ / خارجي 1 كلهم واحد (المسافة والأرقام العربي مش بيفرقوا)
-          "خزينة خارجية 1": ["خارجيه 1", "خارجي 1"], // خزينة خارجية 1
-          "خزينة خارجية 2": ["خارجيه 2", "خارجي 2"], // خزينة خارجية 2
-        } as Record<string, string[]>,
       },
+      // ===== الصناديق وكلماتها - the boxes and their words =====
+      // أي حركة فلوس على الخزنة أو أي حساب كاش (قيد يومية، سند صرف/قبض، مصروف موظف، سلفة، ...) كلامها
+      // (البيان / الملاحظات / العنوان) فيه كلمة من keywords بتتسجل في الصندوق ده:
+      // الكاش مدين (فلوس دخلت) = إيداع (وارد) في الصندوق، الكاش دائن (فلوس خرجت) = صرف (منصرف) من الصندوق.
+      // charityKeywords = كلمات قصيرة بتتحسب بس لو المستند صدقة أصلا (سطر على حساب الصدقات أو نوع مصروف "صدقات")
+      // عشان "انتاج" لوحدها في أي مستند تاني مش معناها صدقة.
+      // المقارنة بعد التوحيد: من غير "ال"، أ/إ/آ = ا، ة = ه، ى = ي، من غير تشكيل، الأرقام العربي = إنجليزي،
+      // والرقم لازق أو منفصل زي بعض ("الصدقات الخارجية 1" = "صدقات خارجيه1" = "خارجيه رقم ١" = "خ1").
+      // الكلمة لازم تيجي كاملة: "خ 1" مش بتمسك في "بتاريخ 1". ضيف كلمات براحتك.
+      // لو الكلام فيه صندوقين، أو "خارجية" من غير رقم (ومعاها صدقات / خزنة / صندوق) = "⚠ صدقة مش واضحة" (مش بنخمن)
+      // Any cash movement whose text has one of a box's keywords goes to that box (cash debit = إيداع, credit = صرف).
+      // charityKeywords only count when the line is already charity. Two boxes or "خارجية" with no number = unclear.
+      boxes: [
+        { fund: "خزينة حصة التعبئة", keywords: ["حصة التعبئة", "حصه التعبيه", "صدقات التعبئة", "صدقات التعبيه", "صدقه التعبئة"], charityKeywords: ["تعبئه", "تعبيه"] },
+        { fund: "خزينة حصة الانتاج", keywords: ["حصة الانتاج", "صدقات الانتاج", "صدقه الانتاج"], charityKeywords: ["انتاج"] },
+        { fund: "خزينة خارجية 1", keywords: ["خارجية 1", "خارجي 1", "خ 1", "خزنة 1 خارجي", "خزينة 1 خارجي", "خزنة 1 خارجية", "خزينة 1 خارجية"] },
+        { fund: "خزينة خارجية 2", keywords: ["خارجية 2", "خارجي 2", "خ 2", "خزنة 2 خارجي", "خزينة 2 خارجي", "خزنة 2 خارجية", "خزينة 2 خارجية"] },
+      ] as { fund: string; keywords: string[]; charityKeywords?: string[] }[],
+      // "خارجية" من غير رقم = مش واضحة، بس لو الكلام فيه كلمة من unclearContext (عشان "الصرف الخارجية" مش صدقة)
+      // "خارجية" with no number = unclear, only when the text also has an unclearContext word
+      unclearWords: ["خارجية", "خارجي"] as string[],
+      unclearContext: ["صدقات", "صدقة", "خزنة", "خزينة", "صندوق"] as string[],
+      // من التاريخ ده بس مستندات الخزنة والكاش بتتحسب في الأرصدة لو الصندوق مفيهوش "رصيد افتتاحي"
+      // (لو فيه، بتتحسب من تاريخ الرصيد الافتتاحي بتاعه: اللي قبله جواه). وبرضه من التاريخ ده "⚠ صدقة مش واضحة"
+      // Vouchers count from a box's opening-balance date (earlier ones are inside it); this date if it has none
+      vouchersSince: "2026-10-01",
       // ===== صدقات مصروفات الموظفين (Expense Claim) =====
       // كل سطر في جدول expenses نوعه من الأنواع دي في Expense Claim متسجل (docstatus = 1) = صرف صدقة:
       // التاريخ = expense_date، المبلغ = sanctioned_amount (أو amount)، التفاصيل = description، والصندوق من الـ description
-      // بنفس كلمات fundWords فوق. لو مفيش صندوق بيظهر في "⚠ صدقة من غير صندوق" (من auto.since)
+      // بنفس كلمات boxes فوق. لو مفيش صندوق بيظهر في "⚠ صدقة من غير صندوق" (من auto.since)
+      // سطور الأنواع التانية بتتحسب برضه لو كلامها فيه keywords صندوق (مش charityKeywords)
       // لو فيه Charity Transaction بنفس الصندوق والمبلغ والتاريخ ±1 يوم بيتحسب مرة واحدة (سجل الصدقات) و"⚠ متسجلة مرتين"
       // Expense Claim charity: each submitted "expenses" row of these types is one صرف (fund from its description).
       // No fund = listed under "صدقة من غير صندوق"; a matching Charity Transaction (fund, amount, date ±1) counts once

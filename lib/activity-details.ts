@@ -11,6 +11,7 @@ import { packetsOf, productOfItem } from "./sales";
 import { ActivityDetails, ActivityDetailsTable } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { aliasText } from "./rep-alias";
+import { charityBalanceAfter } from "./charity-details";
 
 type Doc = Record<string, unknown> & { name: string; owner?: string; creation?: string };
 type Row = Record<string, unknown>;
@@ -306,18 +307,8 @@ function kilnBody(doc: Doc): Body {
 
 // ===== الصدقات: والرصيد بعد العملية - charity, with the fund balance after it =====
 async function charityBody(doc: Doc): Promise<Body> {
-  const rows = await getList<{ name: string | number; txn_type: string | null; amount: number | null; txn_date: string; creation: string }>(
-    dashboardConfig.erp.charity.doctype,
-    { filters: [["fund", "=", str(doc.fund)]], fields: ["name", "txn_type", "amount", "txn_date", "creation"], order_by: "txn_date asc, creation asc" }
-  );
-  let balance = 0;
-  let after: number | null = null;
-  for (const r of rows) {
-    const amount = Number(r.amount) || 0;
-    const type = str(r.txn_type);
-    balance += type === "صرف" ? -amount : type === "إيداع" || type === "رصيد افتتاحي" ? amount : 0;
-    if (String(r.name) === String(doc.name)) after = balance;
-  }
+  // نفس رصيد صفحة الصدقات (فيه مصروفات الموظفين ومستندات الكاش، والمتكررة مرة واحدة) - the same balance as the charity page
+  const after = await charityBalanceAfter(String(doc.name)).catch(() => null);
   const out = str(doc.txn_type) === "صرف";
   const fields: ActivityDetails["fields"] = [
     { label: "الصندوق", value: str(doc.fund) || "—" },

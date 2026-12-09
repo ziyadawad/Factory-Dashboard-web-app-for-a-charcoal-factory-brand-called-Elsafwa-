@@ -88,6 +88,12 @@ async function loadAll(): Promise<Loaded> {
   }
 }
 
+// رصيد الصندوق بعد عملية (نفس حساب صفحة الصدقات، null = مش موجودة) - the box balance after an operation (same as the page)
+export async function charityBalanceAfter(id: string): Promise<number | null> {
+  const { ops } = await loadAll();
+  return ops.find((o) => o.id === id)?.balanceAfter ?? null;
+}
+
 // fund = null → كل الصناديق - all funds
 export async function charityDetails(fund: string | null, month: string | null): Promise<CharityDetails> {
   if (fund !== null && !dashboardConfig.erp.charity.funds.includes(fund)) throw new UnknownFundError(`Unknown fund ${fund}`);
