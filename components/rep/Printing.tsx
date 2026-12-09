@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Share2, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, forgetPrinter, loadPaper, loadPrintMethod, PrintBusyError, PrintStats, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
+  bluetoothSupported, forgetPrinter, loadPaper, connectPrinterEarly, loadNativeQr, loadPrintMethod, NativeQrState, PrintBusyError, printQrTest, PrintStats, saveNativeQr, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
   printReceipt, PrintMethod, ReceiptFiles, receiptFiles, savePaper, savePrintMethod, SavedPrinter, shareReceiptFiles, ShareResult, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
@@ -143,8 +143,8 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     setNoPrinter(false);
     setStatus("بيطبع…");
     try {
-      await printReceipt(receipt);
-      setStatus("✓ اتطبعت");
+      const st = await printReceipt(receipt);
+      setStatus(`✓ اتطبعت · ${st.seconds} ث · ${st.bytes.toLocaleString("en-US")} بايت · ${st.bands} شريحة · حتة ${st.chunk}`);
     } catch (e) {
       if (e instanceof PrintBusyError) return;
       setStatus(null);
@@ -159,6 +159,10 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   useEffect(() => {
     if (autoPrint && method === "bluetooth" && loadPrinter() && !needsBluefy()) thermal();
   }, [autoPrint, method, thermal]);
+  // بلوتوث: وصّل الطابعة وهي الفاتورة بتترسم - Bluetooth: connect while the receipt renders
+  useEffect(() => {
+    if (method === "bluetooth" && !needsBluefy()) connectPrinterEarly();
+  }, [method]);
   // وصّل الطابعة تاني واطبع (ضغطة واحدة؛ Bluefy مش بيفتكر الطابعة بعد ما الصفحة تتقفل) - reconnect and print in one tap
   const reconnect = async () => {
     setError(null);
@@ -256,11 +260,14 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const [support, setSupport] = useState({ bt: false, usb: false, bluefy: false });
   const [testFiles, setTestFiles] = useState<ReceiptFiles | null>(null);
   const [speed, setSpeed] = useState<PrintStats | null>(null);
+  const [nativeQr, setNativeQr] = useState<NativeQrState>("unknown");
+  const [qrAsked, setQrAsked] = useState(false);
   const busyRef = useRef(false);
   useEffect(() => {
     setMethod(loadPrintMethod());
     setPaper(loadPaper());
     setPrinter(loadPrinter());
+    setNativeQr(loadNativeQr());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
   }, []);
   // ملف التجربة جاهز قبل الضغطة - the test file is ready before the tap
@@ -309,6 +316,30 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       busyRef.current = false;
       setBusy(false);
     }
+  };
+  // 🧪 اختبار QR: الطابعة بترسم QR بتاعها، والمندوب بيقول طلع ولا لأ (بيتحفظ للطابعة دي) - the printer QR test; the rep
+  // confirms whether it printed (saved for this printer)
+  const testQr = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setMsg(null);
+    setQrAsked(false);
+    try {
+      setSpeed(await printQrTest(paper));
+      setQrAsked(true);
+    } catch (e) {
+      if (!(e instanceof PrintBusyError)) setMsg({ ok: false, text: errText(e) });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+  const answerQr = (state: NativeQrState) => {
+    saveNativeQr(state);
+    setNativeQr(state);
+    setQrAsked(false);
+    setMsg({ ok: true, text: state === "yes" ? "✓ الـ QR هيتطبع من الطابعة (أسرع)" : "تمام — الـ QR هيتطبع صورة زي الأول" });
   };
   const test4Barcode = () => {
     if (!testFiles) return;
@@ -399,6 +430,30 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
                 {busy ? "بيطبع…" : "🧪 اختبار السرعة"}
               </button>
             </div>
+            <button type="button" disabled={busy || !printer} onClick={testQr} className={`${btn} border border-cardBorder bg-background/60 text-gray-100 text-[16px]`}>
+              🧪 اختبار QR
+            </button>
+            <p className="text-[13px] text-gray-400">
+              QR الفاتورة دلوقتي: {nativeQr === "yes" ? "من الطابعة (أسرع)" : "صورة"}
+              {nativeQr !== "unknown" && (
+                <button type="button" onClick={() => answerQr("unknown")} className="ms-2 underline underline-offset-4">
+                  ارجع للصورة واسأل تاني
+                </button>
+              )}
+            </p>
+            {qrAsked && (
+              <div className="flex flex-col gap-2 rounded-xl border border-brandOrange/50 bg-brandOrange/10 p-3">
+                <p className="text-[16px] font-bold text-white">الـ QR طلع على الورقة؟</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => answerQr("yes")} className={`${btn} bg-statusGreen/90 text-black text-[16px]`}>
+                    ✓ طلع
+                  </button>
+                  <button type="button" onClick={() => answerQr("no")} className={`${btn} border border-statusRed/60 bg-statusRed/10 text-statusRed text-[16px]`}>
+                    ✗ مطلعش
+                  </button>
+                </div>
+              </div>
+            )}
             {/* نتيجة اختبار السرعة - the speed test result */}
             {speed && (
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[15px] text-gray-300">
@@ -406,6 +461,10 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
                 <b className="font-numbers text-white">{speed.seconds} ث</b>
                 <span>البايتات</span>
                 <b className="font-numbers text-white">{speed.bytes.toLocaleString("en-US")}</b>
+                <span>الشرايح</span>
+                <b className="font-numbers text-white">{speed.bands}</b>
+                <span>QR</span>
+                <b className="text-white">{speed.nativeQr ? "من الطابعة" : "صورة"}</b>
                 <span>حجم الحتة</span>
                 <b className="font-numbers text-white">{speed.chunk}</b>
                 <span>عدد الكتابات</span>

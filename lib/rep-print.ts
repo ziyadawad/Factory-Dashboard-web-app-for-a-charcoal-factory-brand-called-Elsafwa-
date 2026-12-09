@@ -147,7 +147,26 @@ export function forgetPrinter() {
 }
 
 // نرجع للطابعة المحفوظة من غير ما نسأل (لو المتصفح بيسمح) - reconnect to the saved printer without a prompt (if allowed)
+// الاتصال بيفضل مفتوح بعد أول طباعة (نفس الجهاز ونفس الـ characteristic)، وبيتوصل تاني بس لو وقع.
+// طلبين في نفس الوقت = اتصال واحد
+// The connection stays open after the first print (same device and characteristic) and reconnects only if it dropped.
+// Two calls at once share one connection attempt
+let linking: Promise<Link> | null = null;
 async function ensureLink(): Promise<Link> {
+  if (link?.kind === "bluetooth" && link.server.connected) return link;
+  if (link?.kind === "usb" && link.device.opened) return link;
+  linking ??= connectLink().finally(() => {
+    linking = null;
+  });
+  return linking;
+}
+// وصّل الطابعة المحفوظة من بدري (وهي الفاتورة بتترسم) عشان مفيش وقت اتصال ساعة الطباعة - connect early (while the receipt
+// renders) so printing has no connect delay. الغلط بيتساب للطباعة نفسها - errors are left to the print itself
+export function connectPrinterEarly() {
+  if (!loadPrinter()) return;
+  ensureLink().catch(() => {});
+}
+async function connectLink(): Promise<Link> {
   if (link?.kind === "bluetooth" && link.server.connected) return link;
   if (link?.kind === "usb" && link.device.opened) return link;
   const saved = loadPrinter();
@@ -183,8 +202,54 @@ async function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
+// ===== QR من الطابعة نفسها (GS ( k) - the printer's own QR command =====
+// الطابعة مش بتقول للمتصفح طبعت ولا لأ، فلازم «🧪 اختبار QR» والمندوب يأكد مرة واحدة لكل طابعة؛ لحد ما يأكد بيتطبع QR صورة
+// (الطريقة المضمونة). "no" = الطابعة دي مبتطبعش QR بتاعها = صورة على طول
+// The printer can't tell the browser whether it printed, so «🧪 اختبار QR» + one confirmation per printer; until then the
+// QR prints as an image (the proven way). "no" = this printer can't = always the image
+const qrKey = (id: string) => `elsafwa:rep:native-qr:${id}`;
+export type NativeQrState = "yes" | "no" | "unknown";
+export function loadNativeQr(id = loadPrinter()?.id ?? ""): NativeQrState {
+  try {
+    const v = localStorage.getItem(qrKey(id));
+    return v === "yes" || v === "no" ? v : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+export function saveNativeQr(state: NativeQrState, id = loadPrinter()?.id ?? "") {
+  try {
+    if (state === "unknown") localStorage.removeItem(qrKey(id));
+    else localStorage.setItem(qrKey(id), state);
+  } catch {}
+}
+
+// مكان الـ QR في صورة الفاتورة (فاضي لما الطابعة هي اللي هترسمه) - the QR slot in the receipt image (left white when the
+// printer draws it): الصف اللي بيبدأ منه وطوله، والرابط وحجم الخانة بالنقط - start row, height, data and module size in dots
+type QrSlot = { top: number; height: number; data: string; module: number };
+const qrSlots = new WeakMap<HTMLCanvasElement, QrSlot>();
+
+// GS ( k: موديل 2، حجم الخانة، تصحيح M، تخزين الرابط، اطبع — في النص - model 2, module size, EC M, store, print — centered
+function nativeQrBytes(data: string, module: number): Uint8Array {
+  const text = new TextEncoder().encode(data);
+  const len = text.length + 3;
+  if (text.length === 0 || len > 0xffff || module < 1 || module > 16) throw new PrintDataError("بيانات الـ QR غلط — الطباعة اتلغت");
+  const parts = [
+    [0x1b, 0x61, 0x01], // ESC a 1 = في النص - center
+    [0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00], // موديل 2 - model 2
+    [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, module], // حجم الخانة - module size
+    [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31], // تصحيح M - error correction M
+    [0x1d, 0x28, 0x6b, len & 0xff, (len >> 8) & 0xff, 0x31, 0x50, 0x30, ...Array.from(text)], // تخزين - store
+    [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30], // اطبع - print
+    [0x1b, 0x61, 0x00], // ESC a 0 = يمين/شمال تاني - back to left
+  ];
+  const out = Uint8Array.from(parts.flat());
+  if (out.length !== 3 + 9 + 8 + 8 + (5 + 3 + text.length) + 8 + 3) throw new PrintDataError("حجم أوامر الـ QR غلط — الطباعة اتلغت");
+  return out;
+}
+
 // نتيجة الطباعة (بتظهر في «🧪 اختبار السرعة» وفي الكونسول) - the print stats (shown by the speed test and in the console)
-export type PrintStats = { bytes: number; chunk: number; writes: number; seconds: number; withResponse: boolean };
+export type PrintStats = { bytes: number; bands: number; chunk: number; writes: number; seconds: number; withResponse: boolean; nativeQr: boolean };
 
 // حجم الحتة: 180 الأول، ولو الكتابة فشلت 100 وبعدين 20، واللي اشتغل بيتحفظ لكل طابعة (عمره ما بيعدي 180)
 // The piece size: 180 first; if a write fails 100, then 20; the working size is remembered per printer (never above 180)
@@ -333,10 +398,30 @@ export async function renderSmallTest(paper: PaperWidth): Promise<HTMLCanvasElem
   return finish(big, y);
 }
 
+// صورة (اللوجو) بمقاس معين أبيض وأسود صافي (threshold) - an image (the logo) at a size, plain black and white (threshold)
+function oneBit(img: HTMLImageElement, size: number): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  out.width = out.height = size;
+  const ctx = out.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(img, 0, 0, size, size);
+  const data = ctx.getImageData(0, 0, size, size);
+  const px = data.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const v = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < 128 ? 0 : 255;
+    px[i] = px[i + 1] = px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+  ctx.putImageData(data, 0, 0);
+  return out;
+}
+
 // الفاتورة صورة أبيض وأسود بعرض الورق - the receipt as a black-and-white image the width of the paper
 // width = عرض تاني للصورة (ملف 4Barcode بدقة أعلى)؛ من غيره = نقط الطابعة بالظبط (البلوتوث)
 // width = another image width (the sharper 4Barcode file); without it = the printer's exact dots (Bluetooth)
-export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: number): Promise<HTMLCanvasElement> {
+// nativeQr = مكان الـ QR بيفضل أبيض والطابعة هي اللي بترسمه (GS ( k) - the QR slot stays white; the printer draws it
+export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: number, opts: { nativeQr?: boolean } = {}): Promise<HTMLCanvasElement> {
   await fontsReady();
   const W = width ?? dotsFor(paper);
   const s = W / 384; // المقاس على 58mm - sizes are tuned for 58 mm
@@ -379,8 +464,10 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: nu
 
   const img = await logo();
   if (img) {
-    const size = Math.round(110 * s);
-    c.drawImage(img, (W - size) / 2, y, size, size);
+    // للطابعة: اللوجو بحد أقصى 160 نقطة وأبيض وأسود صافي (من غير تنقيط) - for the printer: at most 160 dots, plain 1-bit
+    const size = width ? Math.round(110 * s) : Math.min(160, Math.round(110 * s));
+    if (width) c.drawImage(img, (W - size) / 2, y, size, size);
+    else c.drawImage(oneBit(img, size), Math.round((W - size) / 2), y);
     y += size + Math.round(6 * s);
   }
   center(r.companyName, 26, 800);
@@ -587,12 +674,15 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: nu
   const cell = Math.max(4, Math.round((200 * (W / dotsFor(paper))) / n));
   const qx = Math.round((W - cell * n) / 2);
   y += cell * 3;
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
+  const slot: QrSlot | null = opts.nativeQr && !width ? { top: y, height: cell * n, data: dashboardConfig.publicPrices.url, module: cell } : null;
+  if (!slot) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
   y += cell * n + cell * 3;
   center("امسح وشوف منتجاتنا وأسعارنا", 20, 800);
   line();
   center(r.thanks, 24, 800);
-  return finish(big, y);
+  const out = finish(big, y);
+  if (slot) qrSlots.set(out, slot);
+  return out;
 }
 
 // أبيض وأسود بـ threshold (من غير تنقيط): الكلام أسود مليان. 1 = نقطة سودا
@@ -655,23 +745,30 @@ function ditherBits(canvas: HTMLCanvasElement): Uint8Array {
 
 export class PrintDataError extends Error {}
 const FEED_AND_CUT = [0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]; // ESC d 4 (4 سطور) + GS V B (قص) - feed 4 + cut
-const STRIPE = 128; // صورة GS v 0 بحد أقصى 128 سطر زي الأصل - a GS v 0 image of at most 128 rows, like the original
+// طول الشريحة: شرايح صغيرة = الطابعة بتطبع حتة ورا حتة من غير ما تقف تستنى شريحة كبيرة توصل (24 أو 48)
+// Band height: small bands = the printer prints strip after strip instead of stopping for a big band to arrive (24 or 48)
+const BAND_ROWS: 24 | 48 = 24;
 const MIN_FEED = 4; // سطور بيضا ورا بعض من 4 وأكتر = تقديم ورق بدل صورة - 4+ white rows in a row = a paper feed, not image
 const MAX_GAP = 40; // مسافة بيضا أطول من كده بتتقصر لـ 40 نقطة (5 مم) - a longer white gap is shortened to 40 dots (5 mm)
 
-// نفس الأوامر الأصلية (ESC @ + صور GS v 0 بحد أقصى 128 سطر + ESC d 4 + قص، أبيض وأسود Floyd–Steinberg) بس بايتات أقل:
-// السطور البيضا فوق وتحت بتتشال، والمسافات البيضا جوه الفاتورة بتتبعت تقديم ورق (ESC J n) بدل صورة فاضية، والطويلة
-// بتتقصر لـ 5 مم. كل حتة بيتعدّ حجمها والمجموع كمان قبل ما أي بايت يتبعت؛ أي غلط = الطباعة بتتلغي
-// The same original commands (ESC @ + GS v 0 images of ≤ 128 rows + ESC d 4 + cut, Floyd–Steinberg black and white) but
-// fewer bytes: white rows at the top/bottom are dropped, white gaps inside are sent as a paper feed (ESC J n) instead of an
-// empty image, and long ones are shortened to 5 mm. Every piece and the total are counted before any byte goes out
-export function escposFromCanvas(canvas: HTMLCanvasElement): Uint8Array {
+export type EscposJob = { bytes: Uint8Array; bands: number; nativeQr: boolean };
+
+// نفس الأوامر الأصلية (ESC @ + صور GS v 0 + ESC d 4 + قص، أبيض وأسود Floyd–Steinberg) بس:
+// - شرايح BAND_ROWS سطر، كل واحدة ليها GS v 0 كامل وحجمها متعدّ
+// - السطور البيضا فوق وتحت بتتشال، والمسافات البيضا بتتبعت تقديم ورق (ESC J n)، والطويلة بتتقصر لـ 5 مم
+// - لو مكان الـ QR فاضي (nativeQr) الطابعة بترسمه بـ GS ( k في نفس المكان
+// كل حتة والمجموع بيتعدّوا قبل ما أي بايت يتبعت؛ أي غلط = الطباعة بتتلغي
+// The same original commands but: BAND_ROWS-row bands each with a full, counted GS v 0 header; white rows trimmed and white
+// gaps sent as paper feeds (long ones shortened to 5 mm); a white QR slot is filled by the printer's GS ( k QR.
+// Every piece and the total are counted before any byte goes out
+export function escposFromCanvas(canvas: HTMLCanvasElement): EscposJob {
   const W = canvas.width;
   const H = canvas.height;
   if (W !== 576 && W !== 384) throw new PrintDataError(`عرض الصورة غلط (${W}) — الطباعة اتلغت`);
   if (H <= 0) throw new PrintDataError("الصورة فاضية — الطباعة اتلغت");
   const bytesPerRow = W / 8;
   const bits = ditherBits(canvas);
+  const slot = qrSlots.get(canvas) ?? null;
   // كل سطر كبايتات + هل هو أبيض كله - every row as bytes + whether it is all white
   const rows = new Uint8Array(bytesPerRow * H);
   const white = new Uint8Array(H);
@@ -693,17 +790,19 @@ export function escposFromCanvas(canvas: HTMLCanvasElement): Uint8Array {
 
   const parts: Uint8Array[] = [Uint8Array.from([0x1b, 0x40])]; // ESC @ = init
   let expected = 2;
+  let bands = 0;
   const image = (from: number, count: number) => {
-    for (let s = from; s < from + count; s += STRIPE) {
-      const n = Math.min(STRIPE, from + count - s);
+    for (let s = from; s < from + count; s += BAND_ROWS) {
+      const n = Math.min(BAND_ROWS, from + count - s);
       const part = new Uint8Array(8 + bytesPerRow * n);
       part.set([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, n & 0xff, (n >> 8) & 0xff], 0);
       part.set(rows.subarray(s * bytesPerRow, (s + n) * bytesPerRow), 8);
       if (part.length !== 8 + bytesPerRow * n || part[4] + part[5] * 256 !== bytesPerRow || part[6] + part[7] * 256 !== n) {
-        throw new PrintDataError("حجم صورة من الفاتورة غلط — الطباعة اتلغت");
+        throw new PrintDataError("حجم شريحة من الفاتورة غلط — الطباعة اتلغت");
       }
       parts.push(part);
       expected += 8 + bytesPerRow * n;
+      bands++;
     }
   };
   const feed = (dots: number) => {
@@ -712,30 +811,45 @@ export function escposFromCanvas(canvas: HTMLCanvasElement): Uint8Array {
       expected += 3;
     }
   };
-  let y = top;
-  while (y < bottom) {
-    let end = y;
-    if (white[y]) {
-      while (end < bottom && white[end]) end++;
-      const run = end - y;
-      if (run >= MIN_FEED) {
-        feed(Math.min(run, MAX_GAP));
-        y = end;
-        continue;
+  // صفوف من from لحد to: صور وتقديم ورق - rows from..to as images and paper feeds
+  const emit = (from: number, to: number) => {
+    let y = from;
+    while (y < to) {
+      let end = y;
+      if (white[y]) {
+        while (end < to && white[end]) end++;
+        const run = end - y;
+        if (run >= MIN_FEED) {
+          feed(Math.min(run, MAX_GAP));
+          y = end;
+          continue;
+        }
       }
+      // صورة لحد أول مسافة بيضا طويلة - an image up to the next long white gap
+      end = y;
+      while (end < to) {
+        if (white[end]) {
+          let g = end;
+          while (g < to && white[g]) g++;
+          if (g - end >= MIN_FEED) break;
+          end = g;
+        } else end++;
+      }
+      image(y, end - y);
+      y = end;
     }
-    // صورة لحد أول مسافة بيضا طويلة - an image up to the next long white gap
-    end = y;
-    while (end < bottom) {
-      if (white[end]) {
-        let g = end;
-        while (g < bottom && white[g]) g++;
-        if (g - end >= MIN_FEED) break;
-        end = g;
-      } else end++;
-    }
-    image(y, end - y);
-    y = end;
+  };
+  const useQr = !!slot && slot.top >= top && slot.top + slot.height <= bottom;
+  if (useQr && slot) {
+    // مكان الـ QR لازم يبقى أبيض (الطابعة هي اللي هترسمه) - the slot must be white (the printer draws the QR)
+    for (let y = slot.top; y < slot.top + slot.height; y++) if (!white[y]) throw new PrintDataError("مكان الـ QR مش فاضي — الطباعة اتلغت");
+    emit(top, slot.top);
+    const qr = nativeQrBytes(slot.data, slot.module);
+    parts.push(qr);
+    expected += qr.length;
+    emit(slot.top + slot.height, bottom);
+  } else {
+    emit(top, bottom);
   }
   parts.push(Uint8Array.from(FEED_AND_CUT));
   expected += FEED_AND_CUT.length;
@@ -746,21 +860,22 @@ export function escposFromCanvas(canvas: HTMLCanvasElement): Uint8Array {
     o += p.length;
   }
   if (o !== expected || out.length !== expected) throw new PrintDataError("حجم أوامر الطباعة غلط — الطباعة اتلغت");
-  return out;
+  return { bytes: out, bands, nativeQr: useQr };
 }
 
-// الأوامر كلها بتتجهز وتتعدّ قبل ما الطابعة تتوصل أو أي بايت يتبعت (الرسم عمره ما يوقف الطابعة في النص).
-// اللوج: البايتات وحجم الحتة وعدد الكتابات والثواني
-// Everything is built and counted before connecting or sending (rendering never pauses the printer).
-// Log: bytes, piece size, writes, seconds
+// الأوامر كلها بتتجهز وتتعدّ قبل ما أي بايت يتبعت (الرسم عمره ما يوقف الطابعة في النص).
+// اللوج: البايتات والشرايح وحجم الحتة وعدد الكتابات والثواني
+// Everything is built and counted before sending (rendering never pauses the printer). Log: bytes, bands, piece, writes, s
 async function printCanvas(canvas: HTMLCanvasElement): Promise<PrintStats> {
   return oneAtATime(async () => {
-    const data = escposFromCanvas(canvas);
-    const stats: PrintStats = { bytes: data.length, chunk: 0, writes: 0, seconds: 0, withResponse: true };
+    const job = escposFromCanvas(canvas);
+    const stats: PrintStats = { bytes: job.bytes.length, bands: job.bands, chunk: 0, writes: 0, seconds: 0, withResponse: true, nativeQr: job.nativeQr };
     const started = performance.now();
-    await sendBytes(data, stats);
+    await sendBytes(job.bytes, stats);
     stats.seconds = Math.round((performance.now() - started) / 100) / 10;
-    console.log(`[print] bytes=${stats.bytes} chunk=${stats.chunk} writes=${stats.writes} seconds=${stats.seconds} withResponse=${stats.withResponse}`);
+    console.log(
+      `[print] bytes=${stats.bytes} bands=${stats.bands} chunk=${stats.chunk} writes=${stats.writes} seconds=${stats.seconds} nativeQr=${stats.nativeQr} withResponse=${stats.withResponse}`
+    );
     return stats;
   });
 }
@@ -769,8 +884,41 @@ export async function printSmallTest(paper: PaperWidth = loadPaper()): Promise<P
   return printCanvas(await renderSmallTest(paper));
 }
 
+// QR الطابعة بيتستعمل بس لو المندوب أكد إنه بيطلع على الطابعة دي - the printer QR only once confirmed for this printer
 export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<PrintStats> {
-  return printCanvas(await renderReceipt(r, paper));
+  return printCanvas(await renderReceipt(r, paper, undefined, { nativeQr: loadNativeQr() === "yes" }));
+}
+
+// 🧪 اختبار QR: سطر "اختبار QR" وتحته QR الطابعة (GS ( k) وتحته "لو شايف QR فوق اضغط ✓" - the QR test
+export async function printQrTest(paper: PaperWidth = loadPaper()): Promise<PrintStats> {
+  await fontsReady();
+  const W = dotsFor(paper);
+  const s = W / 384;
+  const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
+  const module = Math.max(3, Math.min(16, Math.round((200 * (W / dotsFor(paper))) / qr.modules.size)));
+  const height = module * qr.modules.size;
+  const big = document.createElement("canvas");
+  big.width = W;
+  big.height = Math.round(160 * s) + height;
+  const c = big.getContext("2d")!;
+  c.fillStyle = "#fff";
+  c.fillRect(0, 0, W, big.height);
+  c.fillStyle = "#000";
+  c.direction = "rtl";
+  c.textBaseline = "top";
+  c.textAlign = "center";
+  let y = Math.round(8 * s);
+  c.font = `800 ${Math.round(26 * s)}px ${FONT}`;
+  c.fillText("اختبار QR الطابعة", W / 2, y);
+  y += Math.round(26 * s * 1.6);
+  const slot: QrSlot = { top: y, height, data: dashboardConfig.publicPrices.url, module };
+  y += height + Math.round(10 * s);
+  c.font = `700 ${Math.round(20 * s)}px ${FONT}`;
+  c.fillText("لو شايف QR فوق اضغط ✓ طلع", W / 2, y);
+  y += Math.round(20 * s * 1.6);
+  const out = finish(big, y);
+  qrSlots.set(out, slot);
+  return printCanvas(out);
 }
 
 // "طباعة عادية": صفحة فيها صورة الفاتورة + window.print - a normal print: a page with the receipt image + window.print
@@ -852,7 +1000,7 @@ export async function receiptFiles(r: RepReceipt): Promise<ReceiptFiles> {
   const base = String(r.name).replace(/[\\/:*?"<>|\s]+/g, "-") || "receipt";
   const dots = dotsFor(SHARE_PAPER);
   const [small, big, { jsPDF }] = await Promise.all([
-    renderReceipt(r, SHARE_PAPER),
+    renderReceipt(r, SHARE_PAPER, dots), // بالعرض صريح = نفس رسمة 4Barcode (مش اللوجو بتاع الطابعة) - explicit width = the 4Barcode drawing
     renderReceipt(r, SHARE_PAPER, dots * SHARE_DPI_SCALE),
     import("jspdf"),
   ]);
