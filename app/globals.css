@@ -1951,6 +1951,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-price small { font-size: 12px; color: #fdba74; font-weight: 800; }
 .pr-section { position: relative; max-width: 980px; margin: 26px auto 12px; font-size: 22px; font-weight: 900; color: #fdba74; }
 .pr-photo-art { padding: 4px; }
+/* كل قسم (عنوان + كروت) بمسافة واضحة عن اللي قبله - each section (title + cards) clearly spaced from the one before */
+.pr-block { position: relative; }
+.pr-block + .pr-block { margin-top: 22px; }
+.pr-block:first-of-type .pr-section { margin-top: 14px; }
 /* كارت منتج من config: اسم كبير، شريحة 📦 الباكت، سعر كبير - a config product card: big name, the packet chip, big price */
 .pr-name-big { font-size: 26px; }
 .pr-pack { align-self: flex-start; display: flex; flex-direction: column; gap: 1px; padding: 5px 12px; border-radius: 14px;

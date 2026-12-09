@@ -18,6 +18,8 @@ const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
 const SACKS = dashboardConfig.prices.sacks;
 const PRODUCTS = dashboardConfig.prices.products;
+const BY_CODE = new Map(PRODUCTS.map((p) => [p.itemCode, p]));
+const SECTIONS = dashboardConfig.prices.sections;
 const PACKAGED = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
 const CONTACTS = dashboardConfig.company.contacts;
 
@@ -69,79 +71,83 @@ export default async function PricesPage() {
         <p className="pr-sub">🔥 منتجاتنا وأسعارنا</p>
       </header>
 
-      {/* المنتجات من config (prices.products): كل منتج كارت — الصورة، الاسم، 📦 الباكت = كام كيس، والسعر
-          The config products: one card each — picture, name, 📦 bags per packet, the price */}
-      {PRODUCTS.length > 0 && (
-        <section className="pr-grid">
-          {PRODUCTS.map((p, i) => {
-            const img = imageOf(PACKAGED.get(p.image) ?? null);
-            return (
-              <article key={p.itemCode} className="pr-card" style={{ animationDelay: `${i * 70}ms` }}>
-                <div className="pr-photo">
-                  {img ? (
-                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
-                  ) : (
-                    <span className="pr-photo-ph">🔥</span>
-                  )}
-                </div>
-                <div className="pr-info">
-                  <h2 className="pr-name pr-name-big">{p.name}</h2>
-                  <p className="pr-pack">
-                    <b>
-                      📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
-                    </b>
-                    {p.bag && <span className="pr-bag">{p.bag}</span>}
-                  </p>
-                  <b className="pr-price pr-price-big">
-                    <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>
-                  </b>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
-
-      {/* اللي فاضل من قايمة أسعار ERPNext (3 كيلو) زي ما هو - the rest from the ERPNext price list (3 كيلو) as before */}
-      {/* رسالة "بتتحدث" بس لو مفيش ولا منتج ظاهر - the "updating" note only when no product shows at all */}
-      {!products?.length ? (
-        PRODUCTS.length === 0 && <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>
-      ) : (
-        <section className="pr-grid" style={{ marginTop: 12 }}>
-          {products.map((p, i) => (
-            <article key={p.name} className="pr-card" style={{ animationDelay: `${(i + PRODUCTS.length) * 70}ms` }}>
-              <div className="pr-photo">
-                {(() => {
-                  const img = imageOf(p.image);
-                  // الـ blur مكانها لحد ما توصل - the blur stands in until it arrives
-                  return img ? (
-                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
-                  ) : (
-                    <span className="pr-photo-ph">🔥</span>
-                  );
-                })()}
-              </div>
-              <div className="pr-info">
-                <h2 className="pr-name">{p.name}</h2>
-                {p.size && <p className="pr-size">{p.size}</p>}
-                <ul className="pr-units">
-                  {p.units.map((u) => (
-                    <li key={u.label}>
-                      <span className="pr-unit">{u.label}</span>
-                      <b className="pr-price">
-                        <span className="font-numbers">{money(u.rate)}</span> <small>ج.م</small>
+      {/* الأقسام من config (prices.sections)، كل قسم بعنوانه زي "🛍️ شكاير"، والمنتج كارت: الصورة، الاسم، 📦 الباكت = كام كيس،
+          والسعر. القسم اللي withErp بيكمل باللي فاضل من قايمة أسعار ERPNext (3 كيلو) زي ما هو
+          The sections from config, each titled like "🛍️ شكاير"; a product card = picture, name, 📦 bags per packet, price.
+          A withErp section ends with what's left from the ERPNext price list (3 كيلو) as before */}
+      {SECTIONS.map((sec, k) => {
+        const cards = sec.itemCodes.map((code) => BY_CODE.get(code)).filter((p): p is (typeof PRODUCTS)[number] => !!p);
+        const rest = sec.withErp ? products ?? [] : [];
+        if (cards.length + rest.length === 0) return null;
+        const before = SECTIONS.slice(0, k).reduce((n, x) => n + x.itemCodes.length, 0);
+        return (
+          <div key={sec.title} className="pr-block">
+            <h2 className="pr-section">{sec.title}</h2>
+            <section className="pr-grid">
+              {cards.map((p, j) => {
+                const i = before + j;
+                const img = imageOf(PACKAGED.get(p.image) ?? null);
+                return (
+                  <article key={p.itemCode} className="pr-card" style={{ animationDelay: `${i * 70}ms` }}>
+                    <div className="pr-photo">
+                      {img ? (
+                        <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                      ) : (
+                        <span className="pr-photo-ph">🔥</span>
+                      )}
+                    </div>
+                    <div className="pr-info">
+                      <h3 className="pr-name pr-name-big">{p.name}</h3>
+                      <p className="pr-pack">
+                        <b>
+                          📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
+                        </b>
+                        {p.bag && <span className="pr-bag">{p.bag}</span>}
+                      </p>
+                      <b className="pr-price pr-price-big">
+                        <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>
                       </b>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </article>
-          ))}
-        </section>
-      )}
+                    </div>
+                  </article>
+                );
+              })}
+              {rest.map((p, j) => {
+                const img = imageOf(p.image);
+                return (
+                  <article key={p.name} className="pr-card" style={{ animationDelay: `${(before + cards.length + j) * 70}ms` }}>
+                    <div className="pr-photo">
+                      {img ? (
+                        <Image src={img.src} width={img.width} height={img.height} alt={p.name} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                      ) : (
+                        <span className="pr-photo-ph">🔥</span>
+                      )}
+                    </div>
+                    <div className="pr-info">
+                      <h3 className="pr-name">{p.name}</h3>
+                      {p.size && <p className="pr-size">{p.size}</p>}
+                      <ul className="pr-units">
+                        {p.units.map((u) => (
+                          <li key={u.label}>
+                            <span className="pr-unit">{u.label}</span>
+                            <b className="pr-price">
+                              <span className="font-numbers">{money(u.rate)}</span> <small>ج.م</small>
+                            </b>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          </div>
+        );
+      })}
+      {/* رسالة "بتتحدث" بس لو مفيش ولا منتج ظاهر - the "updating" note only when no product shows at all */}
+      {PRODUCTS.length === 0 && !products?.length && <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>}
 
       {SACKS.length > 0 && (
-        <>
+        <div className="pr-block">
           <h2 className="pr-section">🛍️ شكاير</h2>
           <section className="pr-grid">
             {SACKS.map((sack, i) => (
@@ -168,7 +174,7 @@ export default async function PricesPage() {
               </article>
             ))}
           </section>
-        </>
+        </div>
       )}
 
       {/* 📞 للتواصل والطلبات: كل رقم صف كبير فيه الزراير بتاعته (call / whatsapp في config) - each number with its buttons */}
