@@ -1218,20 +1218,22 @@ export const dashboardConfig = {
   // grade = a small sub-label telling types apart (empty = hidden), accent = the sack color in the drawing
   prices: {
     // 🛒 منتجات /prices بالترتيب (كل واحد كارت لوحده). itemCode = كود الصنف في ERPNext (مش الاسم، فتغيير الاسم في
-    // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت، bag = مقاس الكيس (تحت الشريحة، فاضي =
-    // مش بيظهر)، price = السعر (ج.م)، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
+    // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت (الشريحة "📦 الباكت = …")، bag =
+    // كلام الشريحة للكيس اللي لوحده بس (bags = 0)، price = السعر (ج.م)، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
     // The /prices products in order (one card each). itemCode = the ERPNext item code (not the name, so renaming an item
-    // in ERPNext breaks nothing), name = shown name, bags = bags per packet, bag = the bag size (under the chip, empty =
-    // hidden), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
+    // in ERPNext breaks nothing), name = shown name, bags = bags per packet (the "📦 الباكت = …" chip), bag = the chip text
+    // for a single bag only (bags = 0), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
     products: [
-      { itemCode: "باكت ربع كامل", name: "ربع", bags: 40, bag: "كيس ربع كيلو 250 جرام", price: 500, image: "ربع كيلو" },
-      { itemCode: "باكت ربع", name: "صغير", bags: 40, bag: "كيس ربع كيلو 250 جرام", price: 530, image: "ربع كيلو" },
-      { itemCode: "باكت نص كامل", name: "نص", bags: 20, bag: "كيس نص كيلو 500 جرام", price: 500, image: "نص كيلو" },
-      { itemCode: "باكت نص", name: "وسط", bags: 20, bag: "كيس نص كيلو 500 جرام", price: 530, image: "نص كيلو" },
-      { itemCode: "كرتونة 1 كيلو", name: "كيلو", bags: 10, bag: "كيس 1 كيلو", price: 475, image: "كيلو" },
-      { itemCode: "باكت كيلو", name: "كبير", bags: 10, bag: "كيس 1 كيلو", price: 530, image: "كيلو" },
-      { itemCode: "كرتونة 2 كيلو", name: "2 كيلو", bags: 5, bag: "كيس 2 كيلو", price: 500, image: "2 كيلو" },
-      { itemCode: "باكت 2 كيلو", name: "جامبو", bags: 5, bag: "كيس 2 كيلو", price: 530, image: "2 كيلو" },
+      { itemCode: "باكت ربع كامل", name: "ربع", bags: 40, bag: "", price: 600, image: "ربع كيلو" },
+      { itemCode: "باكت ربع", name: "صغير", bags: 40, bag: "", price: 500, image: "ربع كيلو" },
+      { itemCode: "باكت نص كامل", name: "نص", bags: 20, bag: "", price: 600, image: "نص كيلو" },
+      { itemCode: "باكت نص", name: "وسط", bags: 20, bag: "", price: 500, image: "نص كيلو" },
+      { itemCode: "كرتونة 1 كيلو", name: "كيلو", bags: 10, bag: "", price: 600, image: "كيلو" },
+      { itemCode: "باكت كيلو", name: "كبير", bags: 10, bag: "", price: 500, image: "كيلو" },
+      { itemCode: "كرتونة 2 كيلو", name: "2 كيلو", bags: 5, bag: "", price: 600, image: "2 كيلو" },
+      { itemCode: "باكت 2 كيلو", name: "جامبو", bags: 5, bag: "", price: 500, image: "2 كيلو" },
+      // كيس لوحده (مش باكت): bags = 0 فالشريحة بتكتب bag بدل "📦 الباكت = …" - a single bag: the chip shows `bag` instead
+      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 130, image: "3 كيلو" },
     ] as { itemCode: string; name: string; bags: number; bag: string; price: number; image: string }[],
     // أقسام /prices من فوق لتحت: title = العنوان (أيقونة + اسم)، itemCodes = المنتجات بالترتيب (من products فوق)،
     // withErp = يضيف في آخره اللي فاضل من قايمة أسعار ERPNext (كيس 3 كيلو). الشكاير قسم لوحدها تحت
@@ -1239,7 +1241,7 @@ export const dashboardConfig = {
     // withErp = append what's left from the ERPNext price list (the 3 kg bag). Sacks are their own section below
     sections: [
       { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت ربع", "باكت نص", "باكت كيلو", "باكت 2 كيلو"], withErp: false },
-      { title: "📦 ربع · نص · كيلو · 2 كيلو", itemCodes: ["باكت ربع كامل", "باكت نص كامل", "كرتونة 1 كيلو", "كرتونة 2 كيلو"], withErp: true },
+      { title: "📦 ربع · نص · كيلو · 2 كيلو", itemCodes: ["باكت ربع كامل", "باكت نص كامل", "كرتونة 1 كيلو", "كرتونة 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
     ] as { title: string; itemCodes: string[]; withErp: boolean }[],
     sacks: [
       { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },

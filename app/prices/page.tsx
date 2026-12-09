@@ -37,7 +37,7 @@ const imageOf = (path: string | null) => (path ? PRICE_IMAGES[path.split("/").po
 
 export const metadata: Metadata = {
   title: `${COMPANY} — منتجاتنا وأسعارنا`,
-  description: `أسعار فحم مصنع الصفوة: ${[...PRODUCTS.map((p) => p.name), "3 كيلو"].join("، ")}`,
+  description: `أسعار فحم مصنع الصفوة: ${PRODUCTS.map((p) => p.name).join("، ")}`,
   robots: { index: true, follow: true },
 };
 export const viewport: Viewport = { themeColor: "#0B0F17", width: "device-width", initialScale: 1 };
@@ -98,11 +98,15 @@ export default async function PricesPage() {
                     </div>
                     <div className="pr-info">
                       <h3 className="pr-name pr-name-big">{p.name}</h3>
+                      {/* الشريحة سطر واحد: "📦 الباكت = X كيس"، والكيس اللي لوحده كلامه من config - one line; a single bag's text from config */}
                       <p className="pr-pack">
-                        <b>
-                          📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
-                        </b>
-                        {p.bag && <span className="pr-bag">{p.bag}</span>}
+                        {p.bags > 0 ? (
+                          <b>
+                            📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
+                          </b>
+                        ) : (
+                          p.bag && <b>🛍️ {p.bag}</b>
+                        )}
                       </p>
                       <b className="pr-price pr-price-big">
                         <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>

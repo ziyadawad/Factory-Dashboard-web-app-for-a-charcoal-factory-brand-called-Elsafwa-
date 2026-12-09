@@ -1960,7 +1960,6 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-pack { align-self: flex-start; display: flex; flex-direction: column; gap: 1px; padding: 5px 12px; border-radius: 14px;
   background: rgba(255, 138, 31, 0.12); border: 1px solid rgba(255, 138, 31, 0.45); }
 .pr-pack b { font-size: 16px; font-weight: 900; color: #ffd7ad; line-height: 1.45; }
-.pr-bag { font-size: 13px; font-weight: 700; color: #d1d5db; line-height: 1.4; }
 .pr-price-big { align-self: flex-start; font-size: 28px; margin-top: 2px; }
 .pr-price-big small { font-size: 14px; }
 .pr-grade { align-self: flex-start; padding: 1px 10px; border-radius: 9999px; border: 1px solid; font-size: 13px; font-weight: 800; }
