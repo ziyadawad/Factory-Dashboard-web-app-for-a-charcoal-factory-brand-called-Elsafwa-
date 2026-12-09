@@ -1199,14 +1199,16 @@ export const dashboardConfig = {
   },
 
   // 📞 أرقام التواصل (كارت "للتواصل والطلبات" في /prices): display = اللي بيتكتب، tel = رقم الاتصال الدولي،
-  // whatsapp = رقم wa.me (دولي من غير +). whatsappText = الرسالة اللي بتتكتب لوحدها في واتساب
+  // waNumber = رقم wa.me (دولي من غير +)، call / whatsapp = الزراير اللي بتظهر للرقم ده. whatsappText = الرسالة اللي
+  // بتتكتب لوحدها في واتساب
   // Contact numbers (the "للتواصل والطلبات" card on /prices): display = as shown, tel = international call number,
-  // whatsapp = the wa.me number (international, no +). whatsappText = the prefilled WhatsApp message
+  // waNumber = the wa.me number (international, no +), call / whatsapp = which buttons this number shows. whatsappText =
+  // the prefilled WhatsApp message
   company: {
     contacts: [
-      { display: "0101 779 1711", tel: "+201017791711", whatsapp: "201017791711" },
-      { display: "0100 971 4089", tel: "+201009714089", whatsapp: "201009714089" },
-    ] as { display: string; tel: string; whatsapp: string }[],
+      { display: "0101 779 1711", tel: "+201017791711", waNumber: "201017791711", call: true, whatsapp: false },
+      { display: "0100 971 4089", tel: "+201009714089", waNumber: "201009714089", call: true, whatsapp: true },
+    ] as { display: string; tel: string; waNumber: string; call: boolean; whatsapp: boolean }[],
     whatsappText: "السلام عليكم، عايز أطلب من منتجات الصفوة",
   },
 
@@ -1215,6 +1217,22 @@ export const dashboardConfig = {
   // Manual prices on /prices (not from ERPNext). sacks = the "شكاير" section under the packets: name, price (EGP),
   // grade = a small sub-label telling types apart (empty = hidden), accent = the sack color in the drawing
   prices: {
+    // 🛒 منتجات /prices بالترتيب (كل واحد كارت لوحده). itemCode = كود الصنف في ERPNext (مش الاسم، فتغيير الاسم في
+    // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت، bag = مقاس الكيس (تحت الشريحة، فاضي =
+    // مش بيظهر)، price = السعر (ج.م)، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
+    // The /prices products in order (one card each). itemCode = the ERPNext item code (not the name, so renaming an item
+    // in ERPNext breaks nothing), name = shown name, bags = bags per packet, bag = the bag size (under the chip, empty =
+    // hidden), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
+    products: [
+      { itemCode: "باكت ربع كامل", name: "ربع", bags: 40, bag: "كيس ربع كيلو 250 جرام", price: 500, image: "ربع كيلو" },
+      { itemCode: "باكت ربع", name: "صغير", bags: 40, bag: "كيس ربع كيلو 250 جرام", price: 530, image: "ربع كيلو" },
+      { itemCode: "باكت نص كامل", name: "نص عادي", bags: 20, bag: "كيس نص كيلو 500 جرام", price: 500, image: "نص كيلو" },
+      { itemCode: "باكت نص", name: "وسط", bags: 20, bag: "كيس نص كيلو 500 جرام", price: 530, image: "نص كيلو" },
+      { itemCode: "كرتونة 1 كيلو", name: "كيلو عادي", bags: 10, bag: "كيس 1 كيلو", price: 475, image: "كيلو" },
+      { itemCode: "باكت كيلو", name: "كبير", bags: 10, bag: "كيس 1 كيلو", price: 530, image: "كيلو" },
+      { itemCode: "كرتونة 2 كيلو", name: "2 كيلو عادي", bags: 5, bag: "كيس 2 كيلو", price: 500, image: "2 كيلو" },
+      { itemCode: "باكت 2 كيلو", name: "جامبو", bags: 5, bag: "كيس 2 كيلو", price: 530, image: "2 كيلو" },
+    ] as { itemCode: string; name: string; bags: number; bag: string; price: number; image: string }[],
     sacks: [
       { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },
       { name: "شكارة مانجو", price: 575, grade: "", accent: "#F5B800" },

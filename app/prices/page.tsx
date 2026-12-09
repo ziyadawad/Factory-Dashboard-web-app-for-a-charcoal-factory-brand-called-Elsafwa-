@@ -17,6 +17,8 @@ export const revalidate = 600;
 const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
 const SACKS = dashboardConfig.prices.sacks;
+const PRODUCTS = dashboardConfig.prices.products;
+const PACKAGED = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
 const CONTACTS = dashboardConfig.company.contacts;
 
 // لوجو واتساب صغير (SVG) - a small WhatsApp glyph
@@ -33,7 +35,7 @@ const imageOf = (path: string | null) => (path ? PRICE_IMAGES[path.split("/").po
 
 export const metadata: Metadata = {
   title: `${COMPANY} — منتجاتنا وأسعارنا`,
-  description: "أسعار فحم مصنع الصفوة: ربع، نص، كيلو، 2 كيلو، 3 كيلو",
+  description: `أسعار فحم مصنع الصفوة: ${[...PRODUCTS.map((p) => p.name), "3 كيلو"].join("، ")}`,
   robots: { index: true, follow: true },
 };
 export const viewport: Viewport = { themeColor: "#0B0F17", width: "device-width", initialScale: 1 };
@@ -67,18 +69,53 @@ export default async function PricesPage() {
         <p className="pr-sub">🔥 منتجاتنا وأسعارنا</p>
       </header>
 
-      {products === null || products.length === 0 ? (
-        <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>
-      ) : (
+      {/* المنتجات من config (prices.products): كل منتج كارت — الصورة، الاسم، 📦 الباكت = كام كيس، والسعر
+          The config products: one card each — picture, name, 📦 bags per packet, the price */}
+      {PRODUCTS.length > 0 && (
         <section className="pr-grid">
+          {PRODUCTS.map((p, i) => {
+            const img = imageOf(PACKAGED.get(p.image) ?? null);
+            return (
+              <article key={p.itemCode} className="pr-card" style={{ animationDelay: `${i * 70}ms` }}>
+                <div className="pr-photo">
+                  {img ? (
+                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                  ) : (
+                    <span className="pr-photo-ph">🔥</span>
+                  )}
+                </div>
+                <div className="pr-info">
+                  <h2 className="pr-name pr-name-big">{p.name}</h2>
+                  <p className="pr-pack">
+                    <b>
+                      📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
+                    </b>
+                    {p.bag && <span className="pr-bag">{p.bag}</span>}
+                  </p>
+                  <b className="pr-price pr-price-big">
+                    <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>
+                  </b>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {/* اللي فاضل من قايمة أسعار ERPNext (3 كيلو) زي ما هو - the rest from the ERPNext price list (3 كيلو) as before */}
+      {/* رسالة "بتتحدث" بس لو مفيش ولا منتج ظاهر - the "updating" note only when no product shows at all */}
+      {!products?.length ? (
+        PRODUCTS.length === 0 && <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>
+      ) : (
+        <section className="pr-grid" style={{ marginTop: 12 }}>
           {products.map((p, i) => (
-            <article key={p.name} className="pr-card" style={{ animationDelay: `${i * 70}ms` }}>
+            <article key={p.name} className="pr-card" style={{ animationDelay: `${(i + PRODUCTS.length) * 70}ms` }}>
               <div className="pr-photo">
                 {(() => {
                   const img = imageOf(p.image);
-                  // أول 3 فوق الشاشة = preload؛ الباقي بيتحمل بدري والـ blur مكانه لحد ما يوصل - the first 3 are preloaded
+                  // الـ blur مكانها لحد ما توصل - the blur stands in until it arrives
                   return img ? (
-                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                    <Image src={img.src} width={img.width} height={img.height} alt={p.name} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
                   ) : (
                     <span className="pr-photo-ph">🔥</span>
                   );
@@ -108,7 +145,7 @@ export default async function PricesPage() {
           <h2 className="pr-section">🛍️ شكاير</h2>
           <section className="pr-grid">
             {SACKS.map((sack, i) => (
-              <article key={`${sack.name}-${sack.price}`} className="pr-card" style={{ animationDelay: `${(i + 5) * 70}ms` }}>
+              <article key={`${sack.name}-${sack.price}`} className="pr-card" style={{ animationDelay: `${(i + PRODUCTS.length + 1) * 70}ms` }}>
                 <div className="pr-photo pr-photo-art" style={{ background: `radial-gradient(circle at 50% 40%, ${sack.accent}44, ${sack.accent}08 70%)` }}>
                   <SackArt accent={sack.accent} id={`s${i}`} />
                 </div>
@@ -134,7 +171,7 @@ export default async function PricesPage() {
         </>
       )}
 
-      {/* 📞 للتواصل والطلبات: كل رقم صف كبير فيه "اتصل" و"واتساب" - each number a big row with call + WhatsApp */}
+      {/* 📞 للتواصل والطلبات: كل رقم صف كبير فيه الزراير بتاعته (call / whatsapp في config) - each number with its buttons */}
       {CONTACTS.length > 0 && (
         <section className="pr-contact">
           <h2 className="pr-contact-title">📞 للتواصل والطلبات</h2>
@@ -145,18 +182,22 @@ export default async function PricesPage() {
                   {c.display}
                 </span>
                 <div className="pr-contact-btns">
-                  <a href={`tel:${c.tel}`} className="pr-btn pr-call" aria-label={`اتصل ${c.display}`}>
-                    📞 اتصل
-                  </a>
-                  <a
-                    href={`https://wa.me/${c.whatsapp}?text=${encodeURIComponent(dashboardConfig.company.whatsappText)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="pr-btn pr-wa"
-                    aria-label={`واتساب ${c.display}`}
-                  >
-                    <WhatsAppIcon /> WhatsApp
-                  </a>
+                  {c.call && (
+                    <a href={`tel:${c.tel}`} className="pr-btn pr-call" aria-label={`اتصل ${c.display}`}>
+                      📞 اتصل
+                    </a>
+                  )}
+                  {c.whatsapp && (
+                    <a
+                      href={`https://wa.me/${c.waNumber}?text=${encodeURIComponent(dashboardConfig.company.whatsappText)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pr-btn pr-wa"
+                      aria-label={`واتساب ${c.display}`}
+                    >
+                      <WhatsAppIcon /> WhatsApp
+                    </a>
+                  )}
                 </div>
               </li>
             ))}

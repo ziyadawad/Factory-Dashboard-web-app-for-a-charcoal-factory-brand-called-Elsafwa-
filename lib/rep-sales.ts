@@ -1204,13 +1204,16 @@ export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unk
 // مفيش أرصدة ولا تكاليف ولا عملاء. The public products & prices page: each product with its photo, size and the packet /
 // full-pack price from the selling price list only — no stock, costs or customers
 export type PublicProduct = { name: string; size: string | null; image: string | null; units: { label: string; rate: number }[] };
+// الأصناف اللي ليها كارت من config (prices.products) بتتشال من هنا (اللي فاضل: 3 كيلو) - items with a config card are
+// left out here (what remains: 3 كيلو)
 export async function publicPriceList(): Promise<PublicProduct[]> {
+  const configured = new Set(dashboardConfig.prices.products.map((p) => p.itemCode));
   const images = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
   const sizes = dashboardConfig.publicPrices.sizes;
   const entries = Object.entries(dashboardConfig.erp.stock.packaged).map(([name, variants]) => {
     const codes = Object.entries(variants)
       .map(([variant, map]) => ({ variant, code: ("itemCodes" in map ? (map.itemCodes as string[]) : [])[0] }))
-      .filter((v): v is { variant: string; code: string } => !!v.code);
+      .filter((v): v is { variant: string; code: string } => !!v.code && !configured.has(v.code));
     return { name, codes };
   });
   const priceMap = await prices(entries.flatMap((e) => e.codes.map((c) => c.code)));
