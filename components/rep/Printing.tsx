@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, FileDown, Printer, Share2, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, forgetPrinter, loadPaper, connectPrinterEarly, loadNativeQr, loadPrintMethod, NativeQrState, PrintBusyError, printQrTest, PrintStats, saveNativeQr, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
+  bluetoothSupported, forgetPrinter, loadPaper, connectPrinterEarly, FastModeError, isBluetoothMethod, isIOS, loadNativeQr, openRawbt, RAWBT_PLAY_URL, RawbtJob, rawbtReceipt, rawbtSmallTest, loadPrintMethod, NativeQrState, PrintBusyError, printQrTest, PrintStats, saveNativeQr, printSmallTest, loadPrinter, needsBluefy, NoPrinterError, PaperWidth, pickPrinter, printNormally,
   printReceipt, PrintMethod, ReceiptFiles, receiptFiles, savePaper, savePrintMethod, SavedPrinter, shareReceiptFiles, ShareResult, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
@@ -87,12 +87,43 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   const [busy, setBusy] = useState(false);
   const [noPrinter, setNoPrinter] = useState(false);
   const [bluefy, setBluefy] = useState(false);
+  const [rawbt, setRawbt] = useState<RawbtJob | null>(null);
   const autoShared = useRef(false);
+  const autoRawbt = useRef(false);
   const busyRef = useRef(false);
   useEffect(() => {
     setBluefy(needsBluefy());
     setMethod(loadPrintMethod());
   }, []);
+  const bt = isBluetoothMethod(method);
+
+  // RawBT: البايتات بتتجهز قبل الضغطة، وبتتبعت لوحدها بعد الحفظ (ولو أندرويد منعها الزرار موجود)
+  // RawBT: the bytes are ready before the tap and sent by themselves after saving (the button stays if Android blocks it)
+  useEffect(() => {
+    if (method !== "rawbt") return;
+    let stopped = false;
+    setRawbt(null);
+    rawbtReceipt(receipt)
+      .then((job) => !stopped && setRawbt(job))
+      .catch((e) => !stopped && setError(`مقدرتش أجهز الفاتورة: ${errText(e)}`));
+    return () => {
+      stopped = true;
+    };
+  }, [method, receipt]);
+  const sendRawbt = useCallback(
+    (job: RawbtJob | null = rawbt) => {
+      if (!job) return;
+      setError(null);
+      setStatus(`اتبعتت لـ RawBT · ${job.bytes.toLocaleString("en-US")} بايت`);
+      openRawbt(job);
+    },
+    [rawbt]
+  );
+  useEffect(() => {
+    if (!autoPrint || method !== "rawbt" || !rawbt || autoRawbt.current) return;
+    autoRawbt.current = true;
+    sendRawbt(rawbt);
+  }, [autoPrint, method, rawbt, sendRawbt]);
 
   // الملف بيتجهز قبل الضغطة (الآيفون والأندرويد لازم share جوه الضغطة على طول) - the file is ready before the tap
   useEffect(() => {
@@ -143,10 +174,15 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     setNoPrinter(false);
     setStatus("بيطبع…");
     try {
-      const st = await printReceipt(receipt);
-      setStatus(`✓ اتطبعت · ${st.seconds} ث · ${st.bytes.toLocaleString("en-US")} بايت · ${st.bands} شريحة · حتة ${st.chunk}`);
+      const st = await printReceipt(receipt, undefined, method === "bt-fast" ? "fast" : "safe");
+      setStatus(`✓ اتطبعت · ${st.seconds} ث · ${st.bytes.toLocaleString("en-US")} بايت · ${st.bands} شريحة · حتة ${st.chunk}${st.mode === "fast" ? " · ⚡" : ""}`);
     } catch (e) {
       if (e instanceof PrintBusyError) return;
+      if (e instanceof FastModeError) {
+        // السريع فشل: نرجع للمضمون على طول - the fast mode failed: back to the reliable one right away
+        savePrintMethod("bt-safe");
+        setMethod("bt-safe");
+      }
       setStatus(null);
       setNoPrinter(e instanceof NoPrinterError && bluetoothSupported());
       setError(e instanceof NoPrinterError ? e.message : `الطباعة فشلت: ${errText(e)}`);
@@ -154,15 +190,18 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       busyRef.current = false;
       setBusy(false);
     }
-  }, [receipt]);
+  }, [receipt, method]);
 
+  const autoThermal = useRef(false);
   useEffect(() => {
-    if (autoPrint && method === "bluetooth" && loadPrinter() && !needsBluefy()) thermal();
-  }, [autoPrint, method, thermal]);
+    if (!autoPrint || !bt || autoThermal.current || !loadPrinter() || needsBluefy()) return;
+    autoThermal.current = true;
+    thermal();
+  }, [autoPrint, bt, thermal]);
   // بلوتوث: وصّل الطابعة وهي الفاتورة بتترسم - Bluetooth: connect while the receipt renders
   useEffect(() => {
-    if (method === "bluetooth" && !needsBluefy()) connectPrinterEarly();
-  }, [method]);
+    if (bt && !needsBluefy()) connectPrinterEarly();
+  }, [bt]);
   // وصّل الطابعة تاني واطبع (ضغطة واحدة؛ Bluefy مش بيفتكر الطابعة بعد ما الصفحة تتقفل) - reconnect and print in one tap
   const reconnect = async () => {
     setError(null);
@@ -203,7 +242,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
         {error && (
           <p className="text-center text-[16px] font-bold text-statusRed">
             {error}{" "}
-            {method === "bluetooth" && (
+            {bt && (
               <button type="button" onClick={onSettings} className="underline underline-offset-4">
                 الإعدادات
               </button>
@@ -211,7 +250,17 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
           </p>
         )}
         {method === "4barcode" && shareButton}
-        {method === "bluetooth" && (
+        {method === "rawbt" && (
+          <>
+            <button type="button" disabled={!rawbt} onClick={() => sendRawbt()} className={`${btn} h-16 text-[21px] bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
+              {rawbt ? "🖨️ اطبع (RawBT)" : "بيجهز الفاتورة…"}
+            </button>
+            <a href={RAWBT_PLAY_URL} target="_blank" rel="noopener noreferrer" className="text-center text-[14px] text-gray-400 underline underline-offset-4">
+              RawBT مش متسطب؟ نزّله من Google Play
+            </a>
+          </>
+        )}
+        {bt && (
           <>
             {noPrinter && (
               <button type="button" disabled={busy} onClick={reconnect} className={`${btn} bg-brandBlue/90 text-white`}>
@@ -222,7 +271,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
               <BluefyGuide />
             ) : (
               <button type="button" disabled={busy} onClick={thermal} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
-                <Printer size={22} /> اطبع (بلوتوث)
+                <Printer size={22} /> {method === "bt-fast" ? "⚡ اطبع (بلوتوث سريع)" : "اطبع (بلوتوث)"}
               </button>
             )}
           </>
@@ -231,7 +280,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
           <button type="button" onClick={() => printNormally(receipt).catch((e) => setError(errText(e)))} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
             <Printer size={20} /> طباعة عادية
           </button>
-          {method === "bluetooth" ? (
+          {method !== "4barcode" ? (
             <button type="button" disabled={!files} onClick={() => share()} className={`${btn} border border-cardBorder bg-card text-gray-100 text-[16px]`}>
               <Share2 size={20} /> 4Barcode
             </button>
@@ -249,10 +298,10 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   );
 }
 
-// الإعدادات: طريقة الطباعة (4Barcode / بلوتوث مباشر) + 🧪 جرّب لكل واحدة، وللبلوتوث: عرض الورق والطابعة
-// Settings: the print method (4Barcode / direct Bluetooth) + 🧪 a test for each; for Bluetooth: paper width and printer
+// الإعدادات: طريقة الطباعة (بلوتوث مضمون / ⚡ بلوتوث سريع / RawBT / 4Barcode) + 🧪 تجربة لكل واحدة، وللبلوتوث: الورق والطابعة
+// Settings: the print method (reliable BT / fast BT / RawBT / 4Barcode) + a test for each; for Bluetooth: paper and printer
 export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; companyName: string; thanks: string }) {
-  const [method, setMethod] = useState<PrintMethod>("4barcode");
+  const [method, setMethod] = useState<PrintMethod>("bt-safe");
   const [paper, setPaper] = useState<PaperWidth>(58);
   const [printer, setPrinter] = useState<SavedPrinter | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -262,14 +311,31 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const [speed, setSpeed] = useState<PrintStats | null>(null);
   const [nativeQr, setNativeQr] = useState<NativeQrState>("unknown");
   const [qrAsked, setQrAsked] = useState(false);
+  const [fastAsked, setFastAsked] = useState(false);
+  const [ios, setIos] = useState(false);
+  const [rawbtTests, setRawbtTests] = useState<{ small: RawbtJob; full: RawbtJob } | null>(null);
   const busyRef = useRef(false);
+  const bt = isBluetoothMethod(method);
   useEffect(() => {
     setMethod(loadPrintMethod());
     setPaper(loadPaper());
     setPrinter(loadPrinter());
     setNativeQr(loadNativeQr());
     setSupport({ bt: bluetoothSupported(), usb: usbSupported(), bluefy: needsBluefy() });
+    setIos(isIOS());
   }, []);
+  // RawBT: ورق التجربة جاهز قبل الضغطة - RawBT: the test jobs are ready before the tap
+  useEffect(() => {
+    if (method !== "rawbt") return;
+    let stopped = false;
+    setRawbtTests(null);
+    Promise.all([rawbtSmallTest(paper), rawbtReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper)])
+      .then(([small, full]) => !stopped && setRawbtTests({ small, full }))
+      .catch((e) => !stopped && setMsg({ ok: false, text: errText(e) }));
+    return () => {
+      stopped = true;
+    };
+  }, [method, paper, rep.name, rep.van, companyName, thanks]);
   // ملف التجربة جاهز قبل الضغطة - the test file is ready before the tap
   useEffect(() => {
     let stopped = false;
@@ -285,6 +351,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
     setMethod(m);
     savePrintMethod(m);
     setMsg(null);
+    setFastAsked(false);
   };
   const pick = async (kind: "bluetooth" | "usb") => {
     setBusy(true);
@@ -306,11 +373,16 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
     setBusy(true);
     setMsg(null);
     if (!small) setSpeed(null);
+    setFastAsked(false);
+    const mode = method === "bt-fast" ? "fast" : "safe";
     try {
-      if (small) await printSmallTest(paper);
-      else setSpeed(await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper));
+      const st = small ? await printSmallTest(paper, mode) : await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper, mode);
+      setSpeed(st);
       setMsg({ ok: true, text: "✓ ورقة التجربة اتبعتت للطابعة" });
+      // ⚡ السريع: المندوب بيأكد إن الورقة طلعت مظبوطة - fast: the rep confirms the paper came out right
+      if (st.mode === "fast") setFastAsked(true);
     } catch (e) {
+      if (e instanceof FastModeError) choose("bt-safe");
       if (!(e instanceof PrintBusyError)) setMsg({ ok: false, text: errText(e) });
     } finally {
       busyRef.current = false;
@@ -348,6 +420,11 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       .then((result) => setMsg(shareMessage(result)))
       .catch((e) => setMsg({ ok: false, text: errText(e) }));
   };
+  const testRawbt = (job: RawbtJob | undefined) => {
+    if (!job) return;
+    setMsg({ ok: true, text: `اتبعتت لـ RawBT · ${job.bytes.toLocaleString("en-US")} بايت` });
+    openRawbt(job);
+  };
   const option = (m: PrintMethod, label: string) => (
     <button
       type="button"
@@ -363,9 +440,35 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
         <h3 className="text-[19px] font-extrabold text-white">طريقة الطباعة</h3>
         <div className="grid grid-cols-2 gap-2">
-          {option("4barcode", "4Barcode (موصى بيه)")}
-          {option("bluetooth", "بلوتوث مباشر")}
+          {option("bt-safe", "بلوتوث مضمون")}
+          {option("bt-fast", "⚡ بلوتوث سريع (تجريبي)")}
+          {!ios && option("rawbt", "RawBT (أندرويد)")}
+          {option("4barcode", "4Barcode (مشاركة)")}
         </div>
+        {method === "bt-fast" && (
+          <p className="text-[14px] leading-[1.7] text-statusAmber">
+            ⚡ تجريبي: اطبع «🧪 اختبار السرعة» الأول. لو الورقة طلعت فيها حروف غريبة اضغط «✗ فيها غلط» ويرجع للمضمون.
+          </p>
+        )}
+        {method === "rawbt" && (
+          <>
+            <p className="text-[15px] leading-[1.7] text-gray-300">
+              RawBT بيطبع على Bluetooth العادي (أسرع). نزّله، وصّل الطابعة من جوه RawBT مرة واحدة، وبعد «حفظ وطباعة» الفاتورة بتروحله لوحدها.
+            </p>
+            <a href={RAWBT_PLAY_URL} target="_blank" rel="noopener noreferrer" className={`${btn} border border-cardBorder bg-background/60 text-gray-100 text-[16px]`}>
+              نزّل RawBT من Google Play
+            </a>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={!rawbtTests} onClick={() => testRawbt(rawbtTests?.small)} className={`${btn} border border-brandOrange/60 bg-brandOrange/10 text-brandOrange text-[16px]`}>
+                🧪 طباعة اختبار
+              </button>
+              <button type="button" disabled={!rawbtTests} onClick={() => testRawbt(rawbtTests?.full)} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[16px]`}>
+                🧪 فاتورة تجربة
+              </button>
+            </div>
+          </>
+        )}
+        {method === "rawbt" && msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
         {method === "4barcode" && (
           <>
             <p className="text-[15px] leading-[1.7] text-gray-300">بعد «حفظ وطباعة» قائمة المشاركة بتفتح: اختار 4Barcode واطبع.</p>
@@ -377,8 +480,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
         {method === "4barcode" && msg && <p className={`text-[16px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
       </section>
 
-      {method === "bluetooth" && (
-        <>
+      {(bt || method === "rawbt") && (
           <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
             <h3 className="text-[19px] font-extrabold text-white">عرض الورق</h3>
             <div className="grid grid-cols-2 gap-2">
@@ -394,7 +496,10 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
               ))}
             </div>
           </section>
+      )}
 
+      {bt && (
+        <>
           <section className="rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3">
             <h3 className="text-[19px] font-extrabold text-white">الطابعة</h3>
             <p className="text-[16px] text-gray-300">
@@ -414,7 +519,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
               <BluefyGuide />
             ) : (
               <p className="rounded-xl bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">
-                الـ Bluetooth شغال على Chrome أندرويد بس (مش آيفون). استخدم 4Barcode.
+                الـ Bluetooth المباشر شغال على Chrome أندرويد (أو Bluefy على الآيفون). استخدم RawBT أو 4Barcode.
               </p>
             )}
             {support.usb && (
@@ -454,9 +559,25 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
                 </div>
               </div>
             )}
+            {/* ⚡ السريع: الورقة طلعت مظبوطة؟ ✗ = يرجع للمضمون - fast: did it print right? ✗ = back to the reliable mode */}
+            {fastAsked && (
+              <div className="flex flex-col gap-2 rounded-xl border border-brandOrange/50 bg-brandOrange/10 p-3">
+                <p className="text-[16px] font-bold text-white">الورقة طلعت مظبوطة (من غير حروف غريبة)؟</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => (setFastAsked(false), setMsg({ ok: true, text: "✓ تمام — ⚡ السريع شغال" }))} className={`${btn} bg-statusGreen/90 text-black text-[16px]`}>
+                    ✓ مظبوطة
+                  </button>
+                  <button type="button" onClick={() => (choose("bt-safe"), setMsg({ ok: true, text: "رجعنا للبلوتوث المضمون" }))} className={`${btn} border border-statusRed/60 bg-statusRed/10 text-statusRed text-[16px]`}>
+                    ✗ فيها غلط
+                  </button>
+                </div>
+              </div>
+            )}
             {/* نتيجة اختبار السرعة - the speed test result */}
             {speed && (
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[15px] text-gray-300">
+                <span>الطريقة</span>
+                <b className="text-white">{speed.mode === "fast" ? "⚡ سريع" : "مضمون"}</b>
                 <span>الوقت</span>
                 <b className="font-numbers text-white">{speed.seconds} ث</b>
                 <span>البايتات</span>

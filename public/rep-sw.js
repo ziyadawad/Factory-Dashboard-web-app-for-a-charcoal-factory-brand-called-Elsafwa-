@@ -2,8 +2,8 @@
 // الـ API عمره ما بيتكاش (الأرصدة والأسعار لازم تبقى حية)
 // Rep app service worker: "Add to Home screen" + the page shell and images open offline (the queue lives in IndexedDB).
 // The API is never cached (stock and prices must be live)
-const CACHE = "rep-shell-v1";
-const SHELL = ["/rep", "/rep/manifest.webmanifest", "/rep/logo-round.png", "/rep/icon-192.png", "/brand/logo-round.png"];
+const CACHE = "rep-shell-v2";
+const SHELL = ["/rep", "/rep/manifest.webmanifest", "/rep/logo-round.png", "/rep/icon-192.png", "/brand/logo-round.png", "/rep/fonts/receipt-cairo-arabic.woff2", "/rep/fonts/receipt-cairo-latin.woff2"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL).catch(() => {})).then(() => self.skipWaiting()));
