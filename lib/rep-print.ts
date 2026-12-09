@@ -895,8 +895,8 @@ export async function printQrTest(paper: PaperWidth = loadPaper()): Promise<Prin
   const W = dotsFor(paper);
   const s = W / 384;
   const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
-  const module = Math.max(3, Math.min(16, Math.round((200 * (W / dotsFor(paper))) / qr.modules.size)));
-  const height = module * qr.modules.size;
+  const cell = Math.max(3, Math.min(16, Math.round((200 * (W / dotsFor(paper))) / qr.modules.size)));
+  const height = cell * qr.modules.size;
   const big = document.createElement("canvas");
   big.width = W;
   big.height = Math.round(160 * s) + height;
@@ -911,7 +911,7 @@ export async function printQrTest(paper: PaperWidth = loadPaper()): Promise<Prin
   c.font = `800 ${Math.round(26 * s)}px ${FONT}`;
   c.fillText("اختبار QR الطابعة", W / 2, y);
   y += Math.round(26 * s * 1.6);
-  const slot: QrSlot = { top: y, height, data: dashboardConfig.publicPrices.url, module };
+  const slot: QrSlot = { top: y, height, data: dashboardConfig.publicPrices.url, module: cell };
   y += height + Math.round(10 * s);
   c.font = `700 ${Math.round(20 * s)}px ${FONT}`;
   c.fillText("لو شايف QR فوق اضغط ✓ طلع", W / 2, y);
