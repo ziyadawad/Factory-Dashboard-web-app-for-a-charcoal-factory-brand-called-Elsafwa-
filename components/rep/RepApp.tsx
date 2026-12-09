@@ -119,8 +119,8 @@ export default function RepApp() {
     });
   }, []);
 
-  // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل دقيقتين، وبعد كل فاتورة
-  // Pending transfers (the tab badge): on open, every 2 minutes and after each invoice
+  // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل 60 ثانية، لما يرجع قدام، وبعد كل فاتورة
+  // Pending transfers (the tab badge): on open, every 60 s, when the app comes back to the foreground, after each invoice
   const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
   const loadTransfers = useCallback(async () => {
     try {
@@ -131,8 +131,15 @@ export default function RepApp() {
   }, []);
   useEffect(() => {
     loadTransfers();
-    const id = setInterval(loadTransfers, 120_000);
-    return () => clearInterval(id);
+    const id = setInterval(() => document.visibilityState === "visible" && loadTransfers(), 60_000);
+    const onShow = () => document.visibilityState === "visible" && loadTransfers();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
   }, [loadTransfers]);
 
   const loadOptions = useCallback(async () => {

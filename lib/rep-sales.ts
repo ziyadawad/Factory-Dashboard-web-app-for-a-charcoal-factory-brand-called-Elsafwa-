@@ -665,6 +665,8 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
 }
 
 const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
+// علامة Payment Entry اتعملت من تأكيد تحويل آجل (approveTransfer) - the marker of a PE made by confirming a later transfer
+const TRANSFER_MARK = /\[rep-transfer:\d+:\d+\]/;
 
 // المحفظة / الحساب اللي اتختار، ولو فيه مشكلة رسالة واضحة باسمه - the chosen target, or a clear error naming it
 async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unknown): Promise<{ method: RepPayMethod; target: RepPayTarget }> {
@@ -1001,10 +1003,10 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   const outstanding = money(num(inv.outstanding_amount));
   const [balance, payments, pendingTransfer] = await Promise.all([
     customerBalance(String(inv.customer)).catch(() => null),
-    listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; amount: number }>({
+    listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; remarks: string | null; amount: number }>({
       doctype: "Payment Entry",
       filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "=", name]],
-      fields: ["name", "mode_of_payment", "paid_to", "reference_no", "sum(`tabPayment Entry Reference`.allocated_amount) as amount"],
+      fields: ["name", "mode_of_payment", "paid_to", "reference_no", "remarks", "sum(`tabPayment Entry Reference`.allocated_amount) as amount"],
       group_by: "name",
       order_by: "creation asc",
     }).catch(() => []),
@@ -1017,8 +1019,10 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
     return w ? `${w.kind === "bank" ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${w.label}` : null;
   };
+  // ⏳ تحويل آجل اتأكد (Payment Entry من الداشبورد) - a confirmed later transfer (a Payment Entry from the dashboard)
+  const viaTransfer = (remarks: string | null) => (TRANSFER_MARK.test(remarks ?? "") ? "تحويل — اتأكد · " : "");
   const paymentMethod = payments
-    .map((p) => [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "))
+    .map((p) => viaTransfer(p.remarks) + [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "))
     .filter(Boolean)
     .join(" + ");
   return {
@@ -1051,7 +1055,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     payments: payments.map((p) => {
       const number = setup && p.paid_to ? Array.from(setup.accounts).find(([, n]) => n === p.paid_to)?.[0] : undefined;
       return {
-        text: [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "),
+        text: viaTransfer(p.remarks) + [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "),
         amount: money(num(p.amount)),
         numbers: dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [],
       };
@@ -1148,10 +1152,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const PER = "`tabPayment Entry Reference`";
   const [pays, comments, setup] = names.length
     ? await Promise.all([
-        listAs<{ ref: string; mode_of_payment: string | null; paid_to: string | null; amount: number }>({
+        listAs<{ ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]],
-          fields: [`${PER}.reference_name as ref`, "mode_of_payment", "paid_to", `sum(${PER}.allocated_amount) as amount`],
+          fields: [`${PER}.reference_name as ref`, "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         }).catch(() => []),
         listAs<{ reference_name: string; content: string }>({
@@ -1170,7 +1174,9 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
     return w ? `${w.kind === "bank" ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${w.label}` : mode ? METHOD_LABEL.cash : "دفعة";
   };
   const payOf = new Map<string, { text: string; amount: number }[]>();
-  for (const p of pays) payOf.set(p.ref, [...(payOf.get(p.ref) ?? []), { text: labelOf(p.paid_to, p.mode_of_payment), amount: money(num(p.amount)) }]);
+  // تحويل آجل اتأكد: "تحويل — اتأكد" - a confirmed later transfer
+  for (const p of pays)
+    payOf.set(p.ref, [...(payOf.get(p.ref) ?? []), { text: TRANSFER_MARK.test(p.remarks ?? "") ? "تحويل — اتأكد" : labelOf(p.paid_to, p.mode_of_payment), amount: money(num(p.amount)) }]);
   const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
   return rows.map((r) => {
     const total = money(num(r.rounded_total) || num(r.grand_total));
@@ -1313,7 +1319,9 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
 // المندوب: تحويلاته المفتوحة + اللي اتقفلت آخر 7 أيام (من غير مسار الصورة) - the rep: his open transfers + closed in 7 days
 export async function repTransfers(rep: RepConfig): Promise<RepTransfer[]> {
   if (!transferStoreAvailable()) throw new RepError("التحويلات مش متاحة دلوقتي (قاعدة البيانات مش متوصلة)", 503);
-  const list = (await listTransfers(rep.id)) ?? [];
+  // اللي لسه محتاجة حاجة بس (مستني / مستني تأكيد / رجع): اللي اتأكد بيختفي على طول ويبان في تفاصيل الفاتورة بس
+  // Only those still needing action (pending / awaiting confirmation / sent back): confirmed ones disappear at once
+  const list = ((await listTransfers(rep.id, 0)) ?? []).filter((t) => t.status === "pending" || t.status === "submitted_by_rep" || t.status === "approving");
   return list.map((t) => ({ ...t, submission: t.submission ? { ...t.submission, photo: t.submission.photo ? "yes" : null } : null }));
 }
 

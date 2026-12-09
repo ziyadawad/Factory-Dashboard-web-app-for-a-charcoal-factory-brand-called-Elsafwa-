@@ -13,8 +13,11 @@ import { repFetch } from "./api";
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const left = (t: RepTransfer) => Math.max(0, Math.round((t.expected - t.received) * 100) / 100);
 const isOpen = (t: RepTransfer) => t.status === "pending";
-// عدد اللي لسه المندوب لازم يعمل فيها حاجة (الشارة على التاب) - how many still need the rep (the tab badge)
-export const openCount = (list: RepTransfer[] | null) => (list ?? []).filter(isOpen).length;
+// اللي لسه محتاجة حاجة: مستني / مستني تأكيد الإدارة / رجع (❌ موصلش). اللي اتأكد مش بيظهر هنا خالص
+// Still needing action: pending / awaiting confirmation / sent back. Confirmed ones never show here
+const needsAction = (t: RepTransfer) => t.status === "pending" || t.status === "submitted_by_rep" || t.status === "approving";
+// الشارة على التاب = عدد اللي في اللستة - the tab badge = the number of items in the list
+export const openCount = (list: RepTransfer[] | null) => (list ?? []).filter(needsAction).length;
 
 function ago(iso: string, now: number): string {
   const min = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
@@ -94,7 +97,7 @@ function SubmitForm({ t, options, onDone, onClose }: { t: RepTransfer; options: 
             المستني: <b className="font-numbers text-sky-300">{money(left(t))}</b> ج.م
           </span>
         </p>
-        {t.rejectReason && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[14px] font-bold text-statusRed">❌ الإدارة: {t.rejectReason}</p>}
+        {t.rejectReason && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[14px] font-bold text-statusRed">❌ موصلش — {t.rejectReason}</p>}
 
         <label className="flex flex-col gap-1">
           <span className="text-[15px] font-bold text-gray-300">المبلغ اللي وصل (ممكن جزء)</span>
@@ -217,10 +220,11 @@ export default function MyTransfers({ options, list, onReload }: { options: RepO
     await onReload().finally(() => setLoading(false));
   }, [onReload]);
 
-  const items = list ?? [];
-  const waiting = items.filter((t) => t.status === "pending");
+  const items = (list ?? []).filter(needsAction);
+  // اللي رجع (❌ موصلش) الأول، وبعدين المستني، وبعدين اللي اتبعت للإدارة - sent back first, then pending, then submitted
+  const back = items.filter((t) => t.status === "pending" && t.rejectReason);
+  const waiting = items.filter((t) => t.status === "pending" && !t.rejectReason);
   const sent = items.filter((t) => t.status === "submitted_by_rep" || t.status === "approving");
-  const done = items.filter((t) => t.status === "approved");
 
   const card = (t: RepTransfer) => {
     const late = t.status === "pending" && now - Date.parse(t.createdAt) > 24 * 3600_000;
@@ -234,22 +238,21 @@ export default function MyTransfers({ options, list, onReload }: { options: RepO
       >
         <span className="flex items-center gap-2">
           <span className="flex-1 min-w-0 truncate text-[18px] font-extrabold text-white">{t.customer}</span>
-          <b className="font-numbers text-[20px] text-sky-300">{money(t.status === "approved" ? t.received : left(t))}</b>
+          <b className="font-numbers text-[20px] text-sky-300">{money(left(t))}</b>
           <span className="text-[13px] text-gray-400">ج.م</span>
         </span>
         <span className="flex items-center gap-2 text-[14px] text-gray-400">
           <span dir="ltr" className="font-numbers">{t.invoice}</span>
           <span className={late ? "font-bold text-statusRed" : ""}>· {ago(t.createdAt, now)}</span>
-          {t.received > 0 && t.status !== "approved" && <span className="text-statusGreen">· ✅ اتأكد {money(t.received)}</span>}
+          {t.received > 0 && <span className="text-statusGreen">· ✅ اتأكد {money(t.received)}</span>}
         </span>
-        {t.status === "pending" && t.rejectReason && <span className="text-[14px] font-bold text-statusRed">❌ الإدارة: {t.rejectReason}</span>}
-        {t.status === "pending" && <span className="text-[14px] font-bold text-brandOrange">اضغط لما يوصل ←</span>}
+        {t.status === "pending" && t.rejectReason && <span className="text-[14px] font-bold text-statusRed">❌ موصلش — {t.rejectReason}</span>}
+        {t.status === "pending" && <span className="text-[14px] font-bold text-brandOrange">{t.rejectReason ? "اضغط وابعت تاني ←" : "اضغط لما يوصل ←"}</span>}
         {(t.status === "submitted_by_rep" || t.status === "approving") && (
           <span className="text-[14px] font-bold text-statusAmber">
             ⏳ مستني تأكيد الإدارة{t.submission ? ` · ${money(t.submission.amount)} على ${t.submission.targetLabel}` : ""}
           </span>
         )}
-        {t.status === "approved" && <span className="text-[14px] font-bold text-statusGreen">✅ اتأكد</span>}
       </button>
     );
   };
@@ -264,12 +267,11 @@ export default function MyTransfers({ options, list, onReload }: { options: RepO
       </div>
       {toast && <p className="rounded-xl border border-statusGreen/50 bg-statusGreen/10 px-3 py-2 text-[15px] font-bold text-statusGreen">{toast}</p>}
       {list === null && <p className="py-10 text-center text-gray-500">جاري التحميل…</p>}
-      {list !== null && items.length === 0 && <p className="py-10 text-center text-gray-500">مفيش تحويلات مستنية 👌</p>}
+      {list !== null && items.length === 0 && <p className="py-10 text-center text-[17px] font-bold text-statusGreen">✅ مفيش تحويلات مستنية</p>}
+      {back.map(card)}
       {waiting.map(card)}
       {sent.length > 0 && <p className="pt-2 text-[15px] font-bold text-gray-400">اتبعتت للإدارة</p>}
       {sent.map(card)}
-      {done.length > 0 && <p className="pt-2 text-[15px] font-bold text-gray-400">اتأكدت (آخر 7 أيام)</p>}
-      {done.map(card)}
       {open && options && (
         <SubmitForm
           t={open}
