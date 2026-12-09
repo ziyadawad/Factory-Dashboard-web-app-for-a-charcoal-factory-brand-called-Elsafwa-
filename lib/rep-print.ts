@@ -22,9 +22,10 @@ export const dotsFor = (paper: PaperWidth) => (paper === 80 ? 576 : 384);
 
 export function loadPaper(): PaperWidth {
   try {
-    return window.localStorage.getItem(PAPER_KEY) === "80" ? 80 : 58;
+    // الافتراضي 80 مم - 80 mm by default
+    return window.localStorage.getItem(PAPER_KEY) === "58" ? 58 : 80;
   } catch {
-    return 58;
+    return 80;
   }
 }
 export function savePaper(paper: PaperWidth) {
@@ -354,7 +355,7 @@ async function sendFast(bytes: Uint8Array, stats: PrintStats) {
       stats.writes++;
     }
   } catch (error) {
-    throw new FastModeError(`الطباعة السريعة فشلت (${error instanceof Error ? error.message : error}) — رجعنا للبلوتوث المضمون، اطبع تاني`);
+    throw new FastModeError(`الطباعة اتقطعت (${error instanceof Error ? error.message : error}) — اطبع تاني`);
   }
 }
 
@@ -417,53 +418,7 @@ function finish(big: HTMLCanvasElement, y: number): HTMLCanvasElement {
   return out;
 }
 
-// 🧪 طباعة اختبار قصيرة: عنوان + 3 سطور عربي + مربع رفيع + QR صغير (تقارن بيها طريقتين الإرسال من غير ورق كتير)
-// A short test: a title, 3 Arabic lines, a thin box and a small QR (to compare both send modes without much paper)
-export async function renderSmallTest(paper: PaperWidth): Promise<HTMLCanvasElement> {
-  await fontsReady();
-  const W = dotsFor(paper);
-  const s = W / 384;
-  const M = Math.round(10 * s);
-  const big = document.createElement("canvas");
-  big.width = W;
-  big.height = Math.round(520 * s);
-  const c = big.getContext("2d")!;
-  c.fillStyle = "#fff";
-  c.fillRect(0, 0, W, big.height);
-  c.fillStyle = "#000";
-  c.direction = "rtl";
-  c.textBaseline = "top";
-  c.textAlign = "center";
-  let y = M;
-  c.font = `800 ${Math.round(28 * s)}px ${FONT}`;
-  c.fillText("طباعة اختبار", W / 2, y);
-  y += Math.round(28 * s * 1.5);
-  // 3 سطور جوه مربع رفيع - 3 lines inside a thin box
-  const boxTop = y;
-  y += Math.round(8 * s);
-  for (const text of ["مصنع الصفوة للفحم", "فاتورة رقم ١٢٣٤٥ — 12345", "الإجمالي: ٨٧١ جنيه — شكراً لتعاملكم"]) {
-    c.font = `700 ${Math.round(21 * s)}px ${FONT}`;
-    c.fillText(text, W / 2, y, W - 2 * M - Math.round(12 * s));
-    y += Math.round(21 * s * 1.5);
-  }
-  y += Math.round(4 * s);
-  const t = Math.max(2, Math.round(2 * s)); // خط رفيع (2–3 نقط) - a thin line (2–3 dots)
-  c.fillRect(M, boxTop, W - 2 * M, t);
-  c.fillRect(M, y, W - 2 * M, t);
-  c.fillRect(M, boxTop, t, y - boxTop + t);
-  c.fillRect(W - M - t, boxTop, t, y - boxTop + t);
-  y += t + Math.round(12 * s);
-  // QR صغير (~15 مم) - a small QR (~15 mm)
-  const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
-  const n = qr.modules.size;
-  const cell = Math.max(3, Math.round((120 * (W / dotsFor(paper))) / n));
-  const qx = Math.round((W - cell * n) / 2);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
-  y += cell * n + Math.round(8 * s);
-  return finish(big, y);
-}
-
-// صورة (اللوجو) بمقاس معين أبيض وأسود صافي (threshold) - an image (the logo) at a size, plain black and white (threshold)
+// اللوجو أبيض وأسود صافي بالمقاس - the logo as plain 1-bit at its size
 function oneBit(img: HTMLImageElement, size: number): HTMLCanvasElement {
   const out = document.createElement("canvas");
   out.width = out.height = size;
@@ -486,157 +441,160 @@ function oneBit(img: HTMLImageElement, size: number): HTMLCanvasElement {
 // width = عرض تاني للصورة (ملف 4Barcode بدقة أعلى)؛ من غيره = نقط الطابعة بالظبط (البلوتوث)
 // width = another image width (the sharper 4Barcode file); without it = the printer's exact dots (Bluetooth)
 // nativeQr = مكان الـ QR بيفضل أبيض والطابعة هي اللي بترسمه (GS ( k) - the QR slot stays white; the printer draws it
-export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: number, opts: { nativeQr?: boolean } = {}): Promise<HTMLCanvasElement> {
+//
+// كل سطر كلام ليه ارتفاع ثابت: max(حجم الخط × 1.6، الحبر الحقيقي للخط فوق وتحت خط الأساس) + 6 نقط فاصل، والعنوان والرقم
+// في نفس السطر على نفس خط الأساس. الخطوط الفاصلة ليها 12 نقطة فوق و12 تحت فعمرها ما بتقطع كلام. القياس من الخط نفسه
+// (Cairo من جوه الأبلكيشن) فالنتيجة نفسها على أندرويد وآيفون
+// Every text row has a fixed height: max(size × 1.6, the font's real ink above + below the baseline) + a 6-dot gap; the
+// label and the number in a row share one baseline. Separators get 12 dots above and below so they never cross text.
+// Measured from the bundled Cairo itself, so the result is identical on Android and iPhone
+export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { nativeQr?: boolean } = {}): Promise<HTMLCanvasElement> {
   await fontsReady();
-  const W = width ?? dotsFor(paper);
+  const W = dotsFor(paper);
   const s = W / 384; // المقاس على 58mm - sizes are tuned for 58 mm
+  const u = W / 576; // نقط الطابعة على 80mm (6 نقط فاصل، 12 حوالين الخط) - printer dots at 80 mm (6-dot gap, 12 around lines)
   const M = Math.round(10 * s);
   const big = document.createElement("canvas");
   big.width = W;
-  big.height = Math.round(1.25 * 2300 * s + r.items.length * 90 * s + (r.payments?.length ?? 0) * 90 * s + (r.customerAddress?.length ?? 0) * 2 * s);
+  big.height = Math.round(1.6 * 2300 * s + r.items.length * 140 * s + (r.payments?.length ?? 0) * 200 * s + (r.customerAddress?.length ?? 0) * 3 * s);
   const c = big.getContext("2d")!;
   c.fillStyle = "#fff";
   c.fillRect(0, 0, W, big.height);
   c.fillStyle = "#000";
   c.direction = "rtl";
-  // نفس الرسمة على كل الموبايلات: مقاسات ثابتة بالبكسل (+8%)، والكلام بيترسم على خط الأساس (alphabetic) على بعد ثابت من
-  // أعلى السطر بدل "top" (كروم وسفاري بيحسبوه مختلف)، ومسافة السطر ≥ 1.5 × حجم الخط
-  // The same drawing on every phone: fixed px sizes (+8%), text drawn on the alphabetic baseline at a fixed offset from
-  // the row top instead of "top" (Chrome and Safari compute it differently), line height ≥ 1.5 × the font size
-  const K = 1.08;
-  const ASCENT = 1.02; // خط الأساس تحت أعلى السطر بـ 1.02 × حجم الخط - the baseline sits 1.02 × size under the row top
   c.textBaseline = "alphabetic";
-  let curPx = 20;
-  const rawFill = c.fillText.bind(c);
-  const fillText = (text: string, x: number, top: number, maxW?: number) =>
-    maxW === undefined ? rawFill(text, x, top + Math.round(curPx * ASCENT)) : rawFill(text, x, top + Math.round(curPx * ASCENT), Math.max(1, maxW));
-  // طول السطر: حجم الخط × المعامل - a row height: the font size × the factor
-  const lh = (px: number, f: number) => Math.round(px * s * K * f);
+  const K = 1.08; // +8%
+  const GAP = Math.round(6 * u);
+  const LINE_PAD = Math.round(12 * u);
   let y = M;
+
   // الخط تقيل دايما (700 / 800) عشان يطلع أسود مليان - always a heavy weight so it prints solid black
-  const font = (px: number, weight = 400) => {
-    curPx = Math.round(px * s * K);
-    c.font = `${weight >= 800 ? 800 : 700} ${curPx}px ${FONT}`;
+  const fontOf = (px: number, weight = 400) => `${weight >= 800 ? 800 : 700} ${Math.round(px * s * K)}px ${FONT}`;
+  // الحبر الحقيقي للخط فوق وتحت خط الأساس (أطول حروف عربي وأرقام وإنجليزي) - the font's real ink above / below the baseline
+  const PROBE = "أإآلطظكـجيعغقژپ0123456789TESTgjy()";
+  const metrics = new Map<string, { asc: number; desc: number }>();
+  const ink = (px: number, weight = 400) => {
+    const f = fontOf(px, weight);
+    let m = metrics.get(f);
+    if (!m) {
+      c.font = f;
+      const t = c.measureText(PROBE);
+      m = { asc: Math.ceil(t.actualBoundingBoxAscent), desc: Math.ceil(t.actualBoundingBoxDescent) };
+      metrics.set(f, m);
+    }
+    return m;
   };
-  const line = (thick = 2) => {
-    y += Math.round(3 * s);
-    c.fillRect(M, y, W - 2 * M, Math.max(1, Math.round(thick * s)));
-    y += Math.round(12 * s);
-  };
-  // الكلام لو أعرض من المكان بيتصغر هو بس (maxWidth) - text wider than its room is narrowed on its own (maxWidth)
-  const center = (text: string, px: number, weight = 400) => {
-    font(px, weight);
-    c.textAlign = "center";
-    fillText(text, W / 2, y, W - 2 * M);
-    y += lh(px, 1.6);
-  };
-  // سطر: عنوان يمين وقيمة شمال - a row: label right, value left
-  const row = (label: string, value: string, px = 20, weight = 400) => {
-    font(px, weight);
-    // الكلام مايدخلش على الرقم (ورق 58 مم) - the label never runs into the number (58 mm paper)
-    const valueW = Math.min(c.measureText(value).width, (W - 2 * M) * 0.6);
-    c.textAlign = "right";
-    fillText(label, W - M, y, Math.max(40, W - 2 * M - valueW - 12 * s));
-    c.direction = "ltr";
-    c.textAlign = "left";
-    fillText(value, M, y, (W - 2 * M) * 0.6);
+  type Cell = { text: string; px: number; weight?: number; x: number; align: CanvasTextAlign; ltr?: boolean; maxW?: number };
+  // سطر واحد: كل الخانات على نفس خط الأساس، وبعدين ننزل ارتفاع السطر + الفاصل - one row: every cell on one baseline
+  const textRow = (cells: Cell[]) => {
+    let asc = 0;
+    let desc = 0;
+    let minH = 0;
+    for (const cell of cells) {
+      const m = ink(cell.px, cell.weight);
+      asc = Math.max(asc, m.asc);
+      desc = Math.max(desc, m.desc);
+      minH = Math.max(minH, Math.round(cell.px * s * K * 1.6));
+    }
+    const h = Math.max(minH, asc + desc);
+    const baseline = y + Math.round((h - (asc + desc)) / 2) + asc;
+    for (const cell of cells) {
+      if (!cell.text) continue;
+      c.font = fontOf(cell.px, cell.weight);
+      c.direction = cell.ltr ? "ltr" : "rtl";
+      c.textAlign = cell.align;
+      if (cell.maxW !== undefined) c.fillText(cell.text, cell.x, baseline, Math.max(1, cell.maxW));
+      else c.fillText(cell.text, cell.x, baseline);
+    }
     c.direction = "rtl";
-    y += lh(px, 1.6);
+    y += h + GAP;
+  };
+  const measure = (text: string, px: number, weight = 400) => {
+    c.font = fontOf(px, weight);
+    return c.measureText(text).width;
+  };
+  // الكلام الطويل بيكمل في سطور بعرض معين - long text wrapped to a width
+  const wrap = (text: string, px: number, weight: number, firstW: number, restW = firstW) => {
+    const out: string[] = [];
+    let cur = "";
+    for (const w of text.split(/\s+/).filter(Boolean)) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (measure(next, px, weight) > (out.length ? restW : firstW) && cur) {
+        out.push(cur);
+        cur = w;
+      } else cur = next;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [""];
+  };
+  // خط فاصل: 12 نقطة فوق و12 تحت - a separator: 12 dots above and below
+  const line = (thick = 2) => {
+    y += LINE_PAD - GAP; // السطر اللي فوق ساب 6 خلاص - the row above already left its 6-dot gap
+    c.fillRect(M, y, W - 2 * M, Math.max(1, Math.round(thick * s)));
+    y += Math.max(1, Math.round(thick * s)) + LINE_PAD;
+  };
+  const center = (text: string, px: number, weight = 400, ltr = false) =>
+    textRow([{ text, px, weight, x: W / 2, align: "center", ltr, maxW: W - 2 * M }]);
+  // سطر: عنوان يمين وقيمة شمال على نفس خط الأساس (الكلام مايدخلش على الرقم) - a row: label right, value left, one baseline
+  const row = (label: string, value: string, px = 20, weight = 400, valueWeight = weight) => {
+    const valueW = Math.min(measure(value, px, valueWeight), (W - 2 * M) * 0.6);
+    textRow([
+      { text: label, px, weight, x: W - M, align: "right", maxW: Math.max(40, W - 2 * M - valueW - 12 * s) },
+      { text: value, px, weight: valueWeight, x: M, align: "left", ltr: true, maxW: (W - 2 * M) * 0.6 },
+    ]);
+  };
+  // سطر كلام لوحده يمين (بيكمل في سطور لو طويل) - a right-aligned line of its own (wraps when long)
+  const para = (text: string, px: number, weight = 400) => {
+    for (const l of wrap(text, px, weight, W - 2 * M)) textRow([{ text: l, px, weight, x: W - M, align: "right", maxW: W - 2 * M }]);
+  };
+  // شريط أسود بكلام أبيض (مؤقتة / نسخة) - a black band with white text (temporary / copy)
+  const band = (text: string, px: number) => {
+    const m = ink(px, 800);
+    const h = m.asc + m.desc + Math.round(16 * u);
+    c.fillRect(M, y, W - 2 * M, h);
+    c.fillStyle = "#fff";
+    c.font = fontOf(px, 800);
+    c.textAlign = "center";
+    c.fillText(text, W / 2, y + Math.round(8 * u) + m.asc, W - 2 * M);
+    c.fillStyle = "#000";
+    y += h + LINE_PAD;
   };
 
   const img = await logo();
   if (img) {
     // للطابعة: اللوجو بحد أقصى 160 نقطة وأبيض وأسود صافي (من غير تنقيط) - for the printer: at most 160 dots, plain 1-bit
-    const size = width ? Math.round(110 * s) : Math.min(160, Math.round(110 * s));
-    if (width) c.drawImage(img, (W - size) / 2, y, size, size);
-    else c.drawImage(oneBit(img, size), Math.round((W - size) / 2), y);
-    y += size + Math.round(6 * s);
+    const size = Math.min(160, Math.round(110 * s));
+    c.drawImage(oneBit(img, size), Math.round((W - size) / 2), y);
+    y += size + Math.round(8 * u);
   }
   center(r.companyName, 26, 800);
-  if (r.temporary) {
-    // فاتورة مؤقتة: شريط أسود بكلام أبيض - a temporary invoice: a black band with white text
-    const h = Math.round(50 * s);
-    c.fillRect(M, y, W - 2 * M, h);
-    c.fillStyle = "#fff";
-    font(20, 800);
-    c.textAlign = "center";
-    fillText("فاتورة مؤقتة — لسه ما اتسجلتش", W / 2, y + Math.round(6 * s));
-    c.fillStyle = "#000";
-    y += h + Math.round(8 * s);
-  }
+  if (r.temporary) band("فاتورة مؤقتة — لسه ما اتسجلتش", 20);
   if (r.cancelled) center("— ملغية —", 24, 800);
-  if (r.copy) {
-    // 🖨️ إعادة طباعة: "نسخة" في شريط أسود - a reprint: "نسخة" in a black band
-    const h = Math.round(48 * s);
-    c.fillRect(M, y, W - 2 * M, h);
-    c.fillStyle = "#fff";
-    font(22, 800);
-    c.textAlign = "center";
-    fillText("— نسخة —", W / 2, y + Math.round(4 * s));
-    c.fillStyle = "#000";
-    y += h + Math.round(8 * s);
-  }
+  if (r.copy) band("— نسخة —", 22);
   line();
-  center(`فاتورة رقم`, 18);
-  font(22, 800);
-  c.direction = "ltr";
-  c.textAlign = "center";
-  fillText(r.name, W / 2, y);
-  c.direction = "rtl";
-  y += lh(22, 1.6);
+  center("فاتورة رقم", 18);
+  center(r.name, 22, 800, true);
   row("التاريخ", `${r.date}  ${formatTime12(r.time, true)}`, 19);
-  row("المندوب", "", 19);
-  y -= lh(19, 1.6);
-  font(19);
-  const repLabelW = c.measureText("المندوب").width;
-  font(19, 800);
-  c.textAlign = "left";
-  fillText(`${r.repName} — ${r.van}`, M, y, W - 2 * M - repLabelW - Math.round(12 * s));
-  y += lh(19, 1.6);
-  // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر 1.3×، والطويل بيكمل تحته بعرض الورقة)، والعنوان تحته بالمقاس العادي
-  // The customer: the name on the SAME row as «العميل:» (bold, 1.3×; a long one continues full width below), the
-  // address under it in the normal size
-  font(19);
-  c.textAlign = "right";
-  fillText("العميل:", W - M, y + Math.round(5 * s));
-  const nameX = W - M - c.measureText("العميل:").width - Math.round(8 * s);
-  const nameMax = nameX - M;
-  font(25, 800);
-  const nameLines: string[] = [];
+  row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
+  // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر)، والطويل بيكمل تحته بعرض الورقة، والعنوان تحته
+  // The customer: the name on the SAME row as «العميل:» (bold, bigger); a long one continues full width below; then the address
   {
-    let cur = "";
-    for (const w of (r.customerName || "—").split(/\s+/)) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (c.measureText(next).width > (nameLines.length ? W - 2 * M : nameMax) && cur) {
-        nameLines.push(cur);
-        cur = w;
-      } else cur = next;
-    }
-    if (cur) nameLines.push(cur);
-  }
-  const shown = nameLines.length > 3 ? [...nameLines.slice(0, 2), nameLines.slice(2).join(" ")] : nameLines;
-  shown.forEach((l, k) => {
-    fillText(l, k === 0 ? nameX : W - M, y, k === 0 ? nameMax : W - 2 * M);
-    y += lh(25, 1.5);
-  });
-  // العنوان تحت الاسم (بيكمل في سطور) - the address under the name (wraps)
-  if (r.customerAddress) {
-    font(17);
-    c.textAlign = "right";
-    let cur = "";
-    for (const w of r.customerAddress.split(" ")) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (c.measureText(next).width > W - 2 * M && cur) {
-        fillText(cur, W - M, y);
-        y += lh(17, 1.55);
-        cur = w;
-      } else cur = next;
-    }
-    if (cur) {
-      fillText(cur, W - M, y);
-      y += lh(17, 1.55);
-    }
-    y += Math.round(4 * s);
+    const labelW = measure("العميل:", 19);
+    const nameX = W - M - labelW - Math.round(8 * s);
+    const nameMax = nameX - M;
+    const lines = wrap(r.customerName || "—", 25, 800, nameMax, W - 2 * M);
+    const shown = lines.length > 3 ? [...lines.slice(0, 2), lines.slice(2).join(" ")] : lines;
+    shown.forEach((l, k) =>
+      textRow(
+        k === 0
+          ? [
+              { text: "العميل:", px: 19, x: W - M, align: "right" },
+              { text: l, px: 25, weight: 800, x: nameX, align: "right", maxW: nameMax },
+            ]
+          : [{ text: l, px: 25, weight: 800, x: W - M, align: "right", maxW: W - 2 * M }]
+      )
+    );
+    if (r.customerAddress) para(r.customerAddress, 17);
   }
   line();
 
@@ -645,51 +603,26 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: nu
   const xQty = Math.round(W * 0.46);
   const xRate = Math.round(W * 0.3);
   const xAmount = M;
-  font(17, 800);
-  c.textAlign = "right";
   // عرض كل عمود أرقام (الرقم الطويل بيتصغر هو بس) - each number column's room (a long number is narrowed on its own)
   const colW = Math.round((xQty - xRate) * 0.92);
   const amountW = Math.round(xRate - colW / 2 - M - 4 * s);
-  fillText("الصنف", xName, y);
-  c.textAlign = "center";
-  fillText("كمية", xQty, y, colW);
-  fillText("سعر", xRate, y, colW);
-  c.textAlign = "left";
-  fillText("إجمالي", xAmount, y, amountW);
-  y += lh(17, 1.65);
+  const nameW = xName - xQty - Math.round(22 * s);
+  textRow([
+    { text: "الصنف", px: 17, weight: 800, x: xName, align: "right", maxW: nameW },
+    { text: "كمية", px: 17, weight: 800, x: xQty, align: "center", maxW: colW },
+    { text: "سعر", px: 17, weight: 800, x: xRate, align: "center", maxW: colW },
+    { text: "إجمالي", px: 17, weight: 800, x: xAmount, align: "left", maxW: amountW },
+  ]);
   line(1);
   for (const it of r.items) {
-    font(18, 700);
-    c.textAlign = "right";
-    // الاسم بياخد لحد عمود الكمية، والطويل بيكمل في سطر تاني - the name runs up to the qty column; long ones wrap
-    const maxW = xName - xQty - Math.round(22 * s);
-    const words = it.name.split(/\s+/);
-    const lines: string[] = [];
-    let cur = "";
-    for (const w of words) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (c.measureText(next).width > maxW && cur) {
-        lines.push(cur);
-        cur = w;
-      } else cur = next;
-    }
-    if (cur) lines.push(cur);
-    fillText(lines[0] ?? "", xName, y, maxW);
-    font(18);
-    c.direction = "ltr";
-    c.textAlign = "center";
-    fillText(nf(it.qty), xQty, y, colW);
-    fillText(nf(it.rate), xRate, y, colW);
-    c.textAlign = "left";
-    fillText(nf(it.amount), xAmount, y, amountW);
-    c.direction = "rtl";
-    y += lh(18, 1.6);
-    font(18, 700);
-    c.textAlign = "right";
-    for (const extra of lines.slice(1)) {
-      fillText(extra, xName, y, maxW);
-      y += lh(18, 1.5);
-    }
+    const lines = wrap(it.name, 18, 700, nameW);
+    textRow([
+      { text: lines[0], px: 18, weight: 700, x: xName, align: "right", maxW: nameW },
+      { text: nf(it.qty), px: 18, x: xQty, align: "center", ltr: true, maxW: colW },
+      { text: nf(it.rate), px: 18, x: xRate, align: "center", ltr: true, maxW: colW },
+      { text: nf(it.amount), px: 18, x: xAmount, align: "left", ltr: true, maxW: amountW },
+    ]);
+    for (const extra of lines.slice(1)) textRow([{ text: extra, px: 18, weight: 700, x: xName, align: "right", maxW: nameW }]);
   }
   line();
   if (r.discount > 0) {
@@ -698,52 +631,26 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: nu
   }
   row(r.discount > 0 ? "الإجمالي بعد الخصم" : "الإجمالي", `${nf(r.total)} ج.م`, 24, 800);
   row("المدفوع", nf(r.paid), 20);
-  // 💳 الدفع على كذا جزء: كل جزء في سطر بمبلغه (+ أرقام المحفظة) - a split payment: every part on its own line with its amount
+  // تفاصيل الدفع: كل حتة في سطر لوحدها (الطريقة + المحفظة، وبعدين «رقم: …»، وبعدين أرقام التليفون)
+  // Payment details: each piece on its own line (method + wallet, then «رقم: …», then the phone numbers)
+  const pieces = (text: string) =>
+    text
+      .split(" · ")
+      .map((p) => p.trim().replace(/^رقم\s+/, "رقم: "))
+      .filter(Boolean);
   if ((r.payments?.length ?? 0) > 1) {
     for (const p of r.payments!) {
-      row(`  • ${p.text}${p.failed ? " (متسجلش)" : ""}`, nf(p.amount), 17);
-      if (p.numbers?.length) {
-        font(16, 700);
-        c.direction = "ltr";
-        c.textAlign = "right";
-        fillText(p.numbers.join("  /  "), W - M, y, W - 2 * M);
-        c.direction = "rtl";
-        y += lh(16, 1.55);
-      }
+      const [first, ...rest] = pieces(`${p.text}${p.failed ? " (متسجلش)" : ""}`);
+      row(`• ${first ?? ""}`, nf(p.amount), 17);
+      for (const piece of rest) para(piece, 17);
+      if (p.numbers?.length) for (const num of p.numbers) textRow([{ text: num, px: 17, weight: 700, x: W - M, align: "right", ltr: true }]);
     }
   } else if (r.paymentMethod) {
-    // طويل (المحفظة + الأرقام + رقم العملية): بيكمل في سطور - long (wallet + numbers + reference): wraps over lines
-    font(17);
-    c.textAlign = "right";
-    const words = r.paymentMethod.split(" ");
-    let cur = "";
-    const lines: string[] = [];
-    for (const w of words) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (c.measureText(next).width > W - 2 * M && cur) {
-        lines.push(cur);
-        cur = w;
-      } else cur = next;
-    }
-    if (cur) lines.push(cur);
-    for (const l of lines) {
-      fillText(l, W - M, y, W - 2 * M);
-      y += lh(17, 1.55);
-    }
-    // أرقام فودافون كاش في سطر لوحده (من الشمال لليمين) - the Vodafone Cash numbers on their own line (LTR)
-    if (r.paymentNumbers?.length) {
-      font(18, 700);
-      c.direction = "ltr";
-      c.textAlign = "right";
-      fillText(r.paymentNumbers.join("  /  "), W - M, y, W - 2 * M);
-      c.direction = "rtl";
-      y += lh(18, 1.55);
-    }
+    for (const part of r.paymentMethod.split(" + ")) for (const piece of pieces(part)) para(piece, 17);
+    // أرقام فودافون كاش كل رقم في سطر - each Vodafone Cash number on its own line
+    for (const num of r.paymentNumbers ?? []) textRow([{ text: num, px: 18, weight: 700, x: W - M, align: "right", ltr: true }]);
   } else if (r.paid <= 0) {
-    font(17);
-    c.textAlign = "right";
-    fillText("آجل", W - M, y);
-    y += lh(17, 1.55);
+    para("آجل", 17);
   }
   row("الباقي", nf(r.remaining), 20, 800);
   if (r.previousBalance !== null || r.newBalance !== null) {
@@ -752,15 +659,15 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, width?: nu
     if (r.newBalance !== null) row(r.balanceNote ?? "رصيد العميل بعد", nf(r.newBalance), 20, 800);
   }
   line();
-  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 25 مم (8 نقط للمللي = 200 نقطة) في النص، تصحيح M وهامش أبيض 4 خانات فوق وتحت
+  // QR ← صفحة منتجاتنا وأسعارنا: حوالي 25 مم (8 نقط للمللي = 200 نقطة) في النص، تصحيح M وهامش أبيض 3 خانات فوق وتحت
   // A QR to our products & prices page: about 25 mm (8 dots per mm = 200 dots), centered, error correction M and a
-  // 4-module white quiet zone above and below
+  // 3-module white quiet zone above and below
   const qr = QRCode.create(dashboardConfig.publicPrices.url, { errorCorrectionLevel: "M" });
   const n = qr.modules.size;
   const cell = Math.max(4, Math.round((200 * (W / dotsFor(paper))) / n));
   const qx = Math.round((W - cell * n) / 2);
   y += cell * 3;
-  const slot: QrSlot | null = opts.nativeQr && !width ? { top: y, height: cell * n, data: dashboardConfig.publicPrices.url, module: cell } : null;
+  const slot: QrSlot | null = opts.nativeQr ? { top: y, height: cell * n, data: dashboardConfig.publicPrices.url, module: cell } : null;
   if (!slot) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.modules.get(i, j)) c.fillRect(qx + j * cell, y + i * cell, cell, cell);
   y += cell * n + cell * 3;
   center("امسح وشوف منتجاتنا وأسعارنا", 20, 800);
@@ -952,15 +859,14 @@ export function escposFromCanvas(canvas: HTMLCanvasElement): EscposJob {
 // الأوامر كلها بتتجهز وتتعدّ قبل ما أي بايت يتبعت (الرسم عمره ما يوقف الطابعة في النص).
 // اللوج: البايتات والشرايح وحجم الحتة وعدد الكتابات والثواني
 // Everything is built and counted before sending (rendering never pauses the printer). Log: bytes, bands, piece, writes, s
-// mode: safe = كل كتابة بتأكيد (الافتراضي)، fast = ⚡ سريع تجريبي - safe = every write confirmed (default), fast = experimental
-export type BtMode = "safe" | "fast";
-async function printCanvas(canvas: HTMLCanvasElement, mode: BtMode = "safe"): Promise<PrintStats> {
+// الإرسال = 🖨️ طباعة بلوتوث (كتابة من غير تأكيد بإيقاع ثابت + حاجز بتأكيد كل ~2 KB)؛ الطابعة اللي مش بتدعمه = كل كتابة بتأكيد
+// Sending = paced writes without response + a confirmed barrier every ~2 KB; a printer without support = every write confirmed
+async function printCanvas(canvas: HTMLCanvasElement): Promise<PrintStats> {
   return oneAtATime(async () => {
     const job = escposFromCanvas(canvas);
-    const stats: PrintStats = { bytes: job.bytes.length, bands: job.bands, chunk: 0, writes: 0, seconds: 0, withResponse: true, nativeQr: job.nativeQr, mode };
+    const stats: PrintStats = { bytes: job.bytes.length, bands: job.bands, chunk: 0, writes: 0, seconds: 0, withResponse: true, nativeQr: job.nativeQr, mode: "fast" };
     const started = performance.now();
-    if (mode === "fast") await sendFast(job.bytes, stats);
-    else await sendBytes(job.bytes, stats);
+    await sendFast(job.bytes, stats);
     stats.seconds = Math.round((performance.now() - started) / 100) / 10;
     console.log(
       `[print] mode=${stats.mode} bytes=${stats.bytes} bands=${stats.bands} chunk=${stats.chunk} writes=${stats.writes} seconds=${stats.seconds} nativeQr=${stats.nativeQr} withResponse=${stats.withResponse}`
@@ -969,42 +875,20 @@ async function printCanvas(canvas: HTMLCanvasElement, mode: BtMode = "safe"): Pr
   });
 }
 
-export async function printSmallTest(paper: PaperWidth = loadPaper(), mode: BtMode = "safe"): Promise<PrintStats> {
-  return printCanvas(await renderSmallTest(paper), mode);
-}
-
 // QR الطابعة بيتستعمل بس لو المندوب أكد إنه بيطلع على الطابعة دي - the printer QR only once confirmed for this printer
-export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper(), mode: BtMode = "safe"): Promise<PrintStats> {
-  return printCanvas(await renderReceipt(r, paper, undefined, { nativeQr: loadNativeQr() === "yes" }), mode);
+export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<PrintStats> {
+  return printCanvas(await renderReceipt(r, paper, { nativeQr: loadNativeQr() === "yes" }));
 }
 
-// ===== RawBT (أندرويد): نفس بايتات ESC/POS بتتبعت لأبلكيشن RawBT (Bluetooth Classic، أسرع) =====
-// RawBT (Android): the same ESC/POS bytes handed to the RawBT app (Bluetooth Classic, faster)
-// intent:base64,<البايتات>#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;... ولو مش متسطب بيفتح صفحته على Google Play
-// … and if it isn't installed the browser opens its Google Play page instead
-export const RAWBT_PLAY_URL = "https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter";
-export type RawbtJob = { url: string; bytes: number };
-function base64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...Array.from(bytes.subarray(i, i + 0x8000)));
-  return btoa(bin);
+// المعاينة على الشاشة (QR صورة) - the on-screen preview (the QR as an image)
+export async function receiptPreview(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<string> {
+  return monoPreview(await renderReceipt(r, paper));
 }
-function rawbtJob(canvas: HTMLCanvasElement): RawbtJob {
-  const job = escposFromCanvas(canvas); // نفس الأوامر والتحقق - the same commands and checks
-  const url = `intent:base64,${base64(job.bytes)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;S.browser_fallback_url=${encodeURIComponent(RAWBT_PLAY_URL)};end;`;
-  return { url, bytes: job.bytes.length };
-}
-// بيتجهز قبل الضغطة (أندرويد بيفتح أبلكيشن تاني بس من ضغطة) - prepared before the tap (Android opens another app only on a tap)
-export async function rawbtReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<RawbtJob> {
-  return rawbtJob(await renderReceipt(r, paper, undefined, { nativeQr: loadNativeQr() === "yes" }));
-}
-export async function rawbtSmallTest(paper: PaperWidth = loadPaper()): Promise<RawbtJob> {
-  return rawbtJob(await renderSmallTest(paper));
-}
-// لازم جوه الضغطة على طول - must be called straight inside the tap
-export function openRawbt(job: RawbtJob) {
-  console.log(`[print] mode=rawbt bytes=${job.bytes}`);
-  window.location.href = job.url;
+
+// تحميل مسبق (الخط + اللوجو) عشان الفاتورة تترسم بسرعة بعد الحفظ - warm up so the receipt renders fast after saving
+export function warmUpPrinting() {
+  logo();
+  fontsReady().catch(() => {});
 }
 
 // 🧪 اختبار QR: سطر "اختبار QR" وتحته QR الطابعة (GS ( k) وتحته "لو شايف QR فوق اضغط ✓" - the QR test
@@ -1037,141 +921,6 @@ export async function printQrTest(paper: PaperWidth = loadPaper()): Promise<Prin
   const out = finish(big, y);
   qrSlots.set(out, slot);
   return printCanvas(out);
-}
-
-// "طباعة عادية": صفحة فيها صورة الفاتورة + window.print - a normal print: a page with the receipt image + window.print
-export async function printNormally(r: RepReceipt, paper: PaperWidth = loadPaper()) {
-  const canvas = await renderReceipt(r, paper);
-  const url = canvas.toDataURL("image/png");
-  const frame = document.createElement("iframe");
-  frame.style.cssText = "position:fixed;width:0;height:0;border:0;opacity:0";
-  document.body.appendChild(frame);
-  const doc = frame.contentDocument!;
-  doc.open();
-  doc.write(
-    `<!doctype html><html><head><style>@page{size:${paper}mm auto;margin:0}body{margin:0}img{width:${paper}mm;display:block}</style></head><body><img src="${url}"></body></html>`
-  );
-  doc.close();
-  await new Promise((resolve) => {
-    const img = doc.querySelector("img");
-    if (img?.complete) resolve(null);
-    else img?.addEventListener("load", () => resolve(null));
-    setTimeout(resolve, 1500);
-  });
-  frame.contentWindow?.print();
-  setTimeout(() => frame.remove(), 60_000);
-}
-
-// ===== 4Barcode: الفاتورة ملف بيتشارك لأبلكيشن الطابعة - the receipt as a file shared to the printer app =====
-
-// طريقة الطباعة: بلوتوث مضمون (الافتراضي) / ⚡ بلوتوث سريع (تجريبي) / RawBT (أندرويد) / 4Barcode (مشاركة)
-// The print method: reliable Bluetooth (default) / fast Bluetooth (experimental) / RawBT (Android) / 4Barcode (share)
-export type PrintMethod = "bt-safe" | "bt-fast" | "rawbt" | "4barcode";
-const METHODS: PrintMethod[] = ["bt-safe", "bt-fast", "rawbt", "4barcode"];
-const METHOD_KEY = "elsafwa:rep:print-method";
-export const isBluetoothMethod = (m: PrintMethod | null) => m === "bt-safe" || m === "bt-fast";
-export function loadPrintMethod(): PrintMethod {
-  try {
-    const v = localStorage.getItem(METHOD_KEY);
-    if (v === "bluetooth") return "bt-safe"; // الإعداد القديم - the old setting
-    if (v === "rawbt" && isIOS()) return "bt-safe"; // RawBT أندرويد بس - RawBT is Android only
-    return METHODS.includes(v as PrintMethod) ? (v as PrintMethod) : "bt-safe";
-  } catch {
-    return "bt-safe";
-  }
-}
-export function savePrintMethod(m: PrintMethod) {
-  try {
-    localStorage.setItem(METHOD_KEY, m);
-  } catch {}
-}
-
-// صورة أبيض وأسود صافي (من غير رمادي) - pure black and white (no gray)
-function monoCanvas(canvas: HTMLCanvasElement): HTMLCanvasElement {
-  const bits = monoBits(canvas);
-  const out = document.createElement("canvas");
-  out.width = canvas.width;
-  out.height = canvas.height;
-  const ctx = out.getContext("2d")!;
-  const img = ctx.createImageData(out.width, out.height);
-  for (let i = 0; i < bits.length; i++) {
-    const v = bits[i] ? 0 : 255;
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return out;
-}
-
-const pngBlob = (canvas: HTMLCanvasElement) =>
-  new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("مقدرتش أعمل الصورة"))), "image/png"));
-
-// تحميل مسبق (jsPDF + الخط + اللوجو) عشان الملف يجهز بسرعة بعد الحفظ - warm up so the file is ready fast after saving
-export function warmUpReceiptFiles() {
-  import("jspdf").catch(() => {});
-  logo();
-  fontsReady();
-}
-
-export type ReceiptFiles = { pdf: File; png: File; preview: string };
-const SHARE_PAPER = 80; // 4Barcode: دايما 80 مم - always 80 mm
-const SHARE_DPI_SCALE = 2; // الـ PDF بضعف نقط الطابعة (1152 نقطة) عشان الكلام يطلع حاد - the PDF at 2× the printer dots
-
-// الملفين: PDF عرضه 80 مم بالظبط وطوله قد الفاتورة (الهامش 2 مم جوه الصورة)، وPNG عرضه 576 نقطة. اسم الملف = رقم الفاتورة
-// The two files: a PDF exactly 80 mm wide and as tall as the receipt (2 mm margin inside the image), and a 576-px PNG.
-// The file name = the invoice number
-export async function receiptFiles(r: RepReceipt): Promise<ReceiptFiles> {
-  const base = String(r.name).replace(/[\\/:*?"<>|\s]+/g, "-") || "receipt";
-  const dots = dotsFor(SHARE_PAPER);
-  const [small, big, { jsPDF }] = await Promise.all([
-    renderReceipt(r, SHARE_PAPER, dots), // بالعرض صريح = نفس رسمة 4Barcode (مش اللوجو بتاع الطابعة) - explicit width = the 4Barcode drawing
-    renderReceipt(r, SHARE_PAPER, dots * SHARE_DPI_SCALE),
-    import("jspdf"),
-  ]);
-  const smallMono = monoCanvas(small);
-  const bigMono = monoCanvas(big);
-  const height = (bigMono.height / bigMono.width) * SHARE_PAPER;
-  const pdf = new jsPDF({ unit: "mm", format: [SHARE_PAPER, height], orientation: "portrait", compress: true });
-  pdf.addImage(bigMono.toDataURL("image/png"), "PNG", 0, 0, SHARE_PAPER, height, undefined, "FAST");
-  const pdfFile = new File([pdf.output("blob")], `${base}.pdf`, { type: "application/pdf" });
-  const pngFile = new File([await pngBlob(smallMono)], `${base}.png`, { type: "image/png" });
-  return { pdf: pdfFile, png: pngFile, preview: smallMono.toDataURL("image/png") };
-}
-
-export type ShareResult = "shared" | "cancelled" | "blocked" | "downloaded";
-type ShareNav = Navigator & { canShare?: (d: { files: File[] }) => boolean };
-
-// لازم تتنادي جوه الضغطة على طول (من غير await قبلها) - must be called straight inside the tap handler (no await before it)
-// PDF لو الموبايل بيشاركه، وإلا PNG، وإلا الملف بينزل - the PDF if it can be shared, else the PNG, else a download
-export function shareReceiptFiles(files: Pick<ReceiptFiles, "pdf" | "png">): Promise<ShareResult> {
-  const nav = (typeof navigator === "undefined" ? null : navigator) as ShareNav | null;
-  const can = (f: File) => {
-    try {
-      return !!nav?.canShare?.({ files: [f] });
-    } catch {
-      return false;
-    }
-  };
-  const file = can(files.pdf) ? files.pdf : can(files.png) ? files.png : null;
-  if (nav?.share && file) {
-    return nav.share({ files: [file] }).then(
-      () => "shared" as const,
-      (e: unknown) => {
-        const name = e instanceof Error ? e.name : "";
-        if (name === "AbortError") return "cancelled" as const;
-        if (name === "NotAllowedError") return "blocked" as const; // من غير ضغطة (بعد الحفظ) - no user tap (after saving)
-        throw e;
-      }
-    );
-  }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(files.pdf);
-  a.download = files.pdf.name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-  return Promise.resolve("downloaded");
 }
 
 // فاتورة تجربة - a test receipt
