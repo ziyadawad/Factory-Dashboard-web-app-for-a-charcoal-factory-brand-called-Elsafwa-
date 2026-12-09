@@ -11,15 +11,17 @@ import { RepCustomer, RepOptions, RepReceipt } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
-import InvoiceForm, { Draft, emptyDraft, methodText, reasonOf, totalsOf } from "./InvoiceForm";
+import InvoiceForm, { Draft, emptyDraft, isMoney, methodText, numbersOf, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
+import MyTransfers, { openCount } from "./MyTransfers";
+import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "settings" | "profile";
+type Tab = "new" | "today" | "transfers" | "settings" | "profile";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -116,6 +118,22 @@ export default function RepApp() {
       return next;
     });
   }, []);
+
+  // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل دقيقتين، وبعد كل فاتورة
+  // Pending transfers (the tab badge): on open, every 2 minutes and after each invoice
+  const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
+  const loadTransfers = useCallback(async () => {
+    try {
+      setTransfers((await repFetch<{ transfers: RepTransfer[] }>("/api/rep/transfers")).transfers);
+    } catch {
+      setTransfers((t) => t ?? []);
+    }
+  }, []);
+  useEffect(() => {
+    loadTransfers();
+    const id = setInterval(loadTransfers, 120_000);
+    return () => clearInterval(id);
+  }, [loadTransfers]);
 
   const loadOptions = useCallback(async () => {
     try {
@@ -264,6 +282,7 @@ export default function RepApp() {
       setListVersion((v) => v + 1);
       if (!edit) takeStock(draft.cart);
       setReceipt({ r: r.receipt, auto: true });
+      if ((r.receipt.transfer ?? 0) > 0) loadTransfers();
       setDraft(emptyDraft());
       setBalance(undefined);
       loadOptions();
@@ -292,13 +311,13 @@ export default function RepApp() {
           total: t.total,
           paid: t.paid,
           remaining: t.remaining,
-          paymentMethod: t.parts.map((p) => methodText(options, p.method, p.target, p.ref)).filter(Boolean).join(" + ") || null,
-          paymentNumbers: t.parts.flatMap((p) => (p.method !== "cash" ? options.payTargets[p.method].find((w) => w.id === p.target)?.numbers ?? [] : [])),
-          payments: t.parts.map((p) => ({
-            text: methodText(options, p.method, p.target, p.ref) ?? "",
-            amount: p.amount,
-            numbers: p.method !== "cash" ? options.payTargets[p.method].find((w) => w.id === p.target)?.numbers ?? [] : [],
-          })),
+          // الفلوس اللي دخلت بس؛ التحويل الآجل سطر لوحده (transfer) - only money received; the later transfer is its own line
+          paymentMethod: t.parts.filter((p) => isMoney(p.method)).map((p) => methodText(options, p.method, p.target, p.ref)).filter(Boolean).join(" + ") || null,
+          paymentNumbers: t.parts.flatMap((p) => numbersOf(options, p.method, p.target)),
+          payments: t.parts
+            .filter((p) => isMoney(p.method))
+            .map((p) => ({ text: methodText(options, p.method, p.target, p.ref) ?? "", amount: p.amount, numbers: numbersOf(options, p.method, p.target) })),
+          transfer: t.transfer,
           previousBalance: typeof balance === "number" ? balance : null,
           newBalance: typeof balance === "number" ? Math.round((balance + t.remaining) * 100) / 100 : null,
           companyName: options.companyName,
@@ -343,7 +362,9 @@ export default function RepApp() {
     ["profile", "👤", "بروفايلي"],
     ["new", "🧾", "فاتورة جديدة"],
     ["today", "📋", "فواتيري النهارده"],
+    ["transfers", "⏳", "تحويلات"],
   ];
+  const transferBadge = openCount(transfers);
   const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform";
 
   return (
@@ -393,7 +414,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-3 px-2">
+        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
           {tabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -404,6 +425,9 @@ export default function RepApp() {
             >
               <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
               <span className="text-[12px] font-extrabold leading-tight">{label}</span>
+              {id === "transfers" && transferBadge > 0 && (
+                <span className="absolute top-1.5 start-1/2 ms-2 h-5 min-w-5 rounded-full bg-statusRed px-1 text-center font-numbers text-[12px] font-extrabold leading-5 text-white">{transferBadge}</span>
+              )}
               <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
             </button>
           ))}
@@ -451,6 +475,7 @@ export default function RepApp() {
         ) : (
           <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
+      {tab === "transfers" && <MyTransfers options={options} list={transfers} onReload={loadTransfers} />}
       {tab === "today" && (
         <MyInvoices
           options={options}

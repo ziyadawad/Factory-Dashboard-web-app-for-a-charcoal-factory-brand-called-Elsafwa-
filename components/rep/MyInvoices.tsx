@@ -91,7 +91,8 @@ function Totals({ t, title }: { t: RepListTotals; title?: string }) {
   );
 }
 
-const PayChips = ({ parts, remaining }: { parts: { text: string; amount: number }[]; remaining: number }) =>
+// ⏳ التحويل الآجل لوحده والآجل العادي لوحده - the later transfer apart from plain credit
+const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; amount: number }[]; remaining: number; transfer?: number }) =>
   parts.length === 0 && remaining <= 0 ? null : (
     <div className="flex flex-wrap gap-1">
       {parts.map((p, i) => (
@@ -99,9 +100,14 @@ const PayChips = ({ parts, remaining }: { parts: { text: string; amount: number 
           {p.text} <span className="font-numbers">{money(p.amount)}</span>
         </span>
       ))}
-      {remaining > 0 && (
+      {Math.min(transfer, remaining) > 0 && (
+        <span className="rounded-md bg-sky-400/10 px-1.5 py-0.5 text-[12px] font-bold text-sky-300">
+          ⏳ تحويل آجل <span className="font-numbers">{money(Math.min(transfer, remaining))}</span>
+        </span>
+      )}
+      {remaining - Math.min(transfer, remaining) > 0.009 && (
         <span className="rounded-md bg-statusAmber/10 px-1.5 py-0.5 text-[12px] font-bold text-statusAmber">
-          آجل <span className="font-numbers">{money(remaining)}</span>
+          آجل <span className="font-numbers">{money(remaining - Math.min(transfer, remaining))}</span>
         </span>
       )}
     </div>
@@ -153,7 +159,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
           <span className="flex-1" />
           <b className="font-numbers text-[19px] text-white">{money(inv.total)}</b>
         </span>
-        <PayChips parts={inv.payments} remaining={inv.remaining} />
+        <PayChips parts={inv.payments} remaining={inv.remaining} transfer={inv.transfer ?? 0} />
         {/* حالة طلب الإلغاء (من الداشبورد) - the cancel request status (decided on the dashboard) */}
         {inv.cancelStatus && (
           <span
@@ -252,7 +258,7 @@ function PendingRow({
         <span className="flex-1" />
         <b className="font-numbers text-[19px] text-white">{money(q.receipt.total)}</b>
       </span>
-      <PayChips parts={q.receipt.payments ?? []} remaining={q.receipt.remaining} />
+      <PayChips parts={q.receipt.payments ?? []} remaining={q.receipt.remaining} transfer={q.receipt.transfer ?? 0} />
       <p className={`rounded-lg px-2 py-1.5 text-[14px] font-bold ${failed ? "bg-statusRed/10 text-statusRed" : "bg-statusAmber/10 text-statusAmber"}`}>
         {failed ? `⚠ ${q.error ?? "ERPNext رفضها"}` : "📶 مستنية النت — هتتبعت لوحدها أول ما النت يرجع"}
       </p>

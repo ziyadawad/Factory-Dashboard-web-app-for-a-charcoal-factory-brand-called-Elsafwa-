@@ -48,6 +48,9 @@ export interface RepInfo {
 
 // طريقة دفع: كاش (خزنة المندوب) / فودافون كاش (محفظة) / انستاباي (حساب) - a payment method
 export type RepPayMethod = "cash" | "vodafone" | "instapay";
+// ⏳ تحويل آجل: جزء هيتحول بعدين — مش مدفوع في ERPNext (باقي على الفاتورة) ومتسجل كتحويل مستني
+// A transfer arriving later: not paid in ERPNext (outstanding) and tracked as a pending transfer
+export type RepPartMethod = RepPayMethod | "transfer";
 
 // محفظة أو حساب ممكن الفلوس تدخله. problem = ليه مينفعش (مفيش Mode of Payment أو حساب افتراضي)
 // A wallet / account the money can go to. problem = why it can't be used (no Mode of Payment or default account)
@@ -63,7 +66,7 @@ export interface RepPayTarget {
 // جزء من الدفع (الفاتورة ممكن تتدفع على كذا جزء: كاش + فودافون كاش + انستاباي، والباقي آجل)
 // One part of the payment (an invoice can be paid in parts: cash + Vodafone Cash + InstaPay, the rest on credit)
 export interface RepPayPart {
-  method: RepPayMethod;
+  method: RepPartMethod;
   target?: string | null; // المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account
   amount: number;
   ref?: string | null; // رقم العملية (اختياري) - the transaction number (optional)
@@ -144,6 +147,7 @@ export interface RepReceipt {
   paymentMethod?: string | null; // "فودافون كاش — كاش كريم عوض · رقم 123" على الفاتورة - printed on the receipt
   paymentNumbers?: string[]; // أرقام فودافون كاش للمحفظة (سطر لوحده تحت الطريقة) - the wallet's numbers (own line)
   payments?: RepReceiptPayment[]; // كل جزء من الدفع لوحده - every payment part on its own line
+  transfer?: number; // ⏳ تحويل آجل (من الباقي): بيتطبع لوحده غير الآجل - the later transfer (part of the remaining), printed apart
   previousBalance: number | null; // رصيد العميل قبل الفاتورة - before this invoice
   newBalance: number | null; // بعدها - after it
   balanceNote?: string; // "رصيد العميل الحالي" وقت إعادة الطباعة - on a reprint
@@ -177,6 +181,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   // طلب الإلغاء (من قاعدة بياناتنا): مستني / اتلغت / اترفض - the cancel request (from our database)
   cancelStatus: "pending" | "approved" | "rejected" | null;
   payments: { text: string; amount: number }[];
+  transfer?: number; // ⏳ تحويل آجل لسه موصلش (من الباقي) - a later transfer not yet confirmed (part of the remaining)
   editRequested: boolean;
 }
 export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };

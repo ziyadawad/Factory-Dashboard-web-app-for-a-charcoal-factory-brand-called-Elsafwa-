@@ -649,10 +649,16 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
     for (const part of r.paymentMethod.split(" + ")) for (const piece of pieces(part)) para(piece, 17);
     // أرقام فودافون كاش كل رقم في سطر - each Vodafone Cash number on its own line
     for (const num of r.paymentNumbers ?? []) textRow([{ text: num, px: 18, weight: 700, x: W - M, align: "right", ltr: true }]);
-  } else if (r.paid <= 0) {
+  } else if (r.paid <= 0 && !(r.transfer && r.transfer > 0)) {
     para("آجل", 17);
   }
-  row("الباقي", nf(r.remaining), 20, 800);
+  // ⏳ تحويل آجل سطر لوحده، والآجل العادي سطر لوحده - the later transfer and plain credit on separate rows
+  const transfer = Math.min(r.remaining, Math.max(0, r.transfer ?? 0));
+  if (transfer > 0) {
+    row("تحويل آجل", nf(transfer), 20, 800);
+    const credit = Math.round((r.remaining - transfer) * 100) / 100;
+    if (credit > 0) row("آجل", nf(credit), 20, 800);
+  } else row("الباقي", nf(r.remaining), 20, 800);
   if (r.previousBalance !== null || r.newBalance !== null) {
     line(1);
     if (r.previousBalance !== null) row("رصيد العميل قبل", nf(r.previousBalance), 19);

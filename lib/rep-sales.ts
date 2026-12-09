@@ -8,7 +8,7 @@ import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStat
 import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import { redis, redisSettings } from "./redis";
-import { managerPinOk, managerPinSet, RepConfig } from "./rep-auth";
+import { managerPinOk, managerPinSet, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
 import { isMisfit } from "./customer-insights";
@@ -16,6 +16,12 @@ import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
 import { normalizeArabic } from "./arabic";
 import { packetsOf } from "./sales";
+import {
+  addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
+  transferStoreAvailable, unlockTransfer, type RepTransfer, type TransferMethod,
+} from "./rep-transfers";
+import { blobConfigured, blobToken } from "./wa-store";
+import { put } from "@vercel/blob";
 import {
   RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
@@ -658,7 +664,7 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
   return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay };
 }
 
-const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "كاش", vodafone: "فودافون كاش", instapay: "انستاباي" };
+const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
 
 // المحفظة / الحساب اللي اتختار، ولو فيه مشكلة رسالة واضحة باسمه - the chosen target, or a clear error naming it
 async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unknown): Promise<{ method: RepPayMethod; target: RepPayTarget }> {
@@ -669,6 +675,34 @@ async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unkno
   if (!target) throw new RepError(method === "vodafone" ? "اختار محفظة فودافون كاش" : "اختار حساب انستاباي");
   if (target.problem) throw new RepError(`مينفعش تستلم على "${target.label}": ${target.problem}`, 400, { payProblem: target.problem });
   return { method, target };
+}
+
+// Payment Entry جديدة (Receive) على فاتورة بالـ Mode of Payment والحساب بتوع المحفظة، بيوزر المناديب (القفل الصلب بيسمح
+// بإنشاء جديد بس — مفيش إلغاء / مسح / amend). بترجع اسمها
+// A NEW Payment Entry (Receive) against an invoice with the wallet's Mode of Payment and account, as the reps' ERPNext user
+// (the hard guard allows creating only — no cancel / delete / amend). Returns its name
+async function paymentForInvoice(
+  auth: string,
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string }
+): Promise<string> {
+  const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
+    auth,
+    "/api/method/erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
+    { dt: "Sales Invoice", dn: p.invoice, party_amount: p.amount }
+  );
+  pe.mode_of_payment = p.target.mode;
+  pe.paid_to = p.target.account;
+  pe.paid_amount = p.amount;
+  pe.received_amount = p.amount;
+  pe.reference_no = p.ref || p.invoice;
+  pe.reference_date = erpToday();
+  pe.cost_center = app.costCenter;
+  pe.branch = app.branch;
+  pe.remarks = p.remarks;
+  pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: p.amount }));
+  pe.docstatus = 1;
+  const { data } = await erpPostAs<{ data: Record<string, unknown> }>(auth, `/api/resource/${encodeURIComponent("Payment Entry")}`, pe);
+  return String(data?.name ?? "");
 }
 
 // ===== الفاتورة - the invoice =====
@@ -752,9 +786,28 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   if (discountValue > 0 && !rules.enabled) throw new RepError("الخصم مش مسموح ليك");
   if (discountMode === "percent" && discountValue >= 100) throw new RepError("نسبة الخصم لازم تبقى أقل من 100%");
 
-  // اتعملت قبل كده؟ نرجعها زي ما هي - already made? return it as is
+  // ⏳ تحويل آجل: مش دفعة في ERPNext، بيتسجل في قاعدة بياناتنا كتحويل مستني (لازم تكون شغالة قبل الفاتورة)
+  // A later transfer: no ERPNext payment; tracked as a pending transfer in our database (must be reachable before the invoice)
+  const transferWanted = money(
+    (Array.isArray(body.payments) ? body.payments : []).filter((p) => p?.method === "transfer").reduce((t, p) => t + Math.max(0, num(p?.amount)), 0)
+  );
+  if (transferWanted > 0 && !transferStoreAvailable()) throw new RepError("تحويل آجل مش متاح دلوقتي (قاعدة البيانات مش متوصلة) — اختار آجل");
+  const recordTransfer = async (invoice: string, customerName: string, outstanding: number) => {
+    const expected = money(Math.min(transferWanted, outstanding));
+    if (expected <= 0) return null;
+    return addTransfer({ invoice, repId: rep.id, repName: rep.name, van: rep.van, customer: customerName, expected });
+  };
+
+  // اتعملت قبل كده؟ نرجعها زي ما هي (والتحويل الآجل يتسجل لو كان ضاع) - already made? return it (and record a lost transfer)
   const done = await invoiceByUuid(uuid);
-  if (done) return { receipt: await invoiceReceipt(rep, done), existing: true };
+  if (done) {
+    let receipt = await invoiceReceipt(rep, done);
+    if (transferWanted > 0 && !(receipt.transfer && receipt.transfer > 0)) {
+      await recordTransfer(done, receipt.customerName, receipt.remaining).catch((e) => console.error(`[rep] transfer for ${done} failed:`, e instanceof Error ? e.message : e));
+      receipt = await invoiceReceipt(rep, done);
+    }
+    return { receipt, existing: true };
+  }
   // 🔒 عميل من خطه بس (لو القايمة اتحملت؛ لو التحميل فشل الفاتورة متتوقفش) - only a customer of his route (when the list loads)
   const route = await routeCustomers(rep).catch(() => null);
   if (route && route.ids.size > 0 && !route.ids.has(customer)) throw new RepError("العميل ده مش على خطك — اختار عميل من قايمتك", 403);
@@ -802,13 +855,14 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   // ===== الدفع: جزء واحد أو أكتر (كاش + فودافون كاش + انستاباي)، والباقي آجل =====
   // Payment: one part or more (cash + Vodafone Cash + InstaPay); the rest is credit. Older requests send paid / payMethod
   const cleanRef = (v: unknown) => (typeof v === "string" ? v.replace(new RegExp("[^\\p{L}\\p{N}\\-/ ]", "gu"), "").trim().slice(0, 40) : "");
+  // الأجزاء اللي فلوسها دخلت بس (التحويل الآجل لوحده فوق) - only the parts whose money came in (the transfer is apart, above)
   const wanted: { method: unknown; target: unknown; amount: number; ref: string }[] = Array.isArray(body.payments)
-    ? body.payments.slice(0, 6).map((p) => ({ method: p?.method, target: p?.target, amount: money(Math.max(0, num(p?.amount))), ref: cleanRef(p?.ref) })).filter((p) => p.amount > 0)
+    ? body.payments.slice(0, 6).filter((p) => p?.method !== "transfer").map((p) => ({ method: p?.method, target: p?.target, amount: money(Math.max(0, num(p?.amount))), ref: cleanRef(p?.ref) })).filter((p) => p.amount > 0)
     : paidWanted > 0
       ? [{ method: body.payMethod, target: body.payTarget, amount: paidWanted, ref: cleanRef(body.payRef) }]
       : [];
   const paidSum = money(wanted.reduce((t, p) => t + p.amount, 0));
-  if (paidSum > total + 0.001) throw new RepError("المدفوع أكبر من الإجمالي");
+  if (paidSum + transferWanted > total + 0.001) throw new RepError("المدفوع أكبر من الإجمالي");
   // طريقة كل جزء قبل الفاتورة: لو محفظة ملهاش Mode of Payment / حساب، الفاتورة متتعملش خالص (مش تفشل الدفعة بسكات)
   // Every part's target before the invoice: a wallet with no Mode of Payment / account stops the invoice (no silent failure)
   const parts: { method: RepPayMethod; target: RepPayTarget; amount: number; ref: string; text: string }[] = [];
@@ -840,7 +894,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       item_code: it.code, qty: it.qty, rate: priceMap.get(it.code)!.rate, price_list_rate: priceMap.get(it.code)!.rate, warehouse: rep.warehouse,
       cost_center: app.costCenter, branch: app.branch,
     })),
-    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote} ${REF(uuid)}`,
+    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""} ${REF(uuid)}`,
     docstatus: 1,
   };
   // خصم إضافي على Grand Total: نسبة = additional_discount_percentage، مبلغ = discount_amount
@@ -867,23 +921,13 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     const amount = money(Math.min(part.amount, left));
     if (amount <= 0) break;
     try {
-      const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
-        auth,
-        "/api/method/erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
-        { dt: "Sales Invoice", dn: name, party_amount: amount }
-      );
-      pe.mode_of_payment = part.target.mode;
-      pe.paid_to = part.target.account;
-      pe.paid_amount = amount;
-      pe.received_amount = amount;
-      pe.reference_no = part.ref || name;
-      pe.reference_date = erpToday();
-      pe.cost_center = app.costCenter;
-      pe.branch = app.branch;
-      pe.remarks = `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`;
-      pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: amount }));
-      pe.docstatus = 1;
-      await erpPostAs(auth, `/api/resource/${encodeURIComponent("Payment Entry")}`, pe);
+      await paymentForInvoice(auth, {
+        invoice: name,
+        amount,
+        target: part.target,
+        ref: part.ref,
+        remarks: `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`,
+      });
       left = money(left - amount);
       partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [] });
     } catch (error) {
@@ -893,8 +937,20 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       console.error(`[rep] payment part for ${name} failed:`, msg);
     }
   }
-  const paymentError = failures.length ? failures.join(" · ") : null;
   const paidDone = money(partsDone.filter((d) => !d.failed).reduce((t, d) => t + d.amount, 0));
+  // ⏳ التحويل الآجل (من غير ما يعدي اللي فاضل بعد الدفعات اللي اتطلبت) - the later transfer (never above what's left)
+  let transfer = 0;
+  if (transferWanted > 0) {
+    try {
+      const row = await recordTransfer(name, aliasText(String(inv.customer_name ?? customer)), money(grand - paidSum));
+      transfer = row ? transferLeft(row) : 0;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`[rep] transfer for ${name} failed:`, msg);
+      failures.push("التحويل الآجل ما اتسجلش");
+    }
+  }
+  const paymentError = failures.length ? failures.join(" · ") : null;
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   optionsSold(rep, items); // رصيد العربية في الكاش - the cached van stock
@@ -920,12 +976,15 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       paymentMethod: paidDone > 0 ? partsDone.filter((d) => !d.failed).map((d) => d.text).join(" + ") : null,
       paymentNumbers: partsDone.filter((d) => !d.failed).flatMap((d) => d.numbers ?? []),
       payments: partsDone,
+      transfer,
       previousBalance,
       newBalance: money(previousBalance + grand - paidDone),
       companyName: app.companyName,
       thanks: app.thanks,
       paymentError: paymentError
-        ? partsDone.length > 1
+        ? !partsDone.some((d) => d.failed)
+          ? "الفاتورة اتسجلت بس التحويل الآجل ما اتسجلش في «تحويلات مستنية» — بلّغ الحسابات"
+          : partsDone.length > 1
           ? `الفاتورة اتسجلت بس ${partsDone.filter((d) => d.failed).length === partsDone.length ? "الدفعات" : "جزء من الدفع"} ما اتسجلش — بلّغ الحسابات`
           : `الفاتورة اتسجلت بس الدفعة ما اتسجلتش (${failures[0]}) — بلّغ الحسابات`
         : null,
@@ -940,7 +999,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   if (!lines.some((l) => l.warehouse === rep.warehouse)) throw new RepError("الفاتورة دي مش من عربيتك", 403);
   const grand = money(num(inv.rounded_total) || num(inv.grand_total));
   const outstanding = money(num(inv.outstanding_amount));
-  const [balance, payments] = await Promise.all([
+  const [balance, payments, pendingTransfer] = await Promise.all([
     customerBalance(String(inv.customer)).catch(() => null),
     listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; amount: number }>({
       doctype: "Payment Entry",
@@ -949,6 +1008,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
       group_by: "name",
       order_by: "creation asc",
     }).catch(() => []),
+    transferByInvoice(name).catch(() => null),
   ]);
   // اسم المحفظة زي صفحة المحافظ لو الحساب واحد منها - the wallet label (as on the wallets page) when the account is one
   const setup = payments.length ? await paymentSetup().catch(() => null) : null;
@@ -996,6 +1056,8 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
         numbers: dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [],
       };
     }),
+    // ⏳ التحويل الآجل اللي لسه موصلش (من الباقي) - the later transfer not yet confirmed (part of the remaining)
+    transfer: pendingTransfer ? Math.min(outstanding, transferLeft(pendingTransfer)) : 0,
     previousBalance: null,
     newBalance: balance,
     balanceNote: "رصيد العميل الحالي",
@@ -1144,13 +1206,18 @@ const totalsOfRows = (rows: RepInvoiceRow[]) => {
 // حالة طلبات الإلغاء من قاعدة بياناتنا فوق الفواتير (مش متكاشة، عشان قرار الداشبورد يبان على طول)
 // The cancel request statuses from our database over the rows (not cached, so a dashboard decision shows at once)
 async function withCancelStatus(rows: RepInvoiceRow[]): Promise<RepInvoiceRow[]> {
-  const statuses = await cancelStatuses(rows.map((r) => r.name)).catch((e) => {
-    console.error("[rep] cancel statuses failed:", e instanceof Error ? e.message : e);
-    return new Map<string, CancelStatus>();
-  });
+  const [statuses, transfers] = await Promise.all([
+    cancelStatuses(rows.map((r) => r.name)).catch((e) => {
+      console.error("[rep] cancel statuses failed:", e instanceof Error ? e.message : e);
+      return new Map<string, CancelStatus>();
+    }),
+    // ⏳ التحويلات الآجلة اللي لسه موصلتش - the later transfers not yet confirmed
+    transfersOfInvoices(rows.filter((r) => r.remaining > 0).map((r) => r.name)).catch(() => new Map<string, RepTransfer>()),
+  ]);
   return rows.map((r) => {
     const status = statuses.get(r.name) ?? null;
-    return { ...r, cancelStatus: status, cancelRequested: status !== null };
+    const t = transfers.get(r.name);
+    return { ...r, cancelStatus: status, cancelRequested: status !== null, transfer: t ? Math.min(r.remaining, transferLeft(t)) : 0 };
   });
 }
 
@@ -1240,4 +1307,121 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
         .map(({ label, rate }) => ({ label, rate })),
     }))
     .filter((p) => p.units.length > 0);
+}
+
+// ===== ⏳ تحويل آجل - transfers arriving later =====
+// المندوب: تحويلاته المفتوحة + اللي اتقفلت آخر 7 أيام (من غير مسار الصورة) - the rep: his open transfers + closed in 7 days
+export async function repTransfers(rep: RepConfig): Promise<RepTransfer[]> {
+  if (!transferStoreAvailable()) throw new RepError("التحويلات مش متاحة دلوقتي (قاعدة البيانات مش متوصلة)", 503);
+  const list = (await listTransfers(rep.id)) ?? [];
+  return list.map((t) => ({ ...t, submission: t.submission ? { ...t.submission, photo: t.submission.photo ? "yes" : null } : null }));
+}
+
+const PHOTO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
+// المندوب بيكتب اللي وصل (مبلغ ≤ الباقي، فودافون كاش + محفظة / انستاباي، المرجع، الوقت، صورة اختيارية) — مفيش كتابة في ERPNext
+// The rep reports what arrived (amount ≤ what's left, wallet / InstaPay, reference, time, optional photo) — no ERPNext write
+export async function repSubmitTransfer(rep: RepConfig, body: Record<string, unknown>): Promise<{ transfer: RepTransfer; warning: string | null }> {
+  const id = Number(body.id);
+  if (!Number.isInteger(id)) throw new RepError("طلب غلط");
+  const t = await getTransfer(id);
+  if (!t || t.repId !== rep.id) throw new RepError("التحويل ده مش موجود", 404);
+  if (t.status !== "pending") throw new RepError(t.status === "approved" ? "التحويل ده اتأكد خلاص" : "التحويل ده مستني تأكيد الإدارة خلاص", 409);
+  const left = transferLeft(t);
+  const amount = money(Math.max(0, num(body.amount)));
+  if (!(amount > 0)) throw new RepError("اكتب المبلغ اللي وصل");
+  if (amount > left + 0.001) throw new RepError(`المبلغ أكبر من الباقي (${left})`);
+  const method: TransferMethod = body.method === "instapay" ? "instapay" : "vodafone";
+  const targets = await payTargets(rep);
+  const target = method === "instapay" ? targets.instapay[0] : targets.vodafone.find((w) => w.id === body.target);
+  if (!target) throw new RepError(method === "vodafone" ? "اختار المحفظة اللي التحويل وصلها" : "حساب انستاباي مش متظبط");
+  if (target.problem) throw new RepError(`مينفعش تستلم على "${target.label}": ${target.problem}`);
+  const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const ref = clean(body.ref, 80);
+  if (!ref) throw new RepError("اكتب رقم / اسم اللي حوّل أو رقم العملية");
+  // الصورة (اختيارية): private في Vercel Blob، بتتفتح من الداشبورد بس - the photo (optional): private, opened from the dashboard only
+  let photo: string | null = null;
+  let warning: string | null = null;
+  if (typeof body.photo === "string" && body.photo) {
+    const m = PHOTO.exec(body.photo);
+    if (!m) throw new RepError("الصورة مش مقروءة — صوّرها تاني");
+    const bytes = Buffer.from(m[2], "base64");
+    if (bytes.length > 3 * 1024 * 1024) throw new RepError("الصورة كبيرة أوي");
+    if (!blobConfigured()) warning = "الصورة ما اتحفظتش (التخزين مش متظبط) — التحويل اتبعت من غيرها";
+    else {
+      const blob = await put(`rep-transfers/${t.id}-${Date.now()}.${m[1] === "jpeg" ? "jpg" : m[1]}`, bytes, {
+        access: "private",
+        addRandomSuffix: true,
+        contentType: `image/${m[1]}`,
+        token: blobToken(),
+      });
+      photo = blob.pathname;
+    }
+  }
+  const saved = await submitTransfer(t.id, rep.id, {
+    amount, method, target: target.id, targetLabel: `${METHOD_LABEL[method]} — ${target.label}`, ref, time: clean(body.time, 30), photo, at: new Date().toISOString(),
+  });
+  if (!saved) throw new RepError("التحويل ده اتغيرت حالته — حدّث الصفحة", 409);
+  return { transfer: { ...saved, submission: saved.submission ? { ...saved.submission, photo: saved.submission.photo ? "yes" : null } : null }, warning };
+}
+
+// ✅ وصل (الداشبورد): Payment Entry جديدة على الفاتورة بالمبلغ اللي اتأكد على محفظة / حساب المندوب. قفل approving + علامة
+// [rep-transfer:id:n] في remarks: الضغط مرتين أو الإعادة بعد timeout عمرها ما بتعمل دفعتين
+// ✅ Received (dashboard): a NEW Payment Entry against the invoice for the confirmed amount into the reported wallet /
+// account. An "approving" lock + a [rep-transfer:id:n] marker in remarks: a double click or a retry never makes two
+export async function approveTransfer(id: number, amountRaw: unknown): Promise<RepTransfer> {
+  const t = await getTransfer(id);
+  if (!t) throw new RepError("التحويل ده مش موجود", 404);
+  if (t.status !== "submitted_by_rep" && t.status !== "approving") throw new RepError("التحويل ده مش مستني تأكيد", 409);
+  const sub = t.submission;
+  if (!sub) throw new RepError("المندوب لسه ما كتبش اللي وصل", 409);
+  const rep = repById(t.repId);
+  if (!rep) throw new RepError(`المندوب ${t.repId} مش في الكونفج`);
+  const left = transferLeft(t);
+  const amount = money(amountRaw === undefined || amountRaw === null || amountRaw === "" ? sub.amount : Math.max(0, num(amountRaw)));
+  if (!(amount > 0) || amount > left + 0.001) throw new RepError(`المبلغ لازم يبقى بين 1 و ${left}`);
+  if (t.status === "submitted_by_rep" && !(await lockTransfer(t.id))) throw new RepError("حد تاني بيأكده دلوقتي — حدّث الصفحة", 409);
+  const marker = `[rep-transfer:${t.id}:${t.payments.length + 1}]`;
+  const auth = salesErpAuth();
+  let peName: string | null = null;
+  try {
+    // اتعملت قبل كده (الرد ضاع)؟ - already made (the reply got lost)?
+    const found = await listAs<{ name: string }>({
+      doctype: "Payment Entry",
+      filters: [["remarks", "like", `%${marker}%`], ["docstatus", "!=", 2]],
+      fields: ["name"],
+      limit_page_length: 1,
+    });
+    peName = found[0]?.name ?? null;
+    if (!peName) {
+      const targets = await payTargets(rep);
+      const target = sub.method === "instapay" ? targets.instapay[0] : targets.vodafone.find((w) => w.id === sub.target);
+      if (!target || target.problem) throw new RepError(`مينفعش تستلم على "${sub.targetLabel}": ${target?.problem ?? "المحفظة مش موجودة"}`);
+      peName = await paymentForInvoice(auth, {
+        invoice: t.invoice,
+        amount,
+        target,
+        ref: sub.ref,
+        remarks: `تحويل آجل — ${rep.name} — ${t.invoice} — ${sub.targetLabel} — ${sub.ref}${sub.time ? ` — ${sub.time}` : ""} ${marker}`,
+      });
+    }
+  } catch (error) {
+    await unlockTransfer(t.id).catch(() => {});
+    if (error instanceof RepError) throw error;
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(`[transfers] payment for ${t.invoice} failed:`, msg);
+    throw new RepError(`الدفعة ما اتسجلتش في ERPNext: ${erpReasonAr(msg)}`, 502);
+  }
+  const done = await confirmTransfer(t.id, { name: peName, amount, ref: sub.ref });
+  forgetLists(rep);
+  if (!done) throw new RepError("الدفعة اتعملت بس الحالة ما اتحدثتش — حدّث الصفحة", 500);
+  return done;
+}
+
+// ❌ موصلش: يرجع للمندوب بالسبب - not received: back to the rep with the reason
+export async function declineTransfer(id: number, reasonRaw: unknown): Promise<RepTransfer> {
+  const reason = typeof reasonRaw === "string" ? reasonRaw.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  if (!reason) throw new RepError("اكتب السبب");
+  const done = await rejectTransfer(id, reason);
+  if (!done) throw new RepError("التحويل ده مش مستني تأكيد", 409);
+  return done;
 }

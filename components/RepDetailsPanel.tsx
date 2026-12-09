@@ -10,6 +10,20 @@ import { ReceiptSheet } from "./rep/Printing";
 import type { RepReceipt } from "@/lib/rep-types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
+import type { TransfersData } from "./TransfersPanel";
+
+// ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
+function useTransferLeft(): Map<string, number> {
+  const { data } = useSWR<TransfersData>("/api/sales/transfers", (url: string) => fetch(url).then((r) => (r.ok ? r.json() : { available: false, transfers: [] })), {
+    refreshInterval: 60_000,
+  });
+  const map = new Map<string, number>();
+  for (const t of data?.transfers ?? []) {
+    const left = t.status === "approved" ? 0 : Math.max(0, t.expected - t.received);
+    if (left > 0) map.set(t.invoice, Math.round(left * 100) / 100);
+  }
+  return map;
+}
 
 // لو محدش لمس اللوحة دقيقة تقفل لوحدها - closes by itself after 60 s without any touch
 const IDLE_CLOSE_MS = 60_000;
@@ -64,6 +78,7 @@ function DebtCell({ value, className }: { value: number; className: string }) {
 // shows their unpaid invoices. Split by invoice date over the same open invoices (calculation unchanged):
 // before = customer total - this month, so the sum always equals the card number
 function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emptyText?: string }) {
+  const transferLeft = useTransferLeft();
   const [openCustomer, setOpenCustomer] = useState<string | null>(null);
   const th = "px-3 py-2 text-center font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
   const monthStart = `${month}-01`;
@@ -220,6 +235,11 @@ function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emp
                                         value={invoice.outstanding}
                                         className={`font-bold ${invoice.outstanding < 0 ? "text-statusGreen" : old ? "text-statusRed" : "text-brandOrange"}`}
                                       />
+                                      {(transferLeft.get(invoice.id) ?? 0) > 0 && invoice.outstanding > 0 && (
+                                        <span className="block text-sky-300 text-sm whitespace-nowrap">
+                                          ⏳ منها تحويل آجل <Num value={Math.round(Math.min(invoice.outstanding, transferLeft.get(invoice.id)!))} />
+                                        </span>
+                                      )}
                                     </td>
                                     <td className="px-3 text-center">
                                       <a

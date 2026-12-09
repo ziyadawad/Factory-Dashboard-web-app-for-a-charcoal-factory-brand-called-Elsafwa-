@@ -13,6 +13,7 @@ import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } f
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
 import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
+import TransfersPanel, { awaitingConfirm, pendingTransferTotal, TransfersBadge, type TransfersData } from "./TransfersPanel";
 import { useOnGoHome } from "@/lib/go-home";
 
 const jsonFetcher = async (url: string) => {
@@ -79,7 +80,7 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
 
 // المديونية برّه (نفس شكل خانة آخر يوم بيع): أخضر لو صفر، برتقاني لو فيه، أحمر لو فيه فاتورة أقدم من debtWarningDays
 // Outstanding debt (same style as the last selling day box): green at 0, orange above, red past debtWarningDays
-function DebtBox({ debt, sizes, asOfNow }: { debt: RepDebtSummary | null; sizes: Sizes; asOfNow?: boolean }) {
+function DebtBox({ debt, sizes, asOfNow, transfer = 0 }: { debt: RepDebtSummary | null; sizes: Sizes; asOfNow?: boolean; transfer?: number }) {
   const color = !debt ? "text-gray-500" : debt.amount <= 0 ? "text-statusGreen" : debt.overdue ? "text-statusRed" : "text-brandOrange";
   return (
     // سطر واحد عشان الكارت ميطولش ويخبط في سطر التارجت - one line so the card row never grows into the target line
@@ -94,6 +95,12 @@ function DebtBox({ debt, sizes, asOfNow }: { debt: RepDebtSummary | null; sizes:
             <Num value={Math.round(debt.amount)} className={`font-bold ${color}`} style={{ fontSize: sizes.debtNumberFontSize }} />{" "}
             <span className="text-gray-400">ج.م</span>
           </span>
+          {/* ⏳ منها تحويل آجل لسه موصلش - of which a later transfer not yet received */}
+          {transfer > 0 && (
+            <span className="text-sky-300 font-semibold" title="تحويل آجل لسه موصلش (جوه المديونية)">
+              ⏳ منها تحويل <Num value={Math.round(transfer)} className="font-bold" />
+            </span>
+          )}
           <span className="ms-auto ps-1 text-gray-400">
             عند <Num value={debt.customers} className="text-gray-200 font-bold" /> عميل
             {asOfNow && <span className="text-gray-500 text-[11px]"> (حتى الآن)</span>}
@@ -112,7 +119,7 @@ const REP_META = new Map(
 );
 
 // كارت مندوب - one rep's card
-function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void }) {
+function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
@@ -159,6 +166,8 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
         <div className="ms-auto flex items-center gap-2 shrink-0">
           {/* 🗑️ طلبات إلغاء مستنية (الضغط بيفتح اللستة مش التفاصيل) - pending cancel requests (opens the list, not the details) */}
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} />
+          {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
+          <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} />
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
@@ -180,7 +189,7 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
           <p className="text-gray-500" style={{ fontSize: sizes.infoFontSize }}>
             الشهر اللي فات: <Num value={rep.lastMonthPackets} className="text-gray-300 font-bold" /> باكت
           </p>
-          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} />
+          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} />
         </div>
       ) : (
         <>
@@ -215,7 +224,7 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
                   <span className="text-gray-400">باكت</span>
                 </p>
               </div>
-              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} />
+              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} />
             </div>
           </div>
 
@@ -275,14 +284,20 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   const [openRep, setOpenRep] = useState<string | null>(null);
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
+  // 💸 التحويلات الآجلة: نفس الفكرة - later transfers: same idea
+  const [transfersFor, setTransfersFor] = useState<string | null | undefined>(undefined);
   useOnGoHome(() => {
     setOpenRep(null);
     setCancelsFor(undefined);
+    setTransfersFor(undefined);
   });
+  const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
-  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined), [openRep, cancelsFor, onDetailsChange]);
+  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined), [openRep, cancelsFor, transfersFor, onDetailsChange]);
+  const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
   const closeCancels = useCallback(() => setCancelsFor(undefined), []);
   const closeDetails = useCallback(() => setOpenRep(null), []);
   const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) : undefined;
@@ -334,6 +349,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
         />
         {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={17} />
+        <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={17} />
         {data.offline && <OfflineBadge />}
       </SummaryStrip>
 
@@ -350,6 +366,9 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
             onOpen={() => setOpenRep(rep.name)}
             cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
             onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}
+            transferCount={confirmOf(REP_META.get(rep.name)?.id ?? "—")}
+            transferPending={pendingTransferTotal(transfers.data?.transfers, REP_META.get(rep.name)?.id ?? "—")}
+            onTransfers={() => setTransfersFor(REP_META.get(rep.name)?.id ?? null)}
           />
         ))}
       </div>
@@ -362,6 +381,15 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
           repName={cancelsFor ? dashboardConfig.sales.reps.find((r) => r.id === cancelsFor)?.name : undefined}
           onClose={closeCancels}
           onChanged={() => cancels.mutate()}
+        />
+      )}
+      {transfersFor !== undefined && (
+        <TransfersPanel
+          data={transfers.data}
+          repId={transfersFor}
+          repName={transfersFor ? dashboardConfig.sales.reps.find((r) => r.id === transfersFor)?.name : undefined}
+          onClose={closeTransfers}
+          onChanged={() => transfers.mutate()}
         />
       )}
     </div>

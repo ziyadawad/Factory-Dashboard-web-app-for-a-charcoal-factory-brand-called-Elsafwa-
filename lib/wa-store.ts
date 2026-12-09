@@ -31,7 +31,7 @@ export function databaseUrl(): string | null {
   return (process.env.DATABASE_URL || process.env.POSTGRES_URL || envEndingWith("_DATABASE_URL") || envEndingWith("POSTGRES_URL") || "").trim() || null;
 }
 export const blobConfigured = () => !!(process.env.BLOB_READ_WRITE_TOKEN || envEndingWith("BLOB_READ_WRITE_TOKEN"));
-const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || envEndingWith("BLOB_READ_WRITE_TOKEN");
+export const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || envEndingWith("BLOB_READ_WRITE_TOKEN");
 
 let client: NeonQueryFunction<false, false> | null = null;
 let ready: Promise<void> | null = null;

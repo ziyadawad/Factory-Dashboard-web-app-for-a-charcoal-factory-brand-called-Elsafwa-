@@ -289,7 +289,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           <>
             {(
               [
-                ["💵 كاش", collections.cash],
+                ["💵 نقدي", collections.cash],
                 ["📱 فودافون كاش", collections.vodafone],
                 ["🏦 انستاباي", collections.instapay],
                 ...(collections.other > 0 ? ([["أخرى", collections.other]] as [string, number][]) : []),
