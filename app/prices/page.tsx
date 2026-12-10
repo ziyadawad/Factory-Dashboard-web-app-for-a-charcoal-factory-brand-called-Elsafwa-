@@ -100,7 +100,10 @@ export default async function PricesPage() {
                       )}
                     </div>
                     <div className="pr-info">
-                      <h3 className="pr-name pr-name-big">{p.name}</h3>
+                      <h3 className="pr-name pr-name-big">
+                        {p.name}
+                        {p.weight && <span className="pr-weight"> ({p.weight})</span>}
+                      </h3>
                       {/* الشريحة سطر واحد: "📦 الباكت = X كيس"، والكيس اللي لوحده كلامه من config - one line; a single bag's text from config */}
                       <p className="pr-pack">
                         {p.chip ? (
