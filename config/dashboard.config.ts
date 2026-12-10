@@ -1236,7 +1236,7 @@ export const dashboardConfig = {
       { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 130, image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
       // Compressed charcoal: chip = the whole chip text, photo = a direct public file (missing = the icon in its place)
-      { itemCode: "كرتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.png", icon: "🧱" },
+      { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.png", icon: "🧱" },
     ] as { itemCode: string; name: string; bags: number; bag: string; price: number; image: string; chip?: string; photo?: string; icon?: string }[],
     // أقسام /prices من فوق لتحت: title = العنوان (أيقونة + اسم)، itemCodes = المنتجات بالترتيب (من products فوق)،
     // withErp = يضيف في آخره اللي فاضل من قايمة أسعار ERPNext (كيس 3 كيلو). الشكاير قسم لوحدها تحت
@@ -1246,7 +1246,7 @@ export const dashboardConfig = {
       { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت ربع", "باكت نص", "باكت كيلو", "باكت 2 كيلو"], withErp: false },
       { title: "📦 ربع · نص · كيلو · 2 كيلو", itemCodes: ["باكت ربع كامل", "باكت نص كامل", "كرتونة 1 كيلو", "كرتونة 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
       // publicOnly = على /prices بس، مش في أصناف تطبيق المناديب - /prices only, not among the rep app items
-      { title: "🧱 فحم مضغوط", itemCodes: ["كرتونة فحم مضغوط"], withErp: false, publicOnly: true },
+      { title: "🧱 فحم مضغوط", itemCodes: ["كارتونة فحم مضغوط"], withErp: false, publicOnly: true },
     ] as { title: string; itemCodes: string[]; withErp: boolean; publicOnly?: boolean }[],
     sacks: [
       { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },
