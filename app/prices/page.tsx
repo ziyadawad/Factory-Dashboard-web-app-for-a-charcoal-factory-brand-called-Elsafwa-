@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import SackArt from "@/components/prices/SackArt";
+import ProductPhoto from "@/components/prices/ProductPhoto";
 
 // ثابتة من الـ CDN: الأسعار بتتجاب بطلبات ERPNext "no-store" اللي كانت بتخلي الصفحة تتعمل مع كل فتحة، فـ force-static
 // + تتجدد كل 10 دقايق - static from the CDN: the ERPNext price requests are "no-store", which made the page render on
@@ -92,15 +93,19 @@ export default async function PricesPage() {
                     <div className="pr-photo">
                       {img ? (
                         <Image src={img.src} width={img.width} height={img.height} alt={p.name} priority={i < 3} unoptimized placeholder="blur" blurDataURL={img.blur} sizes="112px" />
+                      ) : p.photo ? (
+                        <ProductPhoto src={p.photo} alt={p.name} icon={p.icon ?? "🔥"} />
                       ) : (
-                        <span className="pr-photo-ph">🔥</span>
+                        <span className="pr-photo-ph">{p.icon ?? "🔥"}</span>
                       )}
                     </div>
                     <div className="pr-info">
                       <h3 className="pr-name pr-name-big">{p.name}</h3>
                       {/* الشريحة سطر واحد: "📦 الباكت = X كيس"، والكيس اللي لوحده كلامه من config - one line; a single bag's text from config */}
                       <p className="pr-pack">
-                        {p.bags > 0 ? (
+                        {p.chip ? (
+                          <b>{p.chip}</b>
+                        ) : p.bags > 0 ? (
                           <b>
                             📦 الباكت = <span className="font-numbers">{p.bags}</span> {p.bags <= 10 ? "أكياس" : "كيس"}
                           </b>

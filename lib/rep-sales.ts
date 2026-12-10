@@ -99,6 +99,7 @@ export function catalog(): CatalogItem[] {
   const out: CatalogItem[] = [];
   const seen = new Set<string>();
   sections.forEach((sec, section) => {
+    if (sec.publicOnly) return; // قسم لـ /prices بس - a /prices-only section
     for (const code of sec.itemCodes) {
       const p = byCode.get(code);
       if (!p || seen.has(code)) continue;
