@@ -22,6 +22,7 @@ import {
 } from "./rep-transfers";
 import { blobConfigured, blobToken } from "./wa-store";
 import { put } from "@vercel/blob";
+import { exactGovernorate, withGovernorate } from "./governorates";
 import {
   RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
@@ -106,7 +107,7 @@ export function catalog(): CatalogItem[] {
       seen.add(code);
       // الصورة: صورة المقاس، وإلا photo من الكونفج (نفس ملف /prices)، والأيقونة لو الملف مش موجود
       // The picture: the size's picture, else the config photo (the /prices file), and the icon if that file is missing
-      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? p.photo ?? null, ...(p.icon ? { icon: p.icon } : {}), section });
+      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? p.photo ?? null, ...(p.icon ? { icon: p.icon } : {}), ...(p.weight ? { weight: p.weight } : {}), section });
     }
   });
   return out;
@@ -177,9 +178,9 @@ async function customers(): Promise<RepCustomer[]> {
         order_by: "customer_name asc",
       }),
       // عناوين العملاء (الأساسي الأول) - the customers' addresses (primary first)
-      list<{ name: string; address_line1: string | null; city: string | null; customer: string; is_primary_address: number }>({
+      list<{ name: string; address_line1: string | null; city: string | null; state: string | null; customer: string; is_primary_address: number }>({
         doctype: "Address",
-        fields: ["name", "address_line1", "city", "is_primary_address", "`tabDynamic Link`.link_name as customer"],
+        fields: ["name", "address_line1", "city", "state", "is_primary_address", "`tabDynamic Link`.link_name as customer"],
         filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["disabled", "=", 0]],
         order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
       }).catch(() => []),
@@ -190,7 +191,8 @@ async function customers(): Promise<RepCustomer[]> {
     return rows.map((r) => {
       const a = (r.customer_primary_address && byName.get(r.customer_primary_address)) || byCustomer.get(r.name);
       const territory = r.territory && !GENERIC_TERRITORY.has(r.territory) ? r.territory : null;
-      const line = a ? [a.address_line1, a.city].map((x) => (x ?? "").trim()).filter(Boolean).join(" — ") : "";
+      // + المحافظة (State/Province في العنوان، وإلا الـ Territory لو محافظة) - + the governorate (address State/Province, else a governorate Territory)
+      const line = withGovernorate(a ? [a.address_line1, a.city].map((x) => (x ?? "").trim()).filter(Boolean).join(" — ") : "", exactGovernorate(a?.state) ?? exactGovernorate(r.territory));
       return { id: r.name, name: aliasText((r.customer_name || r.name).trim()), phone: r.mobile_no || null, area: territory ?? (a?.city?.trim() || null), address: line || null };
     });
   });
@@ -218,6 +220,11 @@ export async function routeCustomers(rep: RepConfig): Promise<{ ids: Set<string>
   const list = base.list.filter((c) => !gone.has(c.id));
   return { ids: new Set(list.map((c) => c.id)), list };
 }
+// العنوان + المحافظة (State/Province في العنوان، وإلا الـ Territory لو محافظة) - the address + the governorate
+const routeAddress = (r: { addr?: { line1: string; city: string; state: string } | null; address: string | null; territory: string | null }) => {
+  const line = r.addr?.line1 ? [r.addr.line1, r.addr.city].filter(Boolean).join(" — ") : r.address;
+  return line ? withGovernorate(line, exactGovernorate(r.addr?.state) ?? exactGovernorate(r.territory)) : line;
+};
 async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
   const hit = routeMemo.get(rep.id);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
@@ -225,7 +232,7 @@ async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepC
     const { rows } = await customerRows();
     const mine = rows.filter((r) => !r.isDistributor && !isMisfit(r) && r.repId === rep.id);
     const list: RepCustomer[] = mine
-      .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: r.addr?.line1 ? [r.addr.line1, r.addr.city].filter(Boolean).join(" — ") : r.address }))
+      .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: routeAddress(r) }))
       .sort((a, b) => a.name.localeCompare(b.name, "ar"));
     // اللي اتعملوا من التطبيق ولسه مش في التحميل - created from the app and not loaded yet
     const extra = extraCustomers.filter((c) => (c as RepCustomer & { rep?: string }).rep === rep.id && !mine.some((r) => r.id === c.id));

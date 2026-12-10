@@ -51,3 +51,18 @@ export function findClosestGovernorate(value: string): Governorate | null {
   // Fallback: contains match
   return EGYPT_GOVERNORATES.find((g) => normalizeArabicForMatch(g).includes(normalized) || normalized.includes(normalizeArabicForMatch(g))) ?? null;
 }
+
+// المحافظة من قيمة في ERPNext (State/Province أو Territory): تطابق كامل بس بعد التطبيع (من غير «محافظة»)، من غير تخمين
+// A governorate from an ERPNext value (State/Province or Territory): an exact match after normalizing (no «محافظة»), no guessing
+export function exactGovernorate(value: string | null | undefined): Governorate | null {
+  const key = normalizeArabicForMatch((value ?? "").replace(/^\s*محافظ[ةه]\s+/, ""));
+  return key ? EGYPT_GOVERNORATES.find((g) => normalizeArabicForMatch(g) === key) ?? null : null;
+}
+
+// «ش ابو عوف — ابو كير» + المحافظة ← «ش ابو عوف — ابو كير — القليوبية» (مش بتتكرر لو موجودة)
+// Appends the governorate to an address line (not when one of its parts already is it)
+export function withGovernorate(line: string, governorate: string | null): string {
+  if (!governorate || !line) return line;
+  const key = normalizeArabicForMatch(governorate);
+  return line.split(" — ").some((part) => normalizeArabicForMatch(part) === key) ? line : `${line} — ${governorate}`;
+}

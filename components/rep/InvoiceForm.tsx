@@ -150,7 +150,7 @@ function CustomerPicker({
       <span className="flex-1 min-w-0">
         <span className="block truncate text-[18px] font-bold text-white">{c.name}</span>
         {/* المنطقة / العنوان تحت الاسم - the area / address under the name */}
-        {(c.address || c.area) && <span className="block truncate text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
+        {(c.address || c.area) && <span className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
         {c.phone && <span dir="ltr" className="block text-[14px] font-numbers text-gray-500 text-end">{c.phone}</span>}
       </span>
     </button>
@@ -210,7 +210,10 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
+          <p className="text-[18px] font-extrabold text-white leading-tight">
+            {p.name}
+            {p.weight && <span className="whitespace-nowrap text-[13px] font-bold text-gray-400"> ({p.weight})</span>}
+          </p>
           <p className="text-[15px] text-gray-300">
             {unregistered || p.rate === null ? (
               <span className="font-bold text-statusAmber">مش متسجل في السيستم</span>
@@ -313,7 +316,7 @@ export default function InvoiceForm({
         <span className="flex-1 min-w-0">
           <span className="block text-[14px] text-gray-400">العميل</span>
           <span className={`block truncate text-[20px] font-extrabold ${draft.customer ? "text-white" : "text-brandOrange"}`}>{draft.customer?.name ?? "اضغط واختار العميل"}</span>
-          {(draft.customer?.address || draft.customer?.area) && <span className="block truncate text-[14px] text-gray-400">📍 {draft.customer.address ?? draft.customer.area}</span>}
+          {(draft.customer?.address || draft.customer?.area) && <span className="line-clamp-2 text-[14px] text-gray-400">📍 {draft.customer.address ?? draft.customer.area}</span>}
           {draft.customer && (
             <span className="block text-[14px] text-gray-400">
               رصيده:{" "}

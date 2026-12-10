@@ -168,7 +168,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           <div key={c.id} className={`flex items-center gap-2 rounded-2xl border border-cardBorder bg-card/80 px-3 py-2.5 ${busy === c.id ? "opacity-70" : ""}`}>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[18px] font-bold text-white">{c.name}</p>
-              {(c.address || c.area) && <p className="truncate text-[14px] text-gray-400">📍 {c.address ?? c.area}</p>}
+              {(c.address || c.area) && <p className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</p>}
               {c.phone ? (
                 <a href={`tel:${c.phone}`} dir="ltr" className="inline-flex items-center gap-1 font-numbers text-[14px] text-sky-300">
                   <Phone size={13} /> {c.phone}
