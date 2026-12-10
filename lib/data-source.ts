@@ -555,7 +555,7 @@ function todayTotals() {
 }
 
 type StockMapping = Extract<ConfigErpStockItem, { source: "erp" }>;
-type BalanceRow = { item_code: string; warehouse: string; balance_qty: number; stock_uom: string };
+export type BalanceRow = { item_code: string; warehouse: string; balance_qty: number; stock_uom: string };
 type LedgerRow = {
   item_code: string;
   warehouse: string;
@@ -588,7 +588,7 @@ const lastUnit = new Map<string, string>();
 // qty_after_transaction of the last ledger entry up to today. Not SUM(actual_qty), because Stock
 // Reconciliation entries store actual_qty = 0 and put the new balance in qty_after_transaction.
 // filter = الأصناف المربوطة (الافتراضي) أو مخازن معينة (القطاعي) - mapped items (default) or given warehouses (retail)
-async function loadStockBalances(filter: unknown[] = ["item_code", "in", mappedItemCodes()]): Promise<BalanceRow[]> {
+export async function loadStockBalances(filter: unknown[] = ["item_code", "in", mappedItemCodes()]): Promise<BalanceRow[]> {
   const today = erpToday();
   const base = [
     filter,

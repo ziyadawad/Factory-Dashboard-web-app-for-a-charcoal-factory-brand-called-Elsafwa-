@@ -34,7 +34,7 @@ async function sumOf(doctype: string, field: string, filters: unknown[]): Promis
 type Period = { from: string; to: string };
 
 // الفترة دي والفترة اللي تقابلها الشهر اللي فات (الشهر الحالي = لحد نفس اليوم) - this period and last month's matching one
-function periods(month: string, today: string) {
+export function periods(month: string, today: string) {
   const isCurrent = month === today.slice(0, 7);
   const prev = prevMonthOf(month);
   const cur: Period = { from: `${month}-01`, to: isCurrent ? today : lastDayOf(month) };
@@ -370,5 +370,18 @@ export async function monthSummary(monthRaw: string | null): Promise<MonthSummar
     if (Date.now() - hit.at >= CACHE_MS) inBackground(refresh(month));
     return hit.value;
   }
+  return refresh(month);
+}
+
+// للبوب أب بتاع التفاصيل: النسخة المحفوظة (من غير ما نبني) + بناء نسخة جديدة دلوقتي لو رقم التفاصيل مش زي رقم الدايرة
+// For the breakdown popup: the stored copy (never builds) + a fresh build now when a breakdown total differs from its circle
+export async function storedMonthSummary(month: string): Promise<MonthSummary | null> {
+  return (await stored(month))?.value ?? null;
+}
+export function rebuildMonthSummary(month: string): Promise<MonthSummary> {
+  if (!isMonth(month) || month > erpToday().slice(0, 7)) return monthSummary(month);
+  const hit = cache.get(month);
+  // متبنتش من أقل من 20 ثانية بس - not rebuilt within the last 20 s
+  if (hit && Date.now() - hit.at < 20_000) return Promise.resolve(hit.value);
   return refresh(month);
 }

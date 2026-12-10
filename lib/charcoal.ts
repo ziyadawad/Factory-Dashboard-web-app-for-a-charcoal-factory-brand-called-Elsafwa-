@@ -37,10 +37,16 @@ async function itemInfo(codes: string[]): Promise<Map<string, ItemInfo>> {
   return items;
 }
 
-// كيلو الفحم الصافي لكل يوم في الفترة - net charcoal kg per day in a date range
-export async function charcoalKgByDay(from: string, to: string): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const woodOut = await getList<{ voucher_no: string }>("Stock Ledger Entry", {
+// سطور الفحم في الفترة: لكل مستند تصنيع، كيلو كل صنف فحم طلع (صافي) + الخشب اللي اتصرف فيه
+// The charcoal lines in a date range: per manufacture entry, the net kg of each charcoal item + the wood it consumed
+export interface CharcoalLine {
+  voucher: string;
+  date: string;
+  item: string;
+  kg: number;
+}
+export async function charcoalLines(from: string, to: string): Promise<{ lines: CharcoalLine[]; wood: { voucher: string; item: string; qty: number }[] }> {
+  const woodOut = await getList<{ voucher_no: string; item_code: string; qty: number | null }>("Stock Ledger Entry", {
     filters: [
       ["voucher_type", "=", "Stock Entry"],
       ["item_code", "in", WOOD_ITEMS],
@@ -48,29 +54,31 @@ export async function charcoalKgByDay(from: string, to: string): Promise<Map<str
       ["is_cancelled", "=", 0],
       ["posting_date", "between", [from, to]],
     ],
-    fields: ["voucher_no"],
-    group_by: "voucher_no",
+    fields: ["voucher_no", "item_code", "sum(actual_qty) as qty"],
+    group_by: "voucher_no, item_code",
   });
-  if (woodOut.length === 0) return out;
+  if (woodOut.length === 0) return { lines: [], wood: [] };
   const manufactures = await getList<{ name: string }>("Stock Entry", {
     filters: [
-      ["name", "in", woodOut.map((r) => r.voucher_no)],
+      ["name", "in", Array.from(new Set(woodOut.map((r) => r.voucher_no)))],
       ["stock_entry_type", "=", "Manufacture"],
       ["docstatus", "=", 1],
     ],
     fields: ["name"],
   });
-  if (manufactures.length === 0) return out;
-  const rows = await getList<{ posting_date: string; item_code: string; qty: number | null }>("Stock Ledger Entry", {
+  if (manufactures.length === 0) return { lines: [], wood: [] };
+  const made = new Set(manufactures.map((m) => m.name));
+  const rows = await getList<{ voucher_no: string; posting_date: string; item_code: string; qty: number | null }>("Stock Ledger Entry", {
     filters: [
-      ["voucher_no", "in", manufactures.map((m) => m.name)],
+      ["voucher_no", "in", Array.from(made)],
       ["is_cancelled", "=", 0],
       ["item_code", "not in", WOOD_ITEMS],
     ],
-    fields: ["posting_date", "item_code", "sum(actual_qty) as qty"],
-    group_by: "posting_date, item_code",
+    fields: ["voucher_no", "posting_date", "item_code", "sum(actual_qty) as qty"],
+    group_by: "voucher_no, posting_date, item_code",
   });
   const info = await itemInfo(Array.from(new Set(rows.map((r) => r.item_code))));
+  const lines: CharcoalLine[] = [];
   for (const r of rows) {
     const it = info.get(r.item_code);
     if (!it || it.group !== CH.itemGroup) continue;
@@ -78,9 +86,17 @@ export async function charcoalKgByDay(from: string, to: string): Promise<Map<str
       console.warn(`[charcoal] no kg for "${r.item_code}" (add a "${CH.kgUom}" UOM to the item)`);
       continue;
     }
-    const day = String(r.posting_date).slice(0, 10);
-    out.set(day, (out.get(day) ?? 0) + Number(r.qty ?? 0) * it.kg);
+    lines.push({ voucher: r.voucher_no, date: String(r.posting_date).slice(0, 10), item: r.item_code, kg: Number(r.qty ?? 0) * it.kg });
   }
+  const wood = woodOut.filter((r) => made.has(r.voucher_no)).map((r) => ({ voucher: r.voucher_no, item: r.item_code, qty: -Number(r.qty ?? 0) }));
+  return { lines, wood };
+}
+
+// كيلو الفحم الصافي لكل يوم في الفترة - net charcoal kg per day in a date range
+export async function charcoalKgByDay(from: string, to: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const { lines } = await charcoalLines(from, to);
+  for (const l of lines) out.set(l.date, (out.get(l.date) ?? 0) + l.kg);
   return out;
 }
 

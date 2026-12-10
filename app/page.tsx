@@ -339,6 +339,8 @@ export default function Dashboard() {
   const [monthView, setMonthView] = useState(false);
   // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
   const [askDone, setAskDone] = useState(false);
+  // بوب أب تفاصيل دايرة مفتوح = عد 🏠 و"خلصت؟" واقفين - a circle breakdown popup is open = 🏠 and "خلصت؟" paused
+  const [monthDetail, setMonthDetail] = useState(false);
   // شاشة "المدينون المتنوعون" مفتوحة (من كارتها، مش في التقليب) - the sundry debtors view is open (from its tile, not rotated)
   const [debtorsView, setDebtorsView] = useState(false);
   const viewOpen = monthView || debtorsView;
@@ -515,7 +517,10 @@ export default function Dashboard() {
     setDebtorsView(false);
   }, [pageIndex, switchCount]);
   useEffect(() => {
-    if (!monthView) setAskDone(false);
+    if (!monthView) {
+      setAskDone(false);
+      setMonthDetail(false);
+    }
   }, [monthView]);
   // "لا لسه": 60 ثانية كمان (حلقة جديدة) - "not yet": another 60 s (a new ring)
   const stayLonger = useCallback(() => {
@@ -1009,7 +1014,7 @@ export default function Dashboard() {
           launch === null
             ? null
             : monthView
-              ? { key: launch, onHome: goHome, seconds: dashboardConfig.home.monthSummary.stayOpenSeconds, onExpire: () => setAskDone(true), paused: askDone }
+              ? { key: launch, onHome: goHome, seconds: dashboardConfig.home.monthSummary.stayOpenSeconds, onExpire: () => setAskDone(true), paused: askDone || monthDetail }
               : { key: launch, onHome: goHome }
         }
       />
@@ -1017,7 +1022,7 @@ export default function Dashboard() {
       <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
         {monthView && (
           <div className="absolute inset-0 z-[5] p-4">
-            <MonthSummaryView />
+            <MonthSummaryView onDetailChange={setMonthDetail} />
           </div>
         )}
         {debtorsView && (

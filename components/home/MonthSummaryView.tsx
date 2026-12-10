@@ -1,20 +1,24 @@
 "use client";
 
 // شاشة "ملخص الشهر" (من كارت ملخص الشهر في صفحة البداية): صفين دواير متساوية (حلقة مفتوحة، الرسمة فوق والرقم الكبير
-// الملون جوه الدايرة، والاسم + النسبة تحتها)، وكارت رصيد الخشب بدواير صغيرة في صف واحد. منتقي شهر، ومفيش ضغط على
-// الدواير. البيانات من /api/month-summary (جاهزة على السيرفر) وآخر نسخة محفوظة على الجهاز فبتظهر على طول
+// الملون جوه الدايرة، والاسم + النسبة تحتها)، وكارت رصيد الخشب بدواير صغيرة في صف واحد. منتقي شهر، وأي دايرة بتتداس
+// = بوب أب تفاصيلها (MonthBreakdownModal). البيانات من /api/month-summary (جاهزة على السيرفر) وآخر نسخة محفوظة على
+// الجهاز فبتظهر على طول
 // The "ملخص الشهر" view (from the launcher tile): two rows of equal circles (an open ring, the drawing on top and the
 // big colored number inside, title + trend below) and the wood stock card with small circles in one row. A month
-// picker; the circles aren't tappable. Data from /api/month-summary (ready on the server), the last copy kept on the
-// device so it shows at once
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import useSWR from "swr";
+// picker; tapping any circle opens its breakdown (MonthBreakdownModal). Data from /api/month-summary (ready on the
+// server), the last copy kept on the device so it shows at once
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import useSWR, { mutate as globalMutate } from "swr";
 import MonthPicker from "@/components/customers/MonthPicker";
 import { formatTime12 } from "@/lib/format";
 import { currentMonth } from "@/lib/month";
 import { fetchMonthSummary, monthSummaryKey, readSavedMonthSummary } from "@/lib/month-summary-client";
 import type { CircleId, MonthSummary, SummaryCircle } from "@/lib/month-summary-types";
+import { breakdownKey, fetchBreakdown } from "@/lib/month-breakdown-client";
+import type { BreakdownId } from "@/lib/month-breakdown-types";
 import TileArt from "./TileArt";
+import MonthBreakdownModal, { type BreakdownTarget } from "./MonthBreakdownModal";
 
 type Meta = { id: CircleId; title: string; unit: string; art: string; color: string; decimals?: number };
 const C = (id: CircleId, title: string, unit: string, art: string, color: string, decimals?: number): Meta => ({ id, title, unit, art, color, decimals });
@@ -78,6 +82,19 @@ function useGrow(): number {
 
 const RING_W = 11;
 
+// دايرة بتتداس (لمس / ماوس / Enter) من غير ما الشكل يتغير - a tappable circle (touch / mouse / Enter), same look
+const tappable = (onOpen: () => void) => ({
+  role: "button" as const,
+  tabIndex: 0,
+  onClick: onOpen,
+  onKeyDown: (e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onOpen();
+    }
+  },
+});
+
 // حلقة واحدة بتتملي لحد frac - a single ring filled to frac
 function Ring({ frac, color, width = RING_W }: { frac: number; color: string; width?: number }) {
   const k = useGrow();
@@ -118,14 +135,14 @@ function Trend({ pct }: { pct: number | null | undefined }) {
 }
 
 
-function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number }) {
+function Circle({ meta, data, loading, index, onOpen }: { meta: Meta; data: SummaryCircle | null | undefined; loading: boolean; index: number; onOpen: () => void }) {
   const value = data?.value ?? null;
   const shown = useCountTo(value);
   const frac = value === null ? 0 : data?.prev && data.prev > 0 ? value / data.prev : value > 0 ? 1 : 0;
   // الأرقام الطويلة بتصغر شوية عشان تفضل جوه الدايرة - long numbers shrink a little to stay inside the circle
   const len = (value === null ? "—" : fmt(value, meta.decimals)).length;
   return (
-    <div className="mc-cell" style={{ "--accent": meta.color, "--i": index } as CSSProperties}>
+    <div className="mc-cell mc-tap" style={{ "--accent": meta.color, "--i": index } as CSSProperties} aria-label={`${meta.title} - التفاصيل`} {...tappable(onOpen)}>
       <div className="mc-ring-box">
         <div className="mc-ring">
           <span aria-hidden className="mc-ring-glow" />
@@ -161,7 +178,10 @@ function Circle({ meta, data, loading, index }: { meta: Meta; data: SummaryCircl
   );
 }
 
-function WoodCard({ wood, loading }: { wood: MonthSummary["wood"] | undefined; loading: boolean }) {
+// ألوان دواير الخشب (نفس الترتيب في الكارت والبوب أب) - the wood circle colors (same in the card and the popup)
+const woodColor = (name: string, i: number) => WOOD_COLORS[name] ?? WOOD_FALLBACK[i % WOOD_FALLBACK.length];
+
+function WoodCard({ wood, loading, onOpen }: { wood: MonthSummary["wood"] | undefined; loading: boolean; onOpen: (name: string, color: string, qty: number) => void }) {
   const types = wood?.types ?? [];
   const max = Math.max(1, ...types.map((t) => t.qty));
   const items = types.length > 0 ? types : Array.from({ length: 5 }, () => ({ name: "", qty: NaN }));
@@ -173,9 +193,10 @@ function WoodCard({ wood, loading }: { wood: MonthSummary["wood"] | undefined; l
       <div className="mc-wood-row">
         {items.map((t, i) => {
           const ok = Number.isFinite(t.qty);
-          const color = ok ? (WOOD_COLORS[t.name] ?? WOOD_FALLBACK[i % WOOD_FALLBACK.length]) : "#C8873A";
+          const color = ok ? woodColor(t.name, i) : "#C8873A";
+          const tap = ok ? { className: "mc-mini mc-tap", "aria-label": `رصيد ${t.name} - التفاصيل`, ...tappable(() => onOpen(t.name, color, t.qty)) } : { className: "mc-mini" };
           return (
-            <div key={t.name || i} className="mc-mini" style={{ "--accent": color } as CSSProperties}>
+            <div key={t.name || i} {...tap} style={{ "--accent": color } as CSSProperties}>
               <div className="mc-mini-box">
                 <div className="mc-ring">
                   <span aria-hidden className="mc-ring-glow" />
@@ -202,7 +223,8 @@ function WoodCard({ wood, loading }: { wood: MonthSummary["wood"] | undefined; l
   );
 }
 
-export default function MonthSummaryView() {
+// فتح / قفل البوب أب بيتبلغ للصفحة (عشان توقف عد 🏠 و"خلصت؟") - the popup open state goes up (pauses 🏠 and "خلصت؟")
+export default function MonthSummaryView({ onDetailChange }: { onDetailChange?: (open: boolean) => void }) {
   const [month, setMonth] = useState(currentMonth());
   const key = monthSummaryKey(month);
   // آخر نسخة على الجهاز بتظهر على طول، والجديدة بتحل محلها من غير ما حد يحس - the saved copy shows at once, then quietly updates
@@ -226,6 +248,44 @@ export default function MonthSummaryView() {
     console.table(money.accounts);
   }, [money]);
 
+  // البوب أب - the popup
+  const [target, setTarget] = useState<BreakdownTarget | null>(null);
+  const changeRef = useRef(onDetailChange);
+  changeRef.current = onDetailChange;
+  useEffect(() => {
+    changeRef.current?.(target !== null);
+  }, [target]);
+  useEffect(() => () => changeRef.current?.(false), []);
+  useEffect(() => setTarget(null), [month]);
+  const closeDetail = useCallback(() => setTarget(null), []);
+  // التفاصيل أحدث من الدايرة = نسخة جديدة من الملخص - the breakdown is newer than the circle = a fresh summary
+  const reloadSummary = useCallback(() => {
+    globalMutate(key, fetchMonthSummary(`${key}&fresh=1`), { revalidate: false }).catch(() => {});
+  }, [key]);
+
+  // التفاصيل بتتجهز في الخلفية بعد ما الصفحة تظهر (واحدة ورا التانية، مرة لكل شهر) فالبوب أب بيفتح على طول
+  // The breakdowns load in the background after the page shows (one after another, once per month) so the popup opens at once
+  const woodNames = (view?.wood?.types ?? []).map((t) => t.name).join("|");
+  const warmed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!view) return;
+    let stop = false;
+    const ids: BreakdownId[] = [...CIRCLES.map((c) => c.id), ...(woodNames ? woodNames.split("|").map((n) => `wood:${n}` as BreakdownId) : [])];
+    const timer = window.setTimeout(async () => {
+      for (const id of ids) {
+        const k = breakdownKey(month, id);
+        if (stop) return;
+        if (warmed.current.has(k)) continue;
+        warmed.current.add(k);
+        await globalMutate(k, fetchBreakdown(k), { revalidate: false }).catch(() => warmed.current.delete(k));
+      }
+    }, 2500);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [view, month, woodNames]);
+
   return (
     <div className="ms-root">
       <div className="ms-bar">
@@ -236,10 +296,32 @@ export default function MonthSummaryView() {
       </div>
       <div className="mc-grid">
         {CIRCLES.map((c, i) => (
-          <Circle key={c.id} meta={c} data={view?.circles[c.id]} loading={loading} index={i} />
+          <Circle
+            key={c.id}
+            meta={c}
+            data={view?.circles[c.id]}
+            loading={loading}
+            index={i}
+            onOpen={() =>
+              setTarget({ id: c.id, title: c.title, color: c.color, art: <TileArt art={c.art} />, circleValue: view?.circles[c.id]?.value ?? null, decimals: c.decimals ?? 0 })
+            }
+          />
         ))}
-        <WoodCard wood={view?.wood} loading={loading} />
+        <WoodCard
+          wood={view?.wood}
+          loading={loading}
+          onOpen={(name, color, qty) => setTarget({ id: `wood:${name}`, title: `رصيد خشب ${name}`, color, art: <span className="mb-emoji">🪵</span>, circleValue: qty, decimals: 1 })}
+        />
       </div>
+      {target && (
+        <MonthBreakdownModal
+          month={month}
+          target={{ ...target, circleValue: target.id.startsWith("wood:") ? (view?.wood?.types.find((t) => `wood:${t.name}` === target.id)?.qty ?? target.circleValue) : (view?.circles[target.id as keyof MonthSummary["circles"]]?.value ?? target.circleValue) }}
+          summaryUpdatedAt={view?.updatedAt ?? null}
+          onSummaryStale={reloadSummary}
+          onClose={closeDetail}
+        />
+      )}
     </div>
   );
 }

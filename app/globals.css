@@ -1871,6 +1871,328 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   white-space: nowrap;
 }
 
+/* ملخص الشهر: الدواير بتتداس (نفس الشكل، كيرسر + ضغطة صغيرة) - the circles are tappable (same look, cursor + a small press) */
+.mc-tap {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.mc-tap .mc-ring-box,
+.mc-tap.mc-mini .mc-mini-box {
+  transition: transform 0.15s ease;
+}
+.mc-tap:active .mc-ring-box,
+.mc-tap.mc-mini:active .mc-mini-box {
+  transform: scale(0.96);
+}
+.mc-tap:focus-visible .mc-ring,
+.mc-tap.mc-mini:focus-visible .mc-ring {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 999px;
+}
+
+/* بوب أب تفاصيل الدايرة (MonthBreakdownModal) - the circle breakdown popup */
+.mb-card {
+  width: min(1100px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #141a2a;
+  border: 1px solid #232b40;
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.85), 0 0 60px -28px var(--accent);
+  animation: sh-pop 0.3s cubic-bezier(0.22, 1.3, 0.36, 1);
+}
+.mb-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #232b40;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%);
+}
+.mb-art {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.mb-art > svg,
+.mb-art > * {
+  max-width: 100%;
+  max-height: 100%;
+}
+.mb-emoji {
+  font-size: 44px;
+  line-height: 1;
+}
+.mb-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mb-title {
+  font-size: 30px;
+  font-weight: 900;
+  color: #fff;
+  line-height: 1.3;
+}
+.mb-sub {
+  font-size: 15px;
+  color: #9ca3af;
+  line-height: 1.4;
+}
+.mb-total {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.mb-total b {
+  font-size: 48px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: var(--accent);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.mb-total span {
+  font-size: 20px;
+  font-weight: 700;
+  color: #d1d5db;
+}
+.mb-close {
+  flex-shrink: 0;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid #232b40;
+  background: rgba(11, 15, 26, 0.7);
+  color: #d1d5db;
+}
+.mb-close:hover {
+  color: #fff;
+  border-color: #6b7280;
+}
+.mb-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 10px;
+  padding: 12px 20px 0;
+}
+.mb-tab {
+  min-height: 48px;
+  padding: 8px 20px;
+  border-radius: 14px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #d1d5db;
+  background: rgba(11, 15, 26, 0.7);
+  border: 1px solid #232b40;
+}
+.mb-tab.is-on {
+  color: #0b0f1a;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.mb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 20px 18px;
+}
+.mb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mb-part {
+  border-radius: 14px;
+  background: rgba(11, 15, 26, 0.6);
+  border: 1px solid #232b40;
+}
+.mb-part.is-open {
+  border-color: color-mix(in srgb, var(--accent) 55%, #232b40);
+}
+.mb-row {
+  width: 100%;
+  min-height: 64px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 84px;
+  grid-template-rows: auto 6px;
+  column-gap: 18px;
+  row-gap: 8px;
+  align-items: center;
+  padding: 10px 16px 12px;
+  text-align: start;
+}
+.mb-name {
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: #f3f4f6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mb-caret {
+  display: inline-block;
+  width: 1.1em;
+  color: var(--accent);
+}
+.mb-amount {
+  font-size: 28px;
+  font-weight: 900;
+  color: #fff;
+  white-space: nowrap;
+}
+.mb-amount small {
+  font-size: 15px;
+  font-weight: 700;
+  color: #9ca3af;
+}
+.mb-share {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--accent);
+  text-align: end;
+}
+.mb-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.mb-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.mb-part.is-neg .mb-amount,
+.mb-val.is-neg {
+  color: #f87171;
+}
+.mb-part.is-neg .mb-bar > span {
+  background: #f87171;
+  box-shadow: none;
+}
+.mb-part.is-loose {
+  border-style: dashed;
+  border-color: #6b7280;
+}
+.mb-part.is-loose .mb-name,
+.mb-part.is-loose .mb-share {
+  color: #fbbf24;
+}
+.mb-part.is-loose .mb-bar > span {
+  background: repeating-linear-gradient(45deg, #9ca3af 0 6px, #4b5563 6px 12px);
+  box-shadow: none;
+}
+.mb-entries {
+  padding: 0 16px 14px;
+}
+.mb-entries table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 17px;
+}
+.mb-entries th {
+  position: sticky;
+  top: 0;
+  text-align: start;
+  font-size: 14px;
+  font-weight: 700;
+  color: #9ca3af;
+  padding: 6px 8px;
+  border-bottom: 1px solid #232b40;
+  background: #0f1422;
+}
+.mb-entries td {
+  padding: 8px;
+  border-bottom: 1px solid rgba(35, 43, 64, 0.6);
+  color: #e5e7eb;
+  vertical-align: top;
+}
+.mb-entries th:last-child,
+.mb-val {
+  text-align: end;
+  white-space: nowrap;
+  font-weight: 800;
+}
+.mb-doc {
+  white-space: nowrap;
+  color: #9ca3af;
+  font-size: 15px;
+  text-align: end;
+}
+.mb-desc {
+  width: 100%;
+  line-height: 1.5;
+}
+.mb-more,
+.mb-empty {
+  padding: 10px 4px 0;
+  font-size: 16px;
+  color: #9ca3af;
+}
+.mb-empty {
+  padding: 16px 4px;
+  text-align: center;
+}
+.mb-skel {
+  width: 100%;
+  height: 46px;
+  border-radius: 12px;
+  margin: 8px 0;
+}
+.mb-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 28px;
+  font-size: 19px;
+  color: #fca5a5;
+}
+@media (max-width: 760px) {
+  .mb-head {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .mb-art {
+    width: 44px;
+    height: 44px;
+  }
+  .mb-title {
+    font-size: 22px;
+  }
+  .mb-total b {
+    font-size: 34px;
+  }
+  .mb-row {
+    grid-template-columns: minmax(0, 1fr) auto 60px;
+    column-gap: 10px;
+  }
+  .mb-name {
+    font-size: 18px;
+  }
+  .mb-amount {
+    font-size: 21px;
+  }
+  .mb-desc {
+    min-width: 120px;
+  }
+}
+
 /* سؤال "خلصت؟" - the "خلصت؟" prompt */
 .sh-backdrop {
   position: fixed;
@@ -1999,7 +2321,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .mc-art,
   .lt-flame,
   .sh-backdrop,
-  .sh-card {
+  .sh-card,
+  .mb-card {
     animation: none;
   }
   .mc-ring-arc {
