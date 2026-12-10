@@ -1245,8 +1245,8 @@ export const dashboardConfig = {
     sections: [
       { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت ربع", "باكت نص", "باكت كيلو", "باكت 2 كيلو"], withErp: false },
       { title: "📦 ربع · نص · كيلو · 2 كيلو", itemCodes: ["باكت ربع كامل", "باكت نص كامل", "كرتونة 1 كيلو", "كرتونة 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
-      // publicOnly = على /prices بس، مش في أصناف تطبيق المناديب - /prices only, not among the rep app items
-      { title: "🧱 فحم مضغوط", itemCodes: ["كارتونة فحم مضغوط"], withErp: false, publicOnly: true },
+      // publicOnly: true = على /prices بس، مش في أصناف تطبيق المناديب - /prices only, not among the rep app items
+      { title: "🧱 فحم مضغوط", itemCodes: ["كارتونة فحم مضغوط"], withErp: false },
     ] as { title: string; itemCodes: string[]; withErp: boolean; publicOnly?: boolean }[],
     sacks: [
       { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },

@@ -732,6 +732,9 @@ function detailsFrom(
   const cartonIndex = cartonOfItem();
   const width = sales.products.length + sales.cartons.length;
   const blank = () => new Array<number>(width).fill(0);
+  // أصناف /prices اللي مش مقاسات باكت (كرتونة الفحم المضغوط) - /prices items that aren't packet sizes (compressed carton)
+  const extraName = new Map(dashboardConfig.prices.products.filter((p) => !products.has(p.itemCode)).map((p) => [p.itemCode, p.name]));
+  const extraQty = new Map<string, Map<string, number>>(); // فاتورة ← صنف ← كمية - invoice → item → qty
 
   // الفاتورة بتيجي سطر لكل صنف: المبلغ مرة واحدة لكل فاتورة - one row per line: each invoice's total counted once
   const invoices = new Map<string, RepInvoice & { date: string; touches: boolean }>();
@@ -752,6 +755,12 @@ function detailsFrom(
         touches: false,
       };
       invoices.set(row.name, invoice);
+    }
+    if (row.item_code && extraName.has(row.item_code)) {
+      const byItem = extraQty.get(row.name) ?? new Map<string, number>();
+      byItem.set(row.item_code, (byItem.get(row.item_code) ?? 0) + (row.stock_qty ?? 0));
+      extraQty.set(row.name, byItem);
+      continue;
     }
     const index = row.item_code ? products.get(row.item_code) : undefined;
     if (index === undefined || !row.item_code) continue;
@@ -806,6 +815,28 @@ function detailsFrom(
 
   const totals = blank();
   for (const day of list) day.columns.forEach((value, i) => (totals[i] += value));
+
+  // الأصناف الإضافية في الشهر: الكمية من كل الفواتير، والمبلغ والعدد من الفواتير اللي فيها هي بس (التانية مبلغها محسوب فوق)
+  // Extra items this month: qty from every invoice; amount and count from invoices holding only them (the rest are counted above)
+  const extraTotals = new Map<string, number>();
+  let extraAmount = 0;
+  let extraInvoices = 0;
+  for (const [id, byItem] of Array.from(extraQty.entries())) {
+    const invoice = invoices.get(id);
+    if (!invoice || !invoice.date.startsWith(month)) continue;
+    for (const [code, qty] of Array.from(byItem.entries())) extraTotals.set(code, (extraTotals.get(code) ?? 0) + qty);
+    if (!invoice.touches) {
+      extraAmount += invoice.amount;
+      if (!invoice.isReturn) extraInvoices++;
+    }
+  }
+  const extras = extraName.size
+    ? {
+        items: Array.from(extraName.entries()).map(([code, label]) => ({ code, label, qty: round(extraTotals.get(code) ?? 0) })),
+        amount: money(extraAmount),
+        invoices: extraInvoices,
+      }
+    : undefined;
   return {
     month,
     currentMonth: today.slice(0, 7),
@@ -823,6 +854,7 @@ function detailsFrom(
       discount: money(list.reduce((sum, d) => sum + (d.discount ?? 0), 0)),
     },
     debt,
+    ...(extras ? { extras } : {}),
   };
 }
 

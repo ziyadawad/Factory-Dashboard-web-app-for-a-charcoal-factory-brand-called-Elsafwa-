@@ -65,11 +65,14 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     const products = [
       ...regularLabels().map((label, i) => ({ label, packets: r2(cols[i] ?? 0) })),
       ...cartonLabels().map((label, i) => ({ label, packets: r2(cols[n + i] ?? 0) })),
+      // الأصناف اللي مش باكت (كرتونة الفحم المضغوط) صنف لوحدها بعددها، ومش داخلة في الباكت
+      // Non-packet items (the compressed carton) as their own item by count, never in the packets
+      ...(details.extras?.items ?? []).map((x) => ({ label: x.label, packets: r2(x.qty) })),
     ];
     const packets = r2(details.total.packets);
     salesPart = {
       packets,
-      amount: r2(details.total.amount),
+      amount: r2(details.total.amount + (details.extras?.amount ?? 0)),
       target: details.target,
       remaining: r2(Math.max(0, details.target - packets)),
       sellingDays: selling.length,
@@ -77,7 +80,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
       bestDay: best,
       days,
       products,
-      invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0),
+      invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0) + (details.extras?.invoices ?? 0),
     };
   }
 

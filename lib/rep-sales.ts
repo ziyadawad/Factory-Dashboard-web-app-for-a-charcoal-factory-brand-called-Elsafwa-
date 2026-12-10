@@ -15,7 +15,7 @@ import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
 import { normalizeArabic } from "./arabic";
-import { packetsOf } from "./sales";
+import { packetsOf, productOfItem } from "./sales";
 import {
   addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
   transferStoreAvailable, unlockTransfer, type RepTransfer, type TransferMethod,
@@ -104,7 +104,9 @@ export function catalog(): CatalogItem[] {
       const p = byCode.get(code);
       if (!p || seen.has(code)) continue;
       seen.add(code);
-      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? null, section });
+      // الصورة: صورة المقاس، وإلا photo من الكونفج (نفس ملف /prices)، والأيقونة لو الملف مش موجود
+      // The picture: the size's picture, else the config photo (the /prices file), and the icon if that file is missing
+      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? p.photo ?? null, ...(p.icon ? { icon: p.icon } : {}), section });
     }
   });
   return out;
@@ -367,6 +369,7 @@ function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
 
 async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const items = catalog();
+  const packetItems = productOfItem();
   const codes = items.map((i) => i.code);
   const [priceMap, stock, route, recentAll, pay, existing] = await Promise.all([
     prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep), existingItems(codes),
@@ -387,7 +390,8 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
       const rate = priceMap.get(i.code)?.rate ?? null;
       return {
         ...i, rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
-        packets: dashboardConfig.sales.packetsPerUnit[i.code] ?? 1,
+        // الأصناف اللي مش مقاسات باكت (زي كرتونة الفحم المضغوط) = 0 باكت - non-packet items (the compressed carton) = 0 packets
+        packets: packetItems.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
         registered: (existing === null || existing.has(i.code)) && rate !== null && rate > 0,
       };
     }),
@@ -1168,7 +1172,9 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       ])
     : [[], [], null];
   const packets = new Map<string, number>();
-  for (const l of lines) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
+  // الباكت من مقاسات الباكت بس (الفحم المضغوط مش باكت) - packets from the packet sizes only (compressed charcoal isn't)
+  const packetItems = productOfItem();
+  for (const l of lines) if (packetItems.has(l.item_code)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
   const labelOf = (account: string | null, mode: string | null) => {
     const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
     const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;

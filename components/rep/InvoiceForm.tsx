@@ -195,12 +195,19 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
   const unregistered = p.registered === false || p.rate === null;
   const disabled = unregistered || max <= 0;
   const set = (q: number) => onQty(Math.max(0, Math.min(max, q)));
+  // الصورة مش موجودة (لسه متحطتش): .jpg بنفس الاسم، وبعدين الأيقونة (نفس /prices) - a missing photo: same-name .jpg, then the icon
+  const pics = p.image ? Array.from(new Set([p.image, p.image.replace(/\.png$/i, ".jpg")])) : [];
+  const [pic, setPic] = useState(0);
   return (
     <div className={`rounded-2xl border p-3 flex flex-col gap-2 ${qty > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${disabled ? "opacity-45" : ""}`}>
       <div className="flex items-center gap-3">
         <div className="h-[84px] w-[84px] shrink-0 rounded-2xl bg-white/[0.06] p-1 flex items-center justify-center overflow-hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {p.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <span className="text-[36px]">{p.group === "sacks" ? "🛍️" : "📦"}</span>}
+          {pic < pics.length ? (
+            <img key={pics[pic]} src={pics[pic]} alt="" className="h-full w-full object-contain" onError={() => setPic((n) => n + 1)} />
+          ) : (
+            <span className="text-[36px]">{p.icon ?? (p.group === "sacks" ? "🛍️" : "📦")}</span>
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>

@@ -15,6 +15,7 @@ export interface RepProduct {
   // false = الكود مش موجود في ERPNext (أو موقوف) أو مالوش سعر: بيظهر رمادي "مش متسجل في السيستم" ومينفعش يتضاف
   // false = the code isn't in ERPNext (or is disabled) or has no price: greyed "مش متسجل في السيستم", can't be added
   registered?: boolean;
+  icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
 export interface RepCustomer {
