@@ -40,13 +40,14 @@ function lastDayOf(month: string): string {
 async function build(rep: RepConfig, month: string, today: string, current: string): Promise<RepProfile> {
   const asOf = month === current ? today : lastDayOf(month);
   const soft = <T>(p: Promise<T>) => p.catch((e) => (console.warn("[rep-profile]", rep.id, e instanceof Error ? e.message : e), null));
-  const [details, people, rows, route, presence, collections] = await Promise.all([
+  const [details, people, rows, route, presence, collections, rank] = await Promise.all([
     soft(repDetails(rep.warehouse, month)),
     soft(attendanceDetails("reps", month)),
     soft(customerRows()),
     soft(routeCustomers(rep)),
     soft(repAttendance()),
     soft(collected(rep, month, asOf)),
+    soft(rankOf(rep, month)),
   ]);
 
   // المبيعات - sales
@@ -132,7 +133,23 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     debt,
     attendance,
     collections,
+    rank,
   };
+}
+
+// 🏆 ترتيبه بين المناديب في الشهر بالباكت (نفس رقم المبيعات الكبير بالظبط: repDetails لكل مندوب، كاش 60 ثانية).
+// بيتحسب هنا على السيرفر والرد فيه مركزه وعدد المناديب بس — ولا اسم ولا رقم لحد تاني. التعادل = نفس المركز، والصفر آخر.
+// null = الشهر لسه مفيهوش بيع أو مندوب مردش (أحسن من مركز غلط)
+// His rank among the reps this month by packets (exactly the big sales number: repDetails per rep, 60 s cache).
+// Computed here on the server; the response holds only his place and the reps count — no other rep's name or number.
+// Ties share a place, zero sales come last. null = no sales yet this month or a rep failed (better than a wrong rank)
+async function rankOf(rep: RepConfig, month: string): Promise<{ rank: number; totalReps: number } | null> {
+  const all = await Promise.all(sales.reps.map((r) => repDetails(r.warehouse, month)));
+  if (all.some((d) => !d)) return null;
+  const packets = all.map((d) => r2(d!.total.packets));
+  const mine = packets[sales.reps.findIndex((r) => r.id === rep.id)];
+  if (mine === undefined || packets.every((p) => p <= 0)) return null;
+  return { rank: 1 + packets.filter((p) => p > mine).length, totalReps: packets.length };
 }
 
 function nextDay(d: string): string {

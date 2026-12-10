@@ -250,4 +250,7 @@ export interface RepProfile {
     total: number;
     payments: number;
   } | null;
+  // ترتيبه بين المناديب بالباكت في الشهر (مركزه بس، من غير أي بيانات لحد تاني). null = مفيش بيع لسه / مش متاح
+  // His rank among the reps by packets this month (his place only, no other rep's data). null = no sales yet / unavailable
+  rank?: { rank: number; totalReps: number } | null;
 }

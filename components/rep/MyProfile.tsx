@@ -41,6 +41,31 @@ function Ring({ percent, color }: { percent: number; color: string }) {
   );
 }
 
+// 🏆 مركزه بين المناديب (الأول ذهبي بتاج، التاني فضي، التالت برونزي) - his place among the reps (gold + crown, silver, bronze)
+const ORDINALS = ["الأول", "التاني", "التالت", "الرابع"];
+const RANK_TONE: Record<number, { color: string; glow?: string }> = {
+  1: { color: "#FACC15", glow: "drop-shadow(0 0 6px rgba(250,204,21,0.55))" },
+  2: { color: "#CBD5E1" },
+  3: { color: "#D08B4E" },
+};
+function RankBadge({ rank }: { rank: number }) {
+  const tone = RANK_TONE[rank] ?? { color: "#E5E7EB" };
+  const text = ORDINALS[rank - 1] ?? `المركز ${rank}`;
+  return (
+    // عرض ثابت 48 (ولازق شوية في الأرقام) عشان رقم 4 خانات يفضل داخل على 360؛ أصغر من 340 بيستخبى ومبيزقش حاجة
+    // A fixed 48 px (pulled 8 px in) so a 4-digit number still fits at 360 wide; under 340 it hides instead of pushing
+    <div className="-ms-2 flex w-[48px] shrink-0 flex-col items-center text-center max-[339px]:hidden" style={{ filter: tone.glow }}>
+      <span className="text-[22px] leading-none" aria-hidden style={{ visibility: rank === 1 ? "visible" : "hidden" }}>
+        👑
+      </span>
+      <span className={`mt-1 whitespace-nowrap font-black leading-tight ${text.length > 6 ? "text-[15px]" : "text-[20px]"}`} style={{ color: tone.color }}>
+        {text}
+      </span>
+      <span className="text-[11px] text-gray-400">بين المناديب</span>
+    </div>
+  );
+}
+
 const CAL: Record<RepProfileCalendarDay["status"], string> = {
   present: "bg-statusGreen/80 text-black",
   absent: "bg-statusRed/80 text-white",
@@ -158,6 +183,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
                 <p className="text-[14px] text-gray-400">باكت من <span className="font-numbers text-gray-200">{num(sales.target)}</span></p>
                 <p className="mt-1 font-numbers text-[18px] font-bold text-gray-200">{money(sales.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></p>
               </div>
+              {data.rank && <RankBadge rank={data.rank.rank} />}
             </div>
             <div className="grid grid-cols-3 gap-2">
               <Stat label="فاضل" value={num(sales.remaining)} tone={sales.remaining > 0 ? "text-statusAmber" : "text-statusGreen"} />
