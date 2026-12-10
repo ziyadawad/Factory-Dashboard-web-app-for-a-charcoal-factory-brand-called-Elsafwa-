@@ -15,16 +15,102 @@ const GLOBAL_MAX_FAILS = 40;
 
 export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 
-// REP_PINS = {"karim":"1234"} - بيتقري كل مرة (Vercel بيغيره من غير build) - read every time
-export function repPins(): Record<string, string> {
+// REP_PINS = {"karim":"1234"} - بيتقري كل طلب، بس أي تعديل في Vercel محتاج Redeploy عشان يوصل
+// Read on every request, but an edit in Vercel only reaches the site after a redeploy
+// المفتاح ممكن يكون id المندوب ("islam")، أو اسم خطه ("خط 3")، أو اسمه بالعربي ("اسلام عوض") - المسافات والهمزات والتاء
+// المربوطة والياء وحروف الإنجليزي الكبيرة مش بتفرق. النتيجة دايما بالـ id
+// The key may be the rep id ("islam"), his route name ("خط 3") or his Arabic name ("اسلام عوض"); spaces, hamzas, ة/ه,
+// ى/ي and letter case don't matter. The result is always keyed by rep id
+const normKey = (text: string) =>
+  text
+    .normalize("NFKC")
+    .replace(/[\u064B-\u0652\u0640]/g, "") // تشكيل وتطويل - diacritics and tatweel
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[\s_\-]+/g, "")
+    .toLowerCase();
+
+// المفاتيح المقبولة لكل مندوب، بالترتيب - each rep's accepted keys, in order
+export function repPinKeys(rep: RepConfig): { kind: "id" | "route" | "name"; key: string }[] {
+  const route = dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name;
+  return [
+    { kind: "id" as const, key: rep.id },
+    ...(route ? [{ kind: "route" as const, key: route }] : []),
+    { kind: "name" as const, key: rep.name },
+  ];
+}
+
+type PinEntry = { key: string; pin: string | null; problem: string | null };
+function rawPins(): { entries: PinEntry[]; error: string | null } {
+  const text = (process.env.REP_PINS ?? "").trim();
+  if (!text) return { entries: [], error: "REP_PINS فاضي" };
   try {
-    const raw = JSON.parse(process.env.REP_PINS ?? "{}") as Record<string, unknown>;
-    const out: Record<string, string> = {};
-    for (const [id, pin] of Object.entries(raw)) if (/^\d{4}$/.test(String(pin ?? "").trim())) out[id] = String(pin).trim();
-    return out;
+    const raw = JSON.parse(text) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { entries: [], error: "REP_PINS لازم يبقى JSON object" };
+    return {
+      entries: Object.entries(raw as Record<string, unknown>).map(([key, value]) => {
+        // أرقام عربي (٠-٩) أو فارسي (۰-۹) من كيبورد عربي = نفس الأرقام الإنجليزي اللي الكيباد بيبعتها
+        // Arabic-Indic (٠-٩) or Persian (۰-۹) digits from an Arabic keyboard = the ASCII digits the keypad sends
+        const pin = String(value ?? "")
+          .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+          .replace(/\s+/g, "");
+        if (/^\d{4}$/.test(pin)) return { key, pin, problem: null };
+        // من غير ما نطبع الرقم - without printing the PIN
+        return { key, pin: null, problem: typeof value === "number" ? "رقم مش نص (اكتبه بين \"\" عشان الصفر في الأول)" : `مش 4 أرقام (${pin.length} حرف)` };
+      }),
+      error: null,
+    };
   } catch {
-    return {};
+    return { entries: [], error: "REP_PINS مش JSON سليم" };
   }
+}
+
+// المندوب ← مفتاحه اللي اتلقى (أول تطابق بالترتيب: id ثم الخط ثم الاسم) - rep → its matched entry (id, then route, then name)
+function matchPins() {
+  const { entries, error } = rawPins();
+  const byNorm = new Map<string, PinEntry>();
+  for (const e of entries) if (!byNorm.has(normKey(e.key))) byNorm.set(normKey(e.key), e);
+  const used = new Set<PinEntry>();
+  const reps = dashboardConfig.sales.reps.map((rep) => {
+    let found: { kind: string; entry: PinEntry } | null = null;
+    for (const k of repPinKeys(rep)) {
+      const entry = byNorm.get(normKey(k.key));
+      if (entry) {
+        found = { kind: k.kind, entry };
+        break;
+      }
+    }
+    if (found) used.add(found.entry);
+    return { rep, found };
+  });
+  return { reps, entries, used, error };
+}
+
+export function repPins(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const { rep, found } of matchPins().reps) if (found?.entry.pin) out[rep.id] = found.entry.pin;
+  return out;
+}
+
+// حالة REP_PINS من غير أرقام: كل مندوب اتلقاله مفتاح ولا لأ، والمفاتيح اللي اتجاهلت وليه
+// REP_PINS status without any PIN: each rep's matched key (or none), and the ignored keys with the reason
+export function repPinsStatus() {
+  const { reps, entries, used, error } = matchPins();
+  return {
+    error,
+    reps: reps.map(({ rep, found }) => ({
+      id: rep.id,
+      name: rep.name,
+      acceptedKeys: repPinKeys(rep).map((k) => k.key),
+      matchedKey: found?.entry.key ?? null,
+      matchedBy: found?.kind ?? null,
+      ok: !!found?.entry.pin,
+      problem: !found ? "مفيش مفتاح ليه في REP_PINS" : found.entry.problem,
+    })),
+    ignoredKeys: entries.filter((e) => !used.has(e)).map((e) => ({ key: e.key, problem: e.problem ?? "مش مطابق لأي مندوب" })),
+  };
 }
 export const repsConfigured = () => Object.keys(repPins()).length > 0;
 export const repById = (id: string) => dashboardConfig.sales.reps.find((r) => r.id === id) ?? null;

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { clearRepCookie, clientIp, pinFailed, pinLocked, pinMatches, repById, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
+import { clearRepCookie, clientIp, pinFailed, pinLocked, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
 import { repJson } from "@/lib/rep-http";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,10 @@ export async function POST(request: NextRequest) {
   }
   const rep = repById(id);
   if (!rep) return repJson({ error: "اختار المندوب" }, 400);
-  if (!repPins()[id]) return repJson({ error: `${rep.name} ملوش رقم سري لسه (REP_PINS)` }, 403);
+  if (!repPins()[id]) {
+    console.warn(`[rep] ${id}: no usable PIN in REP_PINS (accepted keys: ${repPinKeys(rep).map((k) => k.key).join(" / ")})`);
+    return repJson({ error: `${rep.name} ملوش رقم سري لسه (REP_PINS)` }, 403);
+  }
   const ip = clientIp(request);
   const lockedMsg = `محاولات غلط كتير — استنى ${dashboardConfig.sales.repApp.pinLockMinutes} دقيقة`;
   if (await pinLocked(ip, id)) return repJson({ error: lockedMsg }, 429);
