@@ -210,10 +210,7 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[18px] font-extrabold text-white leading-tight">
-            {p.name}
-            {p.weight && <span className="whitespace-nowrap text-[13px] font-bold text-gray-400"> ({p.weight})</span>}
-          </p>
+          <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-300">
             {unregistered || p.rate === null ? (
               <span className="font-bold text-statusAmber">مش متسجل في السيستم</span>
@@ -282,6 +279,7 @@ export default function InvoiceForm({
   const sectionTitles = options.sections ?? [];
   const sections = (sectionTitles.length ? sectionTitles : [""]).map((title, k) => ({
     title,
+    note: options.sectionNotes?.[k] ?? null,
     items: options.products.filter((p) => (sectionTitles.length ? (p.section ?? 0) === k : true)),
   }));
 
@@ -333,7 +331,13 @@ export default function InvoiceForm({
         .filter((sec) => sec.items.length > 0)
         .map((sec) => (
           <section key={sec.title || "all"} className="flex flex-col gap-3">
-            {sec.title && <h3 className="pt-1 text-[19px] font-extrabold text-brandOrange">{sec.title}</h3>}
+            {sec.title && (
+              // اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - shrinks a bit on narrow phones only, to stay one line
+              <h3 className={`pt-1 font-extrabold text-brandOrange ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
+                {sec.title}
+                {sec.note && <span className="text-[0.72em] font-bold opacity-70"> {sec.note}</span>}
+              </h3>
+            )}
             {sec.items.map((p) => (
               <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
             ))}

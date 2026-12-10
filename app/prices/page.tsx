@@ -83,7 +83,10 @@ export default async function PricesPage() {
         const before = SECTIONS.slice(0, k).reduce((n, x) => n + x.itemCodes.length, 0);
         return (
           <div key={sec.title} className="pr-block">
-            <h2 className="pr-section">{sec.title}</h2>
+            <h2 className={`pr-section${sec.note ? " pr-section-noted" : ""}`}>
+              {sec.title}
+              {sec.note && <span className="pr-section-note"> {sec.note}</span>}
+            </h2>
             <section className="pr-grid">
               {cards.map((p, j) => {
                 const i = before + j;
@@ -100,10 +103,7 @@ export default async function PricesPage() {
                       )}
                     </div>
                     <div className="pr-info">
-                      <h3 className="pr-name pr-name-big">
-                        {p.name}
-                        {p.weight && <span className="pr-weight"> ({p.weight})</span>}
-                      </h3>
+                      <h3 className="pr-name pr-name-big">{p.name}</h3>
                       {/* الشريحة سطر واحد: "📦 الباكت = X كيس"، والكيس اللي لوحده كلامه من config - one line; a single bag's text from config */}
                       <p className="pr-pack">
                         {p.chip ? (

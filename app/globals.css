@@ -1957,8 +1957,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-block:first-of-type .pr-section { margin-top: 14px; }
 /* كارت منتج من config: اسم كبير، شريحة 📦 الباكت، سعر كبير - a config product card: big name, the packet chip, big price */
 .pr-name-big { font-size: 26px; }
-/* الوزن بين قوسين: أصغر وأفتح من الاسم، على نفس السطر - the weight in brackets: smaller and lighter, same line */
-.pr-weight { font-size: 0.6em; font-weight: 700; opacity: 0.6; white-space: nowrap; }
+/* كلام بعد عنوان القسم «(الوزن الفعلي)»: أصغر وأفتح، على نفس السطر - text after a section title: smaller, lighter, same line */
+.pr-section-note { font-size: 0.72em; font-weight: 700; opacity: 0.7; white-space: nowrap; }
+/* العنوان اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - a titled note shrinks a bit on narrow phones only, to stay one line */
+.pr-section-noted { white-space: nowrap; font-size: min(22px, calc((100vw - 32px) * 22 / 372)); }
 .pr-pack { align-self: flex-start; display: flex; flex-direction: column; gap: 1px; padding: 5px 12px; border-radius: 14px;
   background: rgba(255, 138, 31, 0.12); border: 1px solid rgba(255, 138, 31, 0.45); }
 .pr-pack b { font-size: 16px; font-weight: 900; color: #ffd7ad; line-height: 1.45; }

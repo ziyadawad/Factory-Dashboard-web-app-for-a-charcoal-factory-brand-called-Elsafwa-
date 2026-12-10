@@ -107,12 +107,13 @@ export function catalog(): CatalogItem[] {
       seen.add(code);
       // الصورة: صورة المقاس، وإلا photo من الكونفج (نفس ملف /prices)، والأيقونة لو الملف مش موجود
       // The picture: the size's picture, else the config photo (the /prices file), and the icon if that file is missing
-      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? p.photo ?? null, ...(p.icon ? { icon: p.icon } : {}), ...(p.weight ? { weight: p.weight } : {}), section });
+      out.push({ code, name: p.name, group: "packets", image: images.get(p.image) ?? p.photo ?? null, ...(p.icon ? { icon: p.icon } : {}), section });
     }
   });
   return out;
 }
 export const catalogSections = () => dashboardConfig.prices.sections.map((s) => s.title);
+export const catalogSectionNotes = () => dashboardConfig.prices.sections.map((s) => s.note ?? null);
 
 // الأكواد الموجودة في ERPNext ومش موقوفة (لو القراية فشلت: null = منعرفش) - the codes that exist in ERPNext and aren't
 // disabled (null = unknown when the read fails)
@@ -403,6 +404,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
       };
     }),
     sections: catalogSections(),
+    sectionNotes: catalogSectionNotes(),
     customers: all,
     recent: recent.slice(0, app.recentCustomers),
     areas: areasOf(recent, all),

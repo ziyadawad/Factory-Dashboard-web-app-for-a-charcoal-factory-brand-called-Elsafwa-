@@ -15,7 +15,6 @@ export interface RepProduct {
   // false = الكود مش موجود في ERPNext (أو موقوف) أو مالوش سعر: بيظهر رمادي "مش متسجل في السيستم" ومينفعش يتضاف
   // false = the code isn't in ERPNext (or is disabled) or has no price: greyed "مش متسجل في السيستم", can't be added
   registered?: boolean;
-  weight?: string; // الوزن بين قوسين جنب الاسم (مش على الفاتورة) - the weight in brackets next to the name (not on the receipt)
   icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
@@ -93,6 +92,7 @@ export interface RepOptions {
   today: string;
   products: RepProduct[];
   sections?: string[]; // عناوين أقسام الأصناف (من prices.sections) - the product section titles
+  sectionNotes?: (string | null)[]; // كلام صغير بعد كل عنوان (prices.sections[].note) - small text after each title
   customers: RepCustomer[];
   recent: string[]; // عملاء المندوب الأخيرين (ids، الأحدث الأول) - the rep's recent customers (newest first)
   areas: string[]; // مناطق عملاء خط المندوب (الأكتر الأول) - his route customers' areas (most first)
