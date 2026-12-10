@@ -938,7 +938,7 @@ export function testReceipt(repName: string, van: string, companyName: string, t
     name: "TEST-0001", temporary: false, date, time, repName, van, customerName: "طباعة تجربة", customerAddress: "شارع الجمهورية — بنها",
     items: [
       { name: "ربع كيلو", qty: 10, rate: 25, amount: 250 },
-      { name: "كرتونة 2 كيلو", qty: 2, rate: 310.5, amount: 621 },
+      { name: "باكت 2 كيلو", qty: 2, rate: 310.5, amount: 621 },
     ],
     subtotal: 871, discount: 0, total: 871, paid: 500, remaining: 371, paymentMethod: "فودافون كاش — كاش كريم عوض · رقم 123456", paymentNumbers: ["01097012948"],
     previousBalance: 1000, newBalance: 1371,

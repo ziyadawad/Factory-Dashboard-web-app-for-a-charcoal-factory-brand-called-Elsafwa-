@@ -19,6 +19,7 @@ import MyTransfers, { openCount } from "./MyTransfers";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
+import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
 type Tab = "new" | "today" | "transfers" | "settings" | "profile";
@@ -37,7 +38,8 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   const r = q.request;
   const customer =
     options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
-  const cart = Object.fromEntries(r.items.map((it) => [it.code, it.qty]));
+  // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
+  const cart = Object.fromEntries(r.items.map((it) => [appKey(it.code), it.qty]));
   const parts = (r.payments ?? []).filter((p) => p.amount > 0);
   const base = { ...emptyDraft(), customer, cart };
   const discount = {

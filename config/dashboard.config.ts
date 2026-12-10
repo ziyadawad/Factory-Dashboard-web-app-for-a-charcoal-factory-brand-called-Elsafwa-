@@ -434,22 +434,25 @@ export const dashboardConfig = {
       retailWarehouses: ["مخزن قطاعى - انتاج - AC"] as string[],
 
       // المنتجات المعبأة: المنتج ← النوع - packaged: product -> variant
+    // الأكواد هنا وفي prices = الأكواد الجديدة (= item_name في ERPNext). lib/item-identity.ts بيترجمها للي ERPNext شايله
+    // سواء اتغيرت الأكواد هناك ولا لسه - codes here and in prices = the new codes (= the ERPNext item_name); translated
+    // to whatever ERPNext holds, before or after the rename there
       packaged: {
         "ربع كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت ربع"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت ربع كامل"], warehouses: [] }, // مفيش كرتونة ربع في ERPNext
+          عادي: { source: "erp", itemCodes: ["باكت صغير"], warehouses: [] },
+          كامل: { source: "erp", itemCodes: ["باكت ربع"], warehouses: [] }, // مفيش كرتونة ربع في ERPNext
         },
         "نص كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت نص"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت نص كامل"], warehouses: [] }, // مفيش كرتونة نص في ERPNext
+          عادي: { source: "erp", itemCodes: ["باكت وسط"], warehouses: [] },
+          كامل: { source: "erp", itemCodes: ["باكت نص"], warehouses: [] }, // مفيش كرتونة نص في ERPNext
         },
         كيلو: {
-          عادي: { source: "erp", itemCodes: ["باكت كيلو"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["كرتونة 1 كيلو"], warehouses: [] },
+          عادي: { source: "erp", itemCodes: ["باكت كبير"], warehouses: [] },
+          كامل: { source: "erp", itemCodes: ["باكت 1 كيلو"], warehouses: [] },
         },
         "2 كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت 2 كيلو"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["كرتونة 2 كيلو"], warehouses: [] },
+          عادي: { source: "erp", itemCodes: ["باكت جامبو"], warehouses: [] },
+          كامل: { source: "erp", itemCodes: ["باكت 2 كيلو"], warehouses: [] },
         },
         "3 كيلو": {
           عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازورينا"], warehouses: [] }, // مفيش كرتونة 3 كيلو
@@ -1224,14 +1227,14 @@ export const dashboardConfig = {
     // in ERPNext breaks nothing), name = shown name, bags = bags per packet (the "📦 الباكت = …" chip), bag = the chip text
     // for a single bag only (bags = 0), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
     products: [
-      { itemCode: "باكت ربع كامل", name: "ربع", bags: 40, bag: "", price: 600, image: "ربع كيلو" },
-      { itemCode: "باكت ربع", name: "صغير", bags: 40, bag: "", price: 500, image: "ربع كيلو" },
-      { itemCode: "باكت نص كامل", name: "نص", bags: 20, bag: "", price: 600, image: "نص كيلو" },
-      { itemCode: "باكت نص", name: "وسط", bags: 20, bag: "", price: 500, image: "نص كيلو" },
-      { itemCode: "كرتونة 1 كيلو", name: "كيلو", bags: 10, bag: "", price: 600, image: "كيلو" },
-      { itemCode: "باكت كيلو", name: "كبير", bags: 10, bag: "", price: 500, image: "كيلو" },
-      { itemCode: "كرتونة 2 كيلو", name: "2 كيلو", bags: 5, bag: "", price: 600, image: "2 كيلو" },
-      { itemCode: "باكت 2 كيلو", name: "جامبو", bags: 5, bag: "", price: 500, image: "2 كيلو" },
+      { itemCode: "باكت ربع", name: "ربع", bags: 40, bag: "", price: 600, image: "ربع كيلو" },
+      { itemCode: "باكت صغير", name: "صغير", bags: 40, bag: "", price: 500, image: "ربع كيلو" },
+      { itemCode: "باكت نص", name: "نص", bags: 20, bag: "", price: 600, image: "نص كيلو" },
+      { itemCode: "باكت وسط", name: "وسط", bags: 20, bag: "", price: 500, image: "نص كيلو" },
+      { itemCode: "باكت 1 كيلو", name: "كيلو", bags: 10, bag: "", price: 600, image: "كيلو" },
+      { itemCode: "باكت كبير", name: "كبير", bags: 10, bag: "", price: 500, image: "كيلو" },
+      { itemCode: "باكت 2 كيلو", name: "2 كيلو", bags: 5, bag: "", price: 600, image: "2 كيلو" },
+      { itemCode: "باكت جامبو", name: "جامبو", bags: 5, bag: "", price: 500, image: "2 كيلو" },
       // كيس لوحده (مش باكت): bags = 0 فالشريحة بتكتب bag بدل "📦 الباكت = …" - a single bag: the chip shows `bag` instead
       { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 130, image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
@@ -1243,9 +1246,9 @@ export const dashboardConfig = {
     // The /prices sections top to bottom: title (icon + name), itemCodes = the products in order (from products above),
     // withErp = append what's left from the ERPNext price list (the 3 kg bag). Sacks are their own section below
     sections: [
-      { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت ربع", "باكت نص", "باكت كيلو", "باكت 2 كيلو"], withErp: false },
+      { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"], withErp: false },
       // note = كلام صغير بعد العنوان على نفس السطر (/prices وتطبيق المناديب) - small text after the title, same line
-      { title: "📦 ربع · نص · كيلو · 2 كيلو", note: "(الوزن الفعلي)", itemCodes: ["باكت ربع كامل", "باكت نص كامل", "كرتونة 1 كيلو", "كرتونة 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
+      { title: "📦 ربع · نص · كيلو · 2 كيلو", note: "(الوزن الفعلي)", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
       // publicOnly: true = على /prices بس، مش في أصناف تطبيق المناديب - /prices only, not among the rep app items
       { title: "🧱 فحم مضغوط", itemCodes: ["كارتونة فحم مضغوط"], withErp: false },
     ] as { title: string; note?: string; itemCodes: string[]; withErp: boolean; publicOnly?: boolean }[],
@@ -1278,14 +1281,15 @@ export const dashboardConfig = {
     // Cartons (second chip row on a rep card): count in the item's own unit (not converted). The item code comes from
     // the "كامل" variant of erp.stock.packaged[stockName]; they still count in the packet total as before
     cartons: [
-      { label: "ربع كامل", stockName: "ربع كيلو" }, // باكت ربع كامل
-      { label: "نص كامل", stockName: "نص كيلو" }, // باكت نص كامل
-      { label: "كرتونة 1 كيلو", stockName: "كيلو" }, // كرتونة 1 كيلو
-      { label: "كرتونة 2 كيلو", stockName: "2 كيلو" }, // كرتونة 2 كيلو
+      { label: "ربع كامل", stockName: "ربع كيلو" }, // باكت ربع
+      { label: "نص كامل", stockName: "نص كيلو" }, // باكت نص
+      { label: "كرتونة 1 كيلو", stockName: "كيلو" }, // باكت 1 كيلو
+      { label: "كرتونة 2 كيلو", stockName: "2 كيلو" }, // باكت 2 كيلو
     ] as { label: string; stockName: string }[],
 
     // كام باكت في الوحدة لصنف معين (لو مش مكتوب = 1). ERPNext مفيهوش تحويل من كرتونة لباكت،
-    // فـ"كرتونة 1 كيلو" و"كرتونة 2 كيلو" بيتحسبوا باكت واحد زي صفحة المخازن. مثال: "كرتونة 1 كيلو": 10
+    // فـ"باكت 1 كيلو" و"باكت 2 كيلو" بيتحسبوا باكت واحد زي صفحة المخازن. مثال: "باكت 1 كيلو": 10
+    // المفتاح = كود الصنف الجديد (= اسمه في ERPNext، lib/item-identity.ts) - the key = the new item code (= its ERPNext name)
     // Packets per stock unit for an item (missing = 1). ERPNext has no carton -> packet conversion, so cartons count as 1
     packetsPerUnit: {} as Record<string, number>,
 

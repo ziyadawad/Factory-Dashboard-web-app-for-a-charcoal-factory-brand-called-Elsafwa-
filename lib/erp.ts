@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
 // اتصال ERPNext - ERPNext connection
 // السيرفر بس: المفاتيح بتتقري من process.env (من غير NEXT_PUBLIC_) فعمرها ما بتوصل للمتصفح
 // Server only: keys are read from process.env (no NEXT_PUBLIC_ prefix) so they never reach the browser
@@ -256,11 +257,60 @@ export async function erpRenameCustomer(oldName: string, newName: string): Promi
   }
 }
 
-async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOverride?: string): Promise<T> {
+// ===== 🏷️ أكواد الأصناف = أسمائها (lib/item-identity.ts) - item codes = their names =====
+// قايمة الأصناف (name + item_name) كل 30 ثانية؛ الكتابة اللي فيها item_code (فاتورة المندوب) بتقراها جديدة الأول ولو القراية
+// فشلت الكتابة بتقف (عمرها ما تبعت صنف غلط)
+// The item list (name + item_name) every 30 s; a write carrying item_code (a rep invoice) reads it fresh first and stops
+// when that read fails (it never sends a wrong item)
+const ITEM_MAPS_MS = 30_000;
+let itemMaps: { at: number; maps: ItemMaps } | null = null;
+let itemMapsLoading: Promise<ItemMaps> | null = null;
+function loadItemMaps(): Promise<ItemMaps> {
+  itemMapsLoading ??= (async () => {
+    const { baseUrl } = erpSettings();
+    const url = new URL(baseUrl + "/api/resource/Item");
+    url.searchParams.set("fields", JSON.stringify(["name", "item_name"]));
+    url.searchParams.set("limit_page_length", "0");
+    const { data } = await erpAttempt<{ data: { name: string; item_name: string | null }[] }>("/api/resource/Item", url, {}, undefined, true);
+    const maps = buildItemMaps(data ?? []);
+    itemMaps = { at: Date.now(), maps };
+    return maps;
+  })().finally(() => (itemMapsLoading = null));
+  return itemMapsLoading;
+}
+const READ_PATH = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value)|frappe\.desk\.reportview\.get|frappe\.desk\.form\.load\.getdoctype)$/;
+async function itemMapsFor(path: string, init: RequestInit): Promise<ItemMaps> {
+  const write = !!init.method && init.method !== "GET" && !READ_PATH.test(path);
+  if (write && typeof init.body === "string" && init.body.includes("item_code")) return loadItemMaps(); // جديدة، والفشل بيوقف - fresh; failure stops
+  if (itemMaps && Date.now() - itemMaps.at < ITEM_MAPS_MS) return itemMaps.maps;
+  try {
+    return await loadItemMaps();
+  } catch (error) {
+    console.warn(`[items] item list failed (${error instanceof Error ? error.message : error}) - using the last one`);
+    return itemMaps?.maps ?? EMPTY_MAPS;
+  }
+}
+
+async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOverride?: string, raw = false): Promise<T> {
   // القفل الصلب على الكل، وبعده قفل يوزر الداشبورد - the hard lock on everyone, then the dashboard user's lock
   hardGuard(path, init, !!authOverride);
   if (!authOverride) guardWrite(path, init);
   const auth = authOverride ?? erpSettings().auth;
+  // الأكواد الجديدة ← اللي ERPNext شايلها دلوقتي (نسخة جديدة كل محاولة، الأصل مش بيتغير) - new codes → ERPNext's current ones
+  const maps = raw ? EMPTY_MAPS : await itemMapsFor(path, init);
+  const translate = maps.toActual.size > 0 || maps.toCanon.size > 0;
+  let sentBody: Record<string, unknown> | null = null;
+  if (typeof init.body === "string") {
+    try {
+      sentBody = JSON.parse(init.body);
+    } catch {
+      sentBody = null;
+    }
+  }
+  if (translate) {
+    url = translateUrl(path, url, maps);
+    if (sentBody) init = { ...init, body: JSON.stringify(translateBody(path, url, sentBody, maps)) };
+  }
   const started = Date.now();
   const timeoutMs = timeoutScope.getStore() ?? TIMEOUT_MS;
   let response: Response;
@@ -313,7 +363,8 @@ async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOver
   }
 
   console.log(`[erp] ${path} OK in ${Date.now() - started}ms at ${new Date().toISOString()}`);
-  return body as T;
+  // الرد: أكواد ERPNext ← الأكواد الجديدة (أسماء الأصناف) - the response: ERPNext's codes → the new codes (the item names)
+  return (translate ? translateResponse(path, url, sentBody, body, maps) : body) as T;
 }
 
 // رسالة الخطأ اللي ERPNext كتبها (frappe.throw) - the error text ERPNext wrote (frappe.throw)

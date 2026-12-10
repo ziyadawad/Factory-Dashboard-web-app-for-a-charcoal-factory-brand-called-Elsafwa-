@@ -11,6 +11,7 @@ import { ArrowRight } from "lucide-react";
 import type { RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import type { QueuedInvoice } from "@/lib/rep-queue";
 import { money, repFetch } from "./api";
+import { appKey } from "@/lib/rep-item-key";
 
 export const LIST_KEY = "elsafwa:rep:list:";
 const nowCairo = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
@@ -342,7 +343,7 @@ export default function MyInvoices({
     if (refreshKey > 0) load();
   }, [refreshKey, load]);
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
-  const packetsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(it.code) ?? 1), 0);
+  const packetsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
 
   if (view === "month") return <MonthInvoices repId={repId} onBack={() => setView("today")} onReprint={onReprint} />;
 

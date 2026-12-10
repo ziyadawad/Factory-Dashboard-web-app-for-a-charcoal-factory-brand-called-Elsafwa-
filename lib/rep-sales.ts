@@ -23,6 +23,7 @@ import {
 import { blobConfigured, blobToken } from "./wa-store";
 import { put } from "@vercel/blob";
 import { exactGovernorate, withGovernorate } from "./governorates";
+import { codeOfKey, itemKey } from "./rep-item-key";
 import {
   RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
@@ -302,7 +303,8 @@ function areasOf(ids: string[], all: RepCustomer[]): string[] {
 // ERPNext requests here have a 6 s timeout, with retries.
 const OPTIONS_FRESH_MS = 2 * 60_000;
 const OPTIONS_TTL_S = 24 * 3600;
-const optionsKey = (id: string) => `rep:options:${id}`;
+// v2 = أكواد الأصناف "name:<الكود الجديد>" (النسخ القديمة بالأكواد القديمة متتقراش) - v2 = "name:<new code>" item keys
+const optionsKey = (id: string) => `rep:options:v2:${id}`;
 const optionsMem = new Map<string, { at: number; value: RepOptions }>();
 const optionsLoading = new Map<string, Promise<RepOptions>>();
 const optionsGen = new Map<string, number>(); // بيزيد مع كل مسح، فتحميل قديم ميكتبش فوق - bumped on every drop
@@ -370,7 +372,7 @@ function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
   if (!hit) return;
   const sold = new Map<string, number>();
   for (const i of items) sold.set(i.code, (sold.get(i.code) ?? 0) + i.qty);
-  const value = { ...hit.value, products: hit.value.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (sold.get(p.code) ?? 0)) })) };
+  const value = { ...hit.value, products: hit.value.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (sold.get(codeOfKey(p.code)) ?? 0)) })) };
   optionsMem.set(rep.id, { at: 0, value });
   if (redisSettings()) redis(["DEL", optionsKey(rep.id)]).catch(() => {});
 }
@@ -397,7 +399,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
     products: items.map((i) => {
       const rate = priceMap.get(i.code)?.rate ?? null;
       return {
-        ...i, rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
+        ...i, code: itemKey(i.code), rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
         // الأصناف اللي مش مقاسات باكت (زي كرتونة الفحم المضغوط) = 0 باكت - non-packet items (the compressed carton) = 0 packets
         packets: packetItems.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
         registered: (existing === null || existing.has(i.code)) && rate !== null && rate > 0,
@@ -766,7 +768,7 @@ function cleanItems(raw: unknown): { code: string; qty: number }[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new RepError("اختار صنف واحد على الأقل");
   const merged = new Map<string, number>();
   for (const it of raw.slice(0, 60)) {
-    const code = typeof it?.code === "string" ? it.code : "";
+    const code = typeof it?.code === "string" ? codeOfKey(it.code) : "";
     const qty = Number(it?.qty);
     if (!code || !Number.isInteger(qty) || qty <= 0 || qty > 100_000) throw new RepError("كمية مش مظبوطة");
     merged.set(code, (merged.get(code) ?? 0) + qty);
@@ -840,7 +842,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     const price = priceMap.get(it.code);
     if (!price || !(price.rate > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
     const available = stock.get(it.code) ?? 0;
-    if (it.qty > available) throw new RepError(`${name}: الموجود في العربية ${Math.max(0, available)} بس`, 409, { code: it.code, available });
+    if (it.qty > available) throw new RepError(`${name}: الموجود في العربية ${Math.max(0, available)} بس`, 409, { code: itemKey(it.code), available });
     subtotal += it.qty * price.rate;
   }
   subtotal = money(subtotal);
