@@ -5,7 +5,7 @@
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, LogOut, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
 import { RepCustomer, RepOptions, RepReceipt } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
@@ -399,21 +399,22 @@ export default function RepApp() {
     window.location.reload();
   };
 
-  // يمين ← شمال (RTL). ⚙️ الإعدادات بقت زرار فوق - right → left (RTL); settings moved to a top button
+  // يمين ← شمال (RTL). ⚙️ الإعدادات و💸 التحويلات بقوا زراير فوق - right → left (RTL); settings and transfers are top buttons
   const tabs: [Tab, string, string][] = [
     ["profile", "👤", "بروفايلي"],
     ["new", "🧾", "فاتورة جديدة"],
     ["today", "📋", "فواتيري النهارده"],
-    ["transfers", "⏳", "تحويلات"],
   ];
   const transferBadge = openCount(transfers);
-  const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform";
+  // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
+  // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
+  const iconBtn = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform min-[440px]:h-10 min-[440px]:w-10";
 
   return (
     <RepShell>
-      <header className="flex items-center gap-2 pb-4">
+      <header className="flex items-center gap-1.5 pb-4 min-[440px]:gap-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full" />
+        <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
         <button type="button" onClick={() => options && (setCustomerQuery(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
           {options && <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />}
@@ -430,14 +431,30 @@ export default function RepApp() {
           </span>
         </button>
         {queue.length > 0 && (
-          <button type="button" onClick={() => setTab("today")} className="rounded-full bg-statusAmber/15 px-2.5 py-1 text-[13px] font-bold text-statusAmber">
+          <button type="button" onClick={() => setTab("today")} className="shrink-0 whitespace-nowrap rounded-full bg-statusAmber/15 px-1.5 py-1 text-[12px] font-bold text-statusAmber min-[440px]:px-2.5 min-[440px]:text-[13px]">
             ⏳ {queue.length}
           </button>
         )}
+        {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
+            Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}
+        <button
+          type="button"
+          onClick={() => (setCustomerQuery(null), setTab("transfers"))}
+          className={`relative ${iconBtn} ${tab === "transfers" ? "!border-brandOrange !text-brandOrange" : ""}`}
+          aria-label={transferBadge > 0 ? `التحويلات (${transferBadge} مستنية)` : "التحويلات"}
+          title="التحويلات"
+        >
+          <HandCoins size={20} />
+          {transferBadge > 0 && (
+            <span dir="ltr" className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[11px] font-extrabold leading-none text-white ring-2 ring-background">
+              {transferBadge > 9 ? "9+" : transferBadge}
+            </span>
+          )}
+        </button>
         <button type="button" onClick={() => (setCustomerQuery(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
         </button>
-        <button type="button" onClick={loadOptions} className={iconBtn} aria-label="تحديث" title="تحديث">
+        <button type="button" onClick={() => (loadOptions(), loadTransfers())} className={iconBtn} aria-label="تحديث" title="تحديث">
           <RefreshCw size={20} />
         </button>
         <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
@@ -461,7 +478,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
+        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-3 px-2">
           {tabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -472,9 +489,6 @@ export default function RepApp() {
             >
               <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
               <span className="text-[12px] font-extrabold leading-tight">{label}</span>
-              {id === "transfers" && transferBadge > 0 && (
-                <span className="absolute top-1.5 start-1/2 ms-2 h-5 min-w-5 rounded-full bg-statusRed px-1 text-center font-numbers text-[12px] font-extrabold leading-5 text-white">{transferBadge}</span>
-              )}
               <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
             </button>
           ))}
@@ -522,7 +536,14 @@ export default function RepApp() {
         ) : (
           <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
-      {tab === "transfers" && <MyTransfers options={options} list={transfers} onReload={loadTransfers} />}
+      {tab === "transfers" && (
+        <MyTransfers
+          options={options}
+          list={transfers}
+          onReload={loadTransfers}
+          onSubmitted={(id) => setTransfers((ts) => ts?.map((t) => (t.id === id ? { ...t, status: "submitted_by_rep" } : t)) ?? ts)}
+        />
+      )}
       {tab === "today" && (
         <MyInvoices
           options={options}

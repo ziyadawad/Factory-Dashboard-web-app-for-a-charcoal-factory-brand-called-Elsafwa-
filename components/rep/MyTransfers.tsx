@@ -16,8 +16,9 @@ const isOpen = (t: RepTransfer) => t.status === "pending";
 // اللي لسه محتاجة حاجة: مستني / مستني تأكيد الإدارة / رجع (❌ موصلش). اللي اتأكد مش بيظهر هنا خالص
 // Still needing action: pending / awaiting confirmation / sent back. Confirmed ones never show here
 const needsAction = (t: RepTransfer) => t.status === "pending" || t.status === "submitted_by_rep" || t.status === "approving";
-// الشارة على التاب = عدد اللي في اللستة - the tab badge = the number of items in the list
-export const openCount = (list: RepTransfer[] | null) => (list ?? []).filter(needsAction).length;
+// الشارة الحمرا على زرار التحويلات = اللي لسه مستني المندوب يسجله (نفس isOpen في اللستة: pending، ومنها اللي رجعت)
+// The red badge on the transfers button = what still waits for the rep to register (the list's isOpen: pending, incl. sent back)
+export const openCount = (list: RepTransfer[] | null) => (list ?? []).filter(isOpen).length;
 
 function ago(iso: string, now: number): string {
   const min = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
@@ -206,7 +207,8 @@ function SubmitForm({ t, options, onDone, onClose }: { t: RepTransfer; options: 
   );
 }
 
-export default function MyTransfers({ options, list, onReload }: { options: RepOptions | null; list: RepTransfer[] | null; onReload: () => Promise<void> }) {
+// onSubmitted(id) = اتسجل دلوقتي: الشارة بتنزل على طول قبل ما الريفرش يرجع - registered just now: the badge drops at once
+export default function MyTransfers({ options, list, onReload, onSubmitted }: { options: RepOptions | null; list: RepTransfer[] | null; onReload: () => Promise<void>; onSubmitted?: (id: number) => void }) {
   const [open, setOpen] = useState<RepTransfer | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -278,6 +280,7 @@ export default function MyTransfers({ options, list, onReload }: { options: RepO
           options={options}
           onClose={() => setOpen(null)}
           onDone={(warning) => {
+            onSubmitted?.(open.id);
             setOpen(null);
             setToast(warning ? `✓ اتبعتت — ${warning}` : "✓ اتبعتت — مستني تأكيد الإدارة");
             reload();
