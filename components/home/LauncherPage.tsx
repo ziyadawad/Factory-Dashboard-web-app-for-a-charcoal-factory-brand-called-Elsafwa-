@@ -18,6 +18,8 @@ import type { MonthSummary } from "@/lib/month-summary-types";
 import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
 import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
+import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
+import type { DebtorsData } from "@/lib/debtors";
 
 const home = dashboardConfig.home;
 const TILES = home.tiles;
@@ -83,6 +85,8 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
   const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, fetcher, REFRESH_MS, active, opts);
   const cust = usePolling<CustomersData>(needs.has("customers") ? "/api/customers" : null, fetcher, CUSTOMERS_REFRESH_MS, active, opts);
   const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
+  // نفس مفتاح شاشة المدينين فبتفتح جاهزة - the debtors view's own key, so it opens ready
+  const debt = usePolling<DebtorsData>(needs.has("debtors") ? DEBTORS_KEY : null, debtorsFetcher, REFRESH_MS, active, opts);
   // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
   usePolling<MonthSummary>(monthSummaryKey(currentMonth()), fetchMonthSummary, REFRESH_MS, active, opts);
 
@@ -153,8 +157,9 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
     });
     out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
     out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
+    out.debtors = state(debt, (d) => ({ value: money(d.total), unit: "ج.م", negative: d.total < 0, sub: "الرصيد لحد النهارده" }));
     return out;
-  }, [dash, prod, sup, cust, wa]);
+  }, [dash, prod, sup, cust, wa, debt]);
 }
 
 // آخر أرقام الكروت محفوظة على الجهاز: بتظهر على طول وقت الفتح (من غير skeleton) لحد ما الجديد يوصل، ولو طلب فشل
@@ -277,16 +282,33 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
   );
 }
 
+// كام كارت في كل صف: home.rows لو مجموعها = عدد الكروت، وإلا تلقائي - tiles per row: home.rows when it sums to the count, else automatic
+function rowsOf(n: number): number[] {
+  const set = home.rows ?? [];
+  if (set.length > 0 && set.every((x) => x > 0) && set.reduce((a, b) => a + b, 0) === n) return set;
+  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
+  return Array.from({ length: Math.max(1, Math.ceil(n / cols)) }, (_, r) => Math.min(cols, n - r * cols));
+}
+
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
   const metrics = useSavedMetrics(useHomeMetrics(active));
-  const n = TILES.length;
-  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
-  const rows = Math.max(1, Math.ceil(n / cols));
+  const rows = rowsOf(TILES.length);
+  // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)
+  let start = 0;
   return (
-    <div className="lt-grid" style={{ "--cols": cols, "--rows": rows } as CSSProperties}>
-      {TILES.map((tile, i) => (
-        <Tile key={tile.id} tile={tile} index={i} metric={metrics[tile.metric]} onOpen={onOpen} />
-      ))}
+    <div className="lt-grid" style={{ "--rows": rows.length } as CSSProperties}>
+      {rows.map((count, r) => {
+        const row = TILES.slice(start, start + count);
+        const first = start;
+        start += count;
+        return (
+          <div key={r} className="lt-row" style={{ "--cols": count } as CSSProperties}>
+            {row.map((tile, j) => (
+              <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} onOpen={onOpen} />
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
 }

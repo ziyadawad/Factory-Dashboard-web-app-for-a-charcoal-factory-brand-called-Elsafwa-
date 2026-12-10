@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
-import { Bell, BellOff, ChartColumn, Factory, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
 import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
@@ -92,6 +92,7 @@ function PageDots({ current, count, titles, onPick }: { current: number; count: 
 const PAGE_ICONS: Record<string, LucideIcon> = {
   home: House, // صفحة البداية - the launcher
   month: ChartColumn, // شاشة ملخص الشهر - the month summary view
+  debtors: HandCoins, // شاشة المدينون المتنوعون - the sundry debtors view
   main: UserCheck, // الحضور - attendance
   production: Factory,
   stock: Warehouse,

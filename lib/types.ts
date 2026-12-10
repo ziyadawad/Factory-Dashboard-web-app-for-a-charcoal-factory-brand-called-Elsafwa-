@@ -778,6 +778,7 @@ export type HomeMetric =
   | "customers"
   | "whatsapp"
   | "productionMonth"
+  | "debtors"
   | "none";
 export interface HomeTileConfig {
   id: string;

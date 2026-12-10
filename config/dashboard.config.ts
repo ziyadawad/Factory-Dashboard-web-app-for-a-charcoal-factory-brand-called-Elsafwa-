@@ -1047,20 +1047,36 @@ export const dashboardConfig = {
     // حدث وإحنا على الرئيسية (طرحة / واتساب): الشاشة بتروح لصفحته وتقف عليه المدة دي وبعدين ترجع للرئيسية
     // An event while on the launcher (kiln / WhatsApp): jump to its page, hold this long, then back to the launcher
     eventSeconds: 15,
+    // كام كارت في كل صف (من فوق لتحت)، والمجموع = عدد الكروت. فاضي = توزيع تلقائي
+    // How many tiles per row (top to bottom), summing to the tile count. Empty = automatic
+    rows: [5, 6] as number[],
     tiles: [
-      // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، الموردين، الصدقات - row 1 (right → left)
+      // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، المدينون المتنوعون، الصدقات - row 1 (right → left)
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
       { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
       { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
-      { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
+      { id: "debtors", title: "المدينون المتنوعون", href: "/?view=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
-      // الصف التاني: الإنتاج، المخازن، العملاء، المناديب، ملخص الشهر - row 2
+      // الصف التاني: الموردين، الإنتاج، المخازن، العملاء، المناديب، ملخص الشهر - row 2
+      { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
       { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
       { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
+
+    // ===== 💳 المدينون المتنوعون (كارت + شاشة دواير، مش في التقليب) - sundry debtors (a tile + a circles view, not rotated) =====
+    // الرصيد الختامي لحد النهارده من GL Entry (المدين − الدائن، من غير الملغي) - نفس طريقة الخزنة والصدقات. قراية بس.
+    // لو الحساب مجموعة: دايرة لكل حساب تحته (والمجموعة اللي تحته بتتجمع فيه)؛ لو حساب عادي: دايرة لكل طرف (party)
+    // رصيده مش صفر، الأكبر الأول. الأسامي مش متكتبة: أي حساب / طرف جديد بيظهر لوحده
+    // The closing balance up to today from GL Entry (debit − credit, no cancelled) - same as the treasury / charity.
+    // Read-only. A group account: one circle per child account (a child group rolls up its sub-accounts); a ledger:
+    // one circle per party with a non-zero balance, biggest first. No names hardcoded: a new account / party shows up
+    debtors: {
+      account: "1350 - مدينون متنوعون - AC", // الاسم الكامل زي دليل الحسابات - the full name as in the Chart of Accounts
+      cacheSeconds: 60,
+    },
 
     // ===== ملخص الشهر (الدواير) - the month summary circles =====
     // الصيانة من GL Entry الشهر ده (قراية بس): كل رقم = مجموع (مدين − دائن) على الحسابات دي. غيّر الأسامي هنا لو عايز

@@ -44,6 +44,7 @@ import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch"
 import { announceGoHome } from "@/lib/go-home";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
+import DebtorsView from "@/components/home/DebtorsView";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
@@ -338,9 +339,12 @@ export default function Dashboard() {
   const [monthView, setMonthView] = useState(false);
   // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
   const [askDone, setAskDone] = useState(false);
+  // شاشة "المدينون المتنوعون" مفتوحة (من كارتها، مش في التقليب) - the sundry debtors view is open (from its tile, not rotated)
+  const [debtorsView, setDebtorsView] = useState(false);
+  const viewOpen = monthView || debtorsView;
   // الرئيسية ثابتة لوحدها (من غير 📌): التقليب مش بيبدأ منها. locked = التقليب واقف
   // The launcher holds still by itself (no 📌): rotation never starts from it. locked = rotation held
-  const onLauncher = pageId === HOME_PAGE_ID && !monthView;
+  const onLauncher = pageId === HOME_PAGE_ID && !viewOpen;
   const locked = pinned || launch !== null || pageId === HOME_PAGE_ID;
   // الأحداث: على الرئيسية (مش مكتومة) بتتصرف زي صفحة مش متثبتة = بتروح لصفحة الحدث وترجع. 📌 / صفحة من كارت = توست
   // Events: on the launcher (unmuted) they act like on an unpinned page = jump to the event's page and come back.
@@ -434,6 +438,7 @@ export default function Dashboard() {
       fromHomeRef.current = false;
       setLaunch(null);
       setMonthView(false);
+      setDebtorsView(false);
       setAskDone(false);
       closePanels();
       changePage(index, dir);
@@ -450,6 +455,7 @@ export default function Dashboard() {
   const goHome = useCallback(() => {
     setLaunch(null);
     setMonthView(false);
+    setDebtorsView(false);
     setAskDone(false);
     closePanels();
     if (homeIndex >= 0) changePage(homeIndex, -1);
@@ -464,7 +470,14 @@ export default function Dashboard() {
         launchingRef.current = false;
         const url = new URL(tile.href, window.location.origin);
         if (url.pathname === "/" && url.searchParams.get("view") === "month-summary") {
+          setDebtorsView(false);
           setMonthView(true);
+          setLaunch(Date.now());
+          return;
+        }
+        if (url.pathname === "/" && url.searchParams.get("view") === "debtors") {
+          setMonthView(false);
+          setDebtorsView(true);
           setLaunch(Date.now());
           return;
         }
@@ -489,15 +502,18 @@ export default function Dashboard() {
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
     try {
-      window.localStorage.setItem(MODE_KEY, pageId === HOME_PAGE_ID || launch !== null || monthView ? "home" : "rotate");
+      window.localStorage.setItem(MODE_KEY, pageId === HOME_PAGE_ID || launch !== null || viewOpen ? "home" : "rotate");
     } catch {}
-  }, [pageId, launch, monthView]);
+  }, [pageId, launch, viewOpen]);
   // رجعنا لصفحة البداية بأي طريقة (النقط / الأسهم) = خلاص - back on the launcher by any means = launch over
   useEffect(() => {
-    if (pageId === HOME_PAGE_ID && launch !== null && !monthView) setLaunch(null);
-  }, [pageId, launch, monthView]);
-  // أي تقليب صفحة بيقفل شاشة ملخص الشهر - any page switch closes the month summary view
-  useEffect(() => setMonthView(false), [pageIndex, switchCount]);
+    if (pageId === HOME_PAGE_ID && launch !== null && !viewOpen) setLaunch(null);
+  }, [pageId, launch, viewOpen]);
+  // أي تقليب صفحة بيقفل شاشة ملخص الشهر والمدينين - any page switch closes the month summary / debtors views
+  useEffect(() => {
+    setMonthView(false);
+    setDebtorsView(false);
+  }, [pageIndex, switchCount]);
   useEffect(() => {
     if (!monthView) setAskDone(false);
   }, [monthView]);
@@ -879,8 +895,8 @@ export default function Dashboard() {
         launcherMute={onLauncher ? { muted: launcherMuted, onToggle: toggleLauncherMute } : undefined}
         waMuted={waMuted}
         isConnected={isConnected}
-        page={monthView ? { id: "month", title: "ملخص الشهر" } : PAGES[pageIndex]}
-        pageNumber={monthView || NUMBERED.indexOf(pageIndex) < 0 ? undefined : NUMBERED.indexOf(pageIndex) + 1}
+        page={monthView ? { id: "month", title: "ملخص الشهر" } : debtorsView ? { id: "debtors", title: "المدينون المتنوعون" } : PAGES[pageIndex]}
+        pageNumber={viewOpen || NUMBERED.indexOf(pageIndex) < 0 ? undefined : NUMBERED.indexOf(pageIndex) + 1}
         pageCount={NUMBERED.length}
         pageTitles={NUMBERED_PAGES.map((p) => p.title)}
         onHome={goHome}
@@ -1004,13 +1020,18 @@ export default function Dashboard() {
             <MonthSummaryView />
           </div>
         )}
+        {debtorsView && (
+          <div className="absolute inset-0 z-[5] p-4">
+            <DebtorsView />
+          </div>
+        )}
         {receiptQrOpen && <ReceiptQrModal onClose={() => setReceiptQrOpen(false)} />}
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className="relative h-full">
             {PAGES.map((page, index) => {
-              const active = index === pageIndex && !monthView;
+              const active = index === pageIndex && !viewOpen;
               return (
                 <div
                   key={page.id}

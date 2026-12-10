@@ -467,6 +467,51 @@ function SacksArt() {
   );
 }
 
+// المدينون المتنوعون: كشف حساب عليه شخص ومبلغ، وعملات دهب وسهم راجع - sundry debtors: a ledger sheet with a person and
+// an amount due, gold coins and a returning arrow
+function DebtorsArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-p`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFFFFF" />
+          <stop offset="1" stopColor="#CBD5E1" />
+        </linearGradient>
+        <linearGradient id={`${id}-g`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FDE68A" />
+          <stop offset="1" stopColor="#CA8A04" />
+        </linearGradient>
+        <linearGradient id={`${id}-a`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#FACC15" />
+          <stop offset="1" stopColor="#B45309" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="70" cy="104" rx="54" ry="4.5" fill="#000" opacity="0.35" />
+      <g transform="rotate(-6 56 54)">
+        <rect x="22" y="10" width="66" height="86" rx="7" fill={`url(#${id}-p)`} />
+        <rect x="40" y="5" width="30" height="11" rx="4" fill="#64748B" />
+        <circle cx="40" cy="34" r="9" fill="#94A3B8" />
+        <path d="M27 54 q13 -16 26 0 z" fill="#94A3B8" />
+        <path d="M58 30 h22 M58 39 h16" stroke="#94A3B8" strokeWidth="3.5" strokeLinecap="round" />
+        <path d="M30 66 h50 M30 75 h40" stroke="#CBD5E1" strokeWidth="3.5" strokeLinecap="round" />
+        <rect x="30" y="81" width="38" height="9" rx="4.5" fill="#EAB308" />
+      </g>
+      <g>
+        <ellipse cx="104" cy="94" rx="20" ry="6" fill="#A16207" />
+        <rect x="84" y="84" width="40" height="10" fill="#CA8A04" />
+        <ellipse cx="104" cy="84" rx="20" ry="6" fill={`url(#${id}-g)`} />
+        <ellipse cx="104" cy="80" rx="20" ry="6" fill="#A16207" />
+        <rect x="84" y="70" width="40" height="10" fill="#CA8A04" />
+        <ellipse cx="104" cy="70" rx="20" ry="6" fill={`url(#${id}-g)`} />
+        <text x="104" y="73" textAnchor="middle" fontSize="8.5" fontWeight={900} fill="#854D0E">ج.م</text>
+      </g>
+      <path d="M118 52 A26 26 0 0 0 86 30" fill="none" stroke={`url(#${id}-a)`} strokeWidth="6" strokeLinecap="round" />
+      <path d="M92 22 L82 30 L93 37 z" fill="#FACC15" />
+    </svg>
+  );
+}
+
 // الرسمة حسب id الكارت (أو art في الكونفج) - the drawing for a tile id (or its config `art`)
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
@@ -510,6 +555,8 @@ export default function TileArt({ art }: { art: string }) {
       return <SalaryArt />;
     case "expenses":
       return <ExpensesArt />;
+    case "debtors":
+      return <DebtorsArt />;
     default:
       return <MonthArt />;
   }
