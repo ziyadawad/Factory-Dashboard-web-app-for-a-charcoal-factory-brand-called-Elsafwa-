@@ -2005,3 +2005,16 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .hdr-actions[data-fit="icon"] .hdr-long, .hdr-actions[data-fit="icon"] .hdr-short { display: none; }
 .hdr-actions[data-fit="icon"] .hdr-icon, .hdr-actions[data-fit="min"] .hdr-icon { display: inline; }
 .hdr-actions[data-fit="min"] .hdr-long, .hdr-actions[data-fit="min"] .hdr-short, .hdr-actions[data-fit="min"] .hdr-optional { display: none; }
+
+/* صف "انت" في ترتيب المناديب (بروفايلي) بيدخل بحركة خفيفة - the "انت" row of the reps leaderboard slides in gently */
+@keyframes rank-in {
+  from {
+    transform: translateX(10px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [style*="rank-in"] {
+    animation: none !important;
+  }
+}

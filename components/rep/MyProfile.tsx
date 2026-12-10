@@ -6,8 +6,8 @@
 // biometric attendance and collections. One request /api/rep/profile?month= (60 s server cache)
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { RepProfile, RepProfileCalendarDay } from "@/lib/rep-types";
-import RepAvatar from "../RepAvatar";
+import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "@/lib/rep-types";
+import RepAvatar, { repInitials } from "../RepAvatar";
 import { cachedProfile, fetchProfile, money } from "./api";
 
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -41,27 +41,74 @@ function Ring({ percent, color }: { percent: number; color: string }) {
   );
 }
 
-// 🏆 مركزه بين المناديب (الأول ذهبي بتاج، التاني فضي، التالت برونزي) - his place among the reps (gold + crown, silver, bronze)
+// 🏆 ترتيب المناديب (مراكز وأسامي وصور بس، من غير أي أرقام): الأول ذهبي بتاج، التاني فضي، التالت برونزي، والباقي عادي.
+// صفي أنا بخلفية برتقاني (لون حلقة التارجت) و"انت"، وبيدخل بحركة خفيفة أول ما الكارت يفتح أو الشهر يتغير.
+// الشاشة العريضة (480+): عمود صغير شمال الرقم الكبير. الموبايل: شريط 4 كروت تحت صف الرقم عشان الحلقة والرقم ميتزنقوش
+// The reps' order (positions, names, photos only, never numbers): gold + crown, silver, bronze, then neutral. My row has an
+// orange pill (the target ring's orange) and "انت", sliding in when the card loads or the month changes.
+// Wide (480+): a small column left of the big number. Phones: a strip of 4 chips under that row, so nothing gets squeezed
 const ORDINALS = ["الأول", "التاني", "التالت", "الرابع"];
-const RANK_TONE: Record<number, { color: string; glow?: string }> = {
-  1: { color: "#FACC15", glow: "drop-shadow(0 0 6px rgba(250,204,21,0.55))" },
-  2: { color: "#CBD5E1" },
-  3: { color: "#D08B4E" },
-};
-function RankBadge({ rank }: { rank: number }) {
-  const tone = RANK_TONE[rank] ?? { color: "#E5E7EB" };
-  const text = ORDINALS[rank - 1] ?? `المركز ${rank}`;
+const RANK_COLOR: Record<number, string> = { 1: "#FACC15", 2: "#CBD5E1", 3: "#D08B4E" };
+const ORANGE = "#FF7A00";
+const ordinal = (n: number) => ORDINALS[n - 1] ?? `المركز ${n}`;
+const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
+
+function LeaderPhoto({ leader, size }: { leader: RepProfileLeader; size: number }) {
+  const [failed, setFailed] = useState(false);
+  const color = RANK_COLOR[leader.position] ?? "#4B5563";
   return (
-    // عرض ثابت 48 (ولازق شوية في الأرقام) عشان رقم 4 خانات يفضل داخل على 360؛ أصغر من 340 بيستخبى ومبيزقش حاجة
-    // A fixed 48 px (pulled 8 px in) so a 4-digit number still fits at 360 wide; under 340 it hides instead of pushing
-    <div className="-ms-2 flex w-[48px] shrink-0 flex-col items-center text-center max-[339px]:hidden" style={{ filter: tone.glow }}>
-      <span className="text-[22px] leading-none" aria-hidden style={{ visibility: rank === 1 ? "visible" : "hidden" }}>
-        👑
+    <span className="relative inline-flex shrink-0">
+      <span
+        className="inline-flex items-center justify-center overflow-hidden rounded-full bg-gray-700 font-extrabold text-white"
+        style={{ width: size, height: size, boxShadow: `0 0 0 1.5px ${color}`, fontSize: Math.round(size * 0.42) }}
+        aria-hidden
+      >
+        {failed ? (
+          <span className="leading-none">{repInitials(leader.repName)}</span>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={leader.photo} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} draggable={false} />
+        )}
       </span>
-      <span className={`mt-1 whitespace-nowrap font-black leading-tight ${text.length > 6 ? "text-[15px]" : "text-[20px]"}`} style={{ color: tone.color }}>
-        {text}
-      </span>
-      <span className="text-[11px] text-gray-400">بين المناديب</span>
+      {leader.position === 1 && (
+        <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[11px] leading-none" style={{ filter: "drop-shadow(0 0 3px rgba(250,204,21,0.8))" }} aria-hidden>
+          👑
+        </span>
+      )}
+    </span>
+  );
+}
+
+const meStyle = { background: `${ORANGE}30`, boxShadow: `inset 0 0 0 1.5px ${ORANGE}`, animation: "rank-in 0.5s ease-out both" };
+
+// العمود الصغير (شاشة عريضة) - the small column (wide screens)
+function LeaderColumn({ board }: { board: RepProfileLeader[] }) {
+  return (
+    <div className="hidden w-[132px] shrink-0 flex-col gap-1 min-[480px]:flex" aria-label="ترتيب المناديب">
+      {board.map((l) => (
+        <div key={l.photo} className="flex items-center gap-1.5 rounded-full px-1.5 py-[3px]" style={l.isMe ? meStyle : undefined}>
+          <span className="w-[30px] shrink-0 text-[11px] font-black leading-none" style={{ color: RANK_COLOR[l.position] ?? "#9CA3AF" }}>{ordinal(l.position)}</span>
+          <LeaderPhoto leader={l} size={20} />
+          <span className={`min-w-0 truncate text-[12px] leading-none ${l.isMe ? "font-black text-white" : "font-bold text-gray-300"}`}>{firstName(l.repName)}</span>
+          {l.isMe && <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-black" style={{ background: ORANGE }}>انت</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// الشريط (موبايل) - the strip (phones)
+function LeaderStrip({ board }: { board: RepProfileLeader[] }) {
+  return (
+    <div className="grid grid-cols-4 gap-1.5 min-[480px]:hidden" aria-label="ترتيب المناديب">
+      {board.map((l) => (
+        <div key={l.photo} className="relative flex min-w-0 flex-col items-center gap-1 rounded-xl bg-background/60 px-1 pb-1.5 pt-2.5" style={l.isMe ? meStyle : undefined}>
+          <LeaderPhoto leader={l} size={26} />
+          <span className="text-[12px] font-black leading-none" style={{ color: RANK_COLOR[l.position] ?? "#9CA3AF" }}>{ordinal(l.position)}</span>
+          <span className={`max-w-full truncate text-[12px] leading-none ${l.isMe ? "font-black text-white" : "font-bold text-gray-300"}`}>{firstName(l.repName)}</span>
+          {l.isMe && <span className="absolute left-1 top-1 rounded px-1 text-[9px] font-black leading-[14px] text-black" style={{ background: ORANGE }}>انت</span>}
+        </div>
+      ))}
     </div>
   );
 }
@@ -122,6 +169,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   }
 
   const { rep, sales, customers, debt, attendance, collections } = data;
+  const board = data.leaderboard?.length ? data.leaderboard : null;
   const percent = sales && sales.target > 0 ? Math.round((sales.packets / sales.target) * 100) : 0;
   const maxDay = Math.max(1, ...(sales?.days.map((d) => d.packets) ?? [1]));
   // التقويم بيبدأ يوم السبت - the calendar starts on Saturday
@@ -183,8 +231,9 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
                 <p className="text-[14px] text-gray-400">باكت من <span className="font-numbers text-gray-200">{num(sales.target)}</span></p>
                 <p className="mt-1 font-numbers text-[18px] font-bold text-gray-200">{money(sales.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></p>
               </div>
-              {data.rank && <RankBadge rank={data.rank.rank} />}
+              {board && <LeaderColumn key={data.month} board={board} />}
             </div>
+            {board && <LeaderStrip key={data.month} board={board} />}
             <div className="grid grid-cols-3 gap-2">
               <Stat label="فاضل" value={num(sales.remaining)} tone={sales.remaining > 0 ? "text-statusAmber" : "text-statusGreen"} />
               <Stat label="متوسط اليوم" value={num(sales.avgPerDay)} sub={`${sales.sellingDays} يوم بيع`} />

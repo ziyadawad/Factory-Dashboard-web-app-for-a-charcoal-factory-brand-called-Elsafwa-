@@ -250,7 +250,14 @@ export interface RepProfile {
     total: number;
     payments: number;
   } | null;
-  // ترتيبه بين المناديب بالباكت في الشهر (مركزه بس، من غير أي بيانات لحد تاني). null = مفيش بيع لسه / مش متاح
-  // His rank among the reps by packets this month (his place only, no other rep's data). null = no sales yet / unavailable
-  rank?: { rank: number; totalReps: number } | null;
+  // ترتيب المناديب بالباكت في الشهر (مركز واسم وصورة بس، من غير أي أرقام). null = مفيش بيع لسه / مش متاح
+  // The reps' order by packets this month (position, name, photo only, never numbers). null = no sales yet / unavailable
+  leaderboard?: RepProfileLeader[] | null;
+}
+
+export interface RepProfileLeader {
+  position: number; // التعادل = نفس المركز - ties share a position
+  repName: string;
+  photo: string;
+  isMe: boolean;
 }
