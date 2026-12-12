@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { clientIp, OPERATOR_COOKIE, operatorSessionValid } from "@/lib/operator-auth";
 import { loadKilns } from "@/lib/data-source";
@@ -81,6 +82,9 @@ export async function POST(request: NextRequest) {
   const operator = isOperator(request);
   const denied = operator ? null : dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
   if (!operator && !kilnPin())
     return NextResponse.json(
       {

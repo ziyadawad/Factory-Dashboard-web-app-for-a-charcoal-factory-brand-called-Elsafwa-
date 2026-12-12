@@ -1,7 +1,9 @@
-// لينكات المشاركة (/v/<token>): كل لينك بيفتح صفحات نطاق واحد بس، قراية بس، من غير باسورد
+// لينكات المشاركة (/link/<اللينك>): كل لينك بيفتح صفحات نطاق واحد بس، من غير باسورد، وصفحاته زي الداشبورد الأصلي
+// بالظبط (كل الأزرار). القيد الوحيد: صفحات النطاق وAPIs بتاعته بس
 // التوكنات في متغير البيئة SHARE_LINKS بس (JSON: token → scope) — عمرها ما بتتكتب في الكود (الريبو public)
 // الملف ده من غير أي import من Node عشان الـ middleware (Edge) والسيرفر والمتصفح يستخدموه
-// Share links (/v/<token>): each link opens one scope's pages only, read-only, without the password. Tokens live only
+// Share links (/link/<link>): each link opens one scope's pages only, without the password, identical to the main
+// dashboard (every button). The only restriction: its scope's pages and APIs. Tokens live only
 // in the SHARE_LINKS env var (JSON: token → scope), never in the code (the repo is public). No Node imports on purpose:
 // the middleware (Edge), the server and the browser all use this file
 
@@ -15,7 +17,7 @@ export interface ShareScope {
   routes: string[]; // صفحات برّه الداشبورد (زي /customers) - pages outside the dashboard (like /customers)
   views: string[]; // شاشات ?view=… - ?view=… screens
   treasury: boolean; // لوحة الخزنة الرئيسية - the main treasury panel
-  apis: string[]; // الـ APIs المسموحة (GET بس)، المسار بالظبط أو اللي تحته - allowed APIs (GET only), exact path or below it
+  apis: string[]; // الـ APIs المسموحة (أي method)، المسار بالظبط أو اللي تحته - allowed APIs (any method), exact path or below it
 }
 
 export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
@@ -27,7 +29,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: [],
     treasury: false,
-    apis: ["/api/dashboard", "/api/attendance/details", "/api/reps/attendance"],
+    apis: ["/api/dashboard", "/api/attendance/details", "/api/reps/attendance", "/api/salaries", "/api/hr-reports"],
   },
   operations: {
     id: "operations",
@@ -37,7 +39,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: [],
     treasury: false,
-    apis: ["/api/dashboard", "/api/production", "/api/kiln-status", "/api/suppliers", "/api/stock/details"],
+    apis: ["/api/dashboard", "/api/production", "/api/kiln-status", "/api/suppliers", "/api/stock/details", "/api/scale/live", "/api/month-summary", "/api/duplicates"],
   },
   sales: {
     id: "sales",
@@ -54,9 +56,14 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/sales/receipt",
       "/api/sales/transfers",
       "/api/sales/cancel-requests",
+      "/api/sales/van-loads",
       "/api/customers",
       "/api/customers/details",
       "/api/customers/search",
+      "/api/customers/basket",
+      "/api/customers/export",
+      "/api/customers/link-sheet",
+      "/api/customers/notes",
       "/api/activity/details", // فواتير البيع بس (QUERY_RULES) - sales invoices only
     ],
   },
@@ -68,14 +75,14 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: ["debtors"],
     treasury: true,
-    apis: ["/api/dashboard", "/api/account/details", "/api/charity/details", "/api/debtors"],
+    apis: ["/api/dashboard", "/api/account/details", "/api/charity/details", "/api/debtors", "/api/duplicates"],
   },
 };
 
 // /api/customers بيسمح بـ /api/customers بالظبط بس؛ اللي تحته لازم يتكتب لوحده (عشان export / link-sheet يفضلوا ممنوعين)
 // Exact paths, plus sub-paths only where the entry itself is a "folder" listed below (so /api/customers does not open
 // /api/customers/export)
-const PREFIX_APIS = new Set(["/api/suppliers", "/api/sales/transfers", "/api/kiln-status"]);
+const PREFIX_APIS = new Set(["/api/suppliers", "/api/sales/transfers", "/api/kiln-status", "/api/salaries", "/api/month-summary"]);
 
 // لينك المشاركة: /link/<النطاق>-<12 حرف عشوائي على الأقل> (اللينكات في متغير البيئة SHARE_LINKS بس: JSON لينك → نطاق)
 // A share link: /link/<scope>-<at least 12 random characters> (links live only in the SHARE_LINKS env var: JSON link → scope)
@@ -129,7 +136,8 @@ const QUERY_RULES: Record<string, (query: URLSearchParams) => boolean> = {
 };
 
 export function shareApiAllowed(scope: ShareScopeId, pathname: string, method: string, query: URLSearchParams = new URLSearchParams()): boolean {
-  if (method !== "GET" && method !== "HEAD") return false; // قراية بس - read-only
+  // أي method (زي الداشبورد الأصلي)، بس APIs النطاق بس - any method (like the main dashboard), the scope's APIs only
+  if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE)$/.test(method)) return false;
   const path = pathname.replace(/\/+$/, "");
   const listed = SHARE_SCOPES[scope].apis.some((api) => path === api || (PREFIX_APIS.has(api) && path.startsWith(`${api}/`)));
   return listed && (QUERY_RULES[path]?.(query) ?? true);

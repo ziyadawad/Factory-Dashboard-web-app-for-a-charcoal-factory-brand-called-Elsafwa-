@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE, xlsxResponse } from "@/lib/api-auth";
 import { customersWorkbook } from "@/lib/customer-export";
 
@@ -10,6 +11,9 @@ export const maxDuration = 60;
 export async function POST(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
   let ids: string[] | null = null;
   try {
     const body = (await request.json()) as { ids?: unknown };

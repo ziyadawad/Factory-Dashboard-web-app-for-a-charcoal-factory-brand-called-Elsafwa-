@@ -128,6 +128,10 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   const share = shareInfo?.scope ?? null;
   const shareBase = shareInfo?.base ?? null;
   const inShare = useCallback((path: string) => (shareBase ? shareUrl(shareBase, path) : path), [shareBase]);
+  // لينك المشاركة زي الداشبورد بالظبط جوه نطاقه: تنبيهات الطرحة مع التشغيل، وطلبات التحميل مع المبيعات
+  // A share link is identical to the dashboard inside its scope: kiln alerts with operations, van loads with sales
+  const kilnAlertsOn = !share || share === "operations";
+  const vanOn = !share || share === "sales";
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(share), [share]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
   const [pageIndex, setPageIndex] = useState(0);
@@ -184,13 +188,13 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     fetcher,
     PRODUCTION_REFRESH_MS,
     // تنبيه الطرحة الجديدة شغال = بيسأل على كل الصفحات - the new-exit alert on = polled on every page
-    // لينك المشاركة: من غير تنبيهات، فالإنتاج بيتسأل على صفحته بس - a share link: no alerts, so production polls on its page only
-    (!share && ALERTS_ENABLED) || pageId === "production" || productionTarget !== null,
+    // لينك المشاركة: تنبيهات الطرحة للينك التشغيل بس (الإنتاج في نطاقه) - a share link: kiln alerts on the operations link only
+    (kilnAlertsOn && ALERTS_ENABLED) || pageId === "production" || productionTarget !== null,
     { revalidateOnReconnect: true, refreshWhenOffline: true }
   );
   // جوه المصنع: الطرحات على طول من الإيجنت بتتدمج فوق بيانات ERPNext (برا المصنع = زي ما هي)
   // Inside the factory: live exits from the agent merged over the ERPNext data (outside = unchanged)
-  const liveExits = useLiveKilnExits((!share && ALERTS_ENABLED) || pageId === "production" || productionTarget !== null);
+  const liveExits = useLiveKilnExits((kilnAlertsOn && ALERTS_ENABLED) || pageId === "production" || productionTarget !== null);
   // حالة فرن اتغيرت من الداشبورد: بتبان على طول (الرسمة والشارة) لحد ما ERPNext يرجعها (الـ CDN ممكن يتأخر دقيقة)
   // A kiln status changed from the dashboard shows at once (drawing + chip) until ERPNext returns it (the CDN may lag a minute)
   const [kilnOverrides, setKilnOverrides] = useState<Record<string, { status: KilnStatus; at: number }>>({});
@@ -414,8 +418,9 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   const fromHomeRef = useRef(false);
   const onLauncherRef = useRef(onLauncher);
   onLauncherRef.current = onLauncher;
-  // لينك المشاركة: مفيش تنبيهات طرحة ولا واتساب - a share link: no kiln or WhatsApp alerts
-  const alert = useKilnExitAlerts(share ? null : production, paused, chime.play, {
+  // لينك المشاركة: تنبيهات الطرحة مع لينك التشغيل بس، والواتساب لأ (مش في أي نطاق)
+  // A share link: kiln alerts on the operations link only; WhatsApp never (it is in no scope)
+  const alert = useKilnExitAlerts(kilnAlertsOn ? production : null, paused, chime.play, {
     silent: silentHere,
     holdSeconds: () => (onLauncherRef.current || fromHomeRef.current ? dashboardConfig.home.eventSeconds : null),
   });
@@ -643,12 +648,12 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     if (homeIndex >= 0 && pageIndexRef.current !== homeIndex) changePage(homeIndex, -1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alertOn, waOn]);
-  // ===== 🚚 طلبات تحميل العربيات المستنية (مش في لينكات المشاركة) - pending van-load requests (never on share links) =====
+  // ===== 🚚 طلبات تحميل العربيات المستنية (الداشبورد ولينك المبيعات) - pending van-load requests (dashboard + sales link) =====
   // الشارة الحمرا في الهيدر، صوت كل vanLoading.alertEveryMinutes طول ما فيه طلب مستني (🔕 على الرئيسية = ساكت)، وطلب
   // جديد وإحنا على الرئيسية (مش مكتومة ولا متثبتة) = نروح لصفحة المناديب home.eventSeconds ونرجع
   // The red header badge, a chime every vanLoading.alertEveryMinutes while one waits (🔕 on the launcher = silent), and a
   // new request while on the launcher (unmuted, not pinned) = jump to the sales page for home.eventSeconds and come back
-  const vanPending = useVanLoadPending(!share);
+  const vanPending = useVanLoadPending(vanOn);
   const vanTotal = vanPending.data?.total ?? 0;
   const salesIndex = PAGES.findIndex((p) => p.id === "sales");
   const silentRef = useRef(silentHere);
@@ -657,7 +662,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   const vanLastChime = useRef(0);
   const vanIdsKey = (vanPending.data?.ids ?? []).join(",");
   useEffect(() => {
-    if (share || !vanPending.data) return;
+    if (!vanOn || !vanPending.data) return;
     const ids = vanPending.data.ids;
     const first = vanSeen.current === null;
     const fresh = first ? [] : ids.filter((id) => !vanSeen.current!.has(id));
@@ -680,7 +685,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vanIdsKey]);
   useEffect(() => {
-    if (share || vanTotal <= 0) return;
+    if (!vanOn || vanTotal <= 0) return;
     const every = dashboardConfig.sales.vanLoading.alertEveryMinutes * 60_000;
     const id = window.setInterval(() => {
       if (silentRef.current || Date.now() - vanLastChime.current < every - 1000) return;
@@ -689,7 +694,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     }, 15_000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vanTotal > 0, share]);
+  }, [vanTotal > 0, vanOn]);
   const openVanLoads = useCallback(() => {
     if (salesIndex >= 0 && pageIndexRef.current !== salesIndex) navigate(salesIndex, 1);
     const rep = vanPending.data?.oldestRep;
@@ -831,8 +836,9 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     if (!data) return null;
     switch (id) {
       case "main":
-        // لينك الحضور: كروت الحضور بس (من غير الخزنة ولا "اللي بيحصل دلوقتي" ولا التقارير)
-        // The attendance link: the attendance cards only (no treasury, live feed or reports)
+        // لينك الحضور: كروت الحضور بكل أزرارها (والتقارير)، من غير الخزنة و"اللي بيحصل دلوقتي" (دول برّه نطاقه)
+        // The attendance link: the attendance cards with all their buttons (reports included), without the treasury and the
+        // live feed (those are outside its scope)
         if (share)
           return (
             <div className="grid gap-4 h-full" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
@@ -847,7 +853,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} />
+                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={() => setHrReportsOpen(true)} />
                 )}
               </div>
             </div>
@@ -910,7 +916,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
             alertExit={alertExit}
             alertPending={alert.pending}
             onDismissAlert={alert.dismiss}
-            onKilnStatus={share ? undefined : setKilnStatus}
+            onKilnStatus={setKilnStatus}
             onEditingChange={setKilnEditing}
             active={pageId === "production"}
           />
@@ -1024,7 +1030,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         actions={
           <>
             {/* 🚚 طلبات تحميل مستنية: الضغط = صفحة المناديب ولوحة أقدم مندوب - pending van loads: tap = the sales page + the oldest rep's sheet */}
-            {!share && vanTotal > 0 && (
+            {vanOn && vanTotal > 0 && (
               <button
                 type="button"
                 onClick={openVanLoads}
@@ -1035,7 +1041,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
               </button>
             )}
             {/* المتصفح مانع الصوت: ضغطة واحدة بتفعله - the browser blocks sound: one click enables it */}
-            {chime.needsUnlock && !share && (
+            {chime.needsUnlock && (
               <button
                 type="button"
                 onClick={chime.unlock}
@@ -1060,7 +1066,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
             {/* صفحة المناديب: "📱 أبلكيشن المناديب" (QR) وتحته "👥 العملاء" (صفحة /customers كاملة) - the rep app QR, with the customers page under it */}
             {pageId === "sales" && (
               <div className="flex flex-col items-stretch gap-1">
-                {!share && <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />}
+                <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />
                 {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
                 <Link
                   href={inShare(`/customers?month=${selectedMonth}`)}
@@ -1075,7 +1081,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
               </div>
             )}
             {/* 🔳 QR الفاتورة (نفس اللي على الفواتير ← /prices): صورة / PDF - the receipt QR (→ /prices): PNG / PDF */}
-            {pageId === "sales" && !share && (
+            {pageId === "sales" && (
               <button
                 type="button"
                 onClick={() => setReceiptQrOpen(true)}
@@ -1095,7 +1101,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
                 </span>
               </button>
             )}
-            {pageId === "production" && !share && (
+            {pageId === "production" && (
               <div className="flex flex-col items-stretch gap-1">
                 <OperatorQrButton open={operatorQrOpen} setOpen={setOperatorQrOpen} />
                 <div className="flex items-stretch gap-1">
@@ -1200,7 +1206,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
       {/* تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned */}
       <AlertToasts toasts={toasts} onClose={removeToast} />
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
-      {hrReportsOpen && !share && <HrReportsPanel onClose={closeHrReports} />}
+      {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
       {treasuryOpen && (
         <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} />
       )}

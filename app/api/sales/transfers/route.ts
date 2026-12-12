@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { erpDocUrl } from "@/lib/erp";
 import { approveTransfer, declineTransfer, RepError } from "@/lib/rep-sales";
@@ -43,6 +44,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
   try {
     const body = (await request.json()) as { id?: unknown; action?: unknown; amount?: unknown; reason?: unknown };
     const id = Number(body.id);

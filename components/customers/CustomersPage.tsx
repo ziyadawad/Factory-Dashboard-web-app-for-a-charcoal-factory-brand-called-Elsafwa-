@@ -7,7 +7,7 @@
 // for all / areas / data quality / insights + the unsettled customers. A route opens its page (areas and customers),
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
-import { useShareHref, useShareScope } from "@/lib/share-context";
+import { useShareHref } from "@/lib/share-context";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
 import Link from "next/link";
@@ -235,7 +235,6 @@ function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
       {label} {key === k ? (desc ? "▼" : "▲") : ""}
     </th>
   );
-  const share = useShareScope(); // لينك المشاركة: من غير تصدير - a share link: no export
   const exportExcel = async () => {
     setExporting(true);
     try {
@@ -264,7 +263,7 @@ function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
         <p className="text-gray-300 font-semibold">
           <N value={sorted.length} className="text-white font-bold" /> عميل — اضغط على عنوان العمود عشان ترتب
         </p>
-        {!share && <button
+        {<button
           type="button"
           onClick={exportExcel}
           disabled={exporting}

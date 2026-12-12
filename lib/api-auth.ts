@@ -8,7 +8,7 @@ export const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cach
 // The middleware skips /api, so salary requests must carry the dashboard login cookie.
 // null = مسموح، غير كده = الرد اللي يترجع - null = allowed, otherwise the response to return
 export function salaryAuthError(request: NextRequest): NextResponse | null {
-  // لينك مشاركة: نطاقه بس، GET بس - a share link: its scope only, GET only
+  // لينك مشاركة: نطاقه بس - a share link: its scope only
   const share = shareDecision(request);
   if (share === "allow") return null;
   if (share === "deny") return shareDenied();

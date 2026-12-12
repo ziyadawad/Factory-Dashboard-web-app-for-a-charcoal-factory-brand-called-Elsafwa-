@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerExists, notesEnabled, saveNote } from "@/lib/customers";
 
@@ -9,6 +10,9 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
   if (!notesEnabled()) return NextResponse.json({ error: "Redis مش متظبط" }, { status: 503, headers: NO_STORE });
   let body: { id?: unknown; text?: unknown; tags?: unknown };
   try {

@@ -82,10 +82,10 @@ function invalidLink(request: NextRequest): NextResponse {
 }
 
 // /link/<اللينك>/<الباقي>: اللينك بيتفحص مع كل طلب (صفحة أو API)، ودخول الداشبورد العادي متجاهَل خالص. صفحات نطاقه بس
-// (وأي حاجة تانية ← صفحة البداية بتاعته)، وAPIs نطاقه بس (GET، وغير كده 403). الطلب بيتحول للمسار الحقيقي ومعاه اللينك في
+// (وأي حاجة تانية ← صفحة البداية بتاعته)، وAPIs نطاقه بس (وغير كده 403). الطلب بيتحول للمسار الحقيقي ومعاه اللينك في
 // SHARE_HEADER (والسيرفر بيفحصه تاني)
 // /link/<link>/<rest>: the link is checked on every request (page or API) and the normal dashboard login is ignored
-// entirely. Its scope's pages only (anything else → its launcher), its scope's APIs only (GET; anything else 403). The
+// entirely. Its scope's pages only (anything else → its launcher), its scope's APIs only (anything else 403). The
 // request is rewritten to the real path with the link in SHARE_HEADER (and the server checks it again)
 function shareRequest(request: NextRequest): NextResponse {
   const rest0 = request.nextUrl.pathname.slice(SHARE_PATH.length);

@@ -6,10 +6,11 @@
 // Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
 // a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Minus, Plus, X } from "lucide-react";
+import { Minus, Plus, RefreshCw, X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
-import type { VanLoad, VanLoadItem, VanLoadKind } from "@/lib/van-loads";
+import type { VanLoad, VanLoadItem, VanLoadKind, VanNow } from "@/lib/van-loads";
+import VanNowBox from "./VanNowBox";
 
 type Product = { code: string; name: string; section?: number; image: string | null; icon?: string; van: number; source: number };
 type Sheet = {
@@ -19,6 +20,7 @@ type Sheet = {
   sections: string[];
   products: Product[];
   requests: VanLoad[];
+  vanNow: VanNow;
 };
 
 const jsonFetcher = async (url: string) => {
@@ -137,6 +139,14 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
   const chosen = Object.entries(qty).filter(([, q]) => q > 0).map(([code, q]) => ({ code, qty: q }));
   const total = chosen.reduce((s, i) => s + i.qty, 0);
   const over = (data?.products ?? []).filter((p) => (qty[p.code] ?? 0) > availableOf(p));
+  // بعد التحميل / التفريغ: الحالي ± الكمية - after the load / unload: current ± quantity
+  const vanAfter = (p: Product) => p.van + (curKind === "load" ? 1 : -1) * (qty[p.code] ?? 0);
+  const after = useMemo(() => {
+    if (!data || !chosen.length) return null;
+    return new Map(data.products.filter((p) => (qty[p.code] ?? 0) > 0).map((p) => [p.code, p.van + (curKind === "load" ? 1 : -1) * (qty[p.code] ?? 0)]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, qty, curKind]);
+  const afterLabel = curKind === "load" ? "بعد التحميل" : "بعد التفريغ";
 
   const post = useCallback(
     async (body: Record<string, unknown>, label: string) => {
@@ -213,6 +223,9 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           {data && <span className="rounded-full border border-brandOrange/50 bg-brandOrange/10 px-3 text-[15px] font-bold text-brandOrange">{toEnglishDigits(data.rep.warehouse)}</span>}
           {pending.length > 0 && <span className="rounded-full bg-statusRed px-3 text-[15px] font-extrabold text-white font-numbers">{pending.length} طلب مستني</span>}
           <span className="flex-1" />
+          <button type="button" onClick={() => sheet.mutate()} aria-label="تحديث" title="تحديث الأرصدة" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
+            <RefreshCw className={`w-5 h-5 ${sheet.isValidating ? "animate-spin" : ""}`} />
+          </button>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
             <X className="w-5 h-5" />
           </button>
@@ -222,6 +235,8 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           {sheet.error && !data && <p className="text-center text-statusRed text-lg py-6">{String(sheet.error.message ?? sheet.error)}</p>}
           {!data && !sheet.error && <p className="text-center text-gray-400 text-lg py-6">جاري التحميل…</p>}
           {msg && <p className={`rounded-xl border px-4 py-2 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
+
+          {data?.vanNow && <VanNowBox van={data.vanNow} after={after} afterLabel={afterLabel} />}
 
           {/* ===== طلبات المندوب المستنية - the rep's pending requests ===== */}
           {pending.length > 0 && (
@@ -314,13 +329,19 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[16px] font-extrabold text-white">{toEnglishDigits(p.name)}</p>
-                            <p className="text-[13px] text-gray-400">
-                              في العربية <b className="font-numbers text-gray-100">{n0(p.van)}</b> · في المخزن <b className="font-numbers text-gray-100">{n0(p.source)}</b>
+                            <p className="text-[13px] text-gray-400 truncate">
+                              في المخزن <b className="font-numbers text-gray-100">{n0(p.source)}</b>
                             </p>
+                            {q > 0 && (
+                              <p className={`whitespace-nowrap text-[13px] font-bold ${q > max ? "text-statusRed" : "text-statusGreen"}`}>
+                                {afterLabel} <b className="font-numbers">{n0(vanAfter(p))}</b>
+                              </p>
+                            )}
                           </div>
                           <button type="button" disabled={q <= 0} onClick={() => set(q - 1)} className="h-9 w-9 rounded-lg border border-cardBorder flex items-center justify-center text-white disabled:opacity-30" aria-label="ناقص">
                             <Minus size={16} />
                           </button>
+                          <div className="flex flex-col items-center">
                           <input
                             value={q || ""}
                             onChange={(e) => set(Number(e.target.value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "")))}
@@ -328,6 +349,10 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                             placeholder="0"
                             className="w-16 rounded-lg border border-cardBorder bg-background py-1 text-center font-numbers text-[18px] font-extrabold text-white outline-none focus:border-brandOrange"
                           />
+                          <span className="mt-0.5 whitespace-nowrap text-[11px] text-gray-400">
+                            في العربية <b className="font-numbers text-gray-100">{n0(p.van)}</b>
+                          </span>
+                          </div>
                           <button type="button" onClick={() => set(q + 1)} className="h-9 w-9 rounded-lg bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
                             <Plus size={16} />
                           </button>

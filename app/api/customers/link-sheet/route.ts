@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
 import { customerRows } from "@/lib/customers";
@@ -20,6 +21,9 @@ export const maxDuration = 60;
 export async function POST(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
 
   const store = customerStore();
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط" }, { status: 500, headers: NO_STORE });
@@ -150,6 +154,9 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
+  // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
 
   const store = customerStore();
   if (!store) return NextResponse.json({ error: "DATABASE_URL مش متظبط" }, { status: 500, headers: NO_STORE });

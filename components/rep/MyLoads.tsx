@@ -4,10 +4,11 @@
 // ERPNext مبيتلمسش ورصيد العربية مبيتغيرش لحد ما الإدارة تعتمد. يقدر يعدّل / يلغي طلبه وهو مستني بس
 // Load: the rep enters what he loaded (same item cards and qty buttons) + a note → "send for review". Only a request
 // (Neon): ERPNext is untouched and the van stock changes only once the office approves. Edit / cancel while pending only
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import type { RepOptions, RepProduct } from "@/lib/rep-types";
-import type { VanLoad, VanLoadItem } from "@/lib/van-loads";
+import type { VanLoad, VanLoadItem, VanNow } from "@/lib/van-loads";
+import VanNowBox from "../VanNowBox";
 import { codeOfKey, itemKey } from "@/lib/rep-item-key";
 import { repFetch, RepFetchError } from "./api";
 
@@ -23,7 +24,7 @@ const STATUS: Record<VanLoad["status"], { label: string; cls: string }> = {
   failed: { label: "⚠️ ما اتسجلش", cls: "border-statusRed/60 bg-statusRed/10 text-statusRed" },
 };
 
-function LoadProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[] }) {
+function LoadProductCard({ p, qty, onQty, quick, inVan }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[]; inVan: number }) {
   const set = (q: number) => onQty(Math.max(0, Math.min(100_000, q)));
   const pics = p.image ? Array.from(new Set([p.image, p.image.replace(/\.png$/i, ".jpg")])) : [];
   const [pic, setPic] = useState(0);
@@ -41,7 +42,12 @@ function LoadProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number;
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-400">
-            في العربية دلوقتي <b className="font-numbers text-gray-100">{Math.floor(p.stock)}</b>
+            في العربية <b className="font-numbers text-gray-100">{Math.floor(inVan)}</b>
+            {qty > 0 && (
+              <span className="text-statusGreen">
+                {" "}· بعد التحميل <b className="font-numbers">{Math.floor(inVan + qty)}</b>
+              </span>
+            )}
           </p>
         </div>
       </div>
@@ -65,8 +71,10 @@ function LoadProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number;
   );
 }
 
-export default function MyLoads({ options, onPendingChange }: { options: RepOptions | null; onPendingChange?: (n: number) => void }) {
+export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVanChanged }: { options: RepOptions | null; onPendingChange?: (n: number) => void; refreshKey?: number; onVanChanged?: () => void }) {
   const [loads, setLoads] = useState<VanLoad[] | null>(null);
+  // 🚚 حمولة العربية دلوقتي (من ERPNext، قراية بس) - the current van load (ERPNext, read-only)
+  const [van, setVan] = useState<VanNow | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [note, setNote] = useState("");
@@ -75,11 +83,18 @@ export default function MyLoads({ options, onPendingChange }: { options: RepOpti
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [key, setKey] = useState(newKey);
   const [confirmCancel, setConfirmCancel] = useState<number | null>(null);
+  const onVanChangedRef = useRef(onVanChanged);
+  onVanChangedRef.current = onVanChanged;
 
   const load = useCallback(async () => {
     try {
-      const { loads } = await repFetch<{ loads: VanLoad[] }>("/api/rep/loads");
-      setLoads(loads);
+      const { loads, van } = await repFetch<{ loads: VanLoad[]; van: VanNow | null }>("/api/rep/loads");
+      // طلب اتعتمد من آخر مرة: الرصيد اتغير، فبيانات الفاتورة كمان تتحدث - a request got approved since last time: refresh the invoice data too
+      setLoads((old) => {
+        if (old && loads.some((l) => l.status === "approved" && old.some((o) => o.id === l.id && o.status !== "approved"))) onVanChangedRef.current?.();
+        return loads;
+      });
+      if (van) setVan(van);
       setListError(null);
       onPendingChange?.(loads.filter((l) => l.status === "pending" || l.status === "approving").length);
     } catch (e) {
@@ -87,15 +102,29 @@ export default function MyLoads({ options, onPendingChange }: { options: RepOpti
       setLoads((l) => l ?? []);
     }
   }, [onPendingChange]);
+  // أول مرة، وزرار 🔄، وكل دقيقة، ولما التطبيق يرجع قدامه - first time, the 🔄 button, every minute, and on app focus
   useEffect(() => {
     load();
     const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
-    return () => clearInterval(id);
-  }, [load]);
+    const onShow = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
+  }, [load, refreshKey]);
 
   const names = useMemo(() => new Map((options?.products ?? []).map((p) => [codeOfKey(p.code), p.name])), [options]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([k, q]) => ({ code: codeOfKey(k), qty: q }));
   const total = items.reduce((s, i) => s + i.qty, 0);
+  // معاينة "بعد التحميل" في الصندوق - the "after the load" preview in the box
+  const afterMap = useMemo(() => {
+    if (!van || !items.length) return null;
+    return new Map(items.map((i) => [i.code, (van.items.find((v) => v.code === i.code)?.qty ?? 0) + i.qty]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [van, cart]);
 
   const send = async () => {
     if (!items.length || busy) return;
@@ -151,10 +180,13 @@ export default function MyLoads({ options, onPendingChange }: { options: RepOpti
     title,
     items: options.products.filter((p) => p.registered !== false && (sectionTitles.length ? (p.section ?? 0) === k : true)),
   }));
+  const vanQty = (key: string, fallback: number) => (van ? (van.items.find((i) => i.code === codeOfKey(key))?.qty ?? 0) : fallback);
   const line = (list: VanLoadItem[]) => list.map((i) => `${names.get(i.code) ?? i.code} ${i.qty}`).join(" · ");
 
   return (
     <div className="flex flex-col gap-4 pb-28">
+      {van && <VanNowBox van={van} after={afterMap} afterLabel="بعد التحميل" />}
+
       <div className="rounded-2xl border border-cardBorder bg-card/80 p-4">
         <h2 className="text-[22px] font-extrabold text-white">{editing ? `✏️ بتعدّل طلب #${editing.id}` : "🚚 حمّلت إيه؟"}</h2>
         <p className="text-[14px] text-gray-400">اكتب الكميات اللي حمّلتها في العربية وابعتها للمراجعة. رصيد العربية بيتغير بعد ما الإدارة تعتمد بس.</p>
@@ -166,7 +198,7 @@ export default function MyLoads({ options, onPendingChange }: { options: RepOpti
         <div key={sec.title} className="flex flex-col gap-2">
           {sec.title && <h3 className="text-[16px] font-bold text-gray-400">{sec.title}</h3>}
           {sec.items.map((p) => (
-            <LoadProductCard key={p.code} p={p} qty={cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setCart((c) => ({ ...c, [p.code]: q }))} />
+            <LoadProductCard key={p.code} p={p} qty={cart[p.code] ?? 0} quick={options.quickQty} inVan={vanQty(p.code, p.stock)} onQty={(q) => setCart((c) => ({ ...c, [p.code]: q }))} />
           ))}
         </div>
       ))}

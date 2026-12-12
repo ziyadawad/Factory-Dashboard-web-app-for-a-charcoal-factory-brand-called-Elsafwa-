@@ -201,13 +201,34 @@ export async function binQty(warehouses: string[], codes: string[]): Promise<Map
   return out;
 }
 
+// ===== 🚚 حمولة العربية دلوقتي: رصيد مخزن العربية من Bin (قراية بس)، الأصناف اللي أكبر من صفر بس =====
+// The current van load: the van warehouse's Bin balances (read-only), items above zero only
+export type VanNow = { warehouse: string; items: { code: string; name: string; qty: number }[]; total: number; at: string };
+export async function vanLoadNow(rep: RepConfig): Promise<VanNow> {
+  const { message } = await erpPost<{ message: { item_code: string; actual_qty: number }[] }>("/api/method/frappe.client.get_list", {
+    doctype: "Bin",
+    filters: [["warehouse", "=", rep.warehouse], ["actual_qty", ">", 0]],
+    fields: ["item_code", "actual_qty"],
+    limit_page_length: 0,
+  });
+  const cat = catalog();
+  const order = new Map(cat.map((c, i) => [c.code, i]));
+  const names = new Map(cat.map((c) => [c.code, c.name]));
+  const sum = new Map<string, number>();
+  for (const r of message ?? []) sum.set(r.item_code, (sum.get(r.item_code) ?? 0) + (Number(r.actual_qty) || 0));
+  const items = Array.from(sum, ([code, qty]) => ({ code, name: names.get(code) ?? code, qty: Math.round(qty * 1000) / 1000 }))
+    .filter((i) => i.qty > 0)
+    .sort((a, b) => (order.get(a.code) ?? 999) - (order.get(b.code) ?? 999) || a.name.localeCompare(b.name, "ar"));
+  return { warehouse: rep.warehouse, items, total: Math.round(items.reduce((t, i) => t + i.qty, 0) * 1000) / 1000, at: new Date().toISOString() };
+}
+
 // ===== لوحة المندوب في الداشبورد: الأصناف + الأرصدة + الطلبات - the dashboard sheet: items + balances + requests =====
 export async function loadSheet(repId: string, sourceRaw: unknown) {
   const rep = repOrThrow(repId);
   const source = typeof sourceRaw === "string" && cfg.sources.includes(sourceRaw) ? sourceRaw : cfg.defaultSource;
   const { items, sections } = loadCatalog();
   const codes = items.map((i) => i.code);
-  const [stock, requests] = await Promise.all([binQty([rep.warehouse, source], codes), listLoads({ repId: rep.id, days: cfg.historyDays })]);
+  const [stock, requests, vanNow] = await Promise.all([binQty([rep.warehouse, source], codes), listLoads({ repId: rep.id, days: cfg.historyDays }), vanLoadNow(rep)]);
   return {
     rep: { id: rep.id, name: rep.name, van: rep.van, warehouse: rep.warehouse },
     source,
@@ -215,6 +236,7 @@ export async function loadSheet(repId: string, sourceRaw: unknown) {
     sections,
     products: items.map((i) => ({ ...i, van: stock.get(rep.warehouse)?.get(i.code) ?? 0, source: stock.get(source)?.get(i.code) ?? 0 })),
     requests,
+    vanNow,
   };
 }
 

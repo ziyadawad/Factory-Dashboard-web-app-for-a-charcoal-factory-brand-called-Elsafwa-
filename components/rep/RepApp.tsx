@@ -82,6 +82,8 @@ export default function RepApp() {
   const [editing, setEditing] = useState<QueuedInvoice | null>(null);
   const [deleting, setDeleting] = useState<QueuedInvoice | null>(null);
   const [listVersion, setListVersion] = useState(0);
+  // 🔄 بيحدّث تبويب التحميل كمان (حمولة العربية) - 🔄 also refreshes the load tab (the van load)
+  const [loadsVersion, setLoadsVersion] = useState(0);
   const [install, setInstall] = useState<InstallEvent | null>(null);
   // شريط "ضيف التطبيق" اتقفل؟ (بيتفتكر على الموبايل) - the install banner dismissed? (remembered on the phone)
   const [installHidden, setInstallHidden] = useState(true);
@@ -458,7 +460,7 @@ export default function RepApp() {
         <button type="button" onClick={() => (setCustomerQuery(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
         </button>
-        <button type="button" onClick={() => (loadOptions(), loadTransfers())} className={iconBtn} aria-label="تحديث" title="تحديث">
+        <button type="button" onClick={() => (loadOptions(), loadTransfers(), setLoadsVersion((v) => v + 1))} className={iconBtn} aria-label="تحديث" title="تحديث">
           <RefreshCw size={20} />
         </button>
         <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
@@ -541,7 +543,7 @@ export default function RepApp() {
           <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
       {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
-      {tab === "loads" && <MyLoads options={options} />}
+      {tab === "loads" && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
       {tab === "transfers" && (
         <MyTransfers
           options={options}

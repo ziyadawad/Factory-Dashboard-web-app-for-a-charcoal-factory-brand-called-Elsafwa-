@@ -8,7 +8,6 @@ import { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { normalizeArabic } from "@/lib/arabic";
 import type { CustomerRow } from "@/lib/customer-types";
-import { useShareScope } from "@/lib/share-context";
 import { fmtDate, Money, N } from "./common";
 import type { ListPrintMeta } from "./list-print";
 
@@ -54,7 +53,6 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
     });
   }, [rows, query, sort]);
   // 🖨️ طباعة: PDF / Excel من الداتا اللي متحملة (اللي ظاهر بالبحث والترتيب) - print what is shown, from the loaded data
-  const share = useShareScope(); // لينك المشاركة: من غير تنزيل - a share link: no downloads
   const [printOpen, setPrintOpen] = useState(false);
   const [printing, setPrinting] = useState<"pdf" | "xlsx" | null>(null);
   const doPrint = async (kind: "pdf" | "xlsx") => {
@@ -127,7 +125,7 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
             {sort.desc ? "▼" : "▲"}
           </button>
         </label>
-        {print && !share && (
+        {print && (
           <div className="relative ms-auto">
             <button
               type="button"
@@ -156,7 +154,7 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
         <button
           type="button"
           onClick={onClose}
-          className={`${print && !share ? "" : "ms-auto "}flex items-center gap-1 px-3 py-1 rounded-xl border border-cardBorder text-gray-300 hover:text-white hover:bg-white/5 text-[14px] font-bold`}
+          className={`${print ? "" : "ms-auto "}flex items-center gap-1 px-3 py-1 rounded-xl border border-cardBorder text-gray-300 hover:text-white hover:bg-white/5 text-[14px] font-bold`}
           title="رجوع للعجلة"
         >
           <X size={15} /> اقفل القايمة

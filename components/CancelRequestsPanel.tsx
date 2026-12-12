@@ -6,7 +6,6 @@
 // by hand, then "✅ اتلغت" (the server first checks docstatus = 2) or "❌ رفض"
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { useShareScope } from "@/lib/share-context";
 import { toEnglishDigits } from "@/lib/format";
 import type { CancelRequest } from "@/lib/cancel-requests";
 
@@ -37,7 +36,6 @@ export function CancelBadge({ count, onClick, size = 15 }: { count: number; onCl
 }
 
 function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
-  const share = useShareScope(); // لينك المشاركة: قراية بس - a share link: read-only
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmReject, setConfirmReject] = useState(false);
@@ -98,7 +96,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         <span className="text-gray-400 font-semibold">السبب: </span>
         {r.reason || <span className="text-gray-500">مكتبش سبب</span>}
       </p>
-      {pending && !share && (
+      {pending && (
         <div className="grid grid-cols-3 gap-2">
           {r.erpUrl ? (
             <a href={r.erpUrl} target="_blank" rel="noopener noreferrer" className="h-12 rounded-xl border border-brandBlue/60 bg-brandBlue/10 text-sky-300 text-[16px] font-extrabold flex items-center justify-center hover:bg-brandBlue/20">
