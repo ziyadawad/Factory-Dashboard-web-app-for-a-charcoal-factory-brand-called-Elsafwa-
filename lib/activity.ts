@@ -9,7 +9,7 @@
 import { erpPost, erpToday } from "./erp";
 import { describeOutgoing, GlRow, shortAccount } from "./account-details";
 import { doctypeInfo, BatchesMapping } from "./production";
-import { Batch, batchOf, BatchMember, groupBatches, progressText } from "./batches";
+import { Batch, batchOf, BatchMember, groupBatches, isRemovedBatchId, progressText } from "./batches";
 import { normalizeArabic } from "./data-source";
 import { packetsOf, productOfItem } from "./sales";
 import { ActivityData, ActivityEvent, MoveOut } from "./types";
@@ -155,13 +155,17 @@ async function kilnEvents(since: string): Promise<ActivityEvent[]> {
     ...[mapping.trolleyField, mapping.roomField, mapping.batchIdField, mapping.batchSizeField].filter(has),
   ];
   type Row = Record<string, string | number | null>;
-  const rows = await getList<Row>(mapping.exitsDoctype, {
-    filters: [
-      ["creation", ">=", since],
-      ["docstatus", "!=", 2],
-    ],
-    fields,
-  });
+  // الترولات اللي اتشالت من طرحة مش بتظهر - removed trolleys are left out
+  const kept = (list: Row[]) => list.filter((r) => !isRemovedBatchId(r[mapping.batchIdField]));
+  const rows = kept(
+    await getList<Row>(mapping.exitsDoctype, {
+      filters: [
+        ["creation", ">=", since],
+        ["docstatus", "!=", 2],
+      ],
+      fields,
+    })
+  );
   if (rows.length === 0) return [];
   const member = (row: Row): BatchMember => {
     const at = stamp(row.exit_time);
@@ -184,7 +188,7 @@ async function kilnEvents(since: string): Promise<ActivityEvent[]> {
   try {
     const from = rows.map((r) => stamp(r.exit_time).slice(0, 10)).filter(Boolean).sort()[0];
     const all = from
-      ? await getList<Row>(mapping.exitsDoctype, { filters: [["exit_time", ">=", `${from} 00:00:00`], ["docstatus", "!=", 2]], fields })
+      ? kept(await getList<Row>(mapping.exitsDoctype, { filters: [["exit_time", ">=", `${from} 00:00:00`], ["docstatus", "!=", 2]], fields }))
       : rows;
     batches = groupBatches(all.map(member), {
       windowMinutes: dashboardConfig.production.batchWindowMinutes,

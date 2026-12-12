@@ -8,7 +8,7 @@ import { normalizeArabic } from "./data-source";
 import { BatchesMapping, doctypeInfo } from "./production";
 import { getPending, restorePending, takePending } from "./scale-pending";
 import { OperatorBatchSummary, OperatorExit, OperatorOptions, OperatorSaveRequest, OperatorTrolley } from "./types";
-import { Batch, batchOf, BatchMember, BatchRules, groupBatches, makeBatchId } from "./batches";
+import { Batch, batchOf, BatchMember, BatchRules, groupBatches, isRemovedBatchId, makeBatchId } from "./batches";
 
 const cfg = dashboardConfig.operator;
 const RULES: BatchRules = {
@@ -22,7 +22,7 @@ export class OperatorError extends Error {
   }
 }
 
-function mapping(): BatchesMapping {
+export function mapping(): BatchesMapping {
   const batches = dashboardConfig.erp.batches;
   if (batches.source !== "erp") throw new OperatorError("erp.batches is not connected to ERPNext", 503);
   return batches;
@@ -39,7 +39,7 @@ export function cairoDateTime(at: Date): string {
 
 // ===== الترولات (كاش دقيقة) - trolleys (1 min cache) =====
 let trolleyCache: { at: number; list: OperatorTrolley[] } | null = null;
-async function trolleys(fresh = false): Promise<OperatorTrolley[]> {
+export async function trolleys(fresh = false): Promise<OperatorTrolley[]> {
   if (!fresh && trolleyCache && Date.now() - trolleyCache.at < 60_000) return trolleyCache.list;
   const { message } = await erpPost<{ message: { name: string; trolley_no: number | null; empty_weight_kg: number | null }[] }>(
     "/api/method/frappe.client.get_list",
@@ -55,7 +55,7 @@ async function trolleys(fresh = false): Promise<OperatorTrolley[]> {
 
 // الأنواع بنفس كتابة ERPNext بالظبط (Select لازم يتطابق)، واللون من erp.batches.types
 // Types spelled exactly like the ERPNext options (a Select must match), colored from erp.batches.types
-function typesFrom(options: string[], m: BatchesMapping) {
+export function typesFrom(options: string[], m: BatchesMapping) {
   const colorOf = (label: string) =>
     m.types.find((t) => [t.label, ...(t.aliases ?? [])].some((n) => normalizeArabic(n) === normalizeArabic(label)))?.color ?? m.defaultTypeColor;
   const labels = options.length ? options : m.types.map((t) => t.label);
@@ -90,7 +90,8 @@ async function listExits(filters: unknown[], limit: number): Promise<OperatorExi
     order_by: "exit_time desc, creation desc",
     limit_page_length: limit,
   });
-  return message.map((r) => ({
+  // الترولات اللي اتشالت من طرحة مش بتظهر - removed trolleys are left out
+  return message.filter((r) => !isRemovedBatchId(r[m.batchIdField])).map((r) => ({
     name: String(r.name),
     date: String(r.exit_time ?? "").slice(0, 10),
     time: String(r.exit_time ?? "").slice(11, 16),
@@ -108,12 +109,16 @@ async function listExits(filters: unknown[], limit: number): Promise<OperatorExi
 }
 
 export async function todayExits(): Promise<OperatorExit[]> {
-  const today = erpToday();
-  return listExits([["exit_time", ">=", `${today} 00:00:00`], ["exit_time", "<=", `${today} 23:59:59`]], 300);
+  return dayExits(erpToday());
+}
+
+// ترولات يوم معين (لتعديل الطرحات القديمة) - one day's exits (to edit older batches)
+export async function dayExits(date: string): Promise<OperatorExit[]> {
+  return listExits([["exit_time", ">=", `${date} 00:00:00`], ["exit_time", "<=", `${date} 23:59:59`]], 300);
 }
 
 // ترولات طرحة واحدة بالـ batch_id - one batch's trolleys by batch_id
-async function batchExits(batchId: string): Promise<OperatorExit[]> {
+export async function batchExits(batchId: string): Promise<OperatorExit[]> {
   return listExits([[mapping().batchIdField, "=", batchId]], 20);
 }
 

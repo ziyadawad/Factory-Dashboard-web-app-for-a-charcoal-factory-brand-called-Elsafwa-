@@ -146,6 +146,16 @@ export async function kilnHistory(kiln: string, limit = 50): Promise<KilnStatusC
   return rows.map(toChange);
 }
 
+// آخر تغيير لكل فرن ("آخر تعديل": مين وامتى) - each kiln's latest change ("آخر تعديل": who and when)
+export async function kilnLatestChanges(): Promise<Record<string, KilnStatusChange> | null> {
+  const sql = await db();
+  if (!sql) return null;
+  const rows = (await sql.query(
+    `SELECT DISTINCT ON (kiln) id, kiln, from_status, to_status, note, changed_by, at FROM kiln_status_log ORDER BY kiln, at DESC`,
+  )) as Record<string, unknown>[];
+  return Object.fromEntries(rows.map((r) => [String(r.kiln), toChange(r)]));
+}
+
 // التغييرات من وقت معين (لفيد الأحداث) - changes since an instant (for the activity feed)
 export async function kilnChangesSince(since: Date): Promise<KilnStatusChange[]> {
   const sql = await db();

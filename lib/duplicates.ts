@@ -3,6 +3,7 @@
 // money = الخزنة (سندات، قيود، فواتير، مطالبات، صدقات، تسويات مرتب)، stock = المخازن (أذون، فواتير مبيعات، طرحات)
 import { formatTime12 } from "./format";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { isRemovedBatchId } from "./batches";
 import { erpDocUrl, erpGet, erpPost, erpToday } from "./erp";
 import { compareView, differences, fingerprint } from "./dup-fingerprint";
 import { fullNames } from "./account-details";
@@ -205,11 +206,12 @@ async function kilnGroups(from: string): Promise<{ group: Candidate[] }[]> {
   const info = await doctypeInfo(mapping);
   const rows = await getList(mapping.exitsDoctype, {
     filters: [["exit_time", ">=", `${from} 00:00:00`]],
-    fields: [...BASE, "kiln", mapping.typeField, "exit_time", ...(info.hasWeight ? [mapping.weightField] : [])],
+    fields: [...BASE, "kiln", mapping.typeField, "exit_time", ...(info.hasWeight ? [mapping.weightField] : []), ...(info.fields.includes(mapping.batchIdField) ? [mapping.batchIdField] : [])],
     order_by: "exit_time asc",
   });
   const byKey = new Map<string, Row[]>();
   for (const r of rows) {
+    if (isRemovedBatchId(r[mapping.batchIdField])) continue; // ترول اتشال من طرحة - a removed trolley
     const weight = info.hasWeight && num(r[mapping.weightField], 3) > 0 ? num(r[mapping.weightField], 3) : "";
     const key = [str(r.kiln), str(r[mapping.typeField]), weight].join("¦");
     byKey.set(key, [...(byKey.get(key) ?? []), r]);

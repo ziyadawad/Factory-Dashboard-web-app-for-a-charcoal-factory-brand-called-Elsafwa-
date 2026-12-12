@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { clientIp } from "@/lib/operator-auth";
+import { clientIp, OPERATOR_COOKIE, operatorSessionValid } from "@/lib/operator-auth";
+import { loadKilns } from "@/lib/data-source";
 import { ErpWriteBlocked } from "@/lib/erp";
 import {
   changeKilnStatus,
   kilnHistory,
+  kilnLatestChanges,
   kilnPin,
   kilnPinFailed,
   kilnPinLocked,
@@ -25,13 +27,35 @@ const STATUSES: KilnStatus[] = ["working", "maintenance", "stopped"];
 const ROLE_HINT =
   "يوزر الـ API (FACTORY_API_KEY) معندوش صلاحية Write على Workstation — ضيفله رول «Manufacturing User» (أو Manufacturing Manager) من ERPNext → User";
 
+// شاشة الأوبريتر داخلة برقمها (OPERATOR_PIN): مش محتاجة باسورد الداشبورد ولا KILN_PIN
+// The operator screen signs in with its own PIN (OPERATOR_PIN): no dashboard password or KILN_PIN needed
+const isOperator = (request: NextRequest) => operatorSessionValid(request.cookies.get(OPERATOR_COOKIE)?.value);
+
+// GET ?live=1 → حالة كل الأفران دلوقتي من ERPNext (من غير كاش) + آخر تعديل لكل فرن (الأوبريتر وصفحة الإنتاج)
+// GET ?live=1 → every kiln's status now from ERPNext (no cache) + each kiln's latest change (operator + production page)
 // GET ?kiln=فرن 2 → سجل الفرن + هل الرقم السري متسجل على الجهاز ده
 // GET ?kiln=فرن 2 → the kiln's history + whether this device already entered the PIN
 export async function GET(request: NextRequest) {
-  const denied = dashboardAuthError(request);
+  const operator = isOperator(request);
+  const denied = operator ? null : dashboardAuthError(request);
   if (denied) return denied;
+  if (request.nextUrl.searchParams.get("live")) {
+    try {
+      const [kilns, latest] = await Promise.all([
+        loadKilns(),
+        kilnLatestChanges().catch((error) => {
+          console.error("[kiln] latest failed:", error instanceof Error ? error.message : error);
+          return null;
+        }),
+      ]);
+      return NextResponse.json({ kilns: kilns.map((k) => ({ name: k.name, status: k.status })), latest: latest ?? {}, at: new Date().toISOString() }, { headers: NO_STORE });
+    } catch (error) {
+      console.error("[kiln] live status failed:", error instanceof Error ? error.message : error);
+      return NextResponse.json({ error: "ERPNext مش بيرد" }, { status: 502, headers: NO_STORE });
+    }
+  }
   const kiln = request.nextUrl.searchParams.get("kiln")?.trim() ?? "";
-  const authed = kilnSessionValid(request);
+  const authed = operator || kilnSessionValid(request);
   const pinSet = !!kilnPin();
   if (!kiln) return NextResponse.json({ authed, pinSet }, { headers: NO_STORE });
   try {
@@ -54,9 +78,10 @@ export async function GET(request: NextRequest) {
 // POST { pin? , kiln, status, note, by } - الرقم السري (لو الكوكي مش موجود) وبعدين التغيير
 // POST { pin?, kiln, status, note, by } - the PIN (when the cookie is missing), then the change
 export async function POST(request: NextRequest) {
-  const denied = dashboardAuthError(request);
+  const operator = isOperator(request);
+  const denied = operator ? null : dashboardAuthError(request);
   if (denied) return denied;
-  if (!kilnPin())
+  if (!operator && !kilnPin())
     return NextResponse.json(
       {
         error: "KILN_PIN مش متظبط على السيرفر (Vercel → Environment Variables)",
@@ -78,7 +103,7 @@ export async function POST(request: NextRequest) {
 
   const ip = clientIp(request);
   let newSession = false;
-  if (!kilnSessionValid(request)) {
+  if (!operator && !kilnSessionValid(request)) {
     if (typeof body.pin !== "string" || !body.pin.trim())
       return NextResponse.json({ error: "pin required", needPin: true }, { status: 401, headers: NO_STORE });
     if (await kilnPinLocked(ip)) return NextResponse.json({ error: "محاولات كتير غلط — استنى 15 دقيقة", needPin: true }, { status: 429, headers: NO_STORE });
@@ -104,7 +129,10 @@ export async function POST(request: NextRequest) {
       kiln,
       to: status,
       note: typeof body.note === "string" ? body.note : "",
-      by: typeof body.by === "string" ? body.by : "",
+      // من شاشة الأوبريتر: الاسم اللي اتكتب + "(أوبريتر)" - from the operator screen: the typed name + "(أوبريتر)"
+      by: operator
+        ? `${typeof body.by === "string" && body.by.trim() ? body.by.trim().slice(0, 45) + " " : ""}(أوبريتر)`
+        : typeof body.by === "string" ? body.by : "",
       ip,
     });
     invalidateProduction();

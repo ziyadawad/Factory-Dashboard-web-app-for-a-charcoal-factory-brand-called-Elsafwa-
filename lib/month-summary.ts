@@ -9,7 +9,7 @@ import { erpGet, erpPost, erpToday } from "./erp";
 import { isMonth, lastDayOf, prevMonthOf } from "./month";
 import { getDashboardData } from "./data-source";
 import { doctypeInfo } from "./production";
-import { groupBatches, type BatchMember } from "./batches";
+import { groupBatches, isRemovedBatchId, type BatchMember } from "./batches";
 import { allPacketsBetween, salesValueBetween } from "./sales";
 import { charcoalKgByDay, sumKg, WOOD_ITEMS } from "./charcoal";
 import { redis, redisSettings } from "./redis";
@@ -160,7 +160,8 @@ async function production(cur: Period, before: Period): Promise<SummaryCircle> {
     limit_page_length: 0,
     order_by: "exit_time desc",
   });
-  const exits: BatchMember[] = rows.map((r) => {
+  // الترولات اللي اتشالت من طرحة مش بتتعد - removed trolleys never count
+  const exits: BatchMember[] = rows.filter((r) => !isRemovedBatchId(r[mapping.batchIdField])).map((r) => {
     const stamp = String(r.exit_time ?? "");
     const kg = Number(info.hasWeight ? r[mapping.weightField] : 0);
     return {

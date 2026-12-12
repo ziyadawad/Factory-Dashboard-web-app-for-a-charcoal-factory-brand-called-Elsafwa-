@@ -13,8 +13,12 @@ import { formatTime12 } from "@/lib/format";
 import { usePageVisible, usePolling } from "@/lib/usePolling";
 import { useLiveScale } from "@/lib/useLiveScale";
 import { OperatorExit, OperatorOptions, PendingWeighing } from "@/lib/types";
-import { BatchMember, cairoNowMinutes, groupBatches, isOpen, kilnNumber, progressText } from "@/lib/batches";
+import { BatchMember, cairoNowMinutes, groupBatches, isOpen, kilnNumber } from "@/lib/batches";
 import ExitForm from "./ExitForm";
+import BatchCard from "./BatchCard";
+import BatchEditSheet from "./BatchEditSheet";
+import KilnStatusSheet from "./KilnStatusSheet";
+import OldBatchesSheet from "./OldBatchesSheet";
 import { TypeBadge } from "../TypeBadge";
 import OperatorShell from "./OperatorShell";
 
@@ -55,10 +59,14 @@ export default function OperatorApp() {
   const [now, setNow] = useState(() => Date.now());
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [install, setInstall] = useState<InstallEvent | null>(null);
+  // تفاصيل طرحة / طرحات قديمة / حالة الأفران - a batch's details / older batches / kiln status
+  const [openBatch, setOpenBatch] = useState<string | null>(null);
+  const [oldOpen, setOldOpen] = useState(false);
+  const [kilnsOpen, setKilnsOpen] = useState(false);
 
   const options = usePolling<OperatorOptions>("/api/operator/options", fetcher, 5 * 60_000, true);
   const pending = usePolling<{ pending: PendingWeighing[] }>("/api/scale/pending", fetcher, cfg.pendingPollSeconds * 1000, !form);
-  const today = usePolling<{ exits: OperatorExit[] }>("/api/operator/today", fetcher, cfg.todayPollSeconds * 1000, !form);
+  const today = usePolling<{ exits: OperatorExit[] }>("/api/operator/today", fetcher, cfg.todayPollSeconds * 1000, !form && !openBatch);
 
   useEffect(() => {
     if (!visible) return;
@@ -108,18 +116,27 @@ export default function OperatorApp() {
     <OperatorShell>
       <div className="flex flex-col gap-6">
         {/* الهيدر: اللوجو والعنوان - header: logo and title */}
-        <header className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3 max-[440px]:gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/operator/logo-round.png" alt="الصفوة" className="h-14 w-14 rounded-full shadow-[0_0_40px_rgba(255,122,0,0.35)]" />
+            <img src="/operator/logo-round.png" alt="الصفوة" className="h-14 w-14 shrink-0 rounded-full shadow-[0_0_40px_rgba(255,122,0,0.35)] max-[440px]:h-11 max-[440px]:w-11" />
             <div>
-              <h1 className="text-[22px] font-extrabold leading-tight text-white">شاشة الأوبريتر</h1>
-              <p className="text-[14px] text-gray-400">تسجيل ترولات الطرحات</p>
+              <h1 className="text-[22px] font-extrabold leading-tight text-white max-[440px]:text-[18px]">شاشة الأوبريتر</h1>
+              <p className="text-[14px] text-gray-400 max-[440px]:text-[12px]">تسجيل ترولات الطرحات</p>
             </div>
           </div>
-          <button type="button" onClick={logout} className="flex h-11 items-center gap-2 rounded-xl border border-cardBorder bg-card/80 px-3 text-[14px] font-bold text-gray-300" aria-label="خروج">
-            <LogOut size={18} /> خروج
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setKilnsOpen(true)}
+              className="flex min-h-12 items-center justify-center rounded-xl border border-brandOrange/60 bg-brandOrange/10 px-3 py-1 text-center text-[15px] font-extrabold leading-tight text-brandOrange max-[440px]:max-w-[88px] max-[440px]:px-2 max-[440px]:text-[14px]"
+            >
+              🔥 حالة الأفران
+            </button>
+            <button type="button" onClick={logout} className="flex h-12 w-12 items-center justify-center rounded-xl border border-cardBorder bg-card/80 text-gray-300" aria-label="خروج">
+              <LogOut size={20} />
+            </button>
+          </div>
         </header>
 
         {install && (
@@ -261,41 +278,36 @@ export default function OperatorApp() {
           )}
           <div className="flex flex-col gap-2.5">
             {batches.slice(0, 20).map((b) => (
-              <div key={b.key} className="flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 px-4 py-3">
-                <div className="flex items-center gap-4">
-                  <span className="font-numbers text-[18px] font-bold text-gray-300">{formatTime12(b.time)}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-x-2 text-[17px] font-bold text-white">
-                      {b.kiln}
-                      {b.room && <span className="text-[14px] font-semibold text-gray-400">غ {b.room}</span>}
-                      <TypeBadge label={b.type} iconSize={20} className="text-[15px] font-bold" />
-                    </p>
-                    <span
-                      className={`mt-0.5 inline-block rounded-full px-2 text-[13px] font-bold ${
-                        b.complete ? "bg-white/10 text-gray-300" : "bg-statusAmber/15 text-statusAmber"
-                      }`}
-                    >
-                      {b.complete ? `${b.count} ترول` : progressText(b)}
-                    </span>
-                  </div>
-                  <p className="text-end">
-                    <span className="block font-numbers text-[24px] font-extrabold text-statusGreen">{kg(b.weighed > 0 ? b.kg : null)}</span>
-                    <span className="text-[12px] text-gray-500">كجم صافي</span>
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {b.trolleys.map((t, i) => (
-                    <span key={t.id} className="rounded-lg bg-white/[0.06] px-2 py-0.5 text-[14px] text-gray-300">
-                      ترول {t.trolley || i + 1}: <b className="font-numbers text-gray-100">{kg(t.kg)}</b>
-                      {manual.has(t.id) && <span className="ms-1 text-[12px] font-bold text-statusAmber">يدوي</span>}
-                    </span>
-                  ))}
-                </div>
-              </div>
+              <BatchCard key={b.key} batch={b} manual={manual} onOpen={() => setOpenBatch(b.key)} />
             ))}
           </div>
+          {/* تعديل طرحات الأيام اللي فاتت - editing earlier days' batches */}
+          <button
+            type="button"
+            disabled={!options.data}
+            onClick={() => setOldOpen(true)}
+            className="h-[56px] rounded-2xl border border-cardBorder bg-card/70 text-[17px] font-bold text-gray-200 disabled:opacity-50"
+          >
+            📅 طرحات قديمة
+          </button>
         </section>
       </div>
+
+      {openBatch && options.data && (() => {
+        const b = batches.find((x) => x.key === openBatch);
+        if (!b) return null;
+        return (
+          <BatchEditSheet
+            batch={b}
+            exits={b.trolleys.map((t) => exits.find((e) => e.name === t.id)!).filter(Boolean)}
+            options={options.data}
+            onClose={() => setOpenBatch(null)}
+            onSaved={refresh}
+          />
+        );
+      })()}
+      {oldOpen && options.data && <OldBatchesSheet options={options.data} onClose={() => setOldOpen(false)} onSaved={refresh} />}
+      {kilnsOpen && <KilnStatusSheet onClose={() => setKilnsOpen(false)} />}
 
       {form && options.data && (
         <ExitForm

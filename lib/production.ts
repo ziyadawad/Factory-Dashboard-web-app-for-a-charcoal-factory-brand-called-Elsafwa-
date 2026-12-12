@@ -10,6 +10,7 @@ import { charcoalSummary } from "./charcoal";
 import { loadKilns, normalizeArabic } from "./data-source";
 import { ConfigErpBatches, ProductionData, ProductionExit, ProductionType } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { isRemovedBatchId } from "./batches";
 
 export type BatchesMapping = Extract<ConfigErpBatches, { source: "erp" }>;
 type KilnExitRow = { name: string; kiln: string | null; exit_time: string | null } & Record<string, string | number | null>;
@@ -110,7 +111,8 @@ async function loadProduction(): Promise<ProductionData> {
     order_by: "exit_time desc",
   });
   const { types, resolve } = typeList(mapping, info.options);
-  const exits: ProductionExit[] = rows.map((row) => {
+  // الترولات اللي اتشالت من طرحة مش بتتعد - trolleys removed from a batch never count
+  const exits: ProductionExit[] = rows.filter((row) => !isRemovedBatchId(row[mapping.batchIdField])).map((row) => {
     const raw = String(row[mapping.typeField] ?? "").trim();
     const type = raw ? resolve(raw) : null;
     const stamp = String(row.exit_time ?? "");

@@ -1265,6 +1265,39 @@ export interface OperatorBatchSummary {
   complete: boolean;
 }
 
+// تعديل طرحة من شاشة الأوبريتر (ids = سجلات الطرحة دلوقتي، والترول من غير id = ترول جديد)
+// A batch edit from the operator screen (ids = the batch's records now; a trolley without an id = a new trolley)
+export interface OperatorBatchEditTrolley {
+  id: string | null;
+  trolley: string; // "" = من غير رقم - no number
+  grossKg: number | null;
+  tareKg: number | null;
+  netKg: number | null; // بيتحسب من ممتلئ - فاضي لو الاتنين موجودين - computed from gross - tare when both are set
+  removed: boolean;
+}
+export interface OperatorBatchEditRequest {
+  ids: string[];
+  batchId: string; // "" = متجمعة بالقاعدة (بتاخد batch_id جديد) - rule-grouped (gets a new batch_id)
+  kiln: string;
+  room: string;
+  type: string;
+  date: string; // تاريخ أول ترول - the first trolley's date
+  time: string; // "07:15"
+  size: number;
+  trolleys: OperatorBatchEditTrolley[];
+  by: string;
+}
+// سطر في سجل التعديلات - one audit log row
+export interface OperatorBatchEditLog {
+  id: number;
+  batchId: string;
+  exitName: string;
+  action: "update" | "add" | "remove";
+  changes: Record<string, { from: unknown; to: unknown }>;
+  by: string;
+  at: string; // ISO
+}
+
 // آخر قراية من الميزان (من /api/scale/live) - the latest scale reading
 export interface LiveScaleReading {
   weightKg: number | null;

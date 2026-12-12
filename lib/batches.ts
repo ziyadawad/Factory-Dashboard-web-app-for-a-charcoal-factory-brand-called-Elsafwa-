@@ -156,3 +156,10 @@ export function makeBatchId(kiln: string, date: string, time: string): string {
 
 // "2 من 3" أو "3 ترول" - progress text
 export const progressText = (b: Pick<Batch, "count" | "size">) => (b.size !== null ? `${b.count} من ${b.size}` : `${b.count} ترول`);
+
+// ترول اتشال من طرحة (تعديل من شاشة الأوبريتر): السجل مش بيتمسح من ERPNext أبدا، الوزن بيبقى 0 والـ batch_id بيبدأ بـ
+// REMOVED: — وبيتشال من العدد والمجموع في كل حتة (الأوبريتر، صفحة الإنتاج، ملخص الشهر، الأحداث)
+// A trolley removed from a batch (operator edit): the record is never deleted from ERPNext; its weight becomes 0 and its
+// batch_id starts with REMOVED: — and it is left out of counts and totals everywhere
+export const REMOVED_PREFIX = "REMOVED:";
+export const isRemovedBatchId = (batchId: unknown) => String(batchId ?? "").trim().startsWith(REMOVED_PREFIX);

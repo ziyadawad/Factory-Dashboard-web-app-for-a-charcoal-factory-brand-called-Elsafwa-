@@ -174,6 +174,8 @@ function guardWrite(path: string, init: RequestInit) {
       return;
     // حالة الفرن (لوحة الإنتاج): Workstation.status بس - a kiln's status (production page): Workstation.status only
     if (doctype === "Workstation" && fields.length === 1 && fields[0] === "status") return;
+    // تعديل طرحة (شاشة الأوبريتر): Kiln Exit مسودة بس، ومن erpEditKilnExit بس - a batch edit: a draft Kiln Exit, through erpEditKilnExit only
+    if (doctype === "Kiln Exit" && kilnExitChecked.has(String(body.name)) && fields.length && fields.every((f) => KILN_EXIT_EDIT_FIELDS.has(f))) return;
     throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله يعدّل ${doctype} (${fields.join(", ")})`);
   }
   // الدمج: Customer في Customer بس - merging: Customer into Customer only
@@ -189,6 +191,11 @@ function guardWrite(path: string, init: RequestInit) {
 const deleteChecked = new Set<string>();
 // الدمج بيعدّي من erpMergeCustomer بس - merges go through erpMergeCustomer only (which checks first)
 const mergeChecked = new Set<string>();
+// تعديل Kiln Exit بيعدّي من erpEditKilnExit بس (اللي بيتأكد إنه مسودة) - Kiln Exit edits go through erpEditKilnExit only
+const kilnExitChecked = new Set<string>();
+const KILN_EXIT_EDIT_FIELDS = new Set([
+  "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
+]);
 const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
 
 // ===== 🔒🔒 القفل الصلب: على كل الطلبات بأي يوزر (الداشبورد والمناديب) =====
@@ -241,6 +248,31 @@ export async function erpMergeCustomer(drop: string, keep: string): Promise<void
     await erpPost("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: drop, new_name: keep, merge: 1 });
   } finally {
     mergeChecked.delete(key);
+  }
+}
+
+// ✏️ تعديل ترول (Kiln Exit) من شاشة الأوبريتر: خانات الطرحة بس، وعلى مسودة بس (docstatus 0). معتمد أو ملغي = مرفوض
+// قبل ما يوصل ERPNext (عمره ما بيلغي / يعمل amend / يمسح). Kiln Exit مش submittable، فده حماية زيادة
+// Edit a trolley (Kiln Exit) from the operator screen: batch fields only, on a draft only (docstatus 0). Submitted or
+// cancelled = refused before reaching ERPNext (never cancels / amends / deletes). Kiln Exit is not submittable; this is a safety net
+export async function erpEditKilnExit(name: string, values: Record<string, unknown>): Promise<void> {
+  const fields = Object.keys(values);
+  if (!fields.length) return;
+  const bad = fields.filter((f) => !KILN_EXIT_EDIT_FIELDS.has(f));
+  if (bad.length) throw new ErpWriteBlocked(`🔒 الخانات دي مش بتتعدل: ${bad.join(", ")}`);
+  const { message } = await erpPost<{ message: { name: string; docstatus: number }[] }>("/api/method/frappe.client.get_list", {
+    doctype: "Kiln Exit",
+    filters: [["name", "=", name]],
+    fields: ["name", "docstatus"],
+    limit_page_length: 1,
+  });
+  if (!message?.length) throw new ErpError(`الترول ${name} مش موجود في ERPNext`);
+  if (Number(message[0].docstatus) !== 0) throw new ErpWriteBlocked(`🔒 ${name} معتمد أو ملغي في ERPNext — مش بيتعدل من هنا`);
+  kilnExitChecked.add(name);
+  try {
+    await erpPost("/api/method/frappe.client.set_value", { doctype: "Kiln Exit", name, fieldname: values });
+  } finally {
+    kilnExitChecked.delete(name);
   }
 }
 

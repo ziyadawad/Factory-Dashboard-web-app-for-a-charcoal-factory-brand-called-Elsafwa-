@@ -61,6 +61,8 @@ const REFRESH_MS = dashboardConfig.erp.refreshSeconds * 1000;
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
 // حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
 const KILN_OVERRIDE_MS = 3 * 60_000;
+// حالة الأفران من غير كاش (عشان اللي الأوبريتر غيّره يبان على طول) - kiln statuses without the cache (operator changes show at once)
+const KILN_LIVE_MS = 15_000;
 
 // الصفحات الشغالة بس (enabled: false = متوقفة) - enabled pages only
 const PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
@@ -179,21 +181,36 @@ export default function Dashboard() {
   const setKilnStatus = useCallback((kiln: string, status: KilnStatus) => {
     setKilnOverrides((prev) => ({ ...prev, [kiln]: { status, at: Date.now() } }));
   }, []);
+  // حالة الأفران على طول (بما فيها اللي اتغير من شاشة الأوبريتر)، فوق بيانات الإنتاج اللي عليها كاش
+  // Kiln statuses straight from ERPNext (incl. changes from the operator screen), over the cached production data
+  const { data: kilnLive } = usePolling<{ kilns: { name: string; status: KilnStatus }[] }>(
+    "/api/kiln-status?live=1",
+    fetcher,
+    KILN_LIVE_MS,
+    pageId === "production" || productionTarget !== null
+  );
+  // التعديل المحلي بيتشال أول ما ERPNext يرجعه (من الإنتاج أو من الحالة المباشرة) - the local override goes once ERPNext returns it
   useEffect(() => {
-    if (!productionRaw) return;
+    if (!productionRaw && !kilnLive) return;
     setKilnOverrides((prev) => {
       const keep = Object.entries(prev).filter(
-        ([name, o]) => Date.now() - o.at < KILN_OVERRIDE_MS && productionRaw.kilns.find((k) => k.name === name)?.status !== o.status
+        ([name, o]) =>
+          Date.now() - o.at < KILN_OVERRIDE_MS &&
+          productionRaw?.kilns.find((k) => k.name === name)?.status !== o.status &&
+          kilnLive?.kilns.find((k) => k.name === name)?.status !== o.status
       );
       return keep.length === Object.keys(prev).length ? prev : Object.fromEntries(keep);
     });
-  }, [productionRaw]);
+  }, [productionRaw, kilnLive]);
   const production = useMemo(() => {
     if (!productionRaw) return null;
     const base = productionError ? { ...productionRaw, offline: true } : productionRaw;
-    const kilns = base.kilns.map((k) => (kilnOverrides[k.name] ? { ...k, status: kilnOverrides[k.name].status } : k));
+    const live = new Map((kilnLive?.kilns ?? []).map((k) => [k.name, k.status]));
+    const kilns = base.kilns.map((k) =>
+      kilnOverrides[k.name] ? { ...k, status: kilnOverrides[k.name].status } : live.has(k.name) ? { ...k, status: live.get(k.name)! } : k
+    );
     return withLiveExits({ ...base, kilns }, liveExits.exits);
-  }, [productionRaw, productionError, liveExits.exits, kilnOverrides]);
+  }, [productionRaw, productionError, liveExits.exits, kilnOverrides, kilnLive]);
   const [operatorQrOpen, setOperatorQrOpen] = useState(false);
   // QR تطبيق فواتير المناديب (صفحة مبيعات المناديب) - the rep invoices app QR (reps sales page)
   const [receiptQrOpen, setReceiptQrOpen] = useState(false);

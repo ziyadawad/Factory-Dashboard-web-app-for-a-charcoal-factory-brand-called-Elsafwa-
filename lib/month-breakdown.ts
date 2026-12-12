@@ -6,6 +6,7 @@
 // all its circles (money in + out together ...) and cached 5 min in memory and Redis (stale-while-revalidate like the
 // summary), so the popup opens at once
 import { dashboardConfig } from "@/config/dashboard.config";
+import { isRemovedBatchId } from "./batches";
 import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { periods } from "./month-summary";
@@ -500,7 +501,7 @@ async function productionGroup(p: Period): Promise<Partial<Record<BreakdownId, D
   if (mapping.source !== "erp") throw new Error("erp.batches is manual");
   const info = await doctypeInfo(mapping);
   const has = (f: string) => info.fields.includes(f);
-  const fields = ["name", "kiln", "exit_time", ...[mapping.typeField, mapping.roomField].filter(has), ...(info.hasWeight ? [mapping.weightField] : [])];
+  const fields = ["name", "kiln", "exit_time", ...[mapping.typeField, mapping.roomField, mapping.batchIdField].filter(has), ...(info.hasWeight ? [mapping.weightField] : [])];
   const rows = await getList<Record<string, string | number | null>>(mapping.exitsDoctype, {
     filters: [
       ["exit_time", ">=", `${p.from} 00:00:00`],
@@ -514,6 +515,7 @@ async function productionGroup(p: Period): Promise<Partial<Record<BreakdownId, D
   let tons = 0;
   let unweighed = 0;
   for (const r of rows) {
+    if (isRemovedBatchId(r[mapping.batchIdField])) continue; // ترول اتشال من طرحة - a removed trolley
     const date = String(r.exit_time ?? "").slice(0, 10);
     if (date < p.from || date > p.to) continue;
     const kg = Number(info.hasWeight ? r[mapping.weightField] : 0);
