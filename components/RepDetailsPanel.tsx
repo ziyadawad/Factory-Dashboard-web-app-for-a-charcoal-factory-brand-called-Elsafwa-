@@ -19,7 +19,7 @@ function useTransferLeft(): Map<string, number> {
   });
   const map = new Map<string, number>();
   for (const t of data?.transfers ?? []) {
-    const left = t.status === "approved" ? 0 : Math.max(0, t.expected - t.received);
+    const left = t.status === "approved" || t.status === "rejected" || t.status === "void" ? 0 : Math.max(0, t.expected - t.received);
     if (left > 0) map.set(t.invoice, Math.round(left * 100) / 100);
   }
   return map;

@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
+import { useShareScope } from "@/lib/share-context";
 import type { RepTransfer } from "@/lib/rep-transfers";
 
 export type TransferRow = Omit<RepTransfer, "payments"> & { erpUrl: string | null; payments: (RepTransfer["payments"][number] & { url: string | null })[] };
@@ -15,7 +16,11 @@ export type TransfersData = { available: boolean; transfers: TransferRow[] };
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const cairoTime = (iso: string) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-const left = (t: Pick<RepTransfer, "status" | "expected" | "received">) => (t.status === "approved" ? 0 : Math.max(0, Math.round((t.expected - t.received) * 100) / 100));
+// المتأكد / المرفوض / "الفاتورة اتلغت" = مفيش حاجة مستنية - approved / rejected / void = nothing awaited
+const left = (t: Pick<RepTransfer, "status" | "expected" | "received">) =>
+  t.status === "approved" || t.status === "rejected" || t.status === "void" ? 0 : Math.max(0, Math.round((t.expected - t.received) * 100) / 100);
+// 🗑️ يتمسح (من Neon بس): مش متأكد ومفيش عليه دفعة ومش بيتسجل دلوقتي - deletable (Neon only): not approved, no payment, not mid-approval
+const deletable = (t: TransferRow) => ["pending", "submitted_by_rep", "rejected", "void"].includes(t.status) && t.payments.length === 0 && !(t.received > 0);
 export const awaitingConfirm = (t: Pick<RepTransfer, "status">) => t.status === "submitted_by_rep" || t.status === "approving";
 // اللي لسه موصلش (المستني من المندوب + المستني تأكيد) - what hasn't arrived yet (pending + awaiting confirmation)
 export const pendingTransferTotal = (list: Pick<RepTransfer, "status" | "expected" | "received" | "repId">[] | undefined, repId?: string) =>
@@ -41,7 +46,10 @@ export function TransfersBadge({ count, onClick, size = 15 }: { count: number; o
 }
 
 function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPhoto: (url: string) => void }) {
-  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  // الحذف للدخول الرئيسي بس (لينكات المشاركة لأ، والسيرفر بيرفضها 403) - delete on the main login only (share links: hidden + 403)
+  const canDelete = useShareScope() === null && deletable(t);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState<"approve" | "reject" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState(t.submission ? String(t.submission.amount) : "");
   const [rejecting, setRejecting] = useState(false);
@@ -64,11 +72,27 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
       setBusy(null);
     }
   };
+  const remove = async () => {
+    setBusy("delete");
+    setError(null);
+    try {
+      const res = await fetch("/api/sales/transfers", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      setConfirmDelete(false);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   const s = t.submission;
   const waiting = awaitingConfirm(t);
+  const isVoid = t.status === "void";
   const value = Number(amount) || 0;
   return (
-    <li className={`rounded-2xl border p-4 flex flex-col gap-3 ${waiting ? "border-sky-400/50 bg-sky-400/[0.05]" : "border-cardBorder bg-background/40"} ${t.status === "approved" ? "opacity-70" : ""}`}>
+    <li className={`rounded-2xl border p-4 flex flex-col gap-3 ${waiting ? "border-sky-400/50 bg-sky-400/[0.05]" : "border-cardBorder bg-background/40"} ${t.status === "approved" ? "opacity-70" : ""} ${isVoid ? "opacity-60 grayscale" : ""}`}>
       <div className="flex items-center gap-3 flex-wrap">
         <span dir="ltr" className="font-numbers text-[17px] font-extrabold text-brandOrange">
           {t.invoice}
@@ -79,6 +103,13 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
         </span>
         <span className="flex-1" />
         {t.status === "approved" && <span className="rounded-full border border-statusGreen/60 px-2.5 py-0.5 text-[14px] font-extrabold text-statusGreen">✅ اتأكد</span>}
+        {isVoid && <span className="rounded-full border border-gray-500 bg-white/5 px-2.5 py-0.5 text-[14px] font-extrabold text-gray-300">🚫 الفاتورة اتلغت</span>}
+        {t.status === "rejected" && <span className="rounded-full border border-statusRed/60 px-2.5 py-0.5 text-[14px] font-extrabold text-statusRed">❌ اترفض</span>}
+        {canDelete && !confirmDelete && (
+          <button type="button" disabled={busy !== null} onClick={() => setConfirmDelete(true)} className="rounded-full border border-cardBorder px-2.5 py-0.5 text-[14px] font-bold text-gray-400 hover:border-statusRed/60 hover:text-statusRed disabled:opacity-50" title="يمسح الطلب ده من الداشبورد بس — مفيش حاجة بتتمسح من ERPNext">
+            🗑️ حذف
+          </button>
+        )}
         {t.status === "pending" && (
           <span className="rounded-full border border-statusAmber/60 px-2.5 py-0.5 text-[14px] font-extrabold text-statusAmber">{t.rejectReason ? "❌ رجع للمندوب" : "⏳ عند المندوب"}</span>
         )}
@@ -105,6 +136,23 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
         </div>
       )}
       {t.rejectReason && t.status === "pending" && <p className="text-[15px] text-statusRed">السبب: {t.rejectReason}</p>}
+      {isVoid && <p className="text-[15px] text-gray-300">🚫 {t.voidReason ?? "الفاتورة اتلغت في ERPNext"} — مفيش دفعة تتسجل عليها، ومبتتحسبش في المستني.</p>}
+      {confirmDelete && (
+        <div className="rounded-xl border border-statusRed/60 bg-statusRed/10 p-3 flex flex-col gap-2">
+          <p className="text-[15px] font-bold text-white">
+            تمسح طلب التحويل ده؟ <span dir="ltr" className="font-numbers text-brandOrange">{t.invoice}</span> · {t.customer} · <b className="font-numbers">{money(t.expected)}</b> ج.م
+          </p>
+          <p className="text-[13px] text-gray-300">بيتمسح من الداشبورد بس (ويتسجل في السجل). الفاتورة وأي حاجة في ERPNext مبتتلمسش.</p>
+          <div className="flex gap-2">
+            <button type="button" disabled={busy !== null} onClick={remove} className="h-11 px-4 rounded-xl bg-statusRed text-white text-[15px] font-extrabold disabled:opacity-50">
+              {busy === "delete" ? "بيمسح…" : "🗑️ أيوه، امسحه"}
+            </button>
+            <button type="button" disabled={busy !== null} onClick={() => setConfirmDelete(false)} className="h-11 px-4 rounded-xl border border-cardBorder text-gray-200 text-[15px] font-bold">
+              لأ
+            </button>
+          </div>
+        </div>
+      )}
       {t.payments.length > 0 && (
         <div className="flex flex-wrap gap-2 text-[14px]">
           {t.payments.map((p) => (
@@ -194,6 +242,7 @@ export default function TransfersPanel({ data, repId, repName, onClose, onChange
   const waiting = all.filter(awaitingConfirm);
   const withRep = all.filter((t) => t.status === "pending");
   const done = all.filter((t) => t.status === "approved").slice(0, 10);
+  const closed = all.filter((t) => t.status === "void" || t.status === "rejected");
   return (
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="التحويلات الآجلة">
       <div className="relative w-full max-w-[1000px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -234,6 +283,16 @@ export default function TransfersPanel({ data, repId, repName, onClose, onChange
               <h3 className="text-[16px] font-bold text-gray-400 mt-2">اتأكدت (آخر 7 أيام)</h3>
               <ul className="flex flex-col gap-3">
                 {done.map((t) => (
+                  <Row key={t.id} t={t} onDone={onChanged} onPhoto={setPhoto} />
+                ))}
+              </ul>
+            </>
+          )}
+          {closed.length > 0 && (
+            <>
+              <h3 className="text-[16px] font-bold text-gray-400 mt-2">🚫 اتقفلت (الفاتورة اتلغت / اترفض)</h3>
+              <ul className="flex flex-col gap-3">
+                {closed.map((t) => (
                   <Row key={t.id} t={t} onDone={onChanged} onPhoto={setPhoto} />
                 ))}
               </ul>

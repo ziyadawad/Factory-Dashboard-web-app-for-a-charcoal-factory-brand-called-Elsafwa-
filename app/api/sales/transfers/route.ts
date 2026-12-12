@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { erpDocUrl } from "@/lib/erp";
-import { approveTransfer, declineTransfer, RepError } from "@/lib/rep-sales";
-import { listTransfers } from "@/lib/rep-transfers";
+import { approveTransfer, checkedTransfers, declineTransfer, RepError } from "@/lib/rep-sales";
+import { deleteTransfer } from "@/lib/rep-transfers";
+import { shareScopeOf } from "@/lib/share";
+import { clientIp } from "@/lib/rep-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +17,8 @@ export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {
-    const list = await listTransfers(null);
+    // قبل العرض: الفواتير اللي اتلغت في ERPNext بتتقفل "🚫 الفاتورة اتلغت" (قراية بس) - closes those whose invoice was cancelled
+    const list = await checkedTransfers(null);
     if (list === null) return NextResponse.json({ available: false, transfers: [] }, { headers: NO_STORE });
     let erpUrl: (doctype: string, name: string) => string | null = () => null;
     try {
@@ -58,6 +61,29 @@ export async function POST(request: NextRequest) {
   } catch (e) {
     if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
     console.error("[transfers] decide failed:", e instanceof Error ? e.message : e);
+    return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
+  }
+}
+
+// 🗑️ DELETE { id }: يمسح طلب التحويل من Neon بس (ERPNext مبيتلمسش). الدخول الرئيسي بس: لينكات المشاركة 403. المتأكد / اللي
+// عليه دفعة مبيتمسحش. بيتسجل في rep_transfers_log (مين، إمتى، الطلب كله)
+// Deletes the transfer request from Neon only (ERPNext untouched). The main login only: share links get 403. Approved /
+// partly paid ones are never deleted. Logged in rep_transfers_log (who, when, the whole request)
+export async function DELETE(request: NextRequest) {
+  if (shareScopeOf(request)) return NextResponse.json({ error: "الحذف من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
+  const denied = dashboardAuthError(request);
+  if (denied) return denied;
+  try {
+    const body = (await request.json()) as { id?: unknown };
+    const id = Number(body.id);
+    if (!Number.isInteger(id)) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    const done = await deleteTransfer(id, `الإدارة (الدخول الرئيسي) — ${clientIp(request)}`);
+    if (done === "not-found") return NextResponse.json({ error: "الطلب ده مش موجود (يمكن اتمسح)" }, { status: 404, headers: NO_STORE });
+    if (done === "locked") return NextResponse.json({ error: "مينفعش يتمسح: اتأكد / عليه دفعة أو بيتسجل دلوقتي" }, { status: 409, headers: NO_STORE });
+    return NextResponse.json({ ok: true, deleted: { id: done.id, invoice: done.invoice } }, { headers: NO_STORE });
+  } catch (e) {
+    if (e instanceof SyntaxError) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    console.error("[transfers] delete failed:", e instanceof Error ? e.message : e);
     return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
   }
 }

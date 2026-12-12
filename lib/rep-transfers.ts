@@ -9,7 +9,8 @@
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { basketDatabaseUrl } from "./customer-store";
 
-export type TransferStatus = "pending" | "submitted_by_rep" | "approving" | "approved" | "rejected";
+// void = الفاتورة اتلغت / اتمسحت في ERPNext (مفيش دفعة تتعمل عليها) - void = the invoice was cancelled / deleted in ERPNext
+export type TransferStatus = "pending" | "submitted_by_rep" | "approving" | "approved" | "rejected" | "void";
 export type TransferMethod = "vodafone" | "instapay";
 
 // اللي المندوب كتبه - what the rep reported
@@ -40,6 +41,7 @@ export interface RepTransfer {
   submission: TransferSubmission | null;
   rejectReason: string | null;
   payments: { name: string; amount: number; at: string; ref: string }[]; // Payment Entries اللي اتعملت - created PEs
+  voidReason: string | null; // "الفاتورة اتلغت" / "الفاتورة اتمسحت"
   updatedAt: string; // ISO
 }
 
@@ -63,6 +65,16 @@ const SCHEMA = [
      updated_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS rep_transfers_rep ON rep_transfers (rep_id, status)`,
   `CREATE INDEX IF NOT EXISTS rep_transfers_status ON rep_transfers (status, updated_at DESC)`,
+  `ALTER TABLE rep_transfers ADD COLUMN IF NOT EXISTS void_reason text`,
+  // سجل الحذف (مين، إمتى، الطلب كله زي ما كان) - the delete log (who, when, the whole request as it was)
+  `CREATE TABLE IF NOT EXISTS rep_transfers_log (
+     id bigserial PRIMARY KEY,
+     at timestamptz NOT NULL DEFAULT now(),
+     transfer_id bigint NOT NULL,
+     invoice text NOT NULL DEFAULT '',
+     action text NOT NULL,
+     actor text NOT NULL DEFAULT '',
+     detail jsonb)`,
 ];
 
 let client: NeonQueryFunction<false, false> | null = null;
@@ -86,7 +98,7 @@ async function db(): Promise<NeonQueryFunction<false, false> | null> {
 export const transferStoreAvailable = () => basketDatabaseUrl() !== null;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const STATUSES: TransferStatus[] = ["pending", "submitted_by_rep", "approving", "approved", "rejected"];
+const STATUSES: TransferStatus[] = ["pending", "submitted_by_rep", "approving", "approved", "rejected", "void"];
 const toTransfer = (r: Record<string, unknown>): RepTransfer => ({
   id: Number(r.id),
   invoice: String(r.invoice),
@@ -103,11 +115,12 @@ const toTransfer = (r: Record<string, unknown>): RepTransfer => ({
   submission: r.submission && typeof r.submission === "object" ? (r.submission as TransferSubmission) : null,
   rejectReason: r.reject_reason ? String(r.reject_reason) : null,
   payments: Array.isArray(r.payments) ? (r.payments as RepTransfer["payments"]) : [],
+  voidReason: r.void_reason ? String(r.void_reason) : null,
   updatedAt: new Date(String(r.updated_at ?? r.created_at)).toISOString(),
 });
 // الباقي اللي لسه مستني (للمديونية والفاتورة) - what's still awaited (for the debt and the invoice)
 export const transferLeft = (t: Pick<RepTransfer, "expected" | "received" | "status">) =>
-  t.status === "approved" || t.status === "rejected" ? 0 : r2(Math.max(0, t.expected - t.received));
+  t.status === "approved" || t.status === "rejected" || t.status === "void" ? 0 : r2(Math.max(0, t.expected - t.received));
 
 // تحويل جديد للفاتورة (لو موجود بيرجع زي ما هو: الإعادة مش بتكرر) - a new transfer (an existing one is returned as is)
 export async function addTransfer(t: { invoice: string; repId: string; repName: string; van: string; customer: string; expected: number; expectedMethod?: string | null; notes?: string }): Promise<RepTransfer | null> {
@@ -219,4 +232,44 @@ export async function confirmTransfer(id: number, payment: { name: string; amoun
     [id, JSON.stringify([{ ...payment, at: new Date().toISOString() }]), r2(payment.amount), JSON.stringify([{ name: payment.name }])]
   )) as Record<string, unknown>[];
   return rows[0] ? toTransfer(rows[0]) : getTransfer(id);
+}
+
+// 🚫 الفاتورة اتلغت / اتمسحت في ERPNext: التحويل بيتقفل (من مستني / مستني تأكيد بس، مش وهو بيتسجل)
+// The invoice was cancelled / deleted in ERPNext: the transfer is closed (from pending / submitted only, never mid-approval)
+export async function voidTransfers(ids: number[], reason: string): Promise<number> {
+  if (!ids.length) return 0;
+  const sql = await db();
+  if (!sql) return 0;
+  const rows = (await sql.query(
+    `UPDATE rep_transfers SET status = 'void', void_reason = $2, updated_at = now() WHERE id = ANY($1::bigint[]) AND status IN ('pending', 'submitted_by_rep') RETURNING id, invoice`,
+    [ids, reason]
+  )) as Record<string, unknown>[];
+  for (const r of rows) {
+    await sql.query(`INSERT INTO rep_transfers_log (transfer_id, invoice, action, actor, detail) VALUES ($1, $2, 'void', 'النظام', $3::jsonb)`, [Number(r.id), String(r.invoice), JSON.stringify({ reason })]);
+  }
+  return rows.length;
+}
+
+// 🗑️ حذف طلب التحويل من Neon بس (ERPNext مبيتلمسش). مستني / مستني تأكيد / مرفوض / الفاتورة اتلغت، ومن غير أي دفعة اتعملت
+// عليه. الطلب كله بيتحفظ في السجل قبل ما يتمسح
+// Delete the transfer request from Neon only (ERPNext untouched). Pending / submitted / rejected / void, and never one with
+// a Payment Entry made against it. The whole request is saved in the log before it is deleted
+export const DELETABLE: TransferStatus[] = ["pending", "submitted_by_rep", "rejected", "void"];
+export async function deleteTransfer(id: number, actor: string): Promise<RepTransfer | "not-found" | "locked"> {
+  const sql = await db();
+  if (!sql) throw new Error("no database");
+  const t = await getTransfer(id);
+  if (!t) return "not-found";
+  if (!DELETABLE.includes(t.status) || t.payments.length > 0 || t.received > 0) return "locked";
+  // الحذف والسجل في نفس الأمر (مفيش حذف من غير سجل) - the delete and the log in one statement (never a delete without a log)
+  const rows = (await sql.query(
+    `WITH gone AS (
+       DELETE FROM rep_transfers WHERE id = $1 AND status = ANY($2::text[]) AND jsonb_array_length(payments) = 0 AND received = 0 RETURNING *
+     ), logged AS (
+       INSERT INTO rep_transfers_log (transfer_id, invoice, action, actor, detail) SELECT id, invoice, 'delete', $3, to_jsonb(gone) FROM gone RETURNING id
+     )
+     SELECT gone.* FROM gone, logged`,
+    [id, DELETABLE, actor]
+  )) as Record<string, unknown>[];
+  return rows[0] ? toTransfer(rows[0]) : "locked";
 }

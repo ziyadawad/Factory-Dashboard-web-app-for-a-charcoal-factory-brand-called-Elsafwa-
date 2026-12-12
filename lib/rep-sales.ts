@@ -18,7 +18,7 @@ import { normalizeArabic } from "./arabic";
 import { packetsOf, productOfItem } from "./sales";
 import {
   addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
-  transferStoreAvailable, unlockTransfer, type RepTransfer, type TransferMethod,
+  transferStoreAvailable, unlockTransfer, voidTransfers, type RepTransfer, type TransferMethod,
 } from "./rep-transfers";
 import { blobConfigured, blobToken } from "./wa-store";
 import { put } from "@vercel/blob";
@@ -1336,12 +1336,64 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
 }
 
 // ===== ⏳ تحويل آجل - transfers arriving later =====
+// 🚫 فاتورة التحويل لسه سليمة في ERPNext؟ (قراية بس). ملغية (docstatus 2) أو اتمسحت = التحويل بيتقفل "الفاتورة اتلغت" ومفيش
+// دفعة بتتحاول عليها. لو ERPNext مش بيرد مبنقفلش حاجة. الفاتورة السليمة بتتشاف تاني بعد دقيقة
+// Is the transfer's invoice still valid in ERPNext? (read-only). Cancelled (docstatus 2) or deleted = the transfer is closed
+// as "invoice cancelled" and no payment is attempted. If ERPNext doesn't answer nothing is closed. Valid ones re-checked after a minute
+export const INVOICE_CANCELLED = "الفاتورة اتلغت في ERPNext";
+export const INVOICE_DELETED = "الفاتورة اتمسحت من ERPNext";
+const invoiceOk = new Map<string, number>(); // فاتورة سليمة ← إمتى اتشافت - a valid invoice → when it was checked
+export async function voidCancelledTransfers<T extends Pick<RepTransfer, "id" | "invoice" | "status">>(list: T[]): Promise<Set<number>> {
+  const open = list.filter((t) => t.status === "pending" || t.status === "submitted_by_rep");
+  const now = Date.now();
+  const toCheck = Array.from(new Set(open.map((t) => t.invoice).filter((inv) => now - (invoiceOk.get(inv) ?? 0) > 60_000)));
+  const voided = new Set<number>();
+  if (!toCheck.length) return voided;
+  let rows: { name: string; docstatus: number }[];
+  try {
+    rows = (
+      await erpPost<{ message: { name: string; docstatus: number }[] }>("/api/method/frappe.client.get_list", {
+        doctype: "Sales Invoice",
+        filters: [["name", "in", toCheck]],
+        fields: ["name", "docstatus"],
+        limit_page_length: 0,
+      })
+    ).message ?? [];
+  } catch (error) {
+    console.error("[transfers] invoice check failed:", error instanceof Error ? error.message : error);
+    return voided;
+  }
+  const state = new Map(rows.map((r) => [r.name, Number(r.docstatus)]));
+  // لو ولا فاتورة رجعت والقايمة كبيرة = غالبا مشكلة صلاحية، مش مسح: منقفلش حاجة - none back from many = likely a permission issue: close nothing
+  if (rows.length === 0 && toCheck.length > 3) return voided;
+  const cancelled: number[] = [];
+  const deleted: number[] = [];
+  for (const t of open) {
+    if (!toCheck.includes(t.invoice)) continue;
+    const ds = state.get(t.invoice);
+    if (ds === 2) cancelled.push(t.id);
+    else if (ds === undefined) deleted.push(t.id);
+    else invoiceOk.set(t.invoice, now);
+  }
+  if (cancelled.length) await voidTransfers(cancelled, INVOICE_CANCELLED);
+  if (deleted.length) await voidTransfers(deleted, INVOICE_DELETED);
+  for (const id of [...cancelled, ...deleted]) voided.add(id);
+  if (voided.size) console.log(`[transfers] closed ${voided.size} transfer(s): invoice cancelled / deleted`);
+  return voided;
+}
+// القايمة بعد الفحص (اللي اتقفلت بتظهر "الفاتورة اتلغت") - the list after the check (closed ones show as void)
+export async function checkedTransfers(repId: string | null, days = 7): Promise<RepTransfer[] | null> {
+  const list = await listTransfers(repId, days);
+  if (!list) return list;
+  const voided = await voidCancelledTransfers(list);
+  return voided.size ? listTransfers(repId, days) : list;
+}
 // المندوب: تحويلاته المفتوحة + اللي اتقفلت آخر 7 أيام (من غير مسار الصورة) - the rep: his open transfers + closed in 7 days
 export async function repTransfers(rep: RepConfig): Promise<RepTransfer[]> {
   if (!transferStoreAvailable()) throw new RepError("التحويلات مش متاحة دلوقتي (قاعدة البيانات مش متوصلة)", 503);
   // اللي لسه محتاجة حاجة بس (مستني / مستني تأكيد / رجع): اللي اتأكد بيختفي على طول ويبان في تفاصيل الفاتورة بس
   // Only those still needing action (pending / awaiting confirmation / sent back): confirmed ones disappear at once
-  const list = ((await listTransfers(rep.id, 0)) ?? []).filter((t) => t.status === "pending" || t.status === "submitted_by_rep" || t.status === "approving");
+  const list = ((await checkedTransfers(rep.id, 0)) ?? []).filter((t) => t.status === "pending" || t.status === "submitted_by_rep" || t.status === "approving");
   return list.map((t) => ({ ...t, submission: t.submission ? { ...t.submission, photo: t.submission.photo ? "yes" : null } : null }));
 }
 
@@ -1353,7 +1405,7 @@ export async function repSubmitTransfer(rep: RepConfig, body: Record<string, unk
   if (!Number.isInteger(id)) throw new RepError("طلب غلط");
   const t = await getTransfer(id);
   if (!t || t.repId !== rep.id) throw new RepError("التحويل ده مش موجود", 404);
-  if (t.status !== "pending") throw new RepError(t.status === "approved" ? "التحويل ده اتأكد خلاص" : "التحويل ده مستني تأكيد الإدارة خلاص", 409);
+  if (t.status !== "pending") throw new RepError(t.status === "approved" ? "التحويل ده اتأكد خلاص" : t.status === "void" ? "🚫 الفاتورة دي اتلغت — التحويل اتقفل" : "التحويل ده مستني تأكيد الإدارة خلاص", 409);
   const left = transferLeft(t);
   const amount = money(Math.max(0, num(body.amount)));
   if (!(amount > 0)) throw new RepError("اكتب المبلغ اللي وصل");
@@ -1399,6 +1451,13 @@ export async function repSubmitTransfer(rep: RepConfig, body: Record<string, unk
 export async function approveTransfer(id: number, amountRaw: unknown): Promise<RepTransfer> {
   const t = await getTransfer(id);
   if (!t) throw new RepError("التحويل ده مش موجود", 404);
+  // 🚫 الفاتورة اتلغت / اتمسحت؟ مفيش دفعة تتحاول عليها - the invoice cancelled / deleted? no payment is attempted
+  if (t.status === "submitted_by_rep") invoiceOk.delete(t.invoice);
+  if ((await voidCancelledTransfers([t])).size) {
+    const v = await getTransfer(id);
+    throw new RepError(`🚫 ${v?.voidReason ?? INVOICE_CANCELLED} (${t.invoice}) — مينفعش يتسجل عليها دفعة. التحويل اتقفل، وتقدر تمسحه`, 409);
+  }
+  if (t.status === "void") throw new RepError(`🚫 ${t.voidReason ?? INVOICE_CANCELLED} (${t.invoice}) — مينفعش يتسجل عليها دفعة`, 409);
   if (t.status !== "submitted_by_rep" && t.status !== "approving") throw new RepError("التحويل ده مش مستني تأكيد", 409);
   const sub = t.submission;
   if (!sub) throw new RepError("المندوب لسه ما كتبش اللي وصل", 409);
@@ -1437,6 +1496,11 @@ export async function approveTransfer(id: number, amountRaw: unknown): Promise<R
     if (error instanceof RepError) throw error;
     const msg = error instanceof Error ? error.message : String(error);
     console.error(`[transfers] payment for ${t.invoice} failed:`, msg);
+    if (/cancelled document|cancelled/i.test(msg)) {
+      invoiceOk.delete(t.invoice);
+      await voidCancelledTransfers([{ ...t, status: "submitted_by_rep" }]).catch(() => null);
+      throw new RepError(`🚫 الفاتورة ${t.invoice} اتلغت في ERPNext — مينفعش يتسجل عليها دفعة. التحويل اتقفل، وتقدر تمسحه`, 409);
+    }
     throw new RepError(`الدفعة ما اتسجلتش في ERPNext: ${erpReasonAr(msg)}`, 502);
   }
   const done = await confirmTransfer(t.id, { name: peName, amount, ref: sub.ref });

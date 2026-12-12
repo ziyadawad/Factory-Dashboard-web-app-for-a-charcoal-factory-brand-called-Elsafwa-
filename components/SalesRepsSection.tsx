@@ -8,7 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
 import RepDetailsPanel from "./RepDetailsPanel";
 import RepAvatar from "./RepAvatar";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } from "./SalesCommon";
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
@@ -25,6 +25,8 @@ const jsonFetcher = async (url: string) => {
 };
 
 type Sizes = Omit<typeof dashboardConfig.sizes.salesPage, "compact">;
+// المقاسات الصغيرة (اللابتوب) كاملة - the full compact (laptop) sizes
+const COMPACT_SIZES: Sizes = (({ compact, ...normal }) => ({ ...normal, ...compact }))(dashboardConfig.sizes.salesPage);
 
 // دايرة نسبة التارجت (نفس شكل دونت الحضور): برتقاني تحت التارجت، أخضر ولامع لو وصل، والنسبة الحقيقية في النص
 // Target ring (same style as the attendance donut): orange below target, glowing green at 100%+, the real % in the middle
@@ -122,8 +124,7 @@ const REP_META = new Map(
 
 // كارت مندوب - one rep's card
 // 🚚 "حمّل العربية" + شارة حمرا بعدد طلبات المندوب المستنية - the load button + a red badge with his pending requests
-// compact = أيقونة بس لما فيه شارات تانية (عشان اسم المندوب ميتقصّش) - icon only when other badges show (so the name never gets cut)
-function VanLoadButton({ count, onClick, size, compact = false }: { count: number; onClick: () => void; size: number; compact?: boolean }) {
+function VanLoadButton({ count, onClick, size }: { count: number; onClick: () => void; size: number }) {
   return (
     <button
       type="button"
@@ -138,7 +139,7 @@ function VanLoadButton({ count, onClick, size, compact = false }: { count: numbe
       title={count > 0 ? `${count} طلب تحميل مستني المراجعة` : "🚚 حمّل العربية — تحميل / تفريغ عربية المندوب"}
       aria-label="حمّل العربية"
     >
-      {compact ? "🚚" : "🚚 حمّل العربية"}
+      🚚 حمّل العربية
       {count > 0 && (
         <span dir="ltr" className="absolute -top-2 -end-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[13px] font-extrabold leading-none text-white ring-2 ring-card">
           {count > 9 ? "9+" : count}
@@ -148,9 +149,44 @@ function VanLoadButton({ count, onClick, size, compact = false }: { count: numbe
   );
 }
 
-function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; sizes: Sizes; compactSizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
+  // الشارات نزلت سطر تاني والدايرة / خانة آخر يوم بيع مش واخدين مكانهم (لابتوب 900 / 950)؟ الكارت ده بياخد المقاسات
+  // الصغيرة (نفس مقاسات اللابتوب) عشان محدش يركب على الشارات. بيتقاس بالمقاسات العادية بس، وبيرجع عادي لو الكارت طوّل
+  // (أو الشارات اتغيرت) — فمفيش تذبذب
+  // Badges wrapped to a 2nd line and the ring / last-day box don't fit (900 / 950 laptops)? This card takes the compact
+  // sizes (the laptop ones) so nothing overlaps the badges. Measured at normal sizes only; back to normal when the card
+  // grows (or the badges change), so no flip-flop
+  const cardRef = useRef<HTMLDivElement>(null);
+  const middleRef = useRef<HTMLDivElement>(null);
+  const tightAt = useRef(0); // ارتفاع الكارت لما صغّرنا - the card height when it went compact
+  const [tight, setTight] = useState(false);
+  const alreadyCompact = baseSizes.donutSize === compactSizes.donutSize;
+  const badgeKey = `${cancelCount}|${transferCount}|${vanCount}|${reached}|${rep.isTop}|${(rep.monthDiscount ?? 0) > 0}|${offline}`;
+  useEffect(() => setTight(false), [badgeKey, alreadyCompact]);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || alreadyCompact) return;
+    const measure = () => {
+      if (tight) {
+        if (card.clientHeight > tightAt.current + 24) setTight(false);
+        return;
+      }
+      const middle = middleRef.current;
+      if (!middle) return;
+      const need = Math.max(0, ...Array.from(middle.children).map((c) => (c as HTMLElement).offsetHeight));
+      if (need > middle.clientHeight + 1) {
+        tightAt.current = card.clientHeight;
+        setTight(true);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [tight, alreadyCompact, badgeKey]);
+  const sizes = tight ? compactSizes : baseSizes;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
   const pill = "shrink-0 flex items-center gap-1.5 rounded-full border px-3 font-semibold leading-[1.75]";
@@ -158,14 +194,16 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
   return (
     // الضغط على الكارت (أو الاسم أو العربية) يفتح التفاصيل - clicking the card (name / van included) opens the details
     <div
+      ref={cardRef}
       onClick={onOpen}
       className={`cursor-pointer bg-card border rounded-2xl p-4 h-full min-h-0 flex flex-col overflow-hidden ${
         reached ? "border-statusGreen/60 shadow-[0_0_22px_rgba(34,197,94,0.25)]" : "border-cardBorder"
       }`}
       style={{ gap: sizes.cardGap }}
     >
-      {/* الاسم والعربية والترتيب - name, van and rank */}
-      <div className="shrink-0 flex items-center gap-3 min-w-0">
+      {/* الاسم والعربية والترتيب. لو الشارات مش واخدة في سطر بتنزل سطر تاني جوه الكارت (عمرها ما تطلع برّه)
+          Name, van and rank. When the badges don't fit on one line they wrap to a second line inside the card (never outside) */}
+      <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
         {REP_META.has(rep.name) && (
           <RepAvatar id={REP_META.get(rep.name)!.id} name={rep.name} color={REP_META.get(rep.name)!.color} size={sizes.avatarSize} />
         )}
@@ -192,12 +230,12 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
             الأول
           </span>
         )}
-        <div className="ms-auto flex items-center gap-2 shrink-0">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
           {/* 🗑️ طلبات إلغاء مستنية (الضغط بيفتح اللستة مش التفاصيل) - pending cancel requests (opens the list, not the details) */}
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
           <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} />
-          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} compact={cancelCount > 0 || transferCount > 0} />}
+          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
@@ -224,7 +262,7 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
       ) : (
         <>
           {/* مبيعات الشهر ودايرة التارجت وآخر يوم بيع - month packets, target ring and the last selling day */}
-          <div className="flex-1 min-h-0 flex items-center gap-4">
+          <div ref={middleRef} className="flex-1 min-h-0 flex items-center gap-4">
             <div className="flex-1 min-w-0">
               <p className="text-gray-400 font-semibold leading-[1.5]" style={{ fontSize: sizes.labelFontSize }}>
                 مبيعات الشهر
@@ -395,6 +433,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
           <RepCard
             key={rep.name}
             rep={rep}
+            compactSizes={COMPACT_SIZES}
             offline={data.offline}
             sizes={sizes}
             month={month ?? data.month}
