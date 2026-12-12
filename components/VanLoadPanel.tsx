@@ -29,7 +29,7 @@ const jsonFetcher = async (url: string) => {
   if (!res.ok) throw new Error(String(body.error ?? `HTTP ${res.status}`));
   return body;
 };
-const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
+const n0 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const cairoTime = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);

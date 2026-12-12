@@ -7,7 +7,8 @@
 import { toEnglishDigits } from "@/lib/format";
 import type { VanNow } from "@/lib/van-loads";
 
-const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
+// الكسور بتظهر زي ما هي (زي 3.5 كرتونة) - fractions shown as they are (like 3.5 cartons)
+const n0 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 // 🚚 حمولة العربية دلوقتي (رصيد مخزن العربية من ERPNext، الأصناف اللي أكبر من صفر) - the current van load (ERPNext Bin)
 export default function VanNowBox({ van, after, afterLabel }: { van: VanNow; after?: Map<string, number> | null; afterLabel?: string }) {

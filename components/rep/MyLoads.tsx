@@ -12,6 +12,7 @@ import VanNowBox from "../VanNowBox";
 import { codeOfKey, itemKey } from "@/lib/rep-item-key";
 import { repFetch, RepFetchError } from "./api";
 
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const cairoTime = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
@@ -42,10 +43,10 @@ function LoadProductCard({ p, qty, onQty, quick, inVan }: { p: RepProduct; qty: 
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-400">
-            في العربية <b className="font-numbers text-gray-100">{Math.floor(inVan)}</b>
+            في العربية <b className="font-numbers text-gray-100">{fmt(inVan)}</b>
             {qty > 0 && (
               <span className="text-statusGreen">
-                {" "}· بعد التحميل <b className="font-numbers">{Math.floor(inVan + qty)}</b>
+                {" "}· بعد التحميل <b className="font-numbers">{fmt(inVan + qty)}</b>
               </span>
             )}
           </p>
