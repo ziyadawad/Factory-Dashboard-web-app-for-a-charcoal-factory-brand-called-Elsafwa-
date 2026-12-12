@@ -15,6 +15,9 @@ import { usePolling } from "@/lib/usePolling";
 import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
 import TransfersPanel, { awaitingConfirm, pendingTransferTotal, TransfersBadge, type TransfersData } from "./TransfersPanel";
 import { useOnGoHome } from "@/lib/go-home";
+import { useShareScope } from "@/lib/share-context";
+import { useVanLoadOpenRequest, useVanLoadPending } from "@/lib/van-load-alerts";
+import VanLoadPanel from "./VanLoadPanel";
 
 const jsonFetcher = async (url: string) => {
   const res = await fetch(url);
@@ -119,7 +122,32 @@ const REP_META = new Map(
 );
 
 // كارت مندوب - one rep's card
-function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void }) {
+// 🚚 "حمّل العربية" + شارة حمرا بعدد طلبات المندوب المستنية - the load button + a red badge with his pending requests
+function VanLoadButton({ count, onClick, size }: { count: number; onClick: () => void; size: number }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`relative shrink-0 flex items-center gap-1 rounded-full border px-3 font-extrabold leading-[1.75] whitespace-nowrap transition-colors ${
+        count > 0 ? "border-statusRed/80 bg-statusRed/15 text-white shadow-[0_0_14px_rgba(239,68,68,0.45)] hover:bg-statusRed/25" : "border-brandOrange/50 bg-brandOrange/10 text-brandOrange hover:bg-brandOrange/20"
+      }`}
+      style={{ fontSize: size }}
+      title={count > 0 ? `${count} طلب تحميل مستني المراجعة` : "تحميل / تفريغ عربية المندوب"}
+    >
+      🚚 حمّل العربية
+      {count > 0 && (
+        <span dir="ltr" className="absolute -top-2 -end-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[13px] font-extrabold leading-none text-white ring-2 ring-card">
+          {count > 9 ? "9+" : count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; sizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
@@ -168,6 +196,7 @@ function RepCard({ rep, offline, sizes, month, pastMonth, onOpen, cancelCount, o
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
           <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} />
+          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
@@ -286,17 +315,24 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
   // 💸 التحويلات الآجلة: نفس الفكرة - later transfers: same idea
   const [transfersFor, setTransfersFor] = useState<string | null | undefined>(undefined);
+  // 🚚 لوحة تحميل العربية (الدخول بالباسورد بس، مش لينكات المشاركة) - the van-load sheet (password login only, not share links)
+  const share = useShareScope();
+  const [vanFor, setVanFor] = useState<string | null>(null);
+  const vanPending = useVanLoadPending(!share);
+  useVanLoadOpenRequest(setVanFor, !share);
   useOnGoHome(() => {
     setOpenRep(null);
     setCancelsFor(undefined);
     setTransfersFor(undefined);
+    setVanFor(null);
   });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
-  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined), [openRep, cancelsFor, transfersFor, onDetailsChange]);
+  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null), [openRep, cancelsFor, transfersFor, vanFor, onDetailsChange]);
+  const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
   const closeCancels = useCallback(() => setCancelsFor(undefined), []);
   const closeDetails = useCallback(() => setOpenRep(null), []);
@@ -369,11 +405,14 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
             transferCount={confirmOf(REP_META.get(rep.name)?.id ?? "—")}
             transferPending={pendingTransferTotal(transfers.data?.transfers, REP_META.get(rep.name)?.id ?? "—")}
             onTransfers={() => setTransfersFor(REP_META.get(rep.name)?.id ?? null)}
+            vanCount={vanPending.data?.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
+            onVan={!share && REP_META.get(rep.name)?.id ? () => setVanFor(REP_META.get(rep.name)!.id) : undefined}
           />
         ))}
       </div>
 
       {detailsRep && <RepDetailsPanel rep={detailsRep} onClose={closeDetails} />}
+      {vanFor && !share && <VanLoadPanel repId={vanFor} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
       {cancelsFor !== undefined && (
         <CancelRequestsPanel
           data={cancels.data}

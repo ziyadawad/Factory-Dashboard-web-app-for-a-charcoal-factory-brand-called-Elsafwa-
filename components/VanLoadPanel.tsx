@@ -1,0 +1,385 @@
+"use client";
+
+// 🚚 تحميل العربية (صفحة مبيعات المناديب، الدخول بالباسورد بس): طلبات المندوب المستنية فوق (✅ اعتماد / ✏️ تعديل / ❌ رفض)،
+// وتحتها تحميل / تفريغ مباشر بنفس أصناف تطبيق المناديب، والسجل. الاعتماد = Stock Entry جديد (Material Transfer) + submit
+// في ERPNext، مرة واحدة بس للطلب. عمره ما بيلغي / يعدّل Stock Entry: الغلط بيتصلح بتفريغ
+// Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
+// a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Minus, Plus, X } from "lucide-react";
+import { toEnglishDigits } from "@/lib/format";
+import { usePolling } from "@/lib/usePolling";
+import type { VanLoad, VanLoadItem, VanLoadKind } from "@/lib/van-loads";
+
+type Product = { code: string; name: string; section?: number; image: string | null; icon?: string; van: number; source: number };
+type Sheet = {
+  rep: { id: string; name: string; van: string; warehouse: string };
+  source: string;
+  sources: string[];
+  sections: string[];
+  products: Product[];
+  requests: VanLoad[];
+};
+
+const jsonFetcher = async (url: string) => {
+  const res = await fetch(url, { cache: "no-store" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(String(body.error ?? `HTTP ${res.status}`));
+  return body;
+};
+const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
+const cairoTime = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
+const QUICK = [5, 10, 20];
+const STATUS: Record<VanLoad["status"], { label: string; cls: string }> = {
+  pending: { label: "⏳ مستني المراجعة", cls: "text-statusAmber border-statusAmber/60 bg-statusAmber/10" },
+  approving: { label: "⏳ بيتسجل في ERPNext", cls: "text-sky-300 border-sky-400/60 bg-sky-400/10" },
+  approved: { label: "✅ اتعتمد", cls: "text-statusGreen border-statusGreen/60 bg-statusGreen/10" },
+  rejected: { label: "❌ اترفض", cls: "text-statusRed border-statusRed/60 bg-statusRed/10" },
+  cancelled: { label: "↩️ المندوب لغاه", cls: "text-gray-400 border-cardBorder bg-white/5" },
+  failed: { label: "⚠️ ما اتسجلش", cls: "text-statusRed border-statusRed/60 bg-statusRed/10" },
+};
+
+function ItemsLine({ items, names }: { items: VanLoadItem[]; names: Map<string, string> }) {
+  const total = items.reduce((s, i) => s + i.qty, 0);
+  return (
+    <p className="text-[15px] text-gray-200 leading-relaxed">
+      {items.map((i, k) => (
+        <span key={i.code}>
+          {k > 0 && <span className="text-gray-600"> · </span>}
+          {toEnglishDigits(names.get(i.code) ?? i.code)} <b className="font-numbers text-white">{n0(i.qty)}</b>
+        </span>
+      ))}
+      <span className="text-gray-500"> — الإجمالي </span>
+      <b className="font-numbers text-brandOrange">{n0(total)}</b>
+    </p>
+  );
+}
+
+// كارت طلب في السجل - a request card in the history
+function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, string>; children?: React.ReactNode }) {
+  const st = STATUS[l.status];
+  const edited = l.approvedItems && JSON.stringify(l.approvedItems) !== JSON.stringify(l.items);
+  return (
+    <li className="rounded-xl border border-cardBorder bg-background/50 p-3 flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2 text-[14px]">
+        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{st.label}</span>
+        <span className="font-bold text-white">{l.kind === "load" ? "🚚 تحميل" : "↩️ تفريغ"}</span>
+        <span className="text-gray-400">#{l.id} · {l.origin === "rep" ? "طلب المندوب" : "من لوحة المتابعة"} · {cairoTime(l.createdAt)}</span>
+        {l.stockEntry && (
+          <a href={l.stockEntryUrl ?? undefined} target="_blank" rel="noopener noreferrer" className="font-numbers font-bold text-sky-300 hover:underline" dir="ltr">
+            {l.stockEntry}
+          </a>
+        )}
+        {l.decidedBy && l.status !== "pending" && (
+          <span className="text-gray-500">
+            {l.decidedBy} · {cairoTime(l.decidedAt)}
+          </span>
+        )}
+      </div>
+      {edited ? (
+        <>
+          <div className="flex gap-2 items-baseline">
+            <span className="text-[13px] text-gray-500 shrink-0">اتطلب:</span>
+            <div className="line-through opacity-60">
+              <ItemsLine items={l.items} names={names} />
+            </div>
+          </div>
+          <div className="flex gap-2 items-baseline">
+            <span className="text-[13px] text-statusGreen shrink-0">اتعتمد:</span>
+            <ItemsLine items={l.approvedItems!} names={names} />
+          </div>
+        </>
+      ) : (
+        <ItemsLine items={l.approvedItems ?? l.items} names={names} />
+      )}
+      <p className="text-[13px] text-gray-500">
+        {toEnglishDigits(l.fromWarehouse)} ← {toEnglishDigits(l.toWarehouse)}
+      </p>
+      {l.note && <p className="text-[14px] text-gray-300">📝 {l.note}</p>}
+      {l.rejectReason && <p className="text-[14px] text-statusRed">السبب: {l.rejectReason}</p>}
+      {l.error && l.status !== "approved" && <p className="text-[14px] text-statusAmber">⚠️ {l.error}</p>}
+      {children}
+    </li>
+  );
+}
+
+export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: string; onClose: () => void; onChanged: () => void }) {
+  const [source, setSource] = useState<string | null>(null);
+  const url = `/api/sales/van-loads?rep=${encodeURIComponent(repId)}${source ? `&source=${encodeURIComponent(source)}` : ""}`;
+  const sheet = usePolling<Sheet>(url, jsonFetcher, 30_000, true, { revalidateOnFocus: true, keepPreviousData: true });
+  const data = sheet.data;
+  const [kind, setKind] = useState<VanLoadKind>("load");
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [note, setNote] = useState("");
+  // ✏️ بتعدّل طلب مندوب (الكميات في الفورم تحت) - editing a rep request (its quantities in the form below)
+  const [editing, setEditing] = useState<VanLoad | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [rejecting, setRejecting] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  // مفتاح الحفظ المباشر: نفس المفتاح لو اتعاد (مفيش تكرار)، جديد بعد النجاح - the direct-save key: kept on retry, new after success
+  const [key, setKey] = useState(newKey);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const names = useMemo(() => new Map((data?.products ?? []).map((p) => [p.code, p.name])), [data]);
+  const pending = (data?.requests ?? []).filter((l) => l.origin === "rep" && (l.status === "pending" || l.status === "approving"));
+  const history = (data?.requests ?? []).filter((l) => !(l.origin === "rep" && (l.status === "pending" || l.status === "approving")));
+  const curKind: VanLoadKind = editing ? editing.kind : kind;
+  // المتاح = رصيد المخزن اللي الحركة طالعة منه - available = the balance of the warehouse the move leaves from
+  const availableOf = (p: Product) => Math.max(0, Math.floor(curKind === "load" ? p.source : p.van));
+  const chosen = Object.entries(qty).filter(([, q]) => q > 0).map(([code, q]) => ({ code, qty: q }));
+  const total = chosen.reduce((s, i) => s + i.qty, 0);
+  const over = (data?.products ?? []).filter((p) => (qty[p.code] ?? 0) > availableOf(p));
+
+  const post = useCallback(
+    async (body: Record<string, unknown>, label: string) => {
+      setBusy(label);
+      setMsg(null);
+      try {
+        const res = await fetch("/api/sales/van-loads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // 504 = مش متأكدين: نفس المفتاح للإعادة. غير كده رفض أكيد: مفتاح جديد للمحاولة الجاية
+          // 504 = unsure: keep the key for the retry; otherwise a definite refusal: a new key for the next try
+          if (res.status !== 504 && body.action === "direct") setKey(newKey());
+          setMsg({ text: String(out.error ?? `HTTP ${res.status}`), ok: false });
+          return null;
+        }
+        return out.load as VanLoad;
+      } catch {
+        setMsg({ text: "مفيش نت — جرب تاني (مش هيتكرر)", ok: false });
+        return null;
+      } finally {
+        setBusy(null);
+        sheet.mutate();
+        onChanged();
+      }
+    },
+    [sheet, onChanged]
+  );
+
+  const save = async () => {
+    if (!chosen.length || busy) return;
+    if (editing) {
+      const done = await post({ action: "approve", id: editing.id, items: chosen, source: data?.source }, "save");
+      if (done) {
+        setMsg({ text: `✅ اتعتمد طلب #${done.id} — ${done.stockEntry}`, ok: true });
+        setEditing(null);
+        setQty({});
+      }
+      return;
+    }
+    const done = await post({ action: "direct", rep: repId, kind, source: data?.source, items: chosen, note, key }, "save");
+    if (done) {
+      setMsg({ text: `✅ ${kind === "load" ? "اتحمّلت" : "اتفرّغت"} — ${done.stockEntry}`, ok: true });
+      setQty({});
+      setNote("");
+      setKey(newKey());
+    }
+  };
+  const approve = async (l: VanLoad) => {
+    const done = await post({ action: "approve", id: l.id }, `a${l.id}`);
+    if (done) setMsg({ text: `✅ اتعتمد طلب #${done.id} — ${done.stockEntry}`, ok: true });
+  };
+  const reject = async (l: VanLoad) => {
+    const done = await post({ action: "reject", id: l.id, reason }, `r${l.id}`);
+    if (done) {
+      setMsg({ text: `❌ اترفض طلب #${done.id}`, ok: true });
+      setRejecting(null);
+      setReason("");
+    }
+  };
+  const startEdit = (l: VanLoad) => {
+    setEditing(l);
+    setQty(Object.fromEntries((l.approvedItems ?? l.items).map((i) => [i.code, i.qty])));
+    setMsg(null);
+  };
+
+  const sections = data ? (data.sections.length ? data.sections : [""]).map((title, k) => ({ title, items: data.products.filter((p) => (data.sections.length ? (p.section ?? 0) === k : true)) })) : [];
+  const btn = "rounded-xl border px-3 py-1.5 text-[15px] font-extrabold disabled:opacity-40";
+
+  return (
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="تحميل العربية">
+      <div className="relative w-full max-w-[1100px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3 border-b border-cardBorder px-5 py-4 flex-wrap">
+          <h2 className="text-[24px] font-extrabold text-white">🚚 تحميل العربية{data ? ` — ${toEnglishDigits(data.rep.name)}` : ""}</h2>
+          {data && <span className="rounded-full border border-brandOrange/50 bg-brandOrange/10 px-3 text-[15px] font-bold text-brandOrange">{toEnglishDigits(data.rep.warehouse)}</span>}
+          {pending.length > 0 && <span className="rounded-full bg-statusRed px-3 text-[15px] font-extrabold text-white font-numbers">{pending.length} طلب مستني</span>}
+          <span className="flex-1" />
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
+          {sheet.error && !data && <p className="text-center text-statusRed text-lg py-6">{String(sheet.error.message ?? sheet.error)}</p>}
+          {!data && !sheet.error && <p className="text-center text-gray-400 text-lg py-6">جاري التحميل…</p>}
+          {msg && <p className={`rounded-xl border px-4 py-2 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
+
+          {/* ===== طلبات المندوب المستنية - the rep's pending requests ===== */}
+          {pending.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h3 className="text-[18px] font-extrabold text-statusAmber">⏳ طلبات المندوب المستنية</h3>
+              <ul className="flex flex-col gap-2">
+                {pending.map((l) => (
+                  <LoadCard key={l.id} l={l} names={names}>
+                    {rejecting === l.id ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب (اختياري)" className="flex-1 min-w-[220px] rounded-xl border border-cardBorder bg-background px-3 py-1.5 text-[15px] text-white outline-none focus:border-statusRed" autoFocus />
+                        <button type="button" disabled={!!busy} onClick={() => reject(l)} className={`${btn} border-statusRed/70 bg-statusRed/15 text-statusRed`}>
+                          {busy === `r${l.id}` ? "…" : "❌ تأكيد الرفض"}
+                        </button>
+                        <button type="button" onClick={() => setRejecting(null)} className={`${btn} border-cardBorder text-gray-300`}>
+                          رجوع
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => approve(l)} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
+                          {busy === `a${l.id}` ? "جاري التسجيل…" : "✅ اعتماد"}
+                        </button>
+                        <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => startEdit(l)} className={`${btn} border-sky-400/70 bg-sky-400/10 text-sky-300`}>
+                          ✏️ تعديل
+                        </button>
+                        <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => (setRejecting(l.id), setReason(""))} className={`${btn} border-statusRed/60 text-statusRed`}>
+                          ❌ رفض
+                        </button>
+                      </div>
+                    )}
+                  </LoadCard>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* ===== الفورم: تحميل / تفريغ مباشر أو تعديل طلب - the form: a direct load / unload, or editing a request ===== */}
+          {data && (
+            <section className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-background/40 p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                {editing ? (
+                  <p className="flex-1 text-[17px] font-extrabold text-sky-300">
+                    ✏️ بتعدّل طلب المندوب #{editing.id} — عدّل الكميات واضغط «اعتماد بالتعديل»
+                    <button type="button" onClick={() => (setEditing(null), setQty({}))} className="ms-3 rounded-lg border border-cardBorder px-2 text-[14px] text-gray-300">
+                      إلغاء التعديل
+                    </button>
+                  </p>
+                ) : (
+                  <div className="flex rounded-xl border border-cardBorder overflow-hidden">
+                    {(["load", "unload"] as const).map((k) => (
+                      <button key={k} type="button" onClick={() => setKind(k)} className={`px-4 py-1.5 text-[16px] font-extrabold ${kind === k ? (k === "load" ? "bg-brandOrange text-white" : "bg-sky-500 text-white") : "text-gray-300"}`}>
+                        {k === "load" ? "🚚 تحميل (مخزن ← عربية)" : "↩️ تفريغ (عربية ← مخزن)"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <label className="flex items-center gap-2 text-[15px] text-gray-300">
+                  {curKind === "load" ? "من مخزن" : "لمخزن"}
+                  <select value={data.source} onChange={(e) => setSource(e.target.value)} className="rounded-lg border border-cardBorder bg-background px-2 py-1 text-[15px] font-bold text-white outline-none focus:border-brandOrange">
+                    {data.sources.map((s) => (
+                      <option key={s} value={s}>
+                        {toEnglishDigits(s)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-[14px] text-gray-500">
+                  {curKind === "load" ? `← ${toEnglishDigits(data.rep.warehouse)}` : `من ${toEnglishDigits(data.rep.warehouse)}`}
+                </span>
+              </div>
+
+              {sections.map((sec) => (
+                <div key={sec.title} className="flex flex-col gap-2">
+                  {sec.title && <h4 className="text-[15px] font-bold text-gray-400">{sec.title}</h4>}
+                  <div className="grid grid-cols-2 gap-2">
+                    {sec.items.map((p) => {
+                      const q = qty[p.code] ?? 0;
+                      const max = availableOf(p);
+                      const set = (v: number) => setQty((s) => ({ ...s, [p.code]: Math.max(0, Math.min(100_000, Math.round(v) || 0)) }));
+                      return (
+                        <div key={p.code} className={`flex items-center gap-2 rounded-xl border p-2 ${q > max ? "border-statusRed bg-statusRed/10" : q > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/60"}`}>
+                          <div className="h-12 w-12 shrink-0 rounded-lg bg-white/[0.06] flex items-center justify-center overflow-hidden">
+                            {p.image ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={p.image} alt="" className="h-full w-full object-contain" />
+                            ) : (
+                              <span className="text-[24px]">{p.icon ?? "📦"}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[16px] font-extrabold text-white">{toEnglishDigits(p.name)}</p>
+                            <p className="text-[13px] text-gray-400">
+                              في العربية <b className="font-numbers text-gray-100">{n0(p.van)}</b> · في المخزن <b className="font-numbers text-gray-100">{n0(p.source)}</b>
+                            </p>
+                          </div>
+                          <button type="button" disabled={q <= 0} onClick={() => set(q - 1)} className="h-9 w-9 rounded-lg border border-cardBorder flex items-center justify-center text-white disabled:opacity-30" aria-label="ناقص">
+                            <Minus size={16} />
+                          </button>
+                          <input
+                            value={q || ""}
+                            onChange={(e) => set(Number(e.target.value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "")))}
+                            inputMode="numeric"
+                            placeholder="0"
+                            className="w-16 rounded-lg border border-cardBorder bg-background py-1 text-center font-numbers text-[18px] font-extrabold text-white outline-none focus:border-brandOrange"
+                          />
+                          <button type="button" onClick={() => set(q + 1)} className="h-9 w-9 rounded-lg bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
+                            <Plus size={16} />
+                          </button>
+                          <div className="flex gap-1">
+                            {QUICK.map((n) => (
+                              <button key={n} type="button" onClick={() => set(q + n)} className="h-9 min-w-[38px] rounded-lg border border-cardBorder px-1 font-numbers text-[13px] font-bold text-gray-200 hover:bg-white/5">
+                                {n}+
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              {!editing && (
+                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة (اختياري)" maxLength={300} className="rounded-xl border border-cardBorder bg-background px-3 py-2 text-[15px] text-white outline-none focus:border-brandOrange" />
+              )}
+              {over.length > 0 && (
+                <p className="text-[15px] font-bold text-statusRed">
+                  الرصيد مش كفاية: {over.map((p) => `${toEnglishDigits(p.name)} (موجود ${n0(availableOf(p))})`).join("، ")}
+                </p>
+              )}
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={!chosen.length || over.length > 0 || !!busy}
+                  onClick={save}
+                  className={`rounded-xl px-6 py-2.5 text-[18px] font-extrabold text-white disabled:opacity-40 ${curKind === "load" ? "bg-brandOrange" : "bg-sky-500"}`}
+                >
+                  {busy === "save" ? "جاري التسجيل في ERPNext…" : editing ? `✅ اعتماد بالتعديل (${n0(total)})` : curKind === "load" ? `🚚 حمّل ${n0(total)} في العربية` : `↩️ فرّغ ${n0(total)} من العربية`}
+                </button>
+                <p className="text-[13px] text-gray-500">بيعمل Stock Entry (Material Transfer) جديد ويعمله submit. الغلط بيتصلح بحركة عكسية، مش بالإلغاء.</p>
+              </div>
+            </section>
+          )}
+
+          {/* ===== السجل - the history ===== */}
+          {history.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h3 className="text-[16px] font-bold text-gray-400">السجل (آخر 14 يوم)</h3>
+              <ul className="flex flex-col gap-2">
+                {history.map((l) => (
+                  <LoadCard key={l.id} l={l} names={names} />
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -358,6 +358,8 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
   return loadOptions(rep);
 }
 
+// رصيد العربية اتغير (تحميل / تفريغ اتعتمد): نسخة الأصناف بتتجدد في الطلب الجاي - the van stock changed: refresh next time
+export const forgetRepOptions = (rep: RepConfig) => forgetOptions(rep);
 function forgetOptions(rep: RepConfig) {
   optionsGen.set(rep.id, (optionsGen.get(rep.id) ?? 0) + 1);
   optionsMem.delete(rep.id);

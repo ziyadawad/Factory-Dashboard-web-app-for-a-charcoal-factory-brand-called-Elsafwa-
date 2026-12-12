@@ -42,6 +42,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
 import { announceGoHome } from "@/lib/go-home";
+import { requestVanLoadOpen, useVanLoadPending } from "@/lib/van-load-alerts";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
 import DebtorsView from "@/components/home/DebtorsView";
@@ -642,6 +643,59 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     if (homeIndex >= 0 && pageIndexRef.current !== homeIndex) changePage(homeIndex, -1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alertOn, waOn]);
+  // ===== 🚚 طلبات تحميل العربيات المستنية (مش في لينكات المشاركة) - pending van-load requests (never on share links) =====
+  // الشارة الحمرا في الهيدر، صوت كل vanLoading.alertEveryMinutes طول ما فيه طلب مستني (🔕 على الرئيسية = ساكت)، وطلب
+  // جديد وإحنا على الرئيسية (مش مكتومة ولا متثبتة) = نروح لصفحة المناديب home.eventSeconds ونرجع
+  // The red header badge, a chime every vanLoading.alertEveryMinutes while one waits (🔕 on the launcher = silent), and a
+  // new request while on the launcher (unmuted, not pinned) = jump to the sales page for home.eventSeconds and come back
+  const vanPending = useVanLoadPending(!share);
+  const vanTotal = vanPending.data?.total ?? 0;
+  const salesIndex = PAGES.findIndex((p) => p.id === "sales");
+  const silentRef = useRef(silentHere);
+  silentRef.current = silentHere;
+  const vanSeen = useRef<Set<number> | null>(null);
+  const vanLastChime = useRef(0);
+  const vanIdsKey = (vanPending.data?.ids ?? []).join(",");
+  useEffect(() => {
+    if (share || !vanPending.data) return;
+    const ids = vanPending.data.ids;
+    const first = vanSeen.current === null;
+    const fresh = first ? [] : ids.filter((id) => !vanSeen.current!.has(id));
+    vanSeen.current = new Set(ids);
+    if (!fresh.length) return;
+    if (!silentRef.current) {
+      chime.play();
+      vanLastChime.current = Date.now();
+    }
+    // من الرئيسية: نروح لصفحة المناديب ونرجع (نفس سلوك الأحداث) - from the launcher: visit the sales page and come back
+    if (onLauncherRef.current && !launcherMuted && !pinnedRef.current && salesIndex >= 0 && !alertOn && !waOn) {
+      fromHomeRef.current = true;
+      changePage(salesIndex, 1);
+      window.setTimeout(() => {
+        if (!fromHomeRef.current || pageIndexRef.current !== salesIndex) return;
+        fromHomeRef.current = false;
+        if (homeIndex >= 0) changePage(homeIndex, -1);
+      }, dashboardConfig.home.eventSeconds * 1000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vanIdsKey]);
+  useEffect(() => {
+    if (share || vanTotal <= 0) return;
+    const every = dashboardConfig.sales.vanLoading.alertEveryMinutes * 60_000;
+    const id = window.setInterval(() => {
+      if (silentRef.current || Date.now() - vanLastChime.current < every - 1000) return;
+      chime.play();
+      vanLastChime.current = Date.now();
+    }, 15_000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vanTotal > 0, share]);
+  const openVanLoads = useCallback(() => {
+    if (salesIndex >= 0 && pageIndexRef.current !== salesIndex) navigate(salesIndex, 1);
+    const rep = vanPending.data?.oldestRep;
+    if (rep) requestVanLoadOpen(rep);
+  }, [salesIndex, navigate, vanPending.data?.oldestRep]);
+
   // تنقل بإيد في النص = خلاص مش راجعين للرئيسية - manual navigation meanwhile = no return home
   // متثبتة على صفحة تانية غير الواتساب: الكارت الكبير مستخبي - pinned on another page: the big card stays hidden
   const waSpotHidden = eventLocked && pageIndex !== whatsappIndex;
@@ -969,6 +1023,17 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         onHome={goHome}
         actions={
           <>
+            {/* 🚚 طلبات تحميل مستنية: الضغط = صفحة المناديب ولوحة أقدم مندوب - pending van loads: tap = the sales page + the oldest rep's sheet */}
+            {!share && vanTotal > 0 && (
+              <button
+                type="button"
+                onClick={openVanLoads}
+                className="relative px-3 py-1.5 rounded-xl border border-statusRed/80 bg-statusRed/15 text-white text-sm font-extrabold whitespace-nowrap shadow-[0_0_14px_rgba(239,68,68,0.5)] hover:bg-statusRed/25 transition-colors animate-pulse-dot"
+                title="طلبات تحميل عربيات مستنية المراجعة"
+              >
+                🚚 <span className="font-numbers">{vanTotal}</span> {vanTotal === 1 ? "طلب تحميل" : "طلبات تحميل"}
+              </button>
+            )}
             {/* المتصفح مانع الصوت: ضغطة واحدة بتفعله - the browser blocks sound: one click enables it */}
             {chime.needsUnlock && !share && (
               <button

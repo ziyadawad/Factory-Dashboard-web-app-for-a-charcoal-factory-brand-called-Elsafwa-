@@ -1346,6 +1346,20 @@ export const dashboardConfig = {
       cashAccount?: string;
     }[],
 
+    // ===== 🚚 تحميل العربيات: Stock Entry (Material Transfer) من المخزن لعربية المندوب (أو العكس للتفريغ) =====
+    // المندوب بيبعت طلب من التطبيق (Neon بس، ERPNext مبيتلمسش)، والداشبورد بيعتمد = Stock Entry جديد + submit. عمره ما
+    // بيلغي / يعدّل / يمسح Stock Entry: الغلط بيتصلح بحركة عكسية (تفريغ). المخزن = نفس الاسم في ERPNext بالظبط
+    // Van loading: the rep sends a request from the app (Neon only, ERPNext untouched); the dashboard approves = a NEW
+    // submitted Stock Entry. Never cancels / edits / deletes a Stock Entry: a mistake is fixed by a reverse transfer
+    vanLoading: {
+      defaultSource: "مخزن منتج تام - تعبئة - AC", // المخزن الافتراضي (اللي التحميل بيطلع منه) - the default source
+      // المخازن اللي ينفع التحميل يطلع منها / التفريغ يرجعلها - warehouses a load may come from / an unload may go to
+      sources: ["مخزن منتج تام - تعبئة - AC", "مخزن منتج تام - انتاج", "مخزن قطاعى - انتاج - AC"] as string[],
+      stockEntryType: "Material Transfer",
+      alertEveryMinutes: 2, // صوت كل دقيقتين طول ما فيه طلب مستني - a chime every 2 min while a request waits
+      historyDays: 14, // السجل (المعتمد / المرفوض) آخر 14 يوم - the history (approved / rejected): last 14 days
+    },
+
     // ===== تطبيق "📱 فواتير المناديب" (/rep): المندوب بيعمل فاتورة بيع من الموبايل ويطبعها على طابعة حرارية =====
     // الدخول: المندوب + رقم سري 4 أرقام من REP_PINS (JSON في Vercel: {"karim":"1234",...})، والكتابة في ERPNext بيوزر
     // لوحده SALES_API_KEY / SALES_API_SECRET (Sales User + Accounts User + Stock User). الفاتورة: set_warehouse = عربية

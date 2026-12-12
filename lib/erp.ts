@@ -165,6 +165,11 @@ function guardWrite(path: string, init: RequestInit) {
   try {
     body = typeof init.body === "string" ? JSON.parse(init.body) : {};
   } catch {}
+  // 🚚 تحميل / تفريغ عربية مندوب: Stock Entry جديد (Material Transfer) بيتعمل ويتعمله submit في نفس الطلب، من
+  // erpCreateVanTransfer بس، وبين عربية مندوب ومخزن مسموح بس - a NEW van load / unload Stock Entry (created and submitted
+  // in one insert), through erpCreateVanTransfer only, between a rep's van and an allowed warehouse only
+  const resource = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Stock Entry" && vanTransferChecked.has(vanMarkerOf(body)) && vanTransferProblem(body) === null) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -197,6 +202,54 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
+
+// ===== 🚚 تحميل / تفريغ العربيات (Stock Entry جديد بس) - van loading (new Stock Entries only) =====
+const vanTransferChecked = new Set<string>(); // من erpCreateVanTransfer بس - through erpCreateVanTransfer only
+const VAN_MARKER = /\[van-load:\d+\]/;
+const vanMarkerOf = (body: Record<string, unknown>) => VAN_MARKER.exec(String(body.remarks ?? ""))?.[0] ?? "";
+export type VanTransferRules = { vans: string[]; sources: string[]; stockEntryType: string; company: string };
+let vanRules: VanTransferRules | null = null;
+// null = سليم، وإلا السبب. نوع Material Transfer، submit (docstatus 1)، مش amend، وكل سطر من / لـ نفس المخزنين: عربية
+// مندوب ومخزن مسموح (اتجاه واحد بس) - null = fine, else the reason
+function vanTransferProblem(body: Record<string, unknown>): string | null {
+  const rules = vanRules;
+  if (!rules) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.purpose !== "Material Transfer" || body.stock_entry_type !== rules.stockEntryType) return "النوع لازم Material Transfer";
+  if (body.company !== rules.company) return "الشركة غلط";
+  const from = String(body.from_warehouse ?? "");
+  const to = String(body.to_warehouse ?? "");
+  const load = rules.sources.includes(from) && rules.vans.includes(to);
+  const unload = rules.vans.includes(from) && rules.sources.includes(to);
+  if (!load && !unload) return "المخازن مش مسموحة";
+  const items = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]) : [];
+  if (!items.length || items.length > 60) return "الأصناف غلط";
+  for (const it of items) {
+    const qty = Number(it.qty);
+    if (!(qty > 0) || !Number.isFinite(qty) || it.s_warehouse !== from || it.t_warehouse !== to || !it.item_code) return "سطر غلط";
+  }
+  return null;
+}
+
+// 🚚 Stock Entry جديد (Material Transfer) بيتعمل ويتعمله submit في نفس الطلب (docstatus 1)، محاولة واحدة (الإعادة ممكن تعمل
+// اتنين؛ اللي بينادي بيدوّر على الـ marker قبل أي إعادة). عمره ما بيلمس Stock Entry موجود
+// A NEW Stock Entry (Material Transfer) created and submitted in one insert (docstatus 1), one attempt (a retry could make
+// two; the caller looks for the marker before any retry). Never touches an existing Stock Entry
+export async function erpCreateVanTransfer(rules: VanTransferRules, doc: Record<string, unknown>): Promise<{ name: string }> {
+  vanRules = rules;
+  const problem = vanTransferProblem(doc);
+  const marker = vanMarkerOf(doc);
+  if (problem || !marker) throw new ErpWriteBlocked(`🔒 حركة المخزن دي مش مسموحة: ${problem ?? "من غير marker"}`);
+  vanTransferChecked.add(marker);
+  try {
+    return await erpInsert<{ name: string }>("Stock Entry", doc);
+  } finally {
+    vanTransferChecked.delete(marker);
+  }
+}
+// الطلب ممكن يكون وصل ERPNext (مفيش رد / timeout / 5xx): لازم ندوّر قبل ما نعيد - the request may have reached ERPNext
+export const erpOutcomeUnknown = (error: unknown) => error instanceof RetryableError;
 
 // ===== 🔒🔒 القفل الصلب: على كل الطلبات بأي يوزر (الداشبورد والمناديب) =====
 // عمره ما يلغي / يمسح / يعمل amend / يعمل submit لمستند موجود (فاتورة، دفعة، قيد، إذن تسليم، حركة مخزن، أمر بيع)، ولا يغيّر اسم عميل

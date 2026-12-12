@@ -16,13 +16,14 @@ import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
 import MyTransfers, { openCount } from "./MyTransfers";
+import MyLoads from "./MyLoads";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
 import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "transfers" | "settings" | "profile";
+type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -406,6 +407,7 @@ export default function RepApp() {
     ["profile", "👤", "بروفايلي"],
     ["new", "🧾", "فاتورة جديدة"],
     ["today", "📋", "فواتيري النهارده"],
+    ["loads", "🚚", "تحميل"],
   ];
   const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
@@ -480,7 +482,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-3 px-2">
+        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
           {tabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -538,6 +540,8 @@ export default function RepApp() {
         ) : (
           <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
+      {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
+      {tab === "loads" && <MyLoads options={options} />}
       {tab === "transfers" && (
         <MyTransfers
           options={options}
