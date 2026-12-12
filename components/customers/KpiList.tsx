@@ -8,7 +8,9 @@ import { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { normalizeArabic } from "@/lib/arabic";
 import type { CustomerRow } from "@/lib/customer-types";
+import { useShareScope } from "@/lib/share-context";
 import { fmtDate, Money, N } from "./common";
+import type { ListPrintMeta } from "./list-print";
 
 export type ListSort = "name" | "area" | "last" | "packets" | "debt";
 const SORT_LABEL: Record<ListSort, string> = { packets: "باكت الشهر", debt: "المديونية", last: "آخر شرا", name: "الاسم", area: "المنطقة" };
@@ -21,8 +23,9 @@ const STATUS_DOT: Record<CustomerRow["activity"], { cls: string; title: string }
   stopped: { cls: "bg-statusRed", title: "متوقف" },
 };
 
-export default function KpiList({ title, color, rows, defaultSort, onOpen, onClose }: {
+export default function KpiList({ title, color, rows, defaultSort, onOpen, onClose, print }: {
   title: string;
+  print?: Omit<ListPrintMeta, "extra"> & { extra?: string }; // 🖨️ طباعة القايمة - printing the list
   color: string; // لون رقم الكارت (كلاس) - the KPI color (class)
   rows: CustomerRow[];
   defaultSort: { key: ListSort; desc: boolean };
@@ -50,6 +53,24 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
       return (sort.desc ? -c : c) || a.name.localeCompare(b.name, "ar");
     });
   }, [rows, query, sort]);
+  // 🖨️ طباعة: PDF / Excel من الداتا اللي متحملة (اللي ظاهر بالبحث والترتيب) - print what is shown, from the loaded data
+  const share = useShareScope(); // لينك المشاركة: من غير تنزيل - a share link: no downloads
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printing, setPrinting] = useState<"pdf" | "xlsx" | null>(null);
+  const doPrint = async (kind: "pdf" | "xlsx") => {
+    if (!print || printing) return;
+    setPrintOpen(false);
+    setPrinting(kind);
+    try {
+      const meta: ListPrintMeta = { ...print, extra: [print.extra, query.trim() ? `بحث: ${query.trim()}` : ""].filter(Boolean).join(" · ") || undefined };
+      const mod = await import("./list-print");
+      await (kind === "pdf" ? mod.downloadListPdf(shown, meta) : mod.downloadListExcel(shown, meta));
+    } catch (e) {
+      alert(`مقدرناش نجهز الملف: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setPrinting(null);
+    }
+  };
   const pick = (key: ListSort) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: DEFAULT_DESC[key] }));
   const th = (key: ListSort, label: string, cls = "") => (
     <th className={`px-3 py-2 font-bold text-gray-400 whitespace-nowrap border-b border-cardBorder ${cls}`}>
@@ -106,10 +127,36 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
             {sort.desc ? "▼" : "▲"}
           </button>
         </label>
+        {print && !share && (
+          <div className="relative ms-auto">
+            <button
+              type="button"
+              disabled={!!printing}
+              onClick={() => setPrintOpen((o) => !o)}
+              className="flex items-center gap-1 px-3 py-1 rounded-xl border border-cardBorder text-gray-300 hover:text-white hover:bg-white/5 text-[14px] font-bold disabled:opacity-50"
+              title="اطبع / نزّل القايمة زي ما هي ظاهرة"
+            >
+              {printing ? "⏳ جاري التجهيز..." : "🖨️ طباعة"}
+            </button>
+            {printOpen && (
+              <>
+                <div className="fixed inset-0 z-[5]" onClick={() => setPrintOpen(false)} />
+                <div className="absolute top-full mt-1 end-0 z-[6] min-w-[170px] rounded-xl border border-cardBorder bg-card shadow-xl p-1 flex flex-col">
+                  <button type="button" onClick={() => void doPrint("pdf")} className="text-start px-3 py-2 rounded-lg text-[14px] font-bold text-gray-200 hover:bg-white/5">
+                    📄 PDF للطباعة
+                  </button>
+                  <button type="button" onClick={() => void doPrint("xlsx")} className="text-start px-3 py-2 rounded-lg text-[14px] font-bold text-gray-200 hover:bg-white/5">
+                    📊 Excel
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         <button
           type="button"
           onClick={onClose}
-          className="ms-auto flex items-center gap-1 px-3 py-1 rounded-xl border border-cardBorder text-gray-300 hover:text-white hover:bg-white/5 text-[14px] font-bold"
+          className={`${print && !share ? "" : "ms-auto "}flex items-center gap-1 px-3 py-1 rounded-xl border border-cardBorder text-gray-300 hover:text-white hover:bg-white/5 text-[14px] font-bold`}
           title="رجوع للعجلة"
         >
           <X size={15} /> اقفل القايمة

@@ -543,6 +543,16 @@ const LIST_SORT: Record<ListKpi, { key: ListSort; desc: boolean }> = {
   debt: { key: "debt", desc: true },
   packets: { key: "packets", desc: true },
 };
+// اسم القايمة في الطباعة واسم الملف - the list's name when printed, and in the file name
+const LIST_PRINT: Record<ListKpi, { title: string; short: string }> = {
+  total: { title: "كل العملاء", short: "الكل" },
+  month: { title: "عملاء اشتروا الشهر ده", short: "اشتروا-الشهر" },
+  new: { title: "عملاء جداد الشهر ده", short: "جداد" },
+  notActive: { title: "عملاء مش نشطين (31–60 يوم)", short: "مش-نشطين" },
+  inactive: { title: "عملاء متوقفين 60+ يوم / مشتراش", short: "متوقفين" },
+  debt: { title: "عملاء عليهم مديونية", short: "مديونية" },
+  packets: { title: "عملاء اشتروا باكت الشهر", short: "باكت-الشهر" },
+};
 type KpiDef = {
   label: string;
   color: string;
@@ -2547,6 +2557,7 @@ export default function CustomersPage() {
                   defaultSort={LIST_SORT[nav.list]}
                   onOpen={openCustomer}
                   onClose={() => go({ route: routeRep.id, seg: nav.seg }, { replace: true })}
+                  print={{ ...LIST_PRINT[nav.list], route: routeName, rep: routeRep.name, extra: nav.seg === "wholesale" ? "🏪 جملة" : nav.seg === "retail" ? "🛒 قطاعي" : undefined }}
                 />
               ) : nav.area === null && !query.trim() ? (
                 // ===== عجلة المناطق - the areas wheel =====
