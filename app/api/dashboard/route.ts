@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { cdnCache } from "@/lib/cdn-cache";
 import { getDashboardData } from "@/lib/data-source";
 import { DashboardData } from "@/lib/types";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { filterDashboard, SHARE_NO_STORE, shareScopeOf, viewerAuthError } from "@/lib/share";
 
 export const dynamic = "force-dynamic";
 // ERPNext ممكن ياخد لحد 3 محاولات × 8 ثواني - ERPNext may take up to 3 attempts × 8s
@@ -35,9 +36,14 @@ function freshData(): Promise<DashboardData> {
   return inFlight;
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // صاحب الداشبورد، أو لينك مشاركة (بيشوف نطاقه بس، ومن غير كاش CDN) - the owner, or a share link (its scope only, never CDN-cached)
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   try {
     const data = await freshData();
+    const scope = shareScopeOf(request);
+    if (scope) return NextResponse.json(filterDashboard(data, scope), { headers: SHARE_NO_STORE });
 
     return NextResponse.json(data, {
       // المتصفح دايما يسأل الـ CDN، والـ CDN بيحتفظ بالرد CACHE_SECONDS - the browser asks the CDN; the CDN keeps it CACHE_SECONDS

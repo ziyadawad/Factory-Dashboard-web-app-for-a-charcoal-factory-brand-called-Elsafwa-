@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { charityDetails, UnknownFundError } from "@/lib/charity-details";
 
@@ -11,6 +12,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // A charity fund's details: requested only when the panel opens; 30 s server cache (read-only)
 // GET /api/charity/details?fund=خزينة خارجية 1&month=2026-11   (من غير fund = كل الصناديق - no fund = all funds)
 export async function GET(request: NextRequest) {
+  // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   const params = request.nextUrl.searchParams;
   const fund = params.get("fund");
   const month = params.get("month");

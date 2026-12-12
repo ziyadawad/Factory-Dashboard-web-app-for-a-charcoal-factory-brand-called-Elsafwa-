@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { attendanceDetails, isAttendanceSection } from "@/lib/attendance-details";
 
@@ -9,6 +10,9 @@ export const maxDuration = 30;
 // An attendance section's details: requested only when the panel opens; 60 s server cache (read-only)
 // GET /api/attendance/details?section=management|production|workshop|operators|packing|daily|drivers|reps|guards[&month=YYYY-MM]
 export async function GET(request: NextRequest) {
+  // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   const section = request.nextUrl.searchParams.get("section") ?? "";
   if (!isAttendanceSection(section)) {
     return NextResponse.json({ error: "unknown section" }, { status: 404, headers: { "Cache-Control": "no-store" } });

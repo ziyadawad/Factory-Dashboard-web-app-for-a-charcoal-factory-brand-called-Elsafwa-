@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { repAttendance } from "@/lib/rep-attendance";
 
@@ -7,7 +8,10 @@ export const maxDuration = 30;
 
 // حضور المناديب النهارده (حاضر + أول بصمة) لعربية الخط - today's rep attendance (present + first punch) for the route van
 // GET /api/reps/attendance → { [repId]: { present, since } }   كاش 60 ثانية - 60 s cache
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   try {
     return NextResponse.json(await repAttendance(), { headers: cdnCache(60) });
   } catch (error) {

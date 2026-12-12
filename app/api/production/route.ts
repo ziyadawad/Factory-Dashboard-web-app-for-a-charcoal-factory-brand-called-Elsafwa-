@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { productionData } from "@/lib/production";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -11,7 +12,10 @@ const CACHE_SECONDS = dashboardConfig.production.cacheSeconds;
 
 // الإنتاج والأفران: طرحات الشهر + حالة الأفران (قراية بس، كاش production.cacheSeconds على السيرفر والـ CDN)
 // Production and kilns: this month's exits + kiln status (read-only; cached production.cacheSeconds on the server and CDN)
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   try {
     return NextResponse.json(await productionData(), {
       headers: cdnCache(CACHE_SECONDS),

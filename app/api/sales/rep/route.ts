@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { repDetails, repYear, repYearDays } from "@/lib/sales";
 
@@ -11,6 +12,9 @@ export const maxDuration = 30;
 // GET /api/sales/rep?rep=<...>&year=YYYY                           (ملخص السنة شهر بشهر - the year summary, month by month)
 // GET /api/sales/rep?rep=<...>&year=YYYY&days=1                    (كل أيام السنة، للبحث عن عميل - every day of the year, for the customer search)
 export async function GET(request: NextRequest) {
+  // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
+  const denied = viewerAuthError(request);
+  if (denied) return denied;
   const params = request.nextUrl.searchParams;
   const rep = params.get("rep") ?? "";
   const year = params.get("year");

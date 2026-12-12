@@ -1,5 +1,6 @@
 "use client";
 
+import { useShareScope } from "@/lib/share-context";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { ArrowRight, ChevronDown, ChevronLeft, Download, ExternalLink, Loader2, Users, X } from "lucide-react";
@@ -1251,6 +1252,7 @@ function EmployeeView({
   salary: EmployeeSalary | undefined;
   salaryState: SalaryState;
 }) {
+  const share = useShareScope();
   const info = (label: string, value: string | null, ltr = false) => (
     <p className="flex items-center justify-between gap-4 border-b border-cardBorder/60 py-1.5">
       <span className="text-gray-400">{label}</span>
@@ -1307,7 +1309,8 @@ function EmployeeView({
         </div>
         <div className="flex flex-col gap-4">
           <MonthCalendar person={person} openToday={openToday} />
-          <div className="self-start flex items-center gap-3">
+          {/* لينك المشاركة: من غير مرتبات ولا تحميل - a share link: no salaries, no downloads */}
+          {!share && <div className="self-start flex items-center gap-3">
             <button
               type="button"
               onClick={onToggleSalary}
@@ -1325,8 +1328,8 @@ function EmployeeView({
               loadSalaries={loadSalaries}
               className="rounded-xl px-4 py-1.5 font-bold text-[17px]"
             />
-          </div>
-          {showSalary && <SalaryCard salary={salary} state={salaryState} />}
+          </div>}
+          {showSalary && !share && <SalaryCard salary={salary} state={salaryState} />}
         </div>
       </div>
     </div>
@@ -1380,6 +1383,7 @@ function ExportButton({ url, label, tone }: { url: string; label: string; tone: 
 // لوحة تفاصيل قسم حضور: قايمة الموظفين، والضغط على اسم يفتح تفاصيله
 // An attendance section's panel: the employee list; clicking a name opens that employee
 export default function AttendanceDetailsPanel({ section, onClose }: { section: string; onClose: () => void }) {
+  const share = useShareScope(); // لينك المشاركة: حضور بس (من غير مرتبات) - a share link: attendance only (no salaries)
   // الشهر المختار مشترك مع الداشبورد وهيدر العملاء (نفس المتجر و?month=) - shared picked month (same store + ?month=)
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   const { data, error } = useSWR<AttendanceDetails>(`/api/attendance/details?section=${encodeURIComponent(section)}&month=${selectedMonth}`, fetcher, {
@@ -1447,7 +1451,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                 <span className={`${pill} bg-statusGreen/15 text-statusGreen`}>حاضر {n(data.section.present)}</span>
                 <span className={`${pill} bg-statusRed/15 text-statusRed`}>غائب {n(data.section.absent)}</span>
                 <span className={`${pill} bg-gray-500/20 text-gray-300`}>إجازة {n(data.section.leave)}</span>
-                {!person && (
+                {!person && !share && (
                   <button
                     type="button"
                     onClick={toggleSalary}
@@ -1458,7 +1462,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                     💰 المرتبات
                   </button>
                 )}
-                {!person && data.people.length > 0 && (
+                {!person && !share && data.people.length > 0 && (
                   <ReportMenu
                     people={data.people}
                     month={data.month}
@@ -1470,10 +1474,10 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                 )}
                 {/* تصدير الكشوف (بيظهر مع المرتبات بس) - sheet exports (only with the salaries on) */}
                 {/* كشف المرتبات (كل الشهريين) في لوحة "خارج البصمة" بس - the full salary sheet, only in the outside panel */}
-                {showSalary && section === "outside" && (
+                {showSalary && !share && section === "outside" && (
                   <ExportButton url={`/api/salaries/export?month=${selectedMonth}`} label="كشف المرتبات (Excel)" tone="green" />
                 )}
-                {showSalary && section === "daily" && (
+                {showSalary && !share && section === "daily" && (
                   <ExportButton url={`/api/salaries/export-daily?month=${selectedMonth}`} label="كشف اليومية (Excel)" tone="amber" />
                 )}
               </>

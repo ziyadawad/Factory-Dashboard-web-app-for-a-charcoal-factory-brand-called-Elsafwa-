@@ -6,6 +6,7 @@
 // against the invoice in ERPNext (once per transfer), ❌ = back to the rep with the reason
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useShareScope } from "@/lib/share-context";
 import { toEnglishDigits } from "@/lib/format";
 import type { RepTransfer } from "@/lib/rep-transfers";
 
@@ -41,6 +42,7 @@ export function TransfersBadge({ count, onClick, size = 15 }: { count: number; o
 }
 
 function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPhoto: (url: string) => void }) {
+  const share = useShareScope(); // لينك المشاركة: قراية بس - a share link: read-only
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState(t.submission ? String(t.submission.amount) : "");
@@ -114,7 +116,7 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
           ))}
         </div>
       )}
-      {waiting && (
+      {waiting && !share && (
         <>
           <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
             <label className="flex h-12 items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3">

@@ -18,6 +18,7 @@ import type { MonthSummary } from "@/lib/month-summary-types";
 import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
 import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
+import { useShareScope } from "@/lib/share-context";
 import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
 
@@ -72,8 +73,8 @@ type MetricState = Metric | null | undefined;
 
 const money = (v: number) => formatNumber(Math.round(v));
 
-function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
-  const needs = useMemo(() => new Set(TILES.map((t) => t.metric)), []);
+function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolean): Record<HomeMetric, MetricState> {
+  const needs = useMemo(() => new Set(tiles.map((t) => t.metric)), [tiles]);
   const needDashboard = ["attendance", "wood", "packaged", "sales", "wallets", "treasury", "charity"].some((m) => needs.has(m as HomeMetric));
   const needProduction = needs.has("production") || needs.has("productionMonth");
   const opts = { revalidateOnReconnect: true, refreshWhenOffline: true, shouldRetryOnError: true, errorRetryInterval: 20_000 };
@@ -88,7 +89,8 @@ function useHomeMetrics(active: boolean): Record<HomeMetric, MetricState> {
   // نفس مفتاح شاشة المدينين فبتفتح جاهزة - the debtors view's own key, so it opens ready
   const debt = usePolling<DebtorsData>(needs.has("debtors") ? DEBTORS_KEY : null, debtorsFetcher, REFRESH_MS, active, opts);
   // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
-  usePolling<MonthSummary>(monthSummaryKey(currentMonth()), fetchMonthSummary, REFRESH_MS, active, opts);
+  // (لينك المشاركة مفيهوش ملخص الشهر - a share link has no month summary)
+  usePolling<MonthSummary>(shared ? null : monthSummaryKey(currentMonth()), fetchMonthSummary, REFRESH_MS, active, opts);
 
   return useMemo(() => {
     // آخر داتا سليمة بتفضل ظاهرة لو التحديث فشل؛ مفيش داتا + فشل = "—" - the last good data stays; no data + error = "—"
@@ -291,14 +293,17 @@ function rowsOf(n: number): number[] {
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
-  const metrics = useSavedMetrics(useHomeMetrics(active));
-  const rows = rowsOf(TILES.length);
+  // لينك المشاركة: كروت نطاقه بس - a share link: its scope's tiles only
+  const share = useShareScope();
+  const tiles = useMemo(() => (share ? TILES.filter((t) => share.tiles.includes(t.id)) : TILES), [share]);
+  const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!share));
+  const rows = rowsOf(tiles.length);
   // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)
   let start = 0;
   return (
     <div className="lt-grid" style={{ "--rows": rows.length } as CSSProperties}>
       {rows.map((count, r) => {
-        const row = TILES.slice(start, start + count);
+        const row = tiles.slice(start, start + count);
         const first = start;
         start += count;
         return (

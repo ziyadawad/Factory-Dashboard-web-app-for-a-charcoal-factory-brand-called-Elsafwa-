@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customersData } from "@/lib/customers";
+import { shareScopeOf } from "@/lib/share";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -13,7 +14,9 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   const month = request.nextUrl.searchParams.get("month") ?? undefined;
   try {
-    return NextResponse.json(await customersData(month), { headers: NO_STORE });
+    const data = await customersData(month);
+    // لينك المشاركة: قراية بس (من غير ملاحظات بتتكتب) - a share link: read-only (no note editing)
+    return NextResponse.json(shareScopeOf(request) ? { ...data, notesEnabled: false } : data, { headers: NO_STORE });
   } catch (error) {
     console.error("[erp] customers failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "ERPNext failed" }, { status: 502, headers: NO_STORE });

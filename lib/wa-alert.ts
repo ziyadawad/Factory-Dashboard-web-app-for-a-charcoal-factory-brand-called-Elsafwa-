@@ -143,10 +143,12 @@ export function useWhatsAppAlerts({
   kilnBusy,
   playChime,
   muted = false,
+  disabled = false,
 }: {
   blocked: boolean; // لوحة تفاصيل أو شات مفتوح - a details panel or chat is open
   kilnBusy: boolean; // تنبيه طرحة شغال أو مستني - a kiln alert is on or queued
   playChime: () => void;
+  disabled?: boolean; // لينك مشاركة: مفيش تنبيهات واتساب خالص - a share link: no WhatsApp alerts at all
   muted?: boolean; // 🔕 كتم: الرسايل بتتحفظ والعدادات بتتحدث بس - muted: messages still archived, counters still update
 }): WaSpotlight {
   const mutedRef = useRef(muted);
@@ -163,7 +165,7 @@ export function useWhatsAppAlerts({
 
   // السؤال الصغير، ولو فيه جديد الرسايل نفسها - the tiny check, then the messages themselves when something is new
   useEffect(() => {
-    if (!cfg.alertEnabled || !visible) return;
+    if (disabled || !cfg.alertEnabled || !visible) return;
     let stopped = false;
     const check = async () => {
       try {
@@ -202,7 +204,7 @@ export function useWhatsAppAlerts({
       stopped = true;
       clearInterval(timer);
     };
-  }, [visible]);
+  }, [visible, disabled]);
 
   // الكتم بيشيل أي كارت ظاهر أو مستني على طول - muting clears any card on screen or queued at once
   useEffect(() => {
