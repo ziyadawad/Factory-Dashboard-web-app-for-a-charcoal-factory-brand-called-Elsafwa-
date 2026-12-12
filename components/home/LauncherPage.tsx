@@ -18,7 +18,7 @@ import type { MonthSummary } from "@/lib/month-summary-types";
 import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
 import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
-import { useShareScope } from "@/lib/share-context";
+import { useShareHref, useShareScope } from "@/lib/share-context";
 import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
 
@@ -254,6 +254,7 @@ export function PressCard({
 
 // ===== الكارت - a tile =====
 function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
+  const shareHref = useShareHref();
   let number;
   if (tile.metric === "none") {
     number = <span className="lt-sub">{tile.newTab ? "بيفتح في تاب جديد ↗" : ""}</span>;
@@ -274,7 +275,7 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
   }
 
   return (
-    <PressCard color={tile.color} index={index} href={tile.href} newTab={tile.newTab} onActivate={() => onOpen(tile)}>
+    <PressCard color={tile.color} index={index} href={shareHref(tile.href)} newTab={tile.newTab} onActivate={() => onOpen(tile)}>
       <span className="lt-art">
         <TileArt art={tile.art} />
       </span>

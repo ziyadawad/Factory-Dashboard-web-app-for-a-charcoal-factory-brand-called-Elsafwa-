@@ -77,18 +77,26 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
 // /api/customers/export)
 const PREFIX_APIS = new Set(["/api/suppliers", "/api/sales/transfers", "/api/kiln-status"]);
 
-export const SHARE_TOKEN_COOKIE = "share-token";
-export const SHARE_PATH = "/v/";
-export const MIN_TOKEN_LENGTH = 32;
+// لينك المشاركة: /link/<النطاق>-<12 حرف عشوائي على الأقل> (اللينكات في متغير البيئة SHARE_LINKS بس: JSON لينك → نطاق)
+// A share link: /link/<scope>-<at least 12 random characters> (links live only in the SHARE_LINKS env var: JSON link → scope)
+export const SHARE_PATH = "/link/";
+export const LEGACY_SHARE_PATH = "/v/"; // اللينكات القديمة: "اللينك ده مش شغال" - the old links: "اللينك ده مش شغال"
+export const LEGACY_SHARE_COOKIE = "share-token"; // كوكي اللينكات القديمة: بيتمسح ومبيتقريش - the old links' cookie: deleted, never read
+// الهيدر اللي الـ middleware بيبعت فيه اللينك للصفحة / الـ API بعد ما يفحصه (والسيرفر بيفحصه تاني)
+// The header the middleware passes the link in to the page / API after checking it (the server checks it again)
+export const SHARE_HEADER = "x-share-link";
+export const MIN_RANDOM_LENGTH = 12;
+const TOKEN_SHAPE = new RegExp(`^(attendance|operations|sales|money)-[A-Za-z0-9]{${MIN_RANDOM_LENGTH},64}$`);
 
-// SHARE_LINKS → token → scope (التوكنات القصيرة أو النطاقات الغلط بتتشال) - short tokens / unknown scopes are dropped
+// اللينكات من متغير البيئة (لينك غلط الشكل أو نطاقه مش زي أوله بيتشال) - the links from the env var (malformed or
+// with a scope that doesn't match its prefix are dropped)
 export function shareLinks(raw = process.env.SHARE_LINKS): Map<string, ShareScopeId> {
   const out = new Map<string, ShareScopeId>();
   if (!raw) return out;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [token, scope] of Object.entries(parsed)) {
-      if (token.length >= MIN_TOKEN_LENGTH && /^[A-Za-z0-9_-]+$/.test(token) && typeof scope === "string" && scope in SHARE_SCOPES) {
+      if (typeof scope === "string" && scope in SHARE_SCOPES && TOKEN_SHAPE.test(token) && token.startsWith(`${scope}-`)) {
         out.set(token, scope as ShareScopeId);
       }
     }
@@ -98,7 +106,6 @@ export function shareLinks(raw = process.env.SHARE_LINKS): Map<string, ShareScop
   return out;
 }
 
-// مقارنة بوقت ثابت (من غير crypto عشان الـ Edge) - constant-time compare (no crypto, for the Edge)
 function sameString(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -107,7 +114,7 @@ function sameString(a: string, b: string): boolean {
 }
 
 export function scopeOfToken(token: string | undefined | null): ShareScopeId | null {
-  if (!token || token.length < MIN_TOKEN_LENGTH) return null;
+  if (!token || !TOKEN_SHAPE.test(token)) return null;
   let found: ShareScopeId | null = null;
   shareLinks().forEach((scope, known) => {
     if (sameString(known, token)) found = scope;
@@ -130,3 +137,11 @@ export function shareApiAllowed(scope: ShareScopeId, pathname: string, method: s
 
 // صفحة الداشبورد مسموحة للنطاق؟ (home دايما) - is this dashboard page allowed for the scope? (home always)
 export const sharePageAllowed = (scope: ShareScopeId, page: string) => page === "home" || SHARE_SCOPES[scope].pages.includes(page);
+
+// رابط جوه لينك المشاركة: "/" و"/?page=…" و"/customers…" ← تحت /link/<اللينك> - a path inside a share link
+export function shareUrl(base: string, path: string): string {
+  if (!path.startsWith("/") || path.startsWith("//")) return path;
+  if (path === "/") return base;
+  if (path.startsWith("/?")) return `${base}${path.slice(1)}`;
+  return `${base}${path}`;
+}

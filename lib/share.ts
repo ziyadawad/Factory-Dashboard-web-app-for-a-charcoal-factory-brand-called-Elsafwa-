@@ -2,9 +2,9 @@
 // Share links on the server: who the visitor is (the dashboard owner or a scoped link), whether this API is allowed, and
 // filtering /api/dashboard down to the scope
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
 import { DashboardData } from "./types";
-import { scopeOfToken, SHARE_TOKEN_COOKIE, shareApiAllowed, ShareScopeId } from "./share-scopes";
+import { scopeOfToken, SHARE_HEADER, SHARE_PATH, shareApiAllowed, ShareScopeId } from "./share-scopes";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
 
@@ -14,17 +14,20 @@ export function ownerSession(value: string | undefined): boolean {
   return !!password && value === password;
 }
 
-// النطاق: لينك سليم ومن غير دخول الداشبورد (الدخول العادي بيكسب دايما) - the scope: a valid link without the dashboard login
+// النطاق: الطلب جه من /link/<اللينك> (الـ middleware حطه في SHARE_HEADER) واللينك لسه سليم (بيتفحص تاني هنا). دخول
+// الداشبورد العادي ملوش أي دور هنا: على لينك المشاركة النطاق بس
+// The scope: the request came through /link/<link> (the middleware put it in SHARE_HEADER) and the link is still valid
+// (checked again here). The normal dashboard login plays no part: on a share link, the scope only
 export function shareScopeOf(request: NextRequest): ShareScopeId | null {
-  if (ownerSession(request.cookies.get("dashboard-session")?.value)) return null;
-  return scopeOfToken(request.cookies.get(SHARE_TOKEN_COOKIE)?.value);
+  return scopeOfToken(request.headers.get(SHARE_HEADER));
 }
 
-// نفس الحاجة للصفحات (server components) - the same for pages (server components)
-export async function pageShareScope(): Promise<ShareScopeId | null> {
-  const store = await cookies();
-  if (ownerSession(store.get("dashboard-session")?.value)) return null;
-  return scopeOfToken(store.get(SHARE_TOKEN_COOKIE)?.value);
+// نفس الحاجة للصفحات (server components): النطاق + أول المسار (/link/<اللينك>) - the same for pages: the scope + the base path
+export type PageShare = { scope: ShareScopeId; base: string };
+export async function pageShare(): Promise<PageShare | null> {
+  const token = (await headers()).get(SHARE_HEADER);
+  const scope = scopeOfToken(token);
+  return scope && token ? { scope, base: `${SHARE_PATH}${token}` } : null;
 }
 
 // "none" = مش زائر لينك (القواعد العادية)، "allow" = لينك والـ API ده في نطاقه، "deny" = لينك والـ API برّه نطاقه
@@ -32,7 +35,11 @@ export async function pageShareScope(): Promise<ShareScopeId | null> {
 export function shareDecision(request: NextRequest): "none" | "allow" | "deny" {
   const scope = shareScopeOf(request);
   if (!scope) return "none";
-  return shareApiAllowed(scope, request.nextUrl.pathname, request.method, request.nextUrl.searchParams) ? "allow" : "deny";
+  // بعد الـ rewrite الـ route ممكن يشوف المسار الأصلي (/link/<اللينك>/api/...): المسار الحقيقي من غير أوله
+  // After the rewrite the route may see the original path (/link/<link>/api/...): the real path without that prefix
+  let path = request.nextUrl.pathname;
+  if (path.startsWith(SHARE_PATH)) path = path.slice(SHARE_PATH.length).replace(/^[^/]*/, "");
+  return shareApiAllowed(scope, path, request.method, request.nextUrl.searchParams) ? "allow" : "deny";
 }
 
 export const shareDenied = () => NextResponse.json({ error: "اللينك ده مش مسموحله بالصفحة دي" }, { status: 403, headers: NO_STORE });

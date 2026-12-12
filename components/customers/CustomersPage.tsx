@@ -7,7 +7,7 @@
 // for all / areas / data quality / insights + the unsettled customers. A route opens its page (areas and customers),
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
-import { useShareScope } from "@/lib/share-context";
+import { useShareHref, useShareScope } from "@/lib/share-context";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
 import Link from "next/link";
@@ -1192,6 +1192,7 @@ function CustomersSkeleton() {
 }
 
 export default function CustomersPage() {
+  const shareHref = useShareHref(); // لينك مشاركة: الروابط تحت /link/<اللينك> - a share link: links under /link/<link>
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   // داتا كل شهر في كاش SWR بمفتاح الشهر؛ وقت تغيير الشهر الداتا اللي قبلها بتفضل ظاهرة بشيمر لحد ما الجديدة توصل
   // Each month's data is cached in SWR keyed by month; on a switch the previous data stays on screen (shimmer) until it lands
@@ -2096,7 +2097,7 @@ export default function CustomersPage() {
         <div className="shrink-0 flex items-center gap-3">
           {/* رجوع جوه الأبلكيشن (من غير تحميل الصفحة من الأول، وملء الشاشة بيفضل) - in-app back (no reload, fullscreen stays) */}
           <Link
-            href="/?page=sales"
+            href={shareHref("/?page=sales")}
             prefetch
             className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-xl border border-cardBorder bg-card text-gray-300 hover:text-white hover:bg-cardBorder text-[14px] font-bold"
             title="رجوع لصفحة مبيعات المناديب"

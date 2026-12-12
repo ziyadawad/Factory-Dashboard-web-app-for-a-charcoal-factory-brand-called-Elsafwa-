@@ -48,7 +48,7 @@ import DebtorsView from "@/components/home/DebtorsView";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
-import { sharePageAllowed, type ShareScopeId } from "@/lib/share-scopes";
+import { sharePageAllowed, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
 import { ShareScopeProvider } from "@/lib/share-context";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
@@ -122,7 +122,11 @@ function pageSet(share: ShareScopeId | null) {
   return { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl };
 }
 
-export default function Dashboard({ share = null }: { share?: ShareScopeId | null }) {
+export default function Dashboard({ share: shareInfo = null }: { share?: { scope: ShareScopeId; base: string } | null }) {
+  // لينك مشاركة: النطاق، وكل رابط داخلي بيفضل تحت /link/<اللينك> - a share link: its scope; internal links stay under /link/<link>
+  const share = shareInfo?.scope ?? null;
+  const shareBase = shareInfo?.base ?? null;
+  const inShare = useCallback((path: string) => (shareBase ? shareUrl(shareBase, path) : path), [shareBase]);
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(share), [share]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
   const [pageIndex, setPageIndex] = useState(0);
@@ -516,7 +520,7 @@ export default function Dashboard({ share = null }: { share?: ShareScopeId | nul
         if (url.pathname !== "/") {
           // صفحة تانية في الأبلكيشن (العملاء): الهيدر بتاعها بيعرف من العلامة - another route (customers): its header reads the mark
           setLaunchMark();
-          router.push(tile.href);
+          router.push(inShare(tile.href));
           return;
         }
         // لينك الفلوس: الخزنة بتتفتح لوحة فوق صفحة البداية (صفحة الحضور مش في نطاقه)
@@ -536,7 +540,7 @@ export default function Dashboard({ share = null }: { share?: ShareScopeId | nul
         setLaunch(Date.now());
       }, 170);
     },
-    [changePage, router, PAGES, share]
+    [changePage, router, PAGES, share, inShare]
   );
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
@@ -994,7 +998,7 @@ export default function Dashboard({ share = null }: { share?: ShareScopeId | nul
                 {!share && <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} />}
                 {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
                 <Link
-                  href={`/customers?month=${selectedMonth}`}
+                  href={inShare(`/customers?month=${selectedMonth}`)}
                   prefetch
                   className="px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
                   title="قاعدة بيانات العملاء بالمندوب والمنطقة"
@@ -1146,5 +1150,5 @@ export default function Dashboard({ share = null }: { share?: ShareScopeId | nul
     </div>
   );
 
-  return <ShareScopeProvider scope={share}>{fit.scale ? <div className="fixed inset-0 overflow-hidden bg-background">{dashboard}</div> : dashboard}</ShareScopeProvider>;
+  return <ShareScopeProvider share={shareInfo}>{fit.scale ? <div className="fixed inset-0 overflow-hidden bg-background">{dashboard}</div> : dashboard}</ShareScopeProvider>;
 }

@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { scopeOfToken, SHARE_PATH, SHARE_SCOPES, SHARE_TOKEN_COOKIE, shareApiAllowed, sharePageAllowed, type ShareScopeId } from "./lib/share-scopes";
+import {
+  LEGACY_SHARE_COOKIE,
+  LEGACY_SHARE_PATH,
+  scopeOfToken,
+  SHARE_HEADER,
+  SHARE_PATH,
+  SHARE_SCOPES,
+  shareApiAllowed,
+  sharePageAllowed,
+} from "./lib/share-scopes";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -27,7 +36,7 @@ function redirectTo(request: NextRequest, path: string): NextResponse {
   return new NextResponse(null, { status: 307, headers: { Location: publicUrl(request, path) } });
 }
 
-// ===== 🔗 لينكات المشاركة (/v/<token>) - share links =====
+// ===== 🔗 لينكات المشاركة (/link/<النطاق>-<عشوائي>) - share links =====
 // صفحات / APIs بالشكل القديم للـ matcher (اللي كانت برّه الـ middleware بتفضل زي ما هي لأي حد مش زائر لينك)
 // The old matcher's shape: paths it skipped stay untouched for anyone who isn't a link visitor
 const PROTECTED_PAGE = /^\/(?!api|login|operator|rep|prices|products|brand|_next\/static|_next\/image|favicon.ico)/;
@@ -49,42 +58,78 @@ const VIEWER_APIS = [
   "/api/stock/details",
 ];
 const isViewerApi = (path: string) => VIEWER_APIS.some((api) => path === api || path.startsWith(`${api}/`));
-const SHARE_COOKIE_DAYS = 400;
-
 function jsonError(status: number, error: string): NextResponse {
   return NextResponse.json({ error }, { status, headers: { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" } });
 }
 
-// زائر لينك: صفحات نطاقه بس (وأي حاجة تانية ← صفحة البداية بتاعته)، وAPIs نطاقه بس (GET، وغير كده 403)
-// A link visitor: its scope's pages only (anything else → its launcher), its scope's APIs only (GET; anything else 403)
-function scopedResponse(request: NextRequest, scope: ShareScopeId): NextResponse {
-  const { pathname, searchParams } = request.nextUrl;
+// الطلب من غير أي هيدر لينك جاي من برّه (اللينك بيتحط هنا بس بعد الفحص) - the request without any outside share header
+// (the link is set here only, after the check)
+function cleanHeaders(request: NextRequest): Headers {
+  const headers = new Headers(request.headers);
+  headers.delete(SHARE_HEADER);
+  return headers;
+}
+function pass(request: NextRequest): NextResponse {
+  const response = NextResponse.next({ request: { headers: cleanHeaders(request) } });
+  // كوكي اللينكات القديمة ملوش لازمة: بيتمسح - the old links' cookie is useless: deleted
+  if (request.cookies.has(LEGACY_SHARE_COOKIE)) response.cookies.delete(LEGACY_SHARE_COOKIE);
+  return response;
+}
+function invalidLink(request: NextRequest): NextResponse {
+  const response = NextResponse.rewrite(new URL("/share-invalid", request.url), { status: 404, request: { headers: cleanHeaders(request) } });
+  if (request.cookies.has(LEGACY_SHARE_COOKIE)) response.cookies.delete(LEGACY_SHARE_COOKIE);
+  return response;
+}
+
+// /link/<اللينك>/<الباقي>: اللينك بيتفحص مع كل طلب (صفحة أو API)، ودخول الداشبورد العادي متجاهَل خالص. صفحات نطاقه بس
+// (وأي حاجة تانية ← صفحة البداية بتاعته)، وAPIs نطاقه بس (GET، وغير كده 403). الطلب بيتحول للمسار الحقيقي ومعاه اللينك في
+// SHARE_HEADER (والسيرفر بيفحصه تاني)
+// /link/<link>/<rest>: the link is checked on every request (page or API) and the normal dashboard login is ignored
+// entirely. Its scope's pages only (anything else → its launcher), its scope's APIs only (GET; anything else 403). The
+// request is rewritten to the real path with the link in SHARE_HEADER (and the server checks it again)
+function shareRequest(request: NextRequest): NextResponse {
+  const rest0 = request.nextUrl.pathname.slice(SHARE_PATH.length);
+  const slash = rest0.indexOf("/");
+  const token = decodeURIComponent(slash < 0 ? rest0 : rest0.slice(0, slash));
+  const rest = slash < 0 ? "" : rest0.slice(slash);
+  const scope = scopeOfToken(token);
+  if (!scope) return invalidLink(request);
+  const base = `${SHARE_PATH}${token}`;
   const def = SHARE_SCOPES[scope];
-  if (pathname.startsWith("/api/")) {
-    if (pathname === "/api/auth/login") return NextResponse.next(); // الدخول بالباسورد متاح دايما - the password login stays available
-    if (!shareApiAllowed(scope, pathname, request.method, searchParams)) return jsonError(403, "اللينك ده مش مسموحله بالبيانات دي");
-    // /api/dashboard متصفّي بالنطاق: مسار كاش لوحده عشان الـ CDN ميخلطش بينه وبين الكامل
-    // /api/dashboard is filtered by scope: its own cache key so the CDN never mixes it with the full response
-    if (pathname === "/api/dashboard" && searchParams.get("share") !== scope) {
-      const url = request.nextUrl.clone();
-      url.searchParams.set("share", scope);
-      return NextResponse.rewrite(url);
-    }
-    return NextResponse.next();
+  const { searchParams } = request.nextUrl;
+  const headers = cleanHeaders(request);
+  headers.set(SHARE_HEADER, token);
+  const rewrite = (path: string, query: URLSearchParams) => {
+    const url = request.nextUrl.clone();
+    url.pathname = path;
+    url.search = query.toString();
+    const response = NextResponse.rewrite(url, { request: { headers } });
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Referrer-Policy", "no-referrer"); // اللينك ميتسربش لمواقع تانية - the link never leaks to other sites
+    if (request.cookies.has(LEGACY_SHARE_COOKIE)) response.cookies.delete(LEGACY_SHARE_COOKIE);
+    return response;
+  };
+  const home = () => redirectTo(request, `${base}?page=home`);
+
+  if (rest.startsWith("/api/")) {
+    if (!shareApiAllowed(scope, rest, request.method, searchParams)) return jsonError(403, "اللينك ده مش مسموحله بالبيانات دي");
+    const query = new URLSearchParams(searchParams);
+    // /api/dashboard متصفّي بالنطاق: مسار كاش لوحده - /api/dashboard is filtered by scope: its own cache key
+    if (rest === "/api/dashboard") query.set("share", scope);
+    return rewrite(rest, query);
   }
-  // ملفات ثابتة (صور، خطوط، أيقونات) وصفحة الدخول - static files (images, fonts, icons) and the login page
-  if (/\.[a-z0-9]+$/i.test(pathname) || pathname === "/login" || pathname === "/share-invalid") return NextResponse.next();
-  const home = () => redirectTo(request, "/?page=home");
-  if (pathname === "/home") return home();
-  if (def.routes.includes(pathname)) return NextResponse.next();
-  if (pathname !== "/") return home();
-  const page = searchParams.get("page");
-  const view = searchParams.get("view");
-  const open = searchParams.get("open");
-  if (page && !sharePageAllowed(scope, page)) return home();
-  if (view && !def.views.includes(view)) return home();
-  if (open && !(open === "treasury" && def.treasury)) return home();
-  return NextResponse.next();
+  if (rest === "" || rest === "/") {
+    const page = searchParams.get("page");
+    const view = searchParams.get("view");
+    const open = searchParams.get("open");
+    if (!page && !view && !open) return home();
+    if (page && !sharePageAllowed(scope, page)) return home();
+    if (view && !def.views.includes(view)) return home();
+    if (open && !(open === "treasury" && def.treasury)) return home();
+    return rewrite("/", searchParams);
+  }
+  if (def.routes.includes(rest)) return rewrite(rest, searchParams);
+  return home();
 }
 
 export function middleware(request: NextRequest) {
@@ -92,48 +137,30 @@ export function middleware(request: NextRequest) {
   const password = process.env.DASHBOARD_PASSWORD;
   const owner = !!password && request.cookies.get("dashboard-session")?.value === password;
 
-  // /v/<token>: لينك سليم = كوكي httpOnly بالنطاق ← صفحة البداية بتاعته؛ غلط أو اتشال = "اللينك ده مش شغال"
-  // /v/<token>: a valid link = an httpOnly cookie for its scope → its launcher; invalid or removed = "اللينك ده مش شغال"
-  if (pathname.startsWith(SHARE_PATH)) {
-    const token = decodeURIComponent(pathname.slice(SHARE_PATH.length).split("/")[0] ?? "");
-    if (!scopeOfToken(token)) {
-      const response = NextResponse.rewrite(new URL("/share-invalid", request.url), { status: 404 });
-      response.cookies.delete(SHARE_TOKEN_COOKIE);
-      return response;
-    }
-    const response = redirectTo(request, "/?page=home");
-    response.cookies.set(SHARE_TOKEN_COOKIE, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: SHARE_COOKIE_DAYS * 86_400,
-      path: "/",
-    });
-    return response;
-  }
-
-  // دخول الداشبورد العادي بيكسب دايما - the normal dashboard login always wins
-  const scope = owner ? null : scopeOfToken(request.cookies.get(SHARE_TOKEN_COOKIE)?.value);
-  if (scope) return scopedResponse(request, scope);
+  if (pathname.startsWith(SHARE_PATH)) return shareRequest(request);
+  // اللينكات القديمة (/v/…) خلاص: "اللينك ده مش شغال" - the old links (/v/…) are gone: "اللينك ده مش شغال"
+  if (pathname === LEGACY_SHARE_PATH.slice(0, -1) || pathname.startsWith(LEGACY_SHARE_PATH)) return invalidLink(request);
 
   if (pathname.startsWith("/api/")) {
     if (password && !owner && isViewerApi(pathname)) return jsonError(401, "login required");
-    return NextResponse.next();
+    return pass(request);
   }
-  if (pathname === "/share-invalid") return NextResponse.next();
+  // ملفات public الثابتة (اللوجو، الأيقونات، الأصوات): صفحات لينكات المشاركة وصفحة الدخول محتاجينها من غير دخول
+  // Static public files (logo, icons, sounds): share-link pages and the login page need them without a login
+  if (pathname === "/share-invalid" || /\.[a-z0-9]+$/i.test(pathname)) return pass(request);
   // اللي كان برّه الـ matcher القديم بيفضل زي ما هو - whatever the old matcher skipped stays as it was
-  if (!PROTECTED_PAGE.test(pathname)) return NextResponse.next();
+  if (!PROTECTED_PAGE.test(pathname)) return pass(request);
 
   const sessionCookie = request.cookies.get("dashboard-session");
 
   // If no password is set, allow access (development mode)
   if (!password) {
-    return NextResponse.next();
+    return pass(request);
   }
 
   // Check if user is authenticated
   if (sessionCookie?.value === password) {
-    return NextResponse.next();
+    return pass(request);
   }
 
   // Redirect to login page if not authenticated (on the host the browser used, not the internal one)
@@ -144,7 +171,7 @@ export const config = {
   // operator = شاشة الأوبريتر ليها رقم سري لوحدها (OPERATOR_PIN) - the operator screen has its own PIN
   // rep = تطبيق فواتير المناديب، رقم سري لكل مندوب (REP_PINS)، و rep-sw.js والصور بتاعته - the rep app (REP_PINS) and its files
   // كل حاجة ما عدا ملفات Next الثابتة: الـ middleware نفسه بيسيب اللي كان القديم سايبه (PROTECTED_PAGE)، وبيفحص /api
-  // و/v/ عشان لينكات المشاركة - everything but Next's static files: the middleware itself skips what the old matcher
-  // skipped (PROTECTED_PAGE) and checks /api and /v/ for the share links
+  // و/link/ عشان لينكات المشاركة - everything but Next's static files: the middleware itself skips what the old matcher
+  // skipped (PROTECTED_PAGE) and checks /api and /link/ for the share links
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
 import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
+import { useShareHref } from "@/lib/share-context";
 import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
 import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -113,6 +114,7 @@ function toggleFullscreen() {
 }
 
 export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome }: HeaderProps) {
+  const shareHref = useShareHref(); // لينك مشاركة: 🏠 بيفضل تحت /link/<اللينك> - a share link: 🏠 stays under /link/<link>
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
@@ -365,11 +367,11 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             seconds={markedLaunch ? RETURN_SECONDS : undefined}
             onHome={() => {
               clearLaunchMark();
-              router.push(HOME_URL);
+              router.push(shareHref(HOME_URL));
             }}
           />
         ) : (
-          <HomeReturnButton key="plain" onHome={onHome ?? (() => router.push(HOME_URL))} />
+          <HomeReturnButton key="plain" onHome={onHome ?? (() => router.push(shareHref(HOME_URL)))} />
         )}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}

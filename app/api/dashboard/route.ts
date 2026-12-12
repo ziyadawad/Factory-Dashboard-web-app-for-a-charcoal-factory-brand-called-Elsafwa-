@@ -44,6 +44,9 @@ export async function GET(request: NextRequest) {
     const data = await freshData();
     const scope = shareScopeOf(request);
     if (scope) return NextResponse.json(filterDashboard(data, scope), { headers: SHARE_NO_STORE });
+    // ?share= مسار كاش لينكات المشاركة بس: من غير لينك ميتكيّش أبدا (عشان الـ CDN ميديش رد كامل لينك)
+    // ?share= is the share links' cache key only: without a link it is never cached (so the CDN can't serve a link the full response)
+    if (request.nextUrl.searchParams.has("share")) return NextResponse.json(data, { headers: SHARE_NO_STORE });
 
     return NextResponse.json(data, {
       // المتصفح دايما يسأل الـ CDN، والـ CDN بيحتفظ بالرد CACHE_SECONDS - the browser asks the CDN; the CDN keeps it CACHE_SECONDS
