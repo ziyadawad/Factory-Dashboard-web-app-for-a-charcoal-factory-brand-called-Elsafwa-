@@ -8,6 +8,7 @@ import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
 import { useIdleClose } from "@/lib/useIdleClose";
 import { monthName } from "./SalesCommon";
 import DuplicatesTab from "./DuplicatesTab";
+import { SearchPick, TreasurySearchAnalysis, TreasurySearchBox } from "./TreasurySearch";
 
 // لوحة تفاصيل حساب مشتركة: كارت الخزنة (الرئيسية) وكروت المحافظ (الخزن والمحافظ)
 // Shared account details panel: the treasury card (main page) and the wallet cards (wallets page)
@@ -349,7 +350,16 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
   // تاب "⚠ عمليات مكررة" (الخزنة بس) - the duplicates tab (treasury only)
   const [showDups, setShowDups] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  useIdleClose(onClose);
+  // 🔍 نتيجة بحث مفتوحة = شاشة التحليل مكان الحركات (Esc / الخمول يرجّع للحركات الأول) - an open search result = the
+  // analysis view instead of the movements (Esc / idle goes back to the movements first)
+  const [picked, setPicked] = useState<SearchPick | null>(null);
+  useIdleClose(() => {
+    if (picked) {
+      setPicked(null);
+      return false;
+    }
+    onClose();
+  });
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -456,6 +466,10 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
           </div>
         </div>
 
+        {picked && <TreasurySearchAnalysis accountNumber={accountNumber} pick={picked} onBack={() => setPicked(null)} />}
+
+        {!picked && (
+          <>
         {/* آخر تسجيل وأزرار المدى (أو تابات الشهور) - the last entry and the range buttons (or month tabs) */}
         {data && (
           <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder">
@@ -547,6 +561,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                   {x.label}
                 </button>
               ))}
+              <TreasurySearchBox onPick={setPicked} />
             </div>
           </div>
         )}
@@ -660,6 +675,8 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
             </table>
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -77,7 +77,7 @@ function cairoEpoch(text: string): number {
 
 // رقم الحساب ← اسمه الكامل في ERPNext (شركة wallets.company) - account number -> full ERPNext name
 const resolved = new Map<string, string>();
-async function accountName(accountNumber: string): Promise<string> {
+export async function accountName(accountNumber: string): Promise<string> {
   const known = resolved.get(accountNumber);
   if (known) return known;
   const rows = await getList<{ name: string }>("Account", {

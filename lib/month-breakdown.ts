@@ -240,7 +240,7 @@ const VOUCHER_LABEL: Record<string, string> = {
   "Expense Claim": "مطالبات مصروفات",
 };
 const norm = (s: string) => s.replace(/[ىي]/g, "ي").replace(/[ةه]/g, "ه").replace(/[أإآ]/g, "ا");
-function vehicleOf(text: string): string | null {
+export function vehicleOf(text: string): string | null {
   const t = norm(text);
   const found = new Set<string>();
   for (const m of Array.from(t.matchAll(/سو?زوكي\s*(\d+)((?:\s*(?:و|،|,|-)\s*\d+)*)/g))) {

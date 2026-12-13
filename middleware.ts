@@ -49,6 +49,7 @@ const VIEWER_APIS = [
   "/api/production",
   "/api/activity",
   "/api/account/details",
+  "/api/account/search",
   "/api/attendance/details",
   "/api/charity/details",
   "/api/duplicates",

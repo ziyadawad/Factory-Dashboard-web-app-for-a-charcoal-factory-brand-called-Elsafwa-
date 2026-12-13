@@ -1,7 +1,7 @@
 // شكل تقارير الحضور والمرتبات (نفس الشكل للـ PDF في المتصفح وللـ Excel على السيرفر) - من غير imports سيرفر
 // The attendance / salary report model (one shape for the browser PDF and the server Excel) - no server imports
 
-export type ReportKind = "day" | "overtime" | "daily" | "salaries" | "employee";
+export type ReportKind = "day" | "overtime" | "daily" | "salaries" | "employee" | "treasury";
 
 // نفس أنواع أعمدة excel-sheet.ts - the same column kinds as excel-sheet.ts
 export type ColKind = "index" | "text" | "name" | "code" | "money" | "count" | "deduct" | "plus" | "final" | "grand" | "sign" | "mark";

@@ -75,7 +75,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: ["debtors"],
     treasury: true,
-    apis: ["/api/dashboard", "/api/account/details", "/api/charity/details", "/api/debtors", "/api/duplicates"],
+    apis: ["/api/dashboard", "/api/account/details", "/api/account/search", "/api/charity/details", "/api/debtors", "/api/duplicates"],
   },
 };
 
