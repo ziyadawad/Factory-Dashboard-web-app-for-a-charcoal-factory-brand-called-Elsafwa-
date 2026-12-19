@@ -42,7 +42,7 @@ const DESCRIPTION = `أسعار فحم مصنع الصفوة: ${PRODUCTS.map((p)
 const SHARE_IMAGE = { url: "/rep/icon-512.png", width: 512, height: 512, alt: COMPANY };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(cfg.url),
+  metadataBase: new URL(new URL(cfg.url).origin), // the origin only: a path here would be prepended to the image URL
   title: TITLE,
   description: DESCRIPTION,
   robots: { index: true, follow: true },
