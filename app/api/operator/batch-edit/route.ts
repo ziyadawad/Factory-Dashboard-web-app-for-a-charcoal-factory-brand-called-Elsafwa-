@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
-import { clientIp, operatorAuthError } from "@/lib/operator-auth";
+import { clientIp } from "@/lib/login-limit";
+import { operatorAuthError } from "@/lib/operator-auth";
 import { OperatorError } from "@/lib/operator";
 import { batchEditHistory, saveBatchEdit } from "@/lib/batch-edit";
 import { OperatorBatchEditRequest } from "@/lib/types";

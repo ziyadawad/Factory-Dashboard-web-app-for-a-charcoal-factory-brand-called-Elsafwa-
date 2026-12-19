@@ -26,7 +26,7 @@ export default function VanNowBox({ van, after, afterLabel }: { van: VanNow; aft
           الإجمالي <b className="font-numbers text-[22px] text-brandOrange">{n0(van.total)}</b> باكو
           {changed && (
             <>
-              <span className="text-gray-500"> ← {afterLabel} </span>
+              <span className="text-gray-400"> ← {afterLabel} </span>
               <b className="font-numbers text-[22px] text-statusGreen">{n0(afterTotal)}</b>
             </>
           )}
@@ -43,7 +43,7 @@ export default function VanNowBox({ van, after, afterLabel }: { van: VanNow; aft
                 {toEnglishDigits(nameOf(code))} <b className="font-numbers text-white">{n0(now(code))}</b>
                 {a !== undefined && a !== now(code) && (
                   <>
-                    <span className="text-gray-500"> ← </span>
+                    <span className="text-gray-400"> ← </span>
                     <b className="font-numbers text-statusGreen">{n0(a)}</b>
                   </>
                 )}

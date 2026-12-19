@@ -151,7 +151,7 @@ function CustomerPicker({
         <span className="block truncate text-[18px] font-bold text-white">{c.name}</span>
         {/* المنطقة / العنوان تحت الاسم - the area / address under the name */}
         {(c.address || c.area) && <span className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
-        {c.phone && <span dir="ltr" className="block text-[14px] font-numbers text-gray-500 text-end">{c.phone}</span>}
+        {c.phone && <span dir="ltr" className="block text-[14px] font-numbers text-gray-400 text-end">{c.phone}</span>}
       </span>
     </button>
   );
@@ -174,14 +174,14 @@ function CustomerPicker({
         </button>
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pb-4">
           {q.trim() ? (
-            found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-500">مفيش عميل بالاسم ده</p>
+            found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
           ) : (
             <>
               {recent.length > 0 && <p className="text-[14px] font-bold text-gray-400">عملائك الأخيرين</p>}
               {recent.map((c) => (
                 <Row key={c.id} c={c} />
               ))}
-              <p className="pt-2 text-[14px] text-gray-500">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>
+              <p className="pt-2 text-[14px] text-gray-400">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>
             </>
           )}
         </div>
@@ -217,7 +217,7 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
             ) : (
               <>
                 <b className="font-numbers text-brandOrange">{money(p.rate)}</b> ج.م
-                <span className="text-gray-500"> · في العربية </span>
+                <span className="text-gray-400"> · في العربية </span>
                 <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
               </>
             )}
@@ -326,7 +326,7 @@ export default function InvoiceForm({
 
       {notice && <p className="rounded-2xl border border-statusAmber/50 bg-statusAmber/10 px-4 py-2 text-[14px] font-bold text-statusAmber">⚠ {notice}</p>}
       {/* الأصناف بأقسامها - the items by section */}
-      {options.products.length === 0 && <p className="py-6 text-center text-gray-500">مفيش أصناف</p>}
+      {options.products.length === 0 && <p className="py-6 text-center text-gray-400">مفيش أصناف</p>}
       {sections
         .filter((sec) => sec.items.length > 0)
         .map((sec) => (
@@ -335,7 +335,7 @@ export default function InvoiceForm({
               // اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - shrinks a bit on narrow phones only, to stay one line
               <h3 className={`pt-1 font-extrabold text-brandOrange ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
                 {sec.title}
-                {sec.note && <span className="text-[0.72em] font-bold opacity-70"> {sec.note}</span>}
+                {sec.note && <span className="text-[0.72em] font-bold opacity-80"> {sec.note}</span>}
               </h3>
             )}
             {sec.items.map((p) => (
@@ -497,7 +497,7 @@ export default function InvoiceForm({
                       key={n}
                       dir="ltr"
                       onClick={() => copyNumber(n)}
-                      className="mt-1 block font-numbers text-[13px] font-semibold text-gray-400 underline decoration-dotted underline-offset-2"
+                      className="block py-1 font-numbers text-[13px] font-semibold text-gray-400 underline decoration-dotted underline-offset-2"
                     >
                       {copied === n ? "✓ اتنسخ" : n}
                     </span>
@@ -609,7 +609,7 @@ export default function InvoiceForm({
                 placeholder="تفاصيل السبب (اختياري)"
                 className="h-12 rounded-xl border border-cardBorder bg-background/60 px-4 text-[16px] text-white outline-none focus:border-brandOrange"
               />
-              <p className="text-[13px] text-gray-500">
+              <p className="text-[13px] text-gray-400">
                 المسموح: لحد <span className="font-numbers">{rules.maxPercent}%</span> ولحد <span className="font-numbers">{money(rules.maxAmount)}</span> ج.م
               </p>
               {/* أكبر من المسموح: الحفظ واقف إلا برقم المدير - above the limit: saving stops unless the manager PIN */}
@@ -648,7 +648,7 @@ export default function InvoiceForm({
             <span className="font-numbers">{money(l.amount)}</span>
           </p>
         ))}
-        {t.lines.length === 0 && <p className="text-gray-500">لسه مفيش أصناف</p>}
+        {t.lines.length === 0 && <p className="text-gray-400">لسه مفيش أصناف</p>}
         <hr className="my-1 border-cardBorder" />
         {t.discount > 0 && (
           <>

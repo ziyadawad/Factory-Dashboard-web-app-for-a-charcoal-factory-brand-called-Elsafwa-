@@ -121,11 +121,11 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
   return (
     <div className="flex flex-col gap-3 pb-24">
       <div className="flex gap-2">
-        <label className="flex flex-1 items-center gap-2 rounded-xl border border-cardBorder bg-card/80 px-3">
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-cardBorder bg-card/80 px-3">
           <Search size={18} className="text-gray-500" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="h-12 flex-1 bg-transparent text-[17px] text-white outline-none" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="h-12 min-w-0 flex-1 bg-transparent text-[17px] text-white outline-none" />
           {q && (
-            <button type="button" onClick={() => setQ("")} aria-label="امسح" className="text-gray-500">
+            <button type="button" onClick={() => setQ("")} aria-label="امسح" className="-me-3.5 flex h-11 w-11 shrink-0 items-center justify-center text-gray-500">
               <X size={16} />
             </button>
           )}
@@ -170,7 +170,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
               <p className="truncate text-[18px] font-bold text-white">{c.name}</p>
               {(c.address || c.area) && <p className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</p>}
               {c.phone ? (
-                <a href={`tel:${c.phone}`} dir="ltr" className="inline-flex items-center gap-1 font-numbers text-[14px] text-sky-300">
+                <a href={`tel:${c.phone}`} dir="ltr" className="-my-1.5 inline-flex items-center gap-1 py-1.5 font-numbers text-[14px] text-sky-300">
                   <Phone size={13} /> {c.phone}
                 </a>
               ) : (
@@ -191,7 +191,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           </div>
         )
       )}
-      {list.length === 0 && <p className="py-8 text-center text-gray-500">مفيش عميل بالبحث ده — «جديد» عشان تضيفه</p>}
+      {list.length === 0 && <p className="py-8 text-center text-gray-400">مفيش عميل بالبحث ده — «جديد» عشان تضيفه</p>}
 
       {/* 🗑️ تأكيد الشيل - confirm the removal */}
       {removing && (

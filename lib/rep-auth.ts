@@ -1,17 +1,17 @@
 // دخول تطبيق المناديب (/rep): كل مندوب برقم سري 4 أرقام في REP_PINS (JSON في Vercel بس: {"karim":"1234",...})
 // الكوكي httpOnly فيه id المندوب + HMAC للرقم بتاعه (مش الرقم نفسه)، فلو رقمه اتغير بيخرج لوحده
-// الغلط محدود: pinMaxTries لكل (IP + مندوب) في pinLockMinutes، وحد عام لكل الأجهزة
+// الكوكي متوقع بـ SESSION_SECRET (lib/session.ts)، والغلط محدود في lib/login-limit.ts
 // Rep app login: each rep has a 4-digit PIN in REP_PINS (JSON, Vercel only). The httpOnly cookie holds the rep id + an
-// HMAC of his PIN (never the PIN), so changing his PIN logs him out. Wrong PINs are limited per IP+rep plus globally
-import { createHmac, timingSafeEqual } from "node:crypto";
+// HMAC signed with SESSION_SECRET (lib/session.ts), so changing his PIN logs him out. Wrong PINs: lib/login-limit.ts
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { NO_STORE } from "./api-auth";
-import { redis, redisSettings } from "./redis";
+import { LOCKED_MESSAGE, startAttempt } from "./login-limit";
+import { sessionMatches, signSession } from "./session";
 
 export const REP_COOKIE = "rep-session";
 const app = dashboardConfig.sales.repApp;
-const GLOBAL_MAX_FAILS = 40;
 
 export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 
@@ -115,7 +115,7 @@ export function repPinsStatus() {
 export const repsConfigured = () => Object.keys(repPins()).length > 0;
 export const repById = (id: string) => dashboardConfig.sales.reps.find((r) => r.id === id) ?? null;
 
-const token = (id: string, pin: string) => createHmac("sha256", `elsafwa-rep:${id}:${pin}`).update("rep-session-v1").digest("hex");
+const tokenText = (id: string, pin: string) => `rep:v2:${id}:${pin}`;
 function same(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -135,12 +135,12 @@ export function repFromCookie(value: string | undefined): RepConfig | null {
   const id = value.slice(0, dot);
   const pin = repPins()[id];
   const rep = repById(id);
-  if (!pin || !rep || !same(value.slice(dot + 1), token(id, pin))) return null;
+  if (!pin || !rep || !sessionMatches(value.slice(dot + 1), tokenText(id, pin))) return null;
   return rep;
 }
 
 export function setRepCookie(response: NextResponse, rep: RepConfig) {
-  response.cookies.set(REP_COOKIE, `${rep.id}.${token(rep.id, repPins()[rep.id])}`, {
+  response.cookies.set(REP_COOKIE, `${rep.id}.${signSession(tokenText(rep.id, repPins()[rep.id]))}`, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -161,53 +161,15 @@ export function repAuth(request: NextRequest): { rep: RepConfig; error: null } |
   return { rep, error: null };
 }
 
-// ===== حد الغلطات - wrong-PIN rate limit =====
-export function clientIp(request: NextRequest): string {
-  return (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
-}
-
-const memoryFails = new Map<string, { count: number; until: number }>();
-async function count(key: string, add: boolean): Promise<number> {
-  const windowSec = app.pinLockMinutes * 60;
-  if (redisSettings()) {
-    try {
-      if (!add) return Number((await redis<string>(["GET", key])) ?? 0);
-      const value = Number((await redis<number>(["INCR", key])) ?? 0);
-      if (value === 1) await redis(["EXPIRE", key, windowSec]);
-      return value;
-    } catch (error) {
-      console.error("[rep] redis rate limit failed, using memory:", error instanceof Error ? error.message : error);
-    }
-  }
-  const now = Date.now();
-  const hit = memoryFails.get(key);
-  const current = hit && hit.until > now ? hit : { count: 0, until: now + windowSec * 1000 };
-  if (add) current.count += 1;
-  memoryFails.set(key, current);
-  return current.count;
-}
-const keyOf = (ip: string, id: string) => `elsafwa:rep:pinfail:${ip}:${id}`;
-const GLOBAL_KEY = "elsafwa:rep:pinfail:all";
-
-export async function pinLocked(ip: string, id: string): Promise<boolean> {
-  const [mine, all] = await Promise.all([count(keyOf(ip, id), false), count(GLOBAL_KEY, false)]);
-  return mine >= app.pinMaxTries || all >= GLOBAL_MAX_FAILS;
-}
-
 // ===== رقم المدير (موافقة على خصم أكبر من الحد): MANAGER_PIN في Vercel، بنفس حد الغلطات =====
 // The manager PIN (approves a discount above the limit): MANAGER_PIN in Vercel, with the same wrong-try limit
 export const managerPinSet = () => /^\d{4,8}$/.test((process.env.MANAGER_PIN ?? "").trim());
 export async function managerPinOk(ip: string, repId: string, given: string): Promise<{ ok: boolean; message: string | null }> {
   const pin = (process.env.MANAGER_PIN ?? "").trim();
   if (!managerPinSet()) return { ok: false, message: "رقم المدير (MANAGER_PIN) مش متظبط على السيرفر" };
-  const key = `elsafwa:rep:mgrfail:${ip}:${repId}`;
-  if ((await count(key, false)) >= app.pinMaxTries) return { ok: false, message: `رقم المدير غلط كتير — استنى ${app.pinLockMinutes} دقيقة` };
-  if (same(given.trim(), pin)) return { ok: true, message: null };
-  const left = Math.max(0, app.pinMaxTries - (await count(key, true)));
-  return { ok: false, message: left > 0 ? `رقم المدير غلط — فاضل ${left} محاولات` : `رقم المدير غلط كتير — استنى ${app.pinLockMinutes} دقيقة` };
-}
-
-export async function pinFailed(ip: string, id: string): Promise<number> {
-  const [mine] = await Promise.all([count(keyOf(ip, id), true), count(GLOBAL_KEY, true)]);
-  return Math.max(0, app.pinMaxTries - mine);
+  const attempt = await startAttempt("manager", ip, repId);
+  if (attempt.locked) return { ok: false, message: LOCKED_MESSAGE };
+  if (!same(given.trim(), pin)) return { ok: false, message: "رقم المدير غلط" };
+  await attempt.succeeded();
+  return { ok: true, message: null };
 }

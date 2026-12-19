@@ -179,7 +179,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
       </button>
       {open && !inv.cancelled && (
         <div className="flex flex-col gap-2 border-t border-white/5 p-3">
-          <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-500">
+          <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
             {inv.name}
           </p>
           {mode ? (
@@ -297,12 +297,12 @@ function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: ()
           <ArrowRight size={20} /> 📅 فواتير الشهر
         </button>
         <span className="flex-1" />
-        {loading && <span className="text-[13px] text-gray-500">بيحدّث…</span>}
+        {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
       </div>
       {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} />}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
-      {!data && !error && <p className="py-8 text-center text-gray-500">جاري التحميل…</p>}
-      {data?.invoices.length === 0 && <p className="py-8 text-center text-gray-500">مفيش فواتير الشهر ده</p>}
+      {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
+      {data?.invoices.length === 0 && <p className="py-8 text-center text-gray-400">مفيش فواتير الشهر ده</p>}
       {days.map(([date, list]) => {
         const live = list.filter((i) => !i.cancelled);
         return (
@@ -365,7 +365,7 @@ export default function MyInvoices({
       {totals && <Totals t={totals} />}
       <div className="flex items-center gap-2">
         <p className="flex-1 text-[18px] font-extrabold text-white">📋 فواتيري النهارده</p>
-        {loading && <span className="text-[13px] text-gray-500">بيحدّث…</span>}
+        {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
         {queue.length > 1 && (
           <button type="button" onClick={() => onSend()} className="rounded-xl border border-statusAmber/60 px-3 py-1.5 text-[14px] font-bold text-statusAmber">
             📤 ابعت الكل ({queue.length})
@@ -376,8 +376,9 @@ export default function MyInvoices({
         <PendingRow key={q.uuid} q={q} packets={packetsOf(q)} onEdit={() => onEdit(q)} onSend={() => onSend(q.uuid)} onReprint={() => onReprint(q.receipt)} onDelete={() => onDelete(q)} />
       ))}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
-      {!data && !error && <p className="py-8 text-center text-gray-500">جاري التحميل…</p>}
-      {data?.invoices.length === 0 && pending.length === 0 && <p className="py-8 text-center text-gray-500">لسه مفيش فواتير النهارده</p>}
+      {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
+      {/* Checks today's queue only: an unsent invoice from an earlier day must not hide the message */}
+      {data?.invoices.length === 0 && todayQueue.length === 0 && <p className="py-8 text-center text-gray-400">لسه مفيش فواتير النهارده</p>}
       {data?.invoices.map((inv) => (
         <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} />
       ))}

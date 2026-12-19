@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { shareDecision, shareDenied } from "./share";
+import { ownerSession, shareDecision, shareDenied } from "./share";
 
 // ممنوع أي كاش (لا CDN ولا المتصفح) عشان كل طلب يعدي على فحص الدخول - no cache anywhere: every request is checked
 export const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
@@ -16,7 +16,7 @@ export function salaryAuthError(request: NextRequest): NextResponse | null {
   if (!password && process.env.NODE_ENV === "production") {
     return NextResponse.json({ error: "DASHBOARD_PASSWORD is not set" }, { status: 403, headers: NO_STORE });
   }
-  if (password && request.cookies.get("dashboard-session")?.value !== password) {
+  if (password && !ownerSession(request.cookies.get("dashboard-session")?.value)) {
     return NextResponse.json({ error: "login required" }, { status: 401, headers: NO_STORE });
   }
   return null;
@@ -40,7 +40,7 @@ export function dashboardAuthError(request: NextRequest): NextResponse | null {
   if (share === "allow") return null;
   if (share === "deny") return shareDenied();
   const password = process.env.DASHBOARD_PASSWORD;
-  if (password && request.cookies.get("dashboard-session")?.value !== password) {
+  if (password && !ownerSession(request.cookies.get("dashboard-session")?.value)) {
     return NextResponse.json({ error: "login required" }, { status: 401, headers: NO_STORE });
   }
   return null;

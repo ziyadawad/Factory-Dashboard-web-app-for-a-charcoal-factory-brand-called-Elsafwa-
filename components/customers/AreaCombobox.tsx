@@ -181,7 +181,7 @@ export default function AreaCombobox({
         }}
         disabled={disabled}
         aria-label={value || text ? "امسح" : "افتح القايمة"}
-        className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white disabled:opacity-50"
+        className={`absolute top-1/2 -translate-y-1/2 text-gray-400 hover:text-white disabled:opacity-50 ${big ? "end-0 flex h-11 w-11 items-center justify-center" : "end-3"}`}
       >
         {value || text ? <X size={big ? 20 : 16} /> : <ChevronDown size={big ? 20 : 16} />}
       </button>
@@ -198,8 +198,8 @@ export default function AreaCombobox({
           ) : (
             options.map((o, i) => (
               <div key={`${o.kind}:${o.value}`}>
-                {i === 0 && hasRoute && <div className="px-3 pt-2 pb-1 text-[12px] font-bold text-gray-500">📍 مناطق الخط</div>}
-                {i === firstAll && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold text-gray-500 ${hasRoute ? "border-t border-cardBorder" : ""}`}>كل المناطق</div>}
+                {i === 0 && hasRoute && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold ${big ? "text-gray-400" : "text-gray-500"}`}>📍 مناطق الخط</div>}
+                {i === firstAll && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold ${big ? "text-gray-400" : "text-gray-500"} ${hasRoute ? "border-t border-cardBorder" : ""}`}>كل المناطق</div>}
                 <div
                   id={`${listId}-${i}`}
                   role="option"

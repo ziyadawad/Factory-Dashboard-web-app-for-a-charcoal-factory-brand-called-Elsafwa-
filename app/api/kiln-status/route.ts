@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { clientIp, OPERATOR_COOKIE, operatorSessionValid } from "@/lib/operator-auth";
+import { clientIp, LOCKED_MESSAGE, startAttempt } from "@/lib/login-limit";
+import { OPERATOR_COOKIE, operatorSessionValid } from "@/lib/operator-auth";
 import { loadKilns } from "@/lib/data-source";
 import { ErpWriteBlocked } from "@/lib/erp";
 import {
@@ -9,8 +10,6 @@ import {
   kilnHistory,
   kilnLatestChanges,
   kilnPin,
-  kilnPinFailed,
-  kilnPinLocked,
   kilnPinMatches,
   kilnSessionValid,
   KilnStatusError,
@@ -110,17 +109,10 @@ export async function POST(request: NextRequest) {
   if (!operator && !kilnSessionValid(request)) {
     if (typeof body.pin !== "string" || !body.pin.trim())
       return NextResponse.json({ error: "pin required", needPin: true }, { status: 401, headers: NO_STORE });
-    if (await kilnPinLocked(ip)) return NextResponse.json({ error: "محاولات كتير غلط — استنى 15 دقيقة", needPin: true }, { status: 429, headers: NO_STORE });
-    if (!kilnPinMatches(body.pin)) {
-      const left = await kilnPinFailed(ip);
-      return NextResponse.json(
-        {
-          error: left > 0 ? `الرقم السري غلط (فاضل ${left} محاولات)` : "محاولات كتير غلط — استنى 15 دقيقة",
-          needPin: true,
-        },
-        { status: 401, headers: NO_STORE },
-      );
-    }
+    const attempt = await startAttempt("kiln", ip);
+    if (attempt.locked) return NextResponse.json({ error: LOCKED_MESSAGE, needPin: true }, { status: 429, headers: NO_STORE });
+    if (!kilnPinMatches(body.pin)) return NextResponse.json({ error: "الرقم السري غلط — جرب تاني", needPin: true }, { status: 401, headers: NO_STORE });
+    await attempt.succeeded();
     newSession = true;
   }
 

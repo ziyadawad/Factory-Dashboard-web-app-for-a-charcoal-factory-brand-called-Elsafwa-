@@ -10,6 +10,7 @@ import {
   shareApiAllowed,
   sharePageAllowed,
 } from "./lib/share-scopes";
+import { DASHBOARD_COOKIE, dashboardTokenText, sameText, signSessionEdge } from "./lib/session-token";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -133,17 +134,23 @@ function shareRequest(request: NextRequest): NextResponse {
   return home();
 }
 
-export function middleware(request: NextRequest) {
+// The signed login cookie (never the password itself), checked with Web Crypto because the middleware runs on the Edge
+async function isOwner(request: NextRequest, password: string | undefined): Promise<boolean> {
+  const value = request.cookies.get(DASHBOARD_COOKIE)?.value;
+  if (!password || !value) return false;
+  const expected = await signSessionEdge(dashboardTokenText(password));
+  return !!expected && sameText(value, expected);
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const password = process.env.DASHBOARD_PASSWORD;
-  const owner = !!password && request.cookies.get("dashboard-session")?.value === password;
-
   if (pathname.startsWith(SHARE_PATH)) return shareRequest(request);
   // اللينكات القديمة (/v/…) خلاص: "اللينك ده مش شغال" - the old links (/v/…) are gone: "اللينك ده مش شغال"
   if (pathname === LEGACY_SHARE_PATH.slice(0, -1) || pathname.startsWith(LEGACY_SHARE_PATH)) return invalidLink(request);
 
   if (pathname.startsWith("/api/")) {
-    if (password && !owner && isViewerApi(pathname)) return jsonError(401, "login required");
+    if (password && isViewerApi(pathname) && !(await isOwner(request, password))) return jsonError(401, "login required");
     return pass(request);
   }
   // ملفات public الثابتة (اللوجو، الأيقونات، الأصوات): صفحات لينكات المشاركة وصفحة الدخول محتاجينها من غير دخول
@@ -152,15 +159,13 @@ export function middleware(request: NextRequest) {
   // اللي كان برّه الـ matcher القديم بيفضل زي ما هو - whatever the old matcher skipped stays as it was
   if (!PROTECTED_PAGE.test(pathname)) return pass(request);
 
-  const sessionCookie = request.cookies.get("dashboard-session");
-
   // If no password is set, allow access (development mode)
   if (!password) {
     return pass(request);
   }
 
   // Check if user is authenticated
-  if (sessionCookie?.value === password) {
+  if (await isOwner(request, password)) {
     return pass(request);
   }
 

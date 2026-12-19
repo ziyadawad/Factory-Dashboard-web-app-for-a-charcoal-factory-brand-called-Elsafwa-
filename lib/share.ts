@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { DashboardData } from "./types";
+import { dashboardSessionValid } from "./session";
 import { scopeOfToken, SHARE_HEADER, SHARE_PATH, shareApiAllowed, ShareScopeId } from "./share-scopes";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
@@ -11,7 +12,7 @@ const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Contr
 // دخول الداشبورد العادي (الباسورد) - the normal dashboard login (the password)
 export function ownerSession(value: string | undefined): boolean {
   const password = process.env.DASHBOARD_PASSWORD;
-  return !!password && value === password;
+  return !!password && dashboardSessionValid(value, password);
 }
 
 // النطاق: الطلب جه من /link/<اللينك> (الـ middleware حطه في SHARE_HEADER) واللينك لسه سليم (بيتفحص تاني هنا). دخول

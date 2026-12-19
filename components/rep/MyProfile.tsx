@@ -23,7 +23,7 @@ function Stat({ label, value, tone = "text-white", sub }: { label: string; value
     <div className="rounded-xl bg-background/60 px-3 py-2">
       <p className="text-[13px] font-bold text-gray-400">{label}</p>
       <p className={`font-numbers text-[22px] font-extrabold leading-tight ${tone}`}>{value}</p>
-      {sub && <p className="text-[12px] text-gray-500">{sub}</p>}
+      {sub && <p className="text-[12px] text-gray-400">{sub}</p>}
     </div>
   );
 }
@@ -119,8 +119,8 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
   off: "bg-gray-600/70 text-gray-200",
   holiday: "bg-gray-600/70 text-gray-200",
   leave: "bg-statusAmber/70 text-black",
-  future: "border border-cardBorder text-gray-600",
-  none: "bg-background/40 text-gray-600",
+  future: "border border-cardBorder text-gray-400",
+  none: "bg-background/40 text-gray-400",
 };
 
 // customersCount = عدد عملاء القايمة اللي على الموبايل (null = لسه)؛ onOpenCustomers(اسم) = يفتح 👥 عملائي (متدوّر لو فيه اسم)
@@ -153,7 +153,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
 
   if (!data) {
     return (
-      <div className="py-16 text-center text-gray-500">
+      <div className="py-16 text-center text-gray-400">
         {error ? (
           <>
             <p className="font-bold text-statusRed">{error}</p>
@@ -178,7 +178,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   return (
     <div className="flex flex-col gap-3 pb-6">
       {/* الهيدر - the header */}
-      <div className={`${card} flex items-center gap-3`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
+      <div className={`${card} flex items-center gap-2.5`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
         <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[21px] font-extrabold text-white">{rep.name}</p>
@@ -192,11 +192,12 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
+          {/* 16px: a smaller field makes iOS zoom in on focus (pinch-zoom stays enabled) */}
           <select
             value={data.month}
             onChange={(e) => setMonth(e.target.value)}
             aria-label="الشهر"
-            className="h-10 rounded-xl border border-cardBorder bg-background px-2 text-[14px] font-bold text-white outline-none focus:border-brandOrange"
+            className="h-10 rounded-xl border border-cardBorder bg-background px-1 text-[16px] font-bold text-white outline-none focus:border-brandOrange"
           >
             {data.months.map((m) => (
               <option key={m} value={m}>
@@ -204,7 +205,8 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
               </option>
             ))}
           </select>
-          <button type="button" onClick={() => load(data.month)} aria-label="تحديث" className="text-gray-400">
+          {/* 44x44 hit area around the 16px icon; the negative margins keep the icon at the card's edge */}
+          <button type="button" onClick={() => load(data.month)} aria-label="تحديث" className="-mb-3.5 -me-3.5 flex h-11 w-11 items-center justify-center text-gray-400">
             <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
           </button>
         </div>
@@ -215,7 +217,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
       <div className={`${card} flex flex-col gap-3`}>
         <p className="text-[18px] font-extrabold text-white">📦 مبيعات {monthText(data.month)}</p>
         {!sales ? (
-          <p className="text-gray-500">مش قادر يجيب المبيعات دلوقتي</p>
+          <p className="text-gray-400">مش قادر يجيب المبيعات دلوقتي</p>
         ) : (
           <>
             <div className="flex items-center gap-4">
@@ -276,7 +278,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           </button>
         </div>
         {!customers ? (
-          <p className="text-gray-500">مش قادر يجيب العملاء دلوقتي</p>
+          <p className="text-gray-400">مش قادر يجيب العملاء دلوقتي</p>
         ) : (
           <div className="grid grid-cols-2 gap-2">
             <Stat label="على خطي" value={num(customers.total)} />
@@ -295,10 +297,10 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
             </div>
             {debt.top.map((c, i) => (
               <button key={c.name} type="button" onClick={() => onOpenCustomers(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
-                <span className="font-numbers text-[13px] text-gray-500">{i + 1}</span>
+                <span className="font-numbers text-[13px] text-gray-400">{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-white">{c.name}</span>
                 <span className="font-numbers text-[16px] font-extrabold text-statusRed">{money(c.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-                <span className="text-gray-500">←</span>
+                <span className="text-gray-400">←</span>
               </button>
             ))}
           </>
@@ -309,7 +311,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
       <div className={`${card} flex flex-col gap-3`}>
         <p className="text-[18px] font-extrabold text-white">🕘 الحضور</p>
         {!attendance ? (
-          <p className="text-gray-500">مفيش بيانات بصمة ليك</p>
+          <p className="text-gray-400">مفيش بيانات بصمة ليك</p>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-2">
@@ -326,7 +328,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
             )}
             <div className="grid grid-cols-7 gap-1 text-center">
               {["س", "ح", "ن", "ث", "ر", "خ", "ج"].map((d) => (
-                <span key={d} className="text-[12px] font-bold text-gray-500">
+                <span key={d} className="text-[12px] font-bold text-gray-400">
                   {d}
                 </span>
               ))}
@@ -359,7 +361,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
       <div className={`${card} flex flex-col gap-2`}>
         <p className="text-[18px] font-extrabold text-white">💰 التحصيل</p>
         {!collections ? (
-          <p className="text-gray-500">مش قادر يجيب التحصيل دلوقتي</p>
+          <p className="text-gray-400">مش قادر يجيب التحصيل دلوقتي</p>
         ) : (
           <>
             {(
