@@ -22,7 +22,8 @@ export default function LoginPage() {
         router.push("/");
         router.refresh();
       } else {
-        setError("كلمة المرور غير صحيحة");
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "كلمة المرور غير صحيحة");
       }
     } catch {
       setError("حدث خطأ ما");

@@ -1399,8 +1399,6 @@ export const dashboardConfig = {
         openLink: "bluefy://open?url={url}", // لو الرابط ده مافتحش Bluefy غيّر الشكل هنا - if this doesn't open Bluefy, change the format here
       },
       sessionDays: 30, // الدخول بيفضل 30 يوم - the login lasts 30 days
-      pinMaxTries: 5, // رقم غلط 5 مرات = قفل - 5 wrong PINs = locked
-      pinLockMinutes: 15,
       // مركز التكلفة والفرع (Accounting Dimensions اللي ERPNext بقى طالبها) على الفاتورة والدفعة - زي فواتير عربيات
       // المناديب اللي بتتعمل في ERPNext بإيدك. لو اتغيروا في ERPNext غيّرهم هنا
       // Cost Center and Branch (dimensions ERPNext now requires) on the invoice and the payment, as on the van invoices
@@ -2083,8 +2081,6 @@ export const dashboardConfig = {
     livePollSeconds: 2, // كل قد ايه والصفحة ظاهرة - how often, while the page is visible
     liveStaleSeconds: 60, // مفيش تحديث من الإيجنت من المدة دي = "الميزان مش متصل" - no update for this long = disconnected
     maxKg: 5000, // أكبر وزن مقبول - the largest accepted weight
-    pinMaxTries: 5, // غلطات الرقم السري المسموحة لكل جهاز (IP)… - wrong PINs allowed per IP…
-    pinLockMinutes: 15, // …في الوقت ده، وبعدها بيتقفل لحد ما يخلص - …within this window, then locked until it ends
     sessionDays: 30,
   },
 

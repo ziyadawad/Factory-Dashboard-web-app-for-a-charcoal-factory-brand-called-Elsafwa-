@@ -5,11 +5,11 @@
 // loadKilns reads); every change is logged in Neon (kiln_status_log: who, when, from → to, note) for the kiln history and
 // the activity feed. Protected by a manager PIN (KILN_PIN, checked on the server only) remembered 12h in an httpOnly
 // cookie holding an HMAC of the PIN (never the PIN itself)
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { NextRequest, NextResponse } from "next/server";
 import { erpGet, erpPost } from "./erp";
-import { redis, redisSettings } from "./redis";
+import { sessionMatches, signSession } from "./session";
 import { basketDatabaseUrl } from "./customer-store";
 import { KilnStatus } from "./types";
 
@@ -31,12 +31,10 @@ const fromErp = (value: string | null | undefined): KilnStatus =>
 // ===== الرقم السري - the PIN =====
 export const KILN_COOKIE = "kiln-session";
 const SESSION_HOURS = 12;
-const MAX_TRIES = 5; // غلطات لكل IP في LOCK_MINUTES - wrong PINs per IP within LOCK_MINUTES
-const GLOBAL_MAX_FAILS = 20; // لكل الأجهزة مع بعض - all devices together
-const LOCK_MINUTES = 15;
 
 export const kilnPin = () => (process.env.KILN_PIN ?? "").trim();
-const token = (pin: string) => createHmac("sha256", `elsafwa-kiln:${pin}`).update("kiln-session-v1").digest("hex");
+// الكوكي متوقع بـ SESSION_SECRET - the cookie is signed with SESSION_SECRET (lib/session.ts); wrong PINs: lib/login-limit.ts
+const tokenText = (pin: string) => `kiln:v2:${pin}`;
 function same(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -45,47 +43,16 @@ function same(a: string, b: string): boolean {
 export const kilnPinMatches = (given: string) => !!kilnPin() && same(given.trim(), kilnPin());
 export const kilnSessionValid = (request: NextRequest) => {
   const value = request.cookies.get(KILN_COOKIE)?.value;
-  return !!kilnPin() && !!value && same(value, token(kilnPin()));
+  return !!kilnPin() && sessionMatches(value, tokenText(kilnPin()));
 };
 export function setKilnCookie(response: NextResponse) {
-  response.cookies.set(KILN_COOKIE, token(kilnPin()), {
+  response.cookies.set(KILN_COOKIE, signSession(tokenText(kilnPin())) ?? "", {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     maxAge: SESSION_HOURS * 3600,
     path: "/",
   });
-}
-
-// حد الغلطات (Redis، أو الذاكرة لو مفيش) - wrong-PIN rate limit (Redis, or memory without it)
-const memoryFails = new Map<string, { count: number; until: number }>();
-async function failCount(key: string, add: boolean): Promise<number> {
-  if (redisSettings()) {
-    try {
-      if (!add) return Number((await redis<string>(["GET", key])) ?? 0);
-      const value = Number((await redis<number>(["INCR", key])) ?? 0);
-      if (value === 1) await redis(["EXPIRE", key, LOCK_MINUTES * 60]);
-      return value;
-    } catch (error) {
-      console.error("[kiln] redis rate limit failed, using memory:", error instanceof Error ? error.message : error);
-    }
-  }
-  const now = Date.now();
-  const hit = memoryFails.get(key);
-  const current = hit && hit.until > now ? hit : { count: 0, until: now + LOCK_MINUTES * 60_000 };
-  if (add) current.count += 1;
-  memoryFails.set(key, current);
-  return current.count;
-}
-const ipKey = (ip: string) => `elsafwa:kiln:pinfail:${ip}`;
-const GLOBAL_KEY = "elsafwa:kiln:pinfail:all";
-export async function kilnPinLocked(ip: string): Promise<boolean> {
-  const [mine, all] = await Promise.all([failCount(ipKey(ip), false), failCount(GLOBAL_KEY, false)]);
-  return mine >= MAX_TRIES || all >= GLOBAL_MAX_FAILS;
-}
-export async function kilnPinFailed(ip: string): Promise<number> {
-  const [mine] = await Promise.all([failCount(ipKey(ip), true), failCount(GLOBAL_KEY, true)]);
-  return Math.max(0, MAX_TRIES - mine);
 }
 
 // ===== السجل (Neon) - the log =====

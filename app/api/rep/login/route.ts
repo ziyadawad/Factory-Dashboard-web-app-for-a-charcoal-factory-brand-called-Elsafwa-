@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
-import { dashboardConfig } from "@/config/dashboard.config";
-import { clearRepCookie, clientIp, pinFailed, pinLocked, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
+import { clientIp, LOCKED_MESSAGE, startAttempt } from "@/lib/login-limit";
+import { SECRET_MISSING } from "@/lib/session";
+import { sessionSecret } from "@/lib/session-token";
+import { clearRepCookie, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
 import { repJson } from "@/lib/rep-http";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +10,7 @@ export const dynamic = "force-dynamic";
 // دخول المندوب: { rep, pin } (الرقم بيتشيك هنا على السيرفر بس) - rep login (the PIN is checked here only)
 export async function POST(request: NextRequest) {
   if (!repsConfigured()) return repJson({ error: "REP_PINS مش متظبط على السيرفر" }, 503);
+  if (!sessionSecret()) return repJson({ error: SECRET_MISSING }, 503);
   let id = "";
   let pin = "";
   try {
@@ -18,18 +21,12 @@ export async function POST(request: NextRequest) {
     return repJson({ error: "bad request" }, 400);
   }
   const rep = repById(id);
-  if (!rep) return repJson({ error: "اختار المندوب" }, 400);
-  if (!repPins()[id]) {
-    console.warn(`[rep] ${id}: no usable PIN in REP_PINS (accepted keys: ${repPinKeys(rep).map((k) => k.key).join(" / ")})`);
-    return repJson({ error: `${rep.name} ملوش رقم سري لسه (REP_PINS)` }, 403);
-  }
-  const ip = clientIp(request);
-  const lockedMsg = `محاولات غلط كتير — استنى ${dashboardConfig.sales.repApp.pinLockMinutes} دقيقة`;
-  if (await pinLocked(ip, id)) return repJson({ error: lockedMsg }, 429);
-  if (!/^\d{4}$/.test(pin) || !pinMatches(id, pin)) {
-    const left = await pinFailed(ip, id);
-    return repJson({ error: left > 0 ? `الرقم غلط — فاضل ${left} محاولات` : lockedMsg }, left > 0 ? 401 : 429);
-  }
+  const attempt = await startAttempt("rep", clientIp(request), rep?.id ?? "unknown");
+  if (attempt.locked) return repJson({ error: LOCKED_MESSAGE }, 429);
+  if (rep && !repPins()[id]) console.warn(`[rep] ${id}: no usable PIN in REP_PINS (accepted keys: ${repPinKeys(rep).map((k) => k.key).join(" / ")})`);
+  // One message for an unknown rep, a rep without a PIN and a wrong PIN
+  if (!rep || !/^\d{4}$/.test(pin) || !pinMatches(id, pin)) return repJson({ error: "الرقم غلط — جرب تاني" }, 401);
+  await attempt.succeeded();
   const response = repJson({ ok: true });
   setRepCookie(response, rep);
   return response;

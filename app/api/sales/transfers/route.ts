@@ -5,7 +5,7 @@ import { erpDocUrl } from "@/lib/erp";
 import { approveTransfer, checkedTransfers, declineTransfer, RepError } from "@/lib/rep-sales";
 import { deleteTransfer } from "@/lib/rep-transfers";
 import { shareScopeOf } from "@/lib/share";
-import { clientIp } from "@/lib/rep-auth";
+import { clientIp } from "@/lib/login-limit";
 
 export const dynamic = "force-dynamic";
 

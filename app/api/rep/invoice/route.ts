@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { clientIp, repAuth } from "@/lib/rep-auth";
+import { clientIp } from "@/lib/login-limit";
+import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
