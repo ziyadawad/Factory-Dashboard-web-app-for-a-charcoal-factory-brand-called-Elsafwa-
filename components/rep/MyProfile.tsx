@@ -205,7 +205,8 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
               </option>
             ))}
           </select>
-          <button type="button" onClick={() => load(data.month)} aria-label="تحديث" className="text-gray-400">
+          {/* 44x44 hit area around the 16px icon; the negative margins keep the icon at the card's edge */}
+          <button type="button" onClick={() => load(data.month)} aria-label="تحديث" className="-mb-3.5 -me-3.5 flex h-11 w-11 items-center justify-center text-gray-400">
             <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
           </button>
         </div>

@@ -181,7 +181,7 @@ export default function AreaCombobox({
         }}
         disabled={disabled}
         aria-label={value || text ? "امسح" : "افتح القايمة"}
-        className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white disabled:opacity-50"
+        className={`absolute top-1/2 -translate-y-1/2 text-gray-400 hover:text-white disabled:opacity-50 ${big ? "end-0 flex h-11 w-11 items-center justify-center" : "end-3"}`}
       >
         {value || text ? <X size={big ? 20 : 16} /> : <ChevronDown size={big ? 20 : 16} />}
       </button>
