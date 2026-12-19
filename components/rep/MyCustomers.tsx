@@ -121,9 +121,9 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
   return (
     <div className="flex flex-col gap-3 pb-24">
       <div className="flex gap-2">
-        <label className="flex flex-1 items-center gap-2 rounded-xl border border-cardBorder bg-card/80 px-3">
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-cardBorder bg-card/80 px-3">
           <Search size={18} className="text-gray-500" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="h-12 flex-1 bg-transparent text-[17px] text-white outline-none" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="h-12 min-w-0 flex-1 bg-transparent text-[17px] text-white outline-none" />
           {q && (
             <button type="button" onClick={() => setQ("")} aria-label="امسح" className="-me-3.5 flex h-11 w-11 shrink-0 items-center justify-center text-gray-500">
               <X size={16} />
