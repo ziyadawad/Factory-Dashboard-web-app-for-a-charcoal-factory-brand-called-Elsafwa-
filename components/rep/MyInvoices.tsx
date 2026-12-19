@@ -377,7 +377,8 @@ export default function MyInvoices({
       ))}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
-      {data?.invoices.length === 0 && pending.length === 0 && <p className="py-8 text-center text-gray-400">لسه مفيش فواتير النهارده</p>}
+      {/* Checks today's queue only: an unsent invoice from an earlier day must not hide the message */}
+      {data?.invoices.length === 0 && todayQueue.length === 0 && <p className="py-8 text-center text-gray-400">لسه مفيش فواتير النهارده</p>}
       {data?.invoices.map((inv) => (
         <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} />
       ))}
