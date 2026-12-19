@@ -184,7 +184,7 @@ async function customers(): Promise<RepCustomer[]> {
         doctype: "Address",
         fields: ["name", "address_line1", "city", "state", "is_primary_address", "`tabDynamic Link`.link_name as customer"],
         filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["disabled", "=", 0]],
-        order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
+        order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.creation desc",
       }).catch(() => []),
     ]);
     const byName = new Map(addresses.map((a) => [a.name, a]));

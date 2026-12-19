@@ -10,7 +10,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import { isMisfit } from "@/lib/customer-insights";
 import type { CustomerRow, CustomersRep, DraftEntry, DraftFields, ReviewEntry, SheetConflict, SheetMissing } from "@/lib/customer-types";
-import { BASKET_TABS, type BasketTab } from "@/lib/customer-basket";
+import { BASKET_TABS, hasAddress, type BasketTab } from "@/lib/customer-basket";
 import { storedErrorAr } from "@/lib/erp-errors";
 import { fmtDate, N, RepChip } from "./common";
 import RepAvatar from "../RepAvatar";
@@ -42,7 +42,7 @@ export const ISSUES: { key: IssueKey; icon: string; label: string }[] = [
 // routeRows = عملاء الخط، all = كل العملاء (المتعارضين اللي بيلمسوا الخط ده) - the route's customers; all = for conflicts
 export function routeIssues(routeRows: CustomerRow[], all: CustomerRow[], repId: string): Record<IssueKey, CustomerRow[]> {
   return {
-    address: routeRows.filter((r) => !r.address && !r.gps),
+    address: routeRows.filter((r) => !hasAddress(r)),
     mobile: routeRows.filter((r) => !r.mobile),
     area: routeRows.filter((r) => !r.areaKey),
     inactive: routeRows.filter((r) => r.activity !== "active"),
@@ -166,6 +166,8 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
   const staged = api.staged.get(r.id)?.[k];
   const saved = drafted ?? currentOf(r, k);
   const shown = staged ?? saved;
+  // العنوان من ERPNext بيتعرض بسطر 2 كمان؛ التعديل على سطر 1 بس - the ERPNext address shows line 2 too; editing is line 1 only
+  const label = k === "address" && staged === undefined && drafted === undefined ? r.address ?? shown : shown;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(shown);
   const [err, setErr] = useState("");
@@ -219,7 +221,7 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
             : edited
               ? `متعدل ولسه متسجلش في ERPNext${draft?.error ? ` (${draft.error})` : ""} — في ERPNext: ${currentOf(r, k) || "—"}`
               : shown
-                ? `${shown} — اضغط عشان تعدّل`
+                ? `${label} — اضغط عشان تعدّل`
                 : "اضغط عشان تعدّل"
         }
         className={`min-w-0 max-w-full text-start leading-snug hover:underline decoration-dotted underline-offset-4 ${clamp ? "line-clamp-2 break-words" : "truncate"} ${
@@ -228,7 +230,7 @@ function EditValue({ r, k, api, clamp = false }: { r: CustomerRow; k: FieldKey; 
         dir={k === "mobile" && shown ? "ltr" : undefined}
       >
         {fromSheet && <span className="me-1 text-[11px] opacity-80">📄</span>}
-        {shown || "—"}
+        {label || "—"}
       </button>
       {staged !== undefined && (
         <>
@@ -2017,7 +2019,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
                               <td className={`${td} text-start`}>{repCell(r)}</td>
                               <td className={`${td} text-gray-300`}>{r.area ?? "—"}</td>
                               <td className={`${td} text-gray-300 font-numbers`} dir="ltr">{r.mobile ?? "—"}</td>
-                              <td className={`${td} text-gray-300`} title={r.address ?? ""}>{r.addr?.line1 || r.address || "—"}</td>
+                              <td className={`${td} text-gray-300`} title={r.address ?? ""}>{r.address || "—"}</td>
                               <td className={`${td} text-gray-300`}>{r.lastDate ? fmtDate(r.lastDate) : <span className="text-statusRed">مشتراش</span>}</td>
                               <td className={`${td} text-gray-300 font-numbers`}>{formatNumber(r.all.invoices)}</td>
                               <td className={`${td} overflow-visible`}>

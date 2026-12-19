@@ -36,7 +36,7 @@ import AreasWheel, { areaSlices } from "./AreasWheel";
 import KpiList, { type ListSort } from "./KpiList";
 import CustomerEditForm, { changedFields, type EditValues } from "./CustomerEditForm";
 import { MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteBasket, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
-import { BASKET_TABS, basketTabsOf, type BasketMark, type BasketTab } from "@/lib/customer-basket";
+import { BASKET_TABS, basketTabsOf, hasAddress, type BasketMark, type BasketTab } from "@/lib/customer-basket";
 
 const ambient = dashboardConfig.sizes.ambient;
 const REFRESH_MS = dashboardConfig.customers.cacheMinutes * 60_000;
@@ -397,7 +397,7 @@ function AreasView({ rows, reps, onPick }: { rows: CustomerRow[]; reps: Map<stri
 function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<string, CustomersRep>; onOpen: (id: string) => void }) {
   const lists = [
     { title: "📵 من غير موبايل", rows: rows.filter((r) => !r.mobile) },
-    { title: "🏠 من غير عنوان", rows: rows.filter((r) => !r.address) },
+    { title: "🏠 من غير عنوان", rows: rows.filter((r) => !hasAddress(r)) },
     { title: "📍 من غير منطقة", rows: rows.filter((r) => !r.areaKey) },
     { title: "🔀 بيتخدم من أكتر من مندوب", rows: rows.filter((r) => r.reps.length > 1), multi: true },
   ];

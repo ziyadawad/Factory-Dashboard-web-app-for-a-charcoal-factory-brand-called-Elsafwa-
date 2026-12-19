@@ -305,7 +305,7 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
       const found = await list<AddressDoc>("Address", {
         filters,
         fields: ["name", "address_line1", "city", "state", "phone"],
-        order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
+        order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.creation desc",
       });
       const a = found[0];
       if (a) {

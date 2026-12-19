@@ -37,9 +37,11 @@ type CustomerDoc = {
   customer_group: string | null;
   customer_details: string | null;
   customer_primary_address: string | null;
+  customer_primary_contact: string | null;
   creation: string | null;
 };
 type AddressDoc = { name: string; address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; phone: string | null; customer: string };
+type ContactDoc = { mobile_no: string | null; phone: string | null; name: string; customer: string };
 type InvoiceDoc = {
   name: string;
   customer: string;
@@ -71,6 +73,14 @@ type Model = {
   invoicesBy: Map<string, Invoice[]>; // الأقدم الأول - oldest first
   unlinked: Map<string, number>;
 };
+
+// العنوان = سطر 1 + سطر 2 (لينك الـ GPS اللي التطبيق بيحطه في سطر 2 مش عنوان، والسطر المتكرر بيتكتب مرة)
+// The address = line 1 + line 2 (the GPS link the app stores in line 2 is not an address; a repeated line shows once)
+function addressText(line1?: string | null, line2?: string | null): string | null {
+  const one = (line1 ?? "").trim();
+  const two = /GPS:|https?:\/\//i.test(line2 ?? "") ? "" : (line2 ?? "").trim();
+  return [one, normalizeArabic(two) === normalizeArabic(one) ? "" : two].filter(Boolean).join(" — ") || null;
+}
 
 const GENERIC_TERRITORY = new Set(["All Territories", "Egypt", "Rest Of The World", "مصر"]);
 
@@ -120,24 +130,33 @@ type Raw = {
   vanToRep: Map<string, string>;
   addrByName: Map<string, AddressDoc>;
   addrByCustomer: Map<string, AddressDoc>;
+  phoneByContact: Map<string, string>;
+  phoneByCustomer: Map<string, string>;
 };
 
 async function loadRaw(): Promise<Raw> {
   const today = erpToday();
   const child = "`tabSales Invoice Item`";
-  const [customers, addresses, headers, lines, unlinked, territoryRows] = await Promise.all([
+  const [customers, addresses, contacts, headers, lines, unlinked, territoryRows] = await Promise.all([
     list<CustomerDoc>({
       doctype: "Customer",
       filters: [["disabled", "=", 0]],
-      fields: ["name", "customer_name", "mobile_no", "territory", "customer_group", "customer_details", "customer_primary_address", "creation"],
+      fields: ["name", "customer_name", "mobile_no", "territory", "customer_group", "customer_details", "customer_primary_address", "customer_primary_contact", "creation"],
       order_by: "customer_name asc",
     }),
     list<AddressDoc>({
       doctype: "Address",
       fields: ["name", "address_line1", "address_line2", "city", "state", "phone", "`tabDynamic Link`.link_name as customer"],
       filters: [["Dynamic Link", "link_doctype", "=", "Customer"], ["disabled", "=", 0]],
-      order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.modified desc",
+      order_by: "`tabAddress`.is_primary_address desc, `tabAddress`.creation desc",
     }).catch(() => [] as AddressDoc[]),
+    // جهات الاتصال (للموبايل لو Customer.mobile_no فاضي) - contacts (the phone when Customer.mobile_no is empty)
+    list<ContactDoc>({
+      doctype: "Contact",
+      fields: ["name", "mobile_no", "phone", "`tabDynamic Link`.link_name as customer"],
+      filters: [["Dynamic Link", "link_doctype", "=", "Customer"]],
+      order_by: "`tabContact`.is_primary_contact desc, `tabContact`.creation desc",
+    }).catch(() => [] as ContactDoc[]),
     list<InvoiceDoc>({
       doctype: "Sales Invoice",
       filters: [["docstatus", "=", 1]],
@@ -215,13 +234,21 @@ async function loadRaw(): Promise<Raw> {
   const addrByName = new Map(addresses.map((a) => [a.name, a]));
   const addrByCustomer = new Map<string, AddressDoc>();
   for (const a of addresses) if (!addrByCustomer.has(a.customer)) addrByCustomer.set(a.customer, a);
+  const phoneByContact = new Map<string, string>();
+  const phoneByCustomer = new Map<string, string>();
+  for (const c of contacts) {
+    const phone = (c.mobile_no || c.phone || "").trim();
+    if (!phone) continue;
+    phoneByContact.set(c.name, phone);
+    if (!phoneByCustomer.has(c.customer)) phoneByCustomer.set(c.customer, phone);
+  }
 
-  return { today, loadedAt: new Date().toISOString(), customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer };
+  return { today, loadedAt: new Date().toISOString(), customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer };
 }
 
 // شهر واحد من الداتا الخام (حساب في الذاكرة بس، من غير ERPNext) - one month from the raw data (in-memory compute, no ERPNext)
 function buildModel(raw: Raw, month: string): Model {
-  const { today, customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer } = raw;
+  const { today, customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer } = raw;
   // ===== العملاء - customers =====
   const lookbackFrom = addDays(today, -cfg.repLookbackDays);
   const threeFrom = addDays(today, -90);
@@ -233,6 +260,7 @@ function buildModel(raw: Raw, month: string): Model {
   const zero = (): Totals => ({ packets: 0, amount: 0, invoices: 0 });
 
   const rows: CustomerRow[] = customers.map((c) => {
+    // العنوان الأساسي، وإلا أحدث عنوان مربوط بالعميل - the primary address, else the newest one linked to the customer
     const a = (c.customer_primary_address && addrByName.get(c.customer_primary_address)) || addrByCustomer.get(c.name);
     const territory = c.territory && !GENERIC_TERRITORY.has(c.territory) ? c.territory.trim() : null;
     // المنطقة = Territory، ولو هو محافظة (أو فاضي) = مدينة العنوان، ولو هي كمان محافظة = من غير منطقة (المحافظة في عمودها)
@@ -250,7 +278,8 @@ function buildModel(raw: Raw, month: string): Model {
       spell.set(area!, (spell.get(area!) ?? 0) + 1);
       areaSpellings.set(areaKey, spell);
     }
-    const addressLine = a ? [a.address_line1, a.city].map((x) => (x ?? "").trim()).filter(Boolean).join(" — ") : "";
+    // الموبايل: العميل ← جهة الاتصال الأساسية ← أي جهة اتصال مربوطة ← العنوان - customer → primary contact → any linked contact → address
+    const contactPhone = (c.customer_primary_contact && phoneByContact.get(c.customer_primary_contact)) || phoneByCustomer.get(c.name);
     const arr = invoicesBy.get(c.name) ?? [];
     const month_ = zero();
     const lastMonth = zero();
@@ -315,13 +344,13 @@ function buildModel(raw: Raw, month: string): Model {
     return {
       id: c.name,
       name: aliasText((c.customer_name || c.name).trim()), // من غير الاسم القديم للمندوب - without the rep's old name
-      mobile: (c.mobile_no || a?.phone || "").trim() || null,
+      mobile: (c.mobile_no || contactPhone || a?.phone || "").trim() || null,
       area,
       areaKey,
-      address: addressLine || null,
+      address: addressText(a?.address_line1, a?.address_line2),
       gps: gpsOf(a?.address_line2, a?.address_line1),
       // العنوان الحقيقي في ERPNext - the real ERPNext address
-      addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), city: (a.city ?? "").trim(), state: (a.state ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
+      addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), line2: (a.address_line2 ?? "").trim(), city: (a.city ?? "").trim(), state: (a.state ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
       territory: c.territory?.trim() || null,
       type: typeOf(c),
       group: c.customer_group?.trim() || null,
@@ -535,8 +564,9 @@ function patchRow(row: CustomerRow, p: CustomerPatch) {
   if (p.mobile !== undefined) row.mobile = p.mobile || null;
   if (p.territory !== undefined) row.territory = p.territory || null;
   if (p.addr) {
-    row.addr = p.addr;
-    row.address = [p.addr.line1, p.addr.city].filter(Boolean).join(" — ") || null;
+    const line2 = row.addr?.id === p.addr.id ? row.addr.line2 : undefined; // التعديل مش بيلمس سطر 2 - an edit never touches line 2
+    row.addr = { ...p.addr, line2 };
+    row.address = addressText(p.addr.line1, line2);
   }
   if (p.group !== undefined) {
     row.group = p.group || null;

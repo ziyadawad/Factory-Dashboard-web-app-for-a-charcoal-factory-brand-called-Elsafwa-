@@ -13,8 +13,8 @@ export type CustomerRow = {
   mobile: string | null;
   area: string | null; // المنطقة (Territory أو مدينة العنوان) - territory or address city
   areaKey: string; // المنطقة بعد التوحيد (للتجميع) - normalized area (grouping key), "" = none
-  address: string | null;
-  addr: { id: string; line1: string; city: string; state: string; phone: string } | null; // العنوان في ERPNext - the ERPNext address
+  address: string | null; // سطر 1 + سطر 2 (من غير المدينة: هي في المنطقة) - line 1 + line 2 (the city shows as the area)
+  addr: { id: string; line1: string; line2?: string; city: string; state: string; phone: string } | null; // العنوان في ERPNext - the ERPNext address
   territory: string | null; // Territory في ERPNext (لو مش عامة) - the ERPNext territory (non-generic)
   gps: { lat: number; lng: number } | null;
   group: string | null; // مجموعة العميل في ERPNext - the ERPNext customer group
