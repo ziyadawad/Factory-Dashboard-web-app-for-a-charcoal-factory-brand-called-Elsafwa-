@@ -497,7 +497,7 @@ export default function InvoiceForm({
                       key={n}
                       dir="ltr"
                       onClick={() => copyNumber(n)}
-                      className="mt-1 block font-numbers text-[13px] font-semibold text-gray-400 underline decoration-dotted underline-offset-2"
+                      className="block py-1 font-numbers text-[13px] font-semibold text-gray-400 underline decoration-dotted underline-offset-2"
                     >
                       {copied === n ? "✓ اتنسخ" : n}
                     </span>
