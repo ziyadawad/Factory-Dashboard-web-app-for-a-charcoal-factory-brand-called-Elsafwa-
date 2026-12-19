@@ -335,7 +335,7 @@ export default function InvoiceForm({
               // اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - shrinks a bit on narrow phones only, to stay one line
               <h3 className={`pt-1 font-extrabold text-brandOrange ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
                 {sec.title}
-                {sec.note && <span className="text-[0.72em] font-bold opacity-70"> {sec.note}</span>}
+                {sec.note && <span className="text-[0.72em] font-bold opacity-80"> {sec.note}</span>}
               </h3>
             )}
             {sec.items.map((p) => (
