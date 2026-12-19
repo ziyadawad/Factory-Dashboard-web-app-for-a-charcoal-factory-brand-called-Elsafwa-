@@ -175,7 +175,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  if (!options) return <p className="py-16 text-center text-gray-500">جاري التحميل…</p>;
+  if (!options) return <p className="py-16 text-center text-gray-400">جاري التحميل…</p>;
   const sectionTitles = options.sections ?? [];
   const sections = (sectionTitles.length ? sectionTitles : [""]).map((title, k) => ({
     title,
@@ -210,8 +210,8 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
       <div className="flex flex-col gap-2">
         <h3 className="text-[18px] font-extrabold text-white">طلباتي</h3>
         {listError && <p className="text-[14px] text-statusAmber">{listError}</p>}
-        {loads === null && <p className="text-center text-gray-500 py-4">جاري التحميل…</p>}
-        {loads?.length === 0 && <p className="text-center text-gray-500 py-4">مفيش طلبات تحميل لسه</p>}
+        {loads === null && <p className="text-center text-gray-400 py-4">جاري التحميل…</p>}
+        {loads?.length === 0 && <p className="text-center text-gray-400 py-4">مفيش طلبات تحميل لسه</p>}
         {loads?.map((l) => {
           const st = STATUS[l.status];
           const edited = l.approvedItems && JSON.stringify(l.approvedItems) !== JSON.stringify(l.items);
@@ -227,7 +227,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
               {edited && <p className="text-[16px] font-bold text-statusGreen">اتعتمد بالتعديل: {line(l.approvedItems!)}</p>}
               {l.note && <p className="text-[14px] text-gray-400">📝 {l.note}</p>}
               {l.status === "rejected" && <p className="text-[15px] text-statusRed">{l.rejectReason ? `السبب: ${l.rejectReason}` : "من غير سبب"}</p>}
-              {l.status === "approved" && <p className="text-[13px] text-gray-500">رصيد العربية اتحدث ✓</p>}
+              {l.status === "approved" && <p className="text-[13px] text-gray-400">رصيد العربية اتحدث ✓</p>}
               {l.status === "pending" &&
                 (confirmCancel === l.id ? (
                   <div className="flex gap-2">

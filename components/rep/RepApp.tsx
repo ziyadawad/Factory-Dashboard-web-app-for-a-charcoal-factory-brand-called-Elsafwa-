@@ -540,7 +540,7 @@ export default function RepApp() {
             <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
           </>
         ) : (
-          <p className="py-16 text-center text-gray-500">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
+          <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
       {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
       {tab === "loads" && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}

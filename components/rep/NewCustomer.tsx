@@ -22,7 +22,7 @@ function Field({ icon, label, hint, children }: { icon: React.ReactNode; label: 
       <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-200">
         <span className="text-brandOrange">{icon}</span>
         {label}
-        {hint && <span className="text-[13px] font-semibold text-gray-500">{hint}</span>}
+        {hint && <span className="text-[13px] font-semibold text-gray-400">{hint}</span>}
       </span>
       {children}
     </label>
@@ -30,7 +30,7 @@ function Field({ icon, label, hint, children }: { icon: React.ReactNode; label: 
 }
 
 const input =
-  "h-14 w-full rounded-2xl border border-cardBorder bg-background/70 px-4 text-[18px] text-white placeholder:text-gray-600 outline-none focus:border-brandOrange focus:shadow-[0_0_0_3px_rgba(255,122,0,0.15)]";
+  "h-14 w-full rounded-2xl border border-cardBorder bg-background/70 px-4 text-[18px] text-white placeholder:text-gray-400 outline-none focus:border-brandOrange focus:shadow-[0_0_0_3px_rgba(255,122,0,0.15)]";
 
 export default function NewCustomer({
   options,

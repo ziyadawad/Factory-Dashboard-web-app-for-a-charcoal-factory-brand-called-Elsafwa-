@@ -268,7 +268,7 @@ export default function MyTransfers({ options, list, onReload, onSubmitted }: { 
         </button>
       </div>
       {toast && <p className="rounded-xl border border-statusGreen/50 bg-statusGreen/10 px-3 py-2 text-[15px] font-bold text-statusGreen">{toast}</p>}
-      {list === null && <p className="py-10 text-center text-gray-500">جاري التحميل…</p>}
+      {list === null && <p className="py-10 text-center text-gray-400">جاري التحميل…</p>}
       {list !== null && items.length === 0 && <p className="py-10 text-center text-[17px] font-bold text-statusGreen">✅ مفيش تحويلات مستنية</p>}
       {back.map(card)}
       {waiting.map(card)}

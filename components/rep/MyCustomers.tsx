@@ -191,7 +191,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           </div>
         )
       )}
-      {list.length === 0 && <p className="py-8 text-center text-gray-500">مفيش عميل بالبحث ده — «جديد» عشان تضيفه</p>}
+      {list.length === 0 && <p className="py-8 text-center text-gray-400">مفيش عميل بالبحث ده — «جديد» عشان تضيفه</p>}
 
       {/* 🗑️ تأكيد الشيل - confirm the removal */}
       {removing && (

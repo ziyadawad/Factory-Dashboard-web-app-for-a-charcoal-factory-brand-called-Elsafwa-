@@ -198,8 +198,8 @@ export default function AreaCombobox({
           ) : (
             options.map((o, i) => (
               <div key={`${o.kind}:${o.value}`}>
-                {i === 0 && hasRoute && <div className="px-3 pt-2 pb-1 text-[12px] font-bold text-gray-500">📍 مناطق الخط</div>}
-                {i === firstAll && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold text-gray-500 ${hasRoute ? "border-t border-cardBorder" : ""}`}>كل المناطق</div>}
+                {i === 0 && hasRoute && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold ${big ? "text-gray-400" : "text-gray-500"}`}>📍 مناطق الخط</div>}
+                {i === firstAll && <div className={`px-3 pt-2 pb-1 text-[12px] font-bold ${big ? "text-gray-400" : "text-gray-500"} ${hasRoute ? "border-t border-cardBorder" : ""}`}>كل المناطق</div>}
                 <div
                   id={`${listId}-${i}`}
                   role="option"
