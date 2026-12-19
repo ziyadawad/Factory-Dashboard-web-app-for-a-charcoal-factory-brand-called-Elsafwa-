@@ -178,7 +178,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   return (
     <div className="flex flex-col gap-3 pb-6">
       {/* الهيدر - the header */}
-      <div className={`${card} flex items-center gap-3`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
+      <div className={`${card} flex items-center gap-2.5`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
         <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[21px] font-extrabold text-white">{rep.name}</p>
@@ -197,7 +197,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
             value={data.month}
             onChange={(e) => setMonth(e.target.value)}
             aria-label="الشهر"
-            className="h-10 rounded-xl border border-cardBorder bg-background px-2 text-[16px] font-bold text-white outline-none focus:border-brandOrange"
+            className="h-10 rounded-xl border border-cardBorder bg-background px-1 text-[16px] font-bold text-white outline-none focus:border-brandOrange"
           >
             {data.months.map((m) => (
               <option key={m} value={m}>
