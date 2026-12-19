@@ -1255,7 +1255,7 @@ export const dashboardConfig = {
       { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 130, image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
       // Compressed charcoal: chip = the whole chip text, photo = a direct public file (missing = the icon in its place)
-      { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.png", icon: "🧱" },
+      { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.webp", icon: "🧱" },
     ] as { itemCode: string; name: string; bags: number; bag: string; price: number; image: string; chip?: string; photo?: string; icon?: string }[],
     // أقسام /prices من فوق لتحت: title = العنوان (أيقونة + اسم)، itemCodes = المنتجات بالترتيب (من products فوق)،
     // withErp = يضيف في آخره اللي فاضل من قايمة أسعار ERPNext (كيس 3 كيلو). الشكاير قسم لوحدها تحت
