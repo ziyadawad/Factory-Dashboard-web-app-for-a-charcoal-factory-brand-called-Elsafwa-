@@ -192,11 +192,12 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
+          {/* 16px: a smaller field makes iOS zoom in on focus (pinch-zoom stays enabled) */}
           <select
             value={data.month}
             onChange={(e) => setMonth(e.target.value)}
             aria-label="الشهر"
-            className="h-10 rounded-xl border border-cardBorder bg-background px-2 text-[14px] font-bold text-white outline-none focus:border-brandOrange"
+            className="h-10 rounded-xl border border-cardBorder bg-background px-2 text-[16px] font-bold text-white outline-none focus:border-brandOrange"
           >
             {data.months.map((m) => (
               <option key={m} value={m}>
