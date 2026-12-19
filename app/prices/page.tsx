@@ -36,10 +36,19 @@ const LOGO = PRICE_IMAGES.logo;
 // صورة المنتج المتظبطة (WebP صغيرة + blur) من مسار الصورة الأصلية - the optimized image for a product's original path
 const imageOf = (path: string | null) => (path ? PRICE_IMAGES[path.split("/").pop()!.replace(/\.\w+$/, "")] ?? null : null);
 
+const TITLE = `${COMPANY} — منتجاتنا وأسعارنا`;
+const DESCRIPTION = `أسعار فحم مصنع الصفوة: ${PRODUCTS.map((p) => p.name).join("، ")}`;
+// The square logo, so the Twitter card is "summary" (a 1200x630 image would allow "summary_large_image")
+const SHARE_IMAGE = { url: "/rep/icon-512.png", width: 512, height: 512, alt: COMPANY };
+
 export const metadata: Metadata = {
-  title: `${COMPANY} — منتجاتنا وأسعارنا`,
-  description: `أسعار فحم مصنع الصفوة: ${PRODUCTS.map((p) => p.name).join("، ")}`,
+  metadataBase: new URL(cfg.url),
+  title: TITLE,
+  description: DESCRIPTION,
   robots: { index: true, follow: true },
+  alternates: { canonical: cfg.url },
+  openGraph: { type: "website", locale: "ar_EG", url: cfg.url, siteName: COMPANY, title: TITLE, description: DESCRIPTION, images: [SHARE_IMAGE] },
+  twitter: { card: "summary", title: TITLE, description: DESCRIPTION, images: [SHARE_IMAGE] },
 };
 export const viewport: Viewport = { themeColor: "#0B0F17", width: "device-width", initialScale: 1 };
 
