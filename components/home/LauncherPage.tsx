@@ -294,9 +294,9 @@ function rowsOf(n: number): number[] {
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
-  // لينك المشاركة: كروت نطاقه بس - a share link: its scope's tiles only
+  // لينك المشاركة: كروت نطاقه بس، بترتيب النطاق - a share link: its scope's tiles only, in the scope's own order
   const share = useShareScope();
-  const tiles = useMemo(() => (share ? TILES.filter((t) => share.tiles.includes(t.id)) : TILES), [share]);
+  const tiles = useMemo(() => (share ? share.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [share]);
   const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!share));
   const rows = rowsOf(tiles.length);
   // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)

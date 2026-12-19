@@ -1057,12 +1057,12 @@ export const dashboardConfig = {
       { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "debtors", title: "المدينون المتنوعون", href: "/?view=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
-      // الصف التاني: الموردين، الإنتاج، المخازن، العملاء، المناديب، ملخص الشهر - row 2
+      // الصف التاني: الموردين، الإنتاج، المخازن، المناديب، العملاء، ملخص الشهر - row 2
       { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
       { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
       { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
-      { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
+      { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
 
