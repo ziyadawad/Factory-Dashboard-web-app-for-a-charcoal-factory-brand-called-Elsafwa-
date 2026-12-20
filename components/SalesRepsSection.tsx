@@ -7,6 +7,7 @@ import { formatDayName, toEnglishDigits } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
 import RepDetailsPanel from "./RepDetailsPanel";
+import type { RepPanelPlace } from "@/lib/customer-link";
 import RepAvatar from "./RepAvatar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } from "./SalesCommon";
@@ -340,16 +341,19 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
   );
 }
 
-export default function SalesRepsSection({ data, month, stale, onDetailsChange }: {
+export default function SalesRepsSection({ data, month, stale, onDetailsChange, restore, onRestored }: {
   data: SalesReps | null;
   month?: string; // الشهر المختار من منتقي الهيدر (للنصوص الفاضية وملاحظة المديونية) - the header picker's month
   stale?: boolean; // داتا شهر قديم لسه بتتحمّل - showing the previous month while the new one loads
   onDetailsChange?: (open: boolean) => void; // عشان التقليب يقف واللوحة مفتوحة - pauses the rotation while open
+  // راجعين من تفاصيل عميل اتفتحت من فاتورة: لوحة المندوب بترجع زي ما كانت - back from a customer opened from an invoice: the rep panel as it was
+  restore?: RepPanelPlace;
+  onRestored?: () => void; // اللوحة اتقفلت = خلاص - the panel closed = done
 }) {
   const { compact, ...normal } = dashboardConfig.sizes.salesPage;
   const { ref, sizes } = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
   // اللوحة بتتفتح بالضغط بس - the panel opens only on click
-  const [openRep, setOpenRep] = useState<string | null>(null);
+  const [openRep, setOpenRep] = useState<string | null>(restore?.rep ?? null);
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
   // 💸 التحويلات الآجلة: نفس الفكرة - later transfers: same idea
@@ -360,6 +364,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   useVanLoadOpenRequest(setVanFor, true);
   useOnGoHome(() => {
     setOpenRep(null);
+    onRestored?.();
     setCancelsFor(undefined);
     setTransfersFor(undefined);
     setVanFor(null);
@@ -373,7 +378,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
   const closeCancels = useCallback(() => setCancelsFor(undefined), []);
-  const closeDetails = useCallback(() => setOpenRep(null), []);
+  const closeDetails = useCallback(() => {
+    setOpenRep(null);
+    onRestored?.();
+  }, [onRestored]);
   const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) : undefined;
 
   if (!data) {
@@ -450,7 +458,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange }
         ))}
       </div>
 
-      {detailsRep && <RepDetailsPanel rep={detailsRep} onClose={closeDetails} />}
+      {detailsRep && <RepDetailsPanel rep={detailsRep} onClose={closeDetails} restore={restore?.rep === detailsRep.name ? restore : undefined} />}
       {vanFor && <VanLoadPanel repId={vanFor} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
       {cancelsFor !== undefined && (
         <CancelRequestsPanel

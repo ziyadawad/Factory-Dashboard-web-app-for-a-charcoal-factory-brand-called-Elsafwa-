@@ -105,7 +105,9 @@ async function moneyBody(doctype: string, name: string, doc: Doc | null): Promis
     { label: "إلى حساب", value: to.join("، ") || "—", tone: "in" },
     { label: "المبلغ", value: egp(doc?.paid_amount ?? doc?.total_debit ?? total), tone: "accent" },
   ];
-  if (parties.length) fields.push({ label: "الطرف / الموظف", value: parties.join("، ") });
+  // الطرف عميل واحد = الخانة بتفتح تفاصيله - a single customer party: the field opens his details
+  const customer = parties.length === 1 ? lines.find((l) => l.party_type === "Customer" && l.party)?.party : null;
+  if (parties.length) fields.push({ label: "الطرف / الموظف", value: parties.join("، "), ...(customer ? { customer } : {}) });
   if (doc?.party_name && !parties.includes(str(doc.party_name))) fields.push({ label: "الطرف", value: str(doc.party_name) });
   if (doc?.pay_to_recd_from) fields.push({ label: "اتدفع لـ / استلم من", value: str(doc.pay_to_recd_from) });
   if (doc?.mode_of_payment) fields.push({ label: "طريقة الدفع", value: str(doc.mode_of_payment) });
@@ -188,7 +190,7 @@ async function invoiceBody(doc: Doc): Promise<Body> {
   const grand = Number(doc.grand_total) || 0;
   const outstanding = Number(doc.outstanding_amount) || 0;
   const fields: ActivityDetails["fields"] = [
-    { label: "العميل", value: aliasText(str(doc.customer_name) || customer) },
+    { label: "العميل", value: aliasText(str(doc.customer_name) || customer), ...(customer ? { customer } : {}) },
     { label: "المندوب / العربية", value: rep ? `${rep.name} — ${rep.van}` : "—" },
     { label: "المخزن", value: warehouses.join("، ") || str(doc.set_warehouse) || "—" },
     { label: isReturn ? "إجمالي المرتجع" : "الإجمالي", value: egp(grand), tone: "accent" },

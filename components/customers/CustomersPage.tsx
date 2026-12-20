@@ -7,6 +7,7 @@
 // for all / areas / data quality / insights + the unsettled customers. A route opens its page (areas and customers),
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
+import { forgetReturn, peekReturn } from "@/lib/customer-link";
 import { useShareHref } from "@/lib/share-context";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
@@ -1219,8 +1220,11 @@ export default function CustomersPage() {
   const { presence, arrived } = useRepAttendance(!!nav.route || !nav.view);
 
   // الرابط ← المكان، وزرار الرجوع في المتصفح - the URL → the place, and the browser back button
+  // ?name= (من فاتورة): اسم العميل، للبحث لو مش في القايمة - the customer's name from an invoice, searched when he isn't in the list
+  const [linkName, setLinkName] = useState("");
   useEffect(() => {
     setNav(readNav());
+    setLinkName(new URLSearchParams(window.location.search).get("name") ?? "");
     const onPop = () => setNav(readNav());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -1229,6 +1233,7 @@ export default function CustomersPage() {
   navRef.current = nav;
   const go = useCallback((next: Partial<Nav>, opts: { replace?: boolean } = {}) => {
     const target: Nav = { ...EMPTY_NAV, ...next };
+    forgetReturn(); // راح مكان تاني = مفيش رجوع للفاتورة - moved on = no way back to the invoice
     if (opts.replace) window.history.replaceState(null, "", navUrl(target));
     else window.history.pushState(null, "", navUrl(target));
     // البحث بيتمسح لما تروح صفحة تانية بس (مش مع شرايح المنطقة) - search clears only when moving to another page
@@ -1255,6 +1260,8 @@ export default function CustomersPage() {
   );
   const closeCustomer = useCallback(() => {
     if ((window.history.state as { customer?: boolean } | null)?.customer) window.history.back();
+    // جاي من فاتورة: الرجوع بيفتحها تاني - came from an invoice: going back reopens it
+    else if (peekReturn() && peekReturn()?.customer === readNav().customer) window.history.back();
     else {
       const target = { ...readNav(), customer: null };
       window.history.replaceState(null, "", navUrl(target));
@@ -2081,7 +2088,8 @@ export default function CustomersPage() {
   );
 
   // 🔎 بحث في كل العملاء: في سطر عنوان كل صفحة جنب «رجوع» (مش في الهيدر) - search every customer: in each page's title row next to "back"
-  const globalSearch = data ? <GlobalSearch rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} /> : null;
+  const missingName = nav.customer && !open ? linkName : "";
+  const globalSearch = data ? <GlobalSearch key={missingName} initial={missingName} rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} /> : null;
   let body: React.ReactNode = null;
   if (data && !nav.route && !nav.view && !nav.kpi) {
     // ===== الخطوط (الصفحة الرئيسية) - the routes landing =====

@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useIdleClose } from "@/lib/useIdleClose";
+import type { RepPanelPlace } from "@/lib/customer-link";
 import useSWR from "swr";
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Truck, X } from "lucide-react";
 import { RepDay, RepDebt, RepDetails, RepInvoice, RepSales, RepYear } from "@/lib/types";
@@ -292,10 +293,11 @@ function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emp
 
 // لوحة تفاصيل المندوب: جدول يوم بيوم، والضغط على اليوم يفتح فواتيره
 // The rep details panel: a day-by-day table; clicking a day shows its invoices
-export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClose: () => void }) {
+// restore = راجعين من تفاصيل عميل: نفس الشهر والبحث والفاتورة - back from a customer's details: same month, search and invoice
+export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSales; onClose: () => void; restore?: RepPanelPlace }) {
   // الشهر المختار: "" = الشهر الحالي (الافتراضي)، "YYYY-MM" = شهر قديم، "year:YYYY" = ملخص السنة
   // The selected view: "" = the current month (default), "YYYY-MM" = a past month, "year:YYYY" = the year summary
-  const [view, setView] = useState("");
+  const [view, setView] = useState(restore?.view ?? "");
   const base = `/api/sales/rep?rep=${encodeURIComponent(rep.name)}`;
   const swrOptions = { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false };
   // الشهر الحالي دايماً (المديونية لحد النهارده + قايمة الشهور) - always the current month (today's debt + the months list)
@@ -313,8 +315,8 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
   const currentMonth = current.data?.currentMonth ?? data?.currentMonth ?? year?.currentMonth ?? "";
   const months = current.data?.months ?? data?.months ?? year?.months ?? [];
   const shownMonth = view === "" ? currentMonth : yearView ? "" : view;
-  const [openDay, setOpenDay] = useState<string | null>(null);
-  const [tab, setTab] = useState<"days" | "debt">("days");
+  const [openDay, setOpenDay] = useState<string | null>(restore?.openDay ?? null);
+  const [tab, setTab] = useState<"days" | "debt">(restore?.tab ?? "days");
   const pick = useCallback((next: string) => {
     setView(next);
     setOpenDay(null);
@@ -325,10 +327,10 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
   // ===== البحث عن عميل - the customer search =====
   // query = المكتوب، term = نفس المكتوب بعد 200ms، picked = عميل اتختار من الاقتراحات (مطابقة بالظبط)
   // query = typed text, term = the same after 200 ms, picked = a customer chosen from the suggestions (exact match)
-  const [query, setQuery] = useState("");
-  const [term, setTerm] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [allMonths, setAllMonths] = useState(false);
+  const [query, setQuery] = useState(restore?.query ?? "");
+  const [term, setTerm] = useState(restore?.query ?? "");
+  const [picked, setPicked] = useState<string | null>(restore?.picked ?? null);
+  const [allMonths, setAllMonths] = useState(restore?.allMonths ?? false);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -359,7 +361,7 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
   const source = wholeYear ? yearDays.data : data;
   const sourceError = wholeYear ? yearDays.error : error;
   // الفاتورة المفتوحة (نفس لوحة تفاصيل "اللي بيحصل دلوقتي") - the open invoice (same panel as the activity feed)
-  const [invoice, setInvoice] = useState<RepInvoice | null>(null);
+  const [invoice, setInvoice] = useState<RepInvoice | null>(restore?.invoice ?? null);
   const invoiceOpen = useRef(false);
   invoiceOpen.current = invoice !== null;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
@@ -783,6 +785,7 @@ export default function RepDetailsPanel({ rep, onClose }: { rep: RepSales; onClo
         </div>
         {invoice && (
           <ActivityDetailsPanel
+            repPanel={() => ({ rep: rep.name, view, tab, openDay, query, picked, allMonths, invoice })}
             event={{
               id: `sale:${invoice.id}`,
               kind: invoice.isReturn ? "return" : "sale",

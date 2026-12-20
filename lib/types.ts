@@ -1117,7 +1117,8 @@ export interface ActivityDetails {
   creation: string; // "2026-11-14 13:55:00"
   lateDays: number; // اتسجلت بعد تاريخها بكام يوم - days between the posting date and the creation
   erpUrl: string;
-  fields: { label: string; value: string; tone?: "in" | "out" | "accent" }[];
+  // customer = رقم العميل في ERPNext (الخانة دي بتفتح تفاصيله) - the ERPNext customer id (the field opens his details)
+  fields: { label: string; value: string; tone?: "in" | "out" | "accent"; customer?: string }[];
   tables: ActivityDetailsTable[];
   due?: AdvanceDue | null; // صندوق "ميعاد الاستحقاق" (سلفة / قرض بس) - the due box (advances / loans only)
 }

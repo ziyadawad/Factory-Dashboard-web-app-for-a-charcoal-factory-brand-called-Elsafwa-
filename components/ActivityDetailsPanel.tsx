@@ -1,10 +1,13 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ExternalLink, X } from "lucide-react";
+import { ChevronLeft, ExternalLink, X } from "lucide-react";
 import { ActivityDetails, ActivityEvent } from "@/lib/types";
-import { formatDateTime12, formatDayName, formatTime12 } from "@/lib/format";
+import { customerHref, rememberReturn, type RepPanelPlace } from "@/lib/customer-link";
+import { formatDateTime12, formatDayName, formatTime12, toEnglishDigits } from "@/lib/format";
+import { useShareHref, useShareScope } from "@/lib/share-context";
 import { useIdleClose } from "@/lib/useIdleClose";
 import AdvanceDueBox from "./AdvanceDueBox";
 
@@ -19,13 +22,33 @@ const fetcher = async (url: string) => {
 
 const TONE: Record<string, string> = { in: "text-statusGreen", out: "text-statusRed", accent: "text-brandOrange" };
 
-export default function ActivityDetailsPanel({ event, icon, color, onClose, action }: { event: ActivityEvent; icon: string; color: string; onClose: () => void; action?: ReactNode }) {
+export default function ActivityDetailsPanel({ event, icon, color, onClose, action, repPanel }: {
+  event: ActivityEvent;
+  icon: string;
+  color: string;
+  onClose: () => void;
+  action?: ReactNode;
+  repPanel?: () => RepPanelPlace; // المكان اللي بنرجعله بعد تفاصيل العميل - where to come back to after the customer's details
+}) {
   useIdleClose(onClose);
   const { data, error, isLoading } = useSWR<ActivityDetails>(
     `/api/activity/details?doctype=${encodeURIComponent(event.doctype)}&name=${encodeURIComponent(event.docname)}`,
     fetcher,
     { revalidateOnFocus: false }
   );
+  // 👤 العميل بيفتح تفاصيله في صفحة العملاء. لينك مشاركة: بس لو الصفحة دي في نطاقه، وإلا الاسم نص عادي
+  // The customer opens his details on the customers page. Share link: only when that page is in its scope, else plain text
+  const router = useRouter();
+  const share = useShareScope();
+  const shareHref = useShareHref();
+  const canOpenCustomer = !share || share.routes.includes("/customers");
+  const customer = canOpenCustomer ? data?.fields.find((f) => f.customer) : undefined;
+  const openCustomer = (id: string, name: string) => {
+    rememberReturn({ customer: id, repPanel: repPanel?.() });
+    router.push(shareHref(customerHref(id, name)));
+  };
+  // العنوان: "فاتورة مبيعات — <العميل>" - the title ends with the customer's name
+  const titleName = customer && toEnglishDigits(event.title).endsWith(toEnglishDigits(customer.value)) ? customer.value : "";
   const th = "px-3 py-2 font-semibold text-gray-400 border-b border-cardBorder";
   const td = "px-3 py-1 border-b border-cardBorder/60 align-top";
 
@@ -41,7 +64,19 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
           <span className="text-[34px] leading-none shrink-0 mt-1">{icon}</span>
           <div className="min-w-0 flex-1">
             <h2 className="flex flex-wrap items-baseline gap-x-4 font-extrabold text-white text-[22px] min-[1600px]:text-[26px] leading-[1.5] break-words">
-              <span>{event.title}</span>
+              <span>
+                {titleName ? event.title.slice(0, -titleName.length) : event.title}
+                {customer?.customer && titleName && (
+                  <button
+                    type="button"
+                    onClick={() => openCustomer(customer.customer!, customer.value)}
+                    title="تفاصيل العميل"
+                    className="text-start underline decoration-brandOrange/60 decoration-2 underline-offset-8 hover:text-brandOrange transition-colors"
+                  >
+                    {event.title.slice(-titleName.length)}
+                  </button>
+                )}
+              </span>
               {event.amount !== null && (
                 <span dir="ltr" className="font-numbers" style={{ color }}>
                   {new Intl.NumberFormat("en-US").format(event.amount)} ج.م
@@ -112,12 +147,33 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
               {data.due && <AdvanceDueBox due={data.due} showAmounts={data.doctype !== "Salary Adjustment"} />}
               {/* الخانات: النص كامل من غير قص - the fields: full text, never cut */}
               <div className="grid gap-2.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
-                {data.fields.map((f, i) => (
-                  <div key={`${f.label}-${i}`} className={`rounded-xl bg-background/60 border border-cardBorder px-3 py-2 min-w-0 ${f.value.length > 60 ? "col-span-full" : ""}`}>
-                    <p className="text-gray-500 text-[0.85em]">{f.label}</p>
-                    <p className={`font-bold break-words whitespace-pre-wrap ${f.tone ? TONE[f.tone] : "text-gray-100"}`}>{f.value}</p>
-                  </div>
-                ))}
+                {data.fields.map((f, i) => {
+                  const id = canOpenCustomer ? f.customer : undefined;
+                  const box = `rounded-xl bg-background/60 border px-3 py-2 min-w-0 ${f.value.length > 60 ? "col-span-full" : ""}`;
+                  const value = <p className={`font-bold break-words whitespace-pre-wrap ${f.tone ? TONE[f.tone] : "text-gray-100"}`}>{f.value}</p>;
+                  return id ? (
+                    <button
+                      key={`${f.label}-${i}`}
+                      type="button"
+                      onClick={() => openCustomer(id, f.value)}
+                      className={`${box} group text-start border-brandOrange/50 hover:bg-brandOrange/10 hover:border-brandOrange transition-colors`}
+                    >
+                      <span className="flex items-center justify-between gap-2 text-[0.85em]">
+                        <span className="text-gray-500">{f.label}</span>
+                        <span className="inline-flex items-center gap-0.5 font-bold text-brandOrange whitespace-nowrap">
+                          👤 تفاصيل العميل
+                          <ChevronLeft size={16} className="transition-transform group-hover:-translate-x-0.5" />
+                        </span>
+                      </span>
+                      {value}
+                    </button>
+                  ) : (
+                    <div key={`${f.label}-${i}`} className={`${box} border-cardBorder`}>
+                      <p className="text-gray-500 text-[0.85em]">{f.label}</p>
+                      {value}
+                    </div>
+                  );
+                })}
               </div>
               {data.tables.map((t) => (
                 <div key={t.title} className="rounded-xl border border-cardBorder overflow-hidden">

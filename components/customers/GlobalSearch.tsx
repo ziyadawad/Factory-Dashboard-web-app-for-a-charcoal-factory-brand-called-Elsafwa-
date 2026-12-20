@@ -12,15 +12,16 @@ import RepAvatar from "../RepAvatar";
 
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "");
 
-export default function GlobalSearch({ rows, reps, routeName, inReview, onPick }: {
+export default function GlobalSearch({ rows, reps, routeName, inReview, onPick, initial = "" }: {
+  initial?: string; // البحث مليان من الأول (عميل من فاتورة ومش في القايمة) - prefilled (a customer from an invoice who isn't in the list)
   rows: CustomerRow[];
   reps: Map<string, CustomersRep>;
   routeName: (repId: string) => string | undefined;
   inReview: (id: string) => boolean; // في «🛠️ المراجعة» - in the review
   onPick: (r: CustomerRow) => void;
 }) {
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState(initial);
+  const [open, setOpen] = useState(initial !== "");
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {

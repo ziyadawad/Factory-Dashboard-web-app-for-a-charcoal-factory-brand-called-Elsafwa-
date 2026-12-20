@@ -51,6 +51,7 @@ import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 import { sharePageAllowed, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
 import { ShareScopeProvider } from "@/lib/share-context";
+import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
 const fetcher = async (url: string) => {
@@ -265,6 +266,11 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   const [direction, setDirection] = useState<1 | -1>(1);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const prevPageRef = useRef(0);
+  // راجعين من تفاصيل عميل: المكان بيفضل هنا (على الموبايل الأقسام بتتركب مرتين) لحد ما لوحة المندوب تتقفل
+  // Back from a customer's details: the place is kept here (on phones the sections mount twice) until the rep panel closes
+  const [cameBack, setCameBack] = useState(returningPlace);
+  const cameBackRef = useRef(cameBack);
+  const onRepRestored = useCallback(() => setCameBack(null), []);
   // بعد الريفريش: لو كنا على الرئيسية (أو صفحة من كارت) نرجع للرئيسية، ولو التقليب كان شغال نكمل من الصفحة اللي في
   // اللينك. صفحة متثبتة (📌) بتفضل زي ما هي - after a reload: launcher mode = back to the launcher; rotating = continue
   // from the page in the URL. A pinned page stays as it is
@@ -274,13 +280,17 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
       const home = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
       const mode = window.localStorage.getItem(MODE_KEY);
       const pin = window.localStorage.getItem(PIN_KEY) === "1";
-      if (home >= 0 && mode === "home" && !pin && index !== home) {
+      // راجعين من تفاصيل عميل (مش ريفريش): نفضل على نفس الصفحة، ومن غير تقليب زي ما كانت - back from a customer's details
+      // (not a reload): stay on the same page, still without rotation
+      if (mode === "home" && cameBackRef.current && index !== home) setLaunch(Date.now());
+      else if (home >= 0 && mode === "home" && !pin && index !== home) {
         index = home;
         const url = new URL(window.location.href);
         url.searchParams.set("page", HOME_PAGE_ID);
         window.history.replaceState(null, "", url);
       }
     } catch {}
+    forgetReturn();
     setPageIndex(index);
   }, [PAGES, pageFromUrl]);
   // لوحة تفاصيل مفتوحة = التقليب واقف (والأسهم كمان) - a details panel is open: rotation (and arrow keys) paused
@@ -934,6 +944,8 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
             month={selectedMonth}
             stale={stale || (!!salesMonthLoading && !view)}
             onDetailsChange={setSalesDetailsOpen}
+            restore={cameBack?.repPanel}
+            onRestored={onRepRestored}
           />
         );
       }
