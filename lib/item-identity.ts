@@ -31,6 +31,10 @@ export function configuredItemCodes(): string[] {
   return Array.from(codes);
 }
 
+// الاسم القصير للصنف بكوده من prices.products ("باكت صغير" ← "صغير") - an item's short name by its code, from prices.products
+const shortNames = new Map(dashboardConfig.prices.products.map((p) => [p.itemCode, p.name]));
+export const itemShortName = (code: string | undefined): string | undefined => (code ? shortNames.get(code) : undefined);
+
 export type ItemMaps = { toCanon: Map<string, string>; toActual: Map<string, string> };
 export const EMPTY_MAPS: ItemMaps = { toCanon: new Map(), toActual: new Map() };
 

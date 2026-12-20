@@ -26,6 +26,7 @@ import { ErpError, erpBalanceOn, erpGet, erpPost, erpToday } from "./erp";
 import { toEnglishDigits } from "./format";
 import { distributorsSection, salesRepsSection } from "./sales";
 import { walletsSection } from "./wallets";
+import { itemShortName } from "./item-identity";
 import { packetsOf, retailItemName, retailKind, shortUnit } from "./retail-names";
 import { CharityRaw, charityDuplicates, loadCharityRaw, unfundedCharity } from "./charity-auto";
 
@@ -713,6 +714,11 @@ function stockLoader(results: ErpStatus[]) {
   };
 }
 
+function packagedVariantTitle(product: string, variant: string): string | undefined {
+  const field = dashboardConfig.erp.stock.packaged[product]?.[variant];
+  return field?.source === "erp" ? itemShortName(field.itemCodes[0]) : undefined;
+}
+
 export async function getDashboardData(): Promise<DashboardData> {
   const config = dashboardConfig.data;
   const erp = dashboardConfig.erp;
@@ -744,12 +750,15 @@ export async function getDashboardData(): Promise<DashboardData> {
       config.stock.packaged.map(async (product: ConfigPackagedProduct, index: number) => ({
         id: ["quarter", "half", "kilo", "2kg", "3kg"][index] ?? `product-${index + 1}`,
         name: product.name,
+        title: product.title,
         unit: product.unit,
         image: product.image,
         minimumThreshold: minimumOf(stockMinimums.packaged, product.name),
         variants: await Promise.all(
           product.variants.map(async (variant: ConfigVariant) => ({
             label: variant.label,
+            // الاسم من كود الصنف نفسه (باكت صغير ← صغير)، مش من "عادي / كامل" - the name comes from the item's code, not the key
+            title: product.title && product.variants.length > 1 ? packagedVariantTitle(product.name, variant.label) : undefined,
             minimumThreshold: minimumOf(stockMinimums.packaged, product.name, { variant: variant.label }),
             quantity: await stock.quantity(`packaged.${product.name}.${variant.label}`,
               erp.stock.packaged[product.name]?.[variant.label], variant.quantity, 0,
@@ -806,6 +815,7 @@ export async function getDashboardData(): Promise<DashboardData> {
     Promise.all(
       rawMaterials.packaging.map(async (item: ConfigPackagingItem, index: number) => ({
         id: `packaging-${index + 1}`,
+        title: item.title,
         name: item.name,
         unit: await stock.unit(`packaging.${item.name}`, erp.stock.packaging[item.name], item.unit),
         quantity: await stock.quantity(`packaging.${item.name}`, erp.stock.packaging[item.name], item.quantity, 0, erp.stock.retailWarehouses),

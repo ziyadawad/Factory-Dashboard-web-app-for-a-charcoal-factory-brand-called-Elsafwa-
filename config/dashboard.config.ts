@@ -426,11 +426,11 @@ export const dashboardConfig = {
 
       // مخازن القطاعي (الشكاير بس): نفس أصناف الشكاير بالظبط، بس متخزنة في مخزن القطاعي
       // رقم الشكارة الكبير والإجمالي = المخزن الرئيسي بس (من غير القطاعي ومن غير المخازن المستبعدة فوق)
-      // والقطاعي بيظهر في قسم "مخزن القطاعي" بس (مش على أي كارت تاني ولا في لوحة تفاصيله ولا التنبيهات)
+      // والقطاعي مش بيظهر في صفحة المخازن خالص (لا كارت ولا لوحة تفاصيل ولا تنبيهات)
       // اكتب اسم المخزن بالظبط زي ERPNext (لاحظ "قطاعى" بالألف المقصورة). الحد الأدنى بيتقارن بالرئيسي بس
       // Retail warehouses (sacks only): same sack items, kept in the retail warehouse. The big sack numbers and the
-      // total = MAIN only (no retail, no excludedWarehouses); retail appears ONLY in the "مخزن القطاعي" section (no other
-      // card, details panel or low-stock alert). Low stock compares MAIN only
+      // total = MAIN only (no retail, no excludedWarehouses); retail isn't shown on the stock page at all (no card, details
+      // panel or low-stock alert). Low stock compares MAIN only
       retailWarehouses: ["مخزن قطاعى - انتاج - AC"] as string[],
 
       // المنتجات المعبأة: المنتج ← النوع - packaged: product -> variant
@@ -456,6 +456,9 @@ export const dashboardConfig = {
         },
         "3 كيلو": {
           عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازورينا"], warehouses: [] }, // مفيش كرتونة 3 كيلو
+        },
+        "فحم مضغوط": {
+          كرتونة: { source: "erp", itemCodes: ["كارتونة فحم مضغوط"], warehouses: [] },
         },
       } as Record<string, ConfigErpStockMap>,
 
@@ -1306,10 +1309,10 @@ export const dashboardConfig = {
     // Cartons (second chip row on a rep card): count in the item's own unit (not converted). The item code comes from
     // the "كامل" variant of erp.stock.packaged[stockName]; they still count in the packet total as before
     cartons: [
-      { label: "ربع كامل", stockName: "ربع كيلو" }, // باكت ربع
-      { label: "نص كامل", stockName: "نص كيلو" }, // باكت نص
-      { label: "كرتونة 1 كيلو", stockName: "كيلو" }, // باكت 1 كيلو
-      { label: "كرتونة 2 كيلو", stockName: "2 كيلو" }, // باكت 2 كيلو
+      { label: "ربع", stockName: "ربع كيلو" }, // باكت ربع
+      { label: "نص", stockName: "نص كيلو" }, // باكت نص
+      { label: "كيلو", stockName: "كيلو" }, // باكت 1 كيلو
+      { label: "2 كيلو", stockName: "2 كيلو" }, // باكت 2 كيلو
     ] as { label: string; stockName: string }[],
 
     // كام باكت في الوحدة لصنف معين (لو مش مكتوب = 1). ERPNext مفيهوش تحويل من كرتونة لباكت،
@@ -1492,7 +1495,12 @@ export const dashboardConfig = {
       // Packaged products - each product has types (variants); add a type by adding a line
       packaged: [
         {
-          name: "ربع كيلو", // اسم المنتج - product name
+          // name = المفتاح (erp.stock.packaged وstock-min وprices.image بيستخدموه، متغيرهوش). title = اسم الكارت على الشاشة،
+          // وأسامي النوعين تحته بتيجي من كود الصنف (prices.products): عادي = صغير، كامل = ربع
+          // name = the key (erp.stock.packaged, stock-min and prices.image use it; don't change it). title = the card name on
+          // screen; the two column names come from the item codes (prices.products)
+          name: "ربع كيلو",
+          title: "صغير وربع",
           unit: "باكت", // وحدة القياس - unit
           image: "/products/quarter.png", // مسار الصورة (لو مش موجودة بتظهر أيقونة) - image path (icon shown if missing)
           variants: [
@@ -1503,6 +1511,7 @@ export const dashboardConfig = {
         },
         {
           name: "نص كيلو",
+          title: "وسط ونص",
           unit: "باكت",
           image: "/products/half.png",
           variants: [
@@ -1512,6 +1521,7 @@ export const dashboardConfig = {
         },
         {
           name: "كيلو",
+          title: "كبير وكيلو",
           unit: "باكت",
           image: "/products/kilo.png",
           variants: [
@@ -1521,6 +1531,7 @@ export const dashboardConfig = {
         },
         {
           name: "2 كيلو",
+          title: "جامبو و2\u00a0كيلو", // \u00a0 = مسافة مبتتكسرش في سطرين - a non-breaking space
           unit: "باكت",
           image: "/products/2kg.png",
           variants: [
@@ -1530,12 +1541,20 @@ export const dashboardConfig = {
         },
         {
           name: "3 كيلو",
+          title: "3\u00a0كيلو",
           unit: "باكت",
           image: "/products/3kg.png",
           variants: [
             // نوع واحد بس - one type only
             { label: "عادي", quantity: 573 },
           ] as ConfigVariant[],
+        },
+        {
+          // وحدته كرتونة، فمش داخل في أي إجمالي بالباكت - its unit is a carton, so no packet total includes it
+          name: "فحم مضغوط",
+          unit: "كرتونة",
+          image: "/products/compressed-carton.webp",
+          variants: [{ label: "كرتونة", quantity: 0 }] as ConfigVariant[],
         },
       ] as ConfigPackagedProduct[],
 
@@ -1565,15 +1584,16 @@ export const dashboardConfig = {
 
         // مواد التعبئة - كل مادة ليها رقم واحد، تقدر تزود مادة جديدة بسطر جديد
         // Packaging materials - one number each; add a material by adding a line
-        // name = اسم المادة، quantity = الكمية، unit = وحدة القياس
+        // name = المفتاح (زي erp.stock.packaging)، title = الاسم على الشاشة لو مختلف - the key, and the name on screen
+        // quantity = الكمية، unit = وحدة القياس
         // icon = شكل الأيقونة: "plastic" (أكياس تعبئة)، "roll" (رول)، "bag" (كيس)، "tape" (بكر لاصق)
         // icon = icon shape: "plastic", "roll", "bag" or "tape"
         packaging: [
           { name: "أكياس تعبئة", quantity: 850, unit: "كجم", icon: "plastic" },
-          { name: "رولات ربع", quantity: 40, unit: "رول", icon: "roll" },
-          { name: "رولات نص", quantity: 35, unit: "رول", icon: "roll" },
-          { name: "أكياس كيلو", quantity: 5000, unit: "كيس", icon: "bag" },
-          { name: "أكياس 2 كيلو", quantity: 3000, unit: "كيس", icon: "bag" },
+          { name: "رولات ربع", title: "رولات صغير وربع", quantity: 40, unit: "رول", icon: "roll" },
+          { name: "رولات نص", title: "رولات وسط ونص", quantity: 35, unit: "رول", icon: "roll" },
+          { name: "أكياس كيلو", title: "أكياس كبير وكيلو", quantity: 5000, unit: "كيس", icon: "bag" },
+          { name: "أكياس 2 كيلو", title: "أكياس جامبو و2 كيلو", quantity: 3000, unit: "كيس", icon: "bag" },
           { name: "أكياس 3 كيلو", quantity: 2500, unit: "كيس", icon: "bag" },
           { name: "بكر لاصق", quantity: 0, unit: "عدد", icon: "tape" },
         ] as ConfigPackagingItem[],
@@ -1818,19 +1838,19 @@ export const dashboardConfig = {
       },
       // عرض المنتجات المعبأة والشكاير في الصف اللي فوق (نسب من عرض الصف) - top row widths (ratios)
       topColumns: {
-        packaged: 52, // المنتجات المعبأة (على اليمين) - packaged products (right)
-        sacks: 48, // الشكاير + مخزن القطاعي (على الشمال) - sacks + the retail card (left)
+        packaged: 60, // المنتجات المعبأة (على اليمين) - packaged products (right)
+        sacks: 40, // الشكاير (على الشمال) - sacks (left)
       },
-      // عرض كل كارت جوه قسم الشكاير بالنسبة لبعض (بالترتيب: برتقال، مانجو، كازوارينا، مخزن القطاعي)
-      // مانجو أضيق عشان فيه نوعين بس - each card's width inside the sacks section (orange, mango, casuarina, retail)
-      sackColumns: [1, 0.7, 1, 0.88],
+      // عرض كل كارت جوه قسم الشكاير بالنسبة لبعض (بالترتيب: برتقال، مانجو، كازوارينا)، مانجو أضيق عشان فيه نوعين بس
+      // Each card's width inside the sacks section (orange, mango, casuarina); mango has two types only
+      sackColumns: [1, 0.8, 1],
       // تعويض أرقام الأنواع عن تضييق الكروت فوق (الرقم بيتحسب من عرض العمود): الرقم مضروب في المعامل ده عشان يفضل نفس حجمه قبل التضييق
       // ولو رقم مش واخد مكانه بيصغر 1px لوحده لحد ما يدخل، فعمره ما بيتقص
       // Variant-number boost for the narrower top cards (numbers follow the column width): the number is multiplied by this
       // so it keeps its pre-narrowing size. A number that doesn't fit still steps down 1px at a time, so it's never cut
       packagedNumberBoost: 1.055, // المنتجات المعبأة - packaged products
       sackNumberBoost: [1.09, 1.66, 1.09], // برتقال، مانجو، كازوارينا - orange, mango, casuarina
-      // كروت الصف اللي فوق (المعبأة والشكاير والقطاعي) أضيق، فالمسافات جواها أقل عشان أرقام الإجمالي تفضل بنفس حجمها
+      // كروت الصف اللي فوق (المعبأة والشكاير) أضيق، فالمسافات جواها أقل عشان أرقام الإجمالي تفضل بنفس حجمها
       // The top-row cards are narrower, so their inner spacing is smaller and the total numbers keep their size
       topCardPaddingX: 7, // المسافة يمين وشمال جوه الكارت (العادي 10) - card left/right padding (normally 10)
       topCardTotalGap: 4, // المسافة بين كلمة "الإجمالي" والرقم (العادي 8) - gap between "الإجمالي" and its number (normally 8)
@@ -1851,14 +1871,6 @@ export const dashboardConfig = {
       subTypeNumberFontSize: 26, // حجم أرقام أنواع البلدي (كازوارينا/توت/زيتون) - بلدي sub-type numbers
       minNumberFontSize: 18, // أصغر حجم للرقم لما يصغر - smallest quantity font size when shrinking
       unitFontSize: 14, // حجم الوحدة الصغيرة جنب الرقم الكبير (كجم/رول/كيس/طن) - small unit next to the big number
-      // كارت "مخزن القطاعي" في قسم الشكاير - the "مخزن القطاعي" card in the sacks section
-      retailCard: {
-        iconSize: 20, // أيقونة العنوان الصغير ("القطاعي") - the small header icon
-        maxItems: 2, // أكتر عدد أصناف تحت العمودين (بيقل لوحده لو المكان مش كفاية) - most item rows (fewer when tight)
-        itemFontSize: 12, // سطر الصنف ("برتقال خشن 15") - item row font size
-        minTotalFontSize: 12, // أصغر حجم لرقم الإجمالي لو الوحدتين مش واخدين مكانهم - smallest total size when both units don't fit
-        hideTotalUnitBelow: 130, // لو صف الإجمالي أضيق من كده كلمة "باكت" / "شكارة" بتستخبى - hide the unit words in a narrower total row
-      },
     },
 
     // صف "الإجمالي" في كروت الصفحة 2 - the "الإجمالي" (total) rows on page 2
@@ -2105,8 +2117,6 @@ export const dashboardConfig = {
     colors: {
       packaged: "#FF7A00", // المنتجات المعبأة (برتقالي) - packaged products (orange)
       sacks: "#10B981", // الشكاير (أخضر زمردي) - sacks (emerald green)
-      retail: "#8B5CF6", // كارت مخزن القطاعي (بنفسجي، برّه إطار الشكاير) - the retail warehouse card (violet, outside the sacks frame)
-      retailText: "#C4B5FD", // أرقام وكلام كارت القطاعي (بنفسجي فاتح) - the retail card's numbers and labels (light violet)
       rawMaterials: "#C8873A", // المواد الخام: الأخشاب ومواد التعبئة (بني خشبي) - raw materials: wood + packaging (wood brown)
     },
   },

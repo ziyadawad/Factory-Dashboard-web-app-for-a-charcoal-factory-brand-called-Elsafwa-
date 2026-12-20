@@ -122,11 +122,12 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
       const total = wood.types.reduce((n, t) => n + (t.subTypes ? t.subTypes.reduce((s, x) => s + q(x.quantity), 0) : q(t.quantity)), 0);
       return { value: formatNumber(Math.round(total * 10) / 10), unit: wood.unit || "طن", negative: total < 0, sub: "إجمالي الخشب" };
     });
-    // كل المنتجات المعبأة مع بعض (عادي + كامل) بالباكت - every packaged product together (regular + full), in packets
+    // كل المنتجات اللي بالباكت مع بعض (كرتونة الفحم المضغوط برّه: وحدتها كرتونة) - every product counted in packets
+    // together (the compressed carton is left out: its unit is a carton)
     out.packaged = state(dash, (d) => {
       const packaged = d.stock?.packaged;
       if (!packaged) return null;
-      const total = packaged.reduce((n, p) => n + p.variants.reduce((s, v) => s + (Number.isFinite(v.quantity) ? v.quantity : 0), 0), 0);
+      const total = packaged.filter((p) => p.unit === "باكت").reduce((n, p) => n + p.variants.reduce((s, v) => s + (Number.isFinite(v.quantity) ? v.quantity : 0), 0), 0);
       return { value: formatNumber(Math.round(total)), unit: "باكت", negative: total < 0, sub: "إجمالي المنتجات المعبأة" };
     });
     out.sales = state(dash, (d) => {

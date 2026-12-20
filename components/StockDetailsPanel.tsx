@@ -34,8 +34,10 @@ import { dashboardConfig } from "@/config/dashboard.config";
 // الكارت اللي اتداس عليه (من الصفحة نفسها، عشان رقم الكارت وحالة النقص) - the clicked card (number and low state come from the page)
 export interface StockPanelTarget {
   group: StockGroup;
-  name: string;
+  name: string; // المفتاح (للـ API) - the key (for the API)
+  title?: string; // الاسم على الشاشة - the name on screen
   variant: string | null;
+  variantTitles?: Record<string, string>; // نوع ← اسمه على الشاشة - variant → its name on screen
   variants: string[]; // أنواع الكارت (فاضية = رقم واحد) - the card's variants (empty = one number)
   unit: string; // وحدة الكارت - the card's unit
   image?: string;
@@ -268,6 +270,8 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
   const isRetail = target.group === "retail";
   const retailWarehouseNames = dashboardConfig.erp.stock.retailWarehouses;
   useIdleClose(onClose);
+  const title = target.title ?? target.name;
+  const variantTitle = (v: string) => toEnglishDigits(target.variantTitles?.[v] ?? v);
 
   const params = new URLSearchParams({ group: target.group, name: target.name, month });
   if (variant) params.set("variant", variant);
@@ -345,14 +349,14 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
         {/* العنوان: الصورة، الاسم، الأكواد، الرصيد - header: image, name, item codes, balance */}
         <div className="shrink-0 flex items-center gap-4 px-5 py-3 border-b border-cardBorder">
           {target.image ? (
-            <img src={target.image} alt={target.name} className="w-12 h-12 object-contain shrink-0" />
+            <img src={target.image} alt={title} className="w-12 h-12 object-contain shrink-0" />
           ) : (
             <Icon size={34} className="text-brandOrange shrink-0" />
           )}
           <div className="min-w-0">
             <h2 className="font-extrabold text-white text-[24px] min-[1600px]:text-[26px] leading-[1.5] whitespace-nowrap">
-              {toEnglishDigits(target.name)}
-              {variant && <span className="text-brandOrange"> — {toEnglishDigits(variant)}</span>}
+              {toEnglishDigits(title)}
+              {variant && <span className="text-brandOrange"> — {variantTitle(variant)}</span>}
             </h2>
             {data && (
               <p className="flex flex-wrap gap-1.5 text-[0.85em] leading-[1.6]">
@@ -449,7 +453,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                   }`}
                 >
                   <span className={`block font-bold ${active ? "text-brandOrange" : "text-white"}`}>
-                    {row.label ? toEnglishDigits(row.label) : "الكل"}
+                    {row.label ? variantTitle(row.label) : "الكل"}
                   </span>
                   {/* كل جزء ما بيتكسرش، والسطر بيلف بين الأجزاء لو الخانة ضيقة - each part stays whole; the line wraps between parts */}
                   <span className="flex flex-wrap gap-x-1.5 text-gray-300">
@@ -480,7 +484,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                   }}
                   className={`${chip(variant === v)} !px-3 !py-1`}
                 >
-                  {v === null ? "الكل" : toEnglishDigits(v)}
+                  {v === null ? "الكل" : variantTitle(v)}
                 </button>
               ))}
             </div>

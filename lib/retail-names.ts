@@ -1,6 +1,7 @@
 // أصناف مخزن القطاعي: النوع (معبأ / شكاير / أخرى) والاسم على الشاشة
 // Retail warehouse items: their kind (packaged / sacks / other) and display name
 import { dashboardConfig } from "@/config/dashboard.config";
+import { itemShortName } from "./item-identity";
 
 export type RetailKind = "packaged" | "sacks" | "other";
 
@@ -31,11 +32,11 @@ export function packetsOf(itemCode: string, qty: number): number {
   return qty * (dashboardConfig.sales.packetsPerUnit[itemCode] ?? 1);
 }
 
-// اسم قصير بأسامي الكروت: "ربع كيلو" / "ربع كيلو كامل" / "مانجو خشن"، وغير المربوط من غير "شيكارة فحم"
-// Short name in card naming: "ربع كيلو" / "ربع كيلو كامل" / "مانجو خشن"; unmapped items lose a leading "شيكارة فحم"
+// اسم قصير: "صغير" / "ربع" (من prices.products) / "مانجو خشن"، وغير المربوط من غير "شيكارة فحم"
+// Short name: "صغير" / "ربع" (from prices.products) / "مانجو خشن"; unmapped items lose a leading "شيكارة فحم"
 export function retailItemName(itemCode: string): string {
   const mapped = mappedTo(itemCode);
-  if (mapped?.group === "packaged") return mapped.variant === "عادي" ? mapped.card : `${mapped.card} ${mapped.variant}`;
+  if (mapped?.group === "packaged") return itemShortName(itemCode) ?? itemCode;
   if (mapped?.group === "sacks") return `${mapped.card.replace(/^شكاير\s*/, "")} ${mapped.variant}`;
   return itemCode.replace(/^(شيكارة|شيكاره|شكارة)?\s*فحم\s+/, "").trim() || itemCode;
 }

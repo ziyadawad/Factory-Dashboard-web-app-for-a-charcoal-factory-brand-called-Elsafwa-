@@ -50,7 +50,8 @@ export interface Attendance {
 // نوع واحد جوه الكارت (عادي/كامل، ناعم/خشن/مكمورة...) - one type inside a stock card
 // low when minimumThreshold > 0 and quantity <= minimumThreshold
 export interface StockVariant {
-  label: string;
+  label: string; // المفتاح في الكونفج - the config key
+  title?: string; // الاسم على الشاشة (لو مختلف عن label) - the name on screen, when it differs from label
   quantity: number; // للشكاير = المخزن الرئيسي بس - for sacks: MAIN warehouses only
   minimumThreshold: number;
 }
@@ -58,7 +59,8 @@ export interface StockVariant {
 // منتج معبأ - packaged product; its total = sum of variants (calculated in the UI)
 export interface PackagedProduct {
   id: string;
-  name: string;
+  name: string; // المفتاح في الكونفج - the config key
+  title?: string; // اسم الكارت على الشاشة - the card name on screen
   unit: string;
   image?: string;
   variants: StockVariant[];
@@ -99,7 +101,8 @@ export interface SackItem {
 // مادة تعبئة (أكياس تعبئة، رولات، أكياس، بكر لاصق...) - packaging material, one quantity each
 export interface PackagingItem {
   id: string;
-  name: string;
+  name: string; // المفتاح في الكونفج - the config key
+  title?: string; // الاسم على الشاشة - the name on screen
   unit: string;
   quantity: number;
   minimumThreshold: number;
@@ -810,6 +813,7 @@ export interface ConfigVariant {
 
 export interface ConfigPackagedProduct {
   name: string;
+  title?: string;
   unit: string;
   image?: string;
   variants: ConfigVariant[];
@@ -834,6 +838,7 @@ export interface ConfigWoodType {
 
 export interface ConfigPackagingItem {
   name: string;
+  title?: string;
   quantity: number;
   unit: string;
   icon?: string; // "plastic" | "roll" | "bag" | "tape"

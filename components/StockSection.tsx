@@ -1,9 +1,9 @@
 "use client";
 
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PackagingItem, RetailStock, Stock, StockGroup, StockVariant, WoodType } from "@/lib/types";
+import { PackagingItem, Stock, StockGroup, StockVariant, WoodType } from "@/lib/types";
 import type { StockPanelTarget } from "./StockDetailsPanel";
-import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, Store, TreePine, Trees } from "lucide-react";
+import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, TreePine, Trees } from "lucide-react";
 import { useCountUp } from "@/lib/useCountUp";
 import { useFitFontSize } from "@/lib/useFitFontSize";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
@@ -15,6 +15,9 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 // ارتفاع سطر الكلام العريض (bold) - خط Cairo العريض محتاج سطر أطول عشان ميتقصش من فوق أو تحت
 // Line height for bold text - bold Cairo needs a taller line so it isn't clipped at the top/bottom
 const BOLD_LINE_HEIGHT = 1.75;
+
+// اسم الكارت في سطرين: السطرين مع بعض قد ارتفاع الصورة - a two-line card name: both lines fit the image's height
+const WRAPPED_NAME_LINE_HEIGHT = 1.3;
 
 // ارتفاع سطر الأرقام - الأرقام بتستخدم font-numbers (نفس خط Cairo بس مقاساته الرأسية مظبوطة على 1.1)
 // Line height for quantities - they use font-numbers (same Cairo font, vertical metrics tuned for 1.1)
@@ -85,7 +88,6 @@ function QuantityNumber({
   fitColumn = false,
   scale = 1,
   cap,
-  color,
 }: {
   value: number;
   unit?: string;
@@ -97,7 +99,6 @@ function QuantityNumber({
   fitColumn?: boolean;
   scale?: number; // تعويض تضييق الكارت (packagedNumberBoost / sackNumberBoost) - narrower-card boost
   cap?: number; // أكبر حجم بعد ما الرقم ماخدش مكانه - the size cap after the number overflowed
-  color?: string; // لون الرقم بدل الأبيض (كارت القطاعي) - number color instead of white (the retail card)
 }) {
   const sizes = dashboardConfig.sizes.stockPage;
   const { variantNumberMaxSize, variantNumberScale } = dashboardConfig.sizes.page2;
@@ -107,8 +108,8 @@ function QuantityNumber({
   return (
     <div
       ref={numberRef}
-      className={`font-numbers font-bold tabular-nums whitespace-nowrap shrink-0 ${low ? "text-statusRed" : color ? "" : "text-white"}`}
-      style={{ ...(color && !low ? { color } : {}), fontSize: fitColumn ? `min(${maxSize}px, ${Math.round(variantNumberScale * scale * 10) / 10}cqi)` : `${fontSize}px`, lineHeight: NUMBER_LINE_HEIGHT }}
+      className={`font-numbers font-bold tabular-nums whitespace-nowrap shrink-0 ${low ? "text-statusRed" : "text-white"}`}
+      style={{ fontSize: fitColumn ? `min(${maxSize}px, ${Math.round(variantNumberScale * scale * 10) / 10}cqi)` : `${fontSize}px`, lineHeight: NUMBER_LINE_HEIGHT }}
     >
       {formatNumber(count)}
       {unit && (
@@ -146,7 +147,7 @@ function ProgressBar({ variant }: { variant: StockVariant }) {
   );
 }
 
-// عمود نوع واحد (عادي، كامل، ناعم، كازوارينا...): اسم / رقم / شريط - one type column: label / number / bar
+// عمود نوع واحد (صغير، ربع، ناعم، كازوارينا...): اسم / رقم / شريط - one type column: label / number / bar
 function VariantColumn({
   variant,
   numberFontSize,
@@ -166,7 +167,7 @@ function VariantColumn({
   const [labelRef, labelFontSize] = useFitFontSize<HTMLSpanElement>(
     sizes.variantLabelFontSize,
     sizes.minVariantLabelFontSize,
-    variant.label
+    variant.title ?? variant.label
   );
 
   // لو الرقم أعرض من مكانه بيصغر 1px لحد ما يدخل (ولما الرقم يتغير نبدأ من الأول)
@@ -202,7 +203,7 @@ function VariantColumn({
           className="text-gray-400 flex-1 min-w-0 whitespace-nowrap"
           style={{ fontSize: `${labelFontSize}px` }}
         >
-          {toEnglishDigits(variant.label)}
+          {toEnglishDigits(variant.title ?? variant.label)}
         </span>
       </div>
       <QuantityNumber
@@ -269,7 +270,9 @@ function VariantsCard({
   onOpen,
   numberScale = 1,
   tight = false,
+  wrapName = false,
 }: {
+  wrapName?: boolean; // الاسم ينزل سطرين لو الكارت ضيق (بدل ما يصغر أوي) - the name takes two lines on a narrow card
   numberScale?: number; // تعويض أرقام الأنواع عن تضييق الكارت - variant-number boost for a narrower card
   tight?: boolean; // كروت الصف اللي فوق: مسافات أقل (topCardPaddingX / topCardTotalGap) - top-row cards: less spacing
   onOpen?: (variant: string | null) => void; // null = الكارت كله - null = the whole card
@@ -369,12 +372,12 @@ function VariantsCard({
       )}
 
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className={`flex items-center gap-2 min-w-0 ${wrapName ? "flex-1" : ""}`}>
           <CardIcon image={image} icon={icon} name={name} />
           <h3
             ref={nameRef}
-            className="font-bold text-white whitespace-nowrap min-w-0"
-            style={{ fontSize: `${nameFontSize}px`, lineHeight: BOLD_LINE_HEIGHT }}
+            className={`font-bold text-white min-w-0 ${wrapName ? "flex-1" : "whitespace-nowrap"}`}
+            style={{ fontSize: `${nameFontSize}px`, lineHeight: wrapName ? WRAPPED_NAME_LINE_HEIGHT : BOLD_LINE_HEIGHT }}
           >
             {toEnglishDigits(name)}
           </h3>
@@ -470,7 +473,6 @@ function SectionCard({
   extra,
   columns,
   widths,
-  fitTitle = false,
   children,
 }: {
   title: string;
@@ -479,14 +481,10 @@ function SectionCard({
   extra?: ReactNode;
   columns?: number;
   widths?: number[];
-  // العنوان بيصغر لو القسم أضيق منه (مخزن القطاعي على 1366)، غير كده نفس حجم باقي العناوين
-  // The title shrinks only when the section is narrower than it (the retail section at 1366); otherwise the usual size
-  fitTitle?: boolean;
   children: ReactNode;
 }) {
   const sizes = dashboardConfig.sizes.stockPage;
-  const [titleRef, fittedTitleSize] = useFitFontSize<HTMLHeadingElement>(sizes.sectionTitleFontSize, MIN_NAME_FONT_SIZE, title);
-  const titleSize = fitTitle ? fittedTitleSize : sizes.sectionTitleFontSize;
+  const titleSize = sizes.sectionTitleFontSize;
 
   return (
     <div
@@ -497,8 +495,6 @@ function SectionCard({
         className="absolute top-0 bottom-0 right-0 w-1"
         style={{ backgroundColor: accent, borderTopRightRadius: 15, borderBottomRightRadius: 15 }}
       />
-      {/* ارتفاع صف العنوان ثابت (من الحجم الأصلي) حتى لو العنوان صغر، عشان الكروت تفضل على نفس الخط
-          The title row keeps the full-size height even when the title shrinks, so the cards stay aligned */}
       <div
         className="flex items-center justify-between gap-2 mb-1.5 min-w-0"
         style={{ minHeight: sizes.sectionTitleFontSize * BOLD_LINE_HEIGHT }}
@@ -506,7 +502,6 @@ function SectionCard({
         <div className="flex items-center gap-2 min-w-0">
           <Icon className="shrink-0" style={{ color: accent }} size={Math.round(titleSize) + 2} />
           <h2
-            ref={titleRef}
             className="font-bold text-white whitespace-nowrap min-w-0"
             style={{ fontSize: `${titleSize}px`, lineHeight: BOLD_LINE_HEIGHT }}
           >
@@ -520,179 +515,6 @@ function SectionCard({
       ) : (
         <CardsGrid columns={columns} widths={widths}>{children}</CardsGrid>
       )}
-    </div>
-  );
-}
-
-// عمود في كارت القطاعي ("باكتات" / "شكاير") بنفس شكل عمود ناعم / خشن: اسم / رقم / شريط بنفسجي
-// A retail card column ("باكتات" / "شكاير") shaped like ناعم / خشن: label / number / violet bar
-function RetailColumn({ label, value, available, color, accent }: { label: string; value: number; available: boolean; color: string; accent: string }) {
-  const sizes = dashboardConfig.sizes.stockPage;
-  const numberRef = useRef<HTMLDivElement>(null);
-  const [labelRef, labelFontSize] = useFitFontSize<HTMLSpanElement>(sizes.variantLabelFontSize, sizes.minVariantLabelFontSize, label);
-  // الرقم لو أعرض من العمود بيصغر 1px لحد ما يدخل - a number wider than its column steps down 1px until it fits
-  const [cap, setCap] = useState<number | undefined>(undefined);
-  useIsomorphicLayoutEffect(() => setCap(undefined), [value]);
-  useIsomorphicLayoutEffect(() => {
-    const el = numberRef.current;
-    if (!el || el.scrollWidth <= el.clientWidth) return;
-    const current = parseFloat(getComputedStyle(el).fontSize);
-    if (current > sizes.minNumberFontSize) setCap(Math.max(sizes.minNumberFontSize, Math.floor(current) - 1));
-  });
-
-  return (
-    <div className="min-w-0 overflow-hidden grid gap-1 px-1 first:pr-0 last:pl-0" style={{ gridTemplateRows: "auto auto auto", containerType: "inline-size" }}>
-      <span ref={labelRef} className="text-gray-400 min-w-0 whitespace-nowrap" style={{ fontSize: `${labelFontSize}px` }}>
-        {label}
-      </span>
-      {available ? (
-        <QuantityNumber value={value} fontSize={sizes.numberFontSize} low={false} numberRef={numberRef} fitColumn cap={cap} color={color} />
-      ) : (
-        <div ref={numberRef} className="font-numbers font-bold text-gray-500" style={{ fontSize: `${sizes.minNumberFontSize}px`, lineHeight: NUMBER_LINE_HEIGHT }}>
-          —
-        </div>
-      )}
-      <div className="h-1.5 rounded-full" style={{ backgroundImage: `linear-gradient(to right, ${withAlpha(accent, 0.55)}, ${accent})` }} />
-    </div>
-  );
-}
-
-// كارت "مخزن القطاعي" بنفس شكل كروت الشكاير: عنوان صغير، عمودين "باكتات" و"شكاير"، أكبر صنفين، و"الإجمالي"
-// المخزن بيشيل أي صنف فالإجمالي بوحدتين ("X باكت · Y شكارة") ومن غير الجزء اللي صفر
-// السطور بتاخد المكان الفاضي بس (لحد maxItems) فالكارت عمره ما بيطوّل الصف
-// The retail card in the sack-card layout: small header, "باكتات" / "شكاير" columns, the top items and "الإجمالي".
-// It holds any item, so the total has two units ("X باكت · Y شكارة"), zero parts left out. The item rows only use
-// free space (up to maxItems), so the card never makes the row taller
-function RetailCard({
-  retail,
-  accent,
-  textColor,
-  onOpen,
-}: {
-  retail: RetailStock | null;
-  accent: string; // البرواز والتوهج والشرايط - border, glow and bars
-  textColor: string; // الأرقام - numbers
-  onOpen?: () => void;
-}) {
-  const sizes = dashboardConfig.sizes.stockPage;
-  const totalSizes = dashboardConfig.sizes.page2;
-  const card = sizes.retailCard;
-  const items = retail?.items ?? [];
-  const packets = retail?.packets ?? 0;
-  const sacks = retail?.sacks ?? 0;
-  const [nameRef, nameFontSize] = useFitFontSize<HTMLHeadingElement>(sizes.nameFontSize, MIN_NAME_FONT_SIZE, "القطاعي");
-
-  // الإجمالي: كل وحدة لوحدها والجزء اللي صفر مش بيظهر - the total: one part per unit, zero parts left out
-  const parts = [
-    { value: packets, unit: "باكت" },
-    { value: sacks, unit: "شكارة" },
-  ].filter((part) => part.value !== 0);
-  const [totalRef, totalFontSize] = useFitFontSize<HTMLParagraphElement>(
-    totalSizes.totalFontSize,
-    card.minTotalFontSize,
-    `${packets}|${sacks}`
-  );
-
-  // كام سطر يدخل في المكان الفاضي - how many rows fit in the free space
-  const rowHeight = Math.ceil(card.itemFontSize * 1.5);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState<number>(card.maxItems);
-  useIsomorphicLayoutEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    const measure = () => setFit(Math.max(0, Math.floor(el.clientHeight / rowHeight)));
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [rowHeight]);
-  const shown = items.slice(0, Math.min(card.maxItems, fit));
-
-  return (
-    <div
-      onClick={onOpen}
-      className={`relative bg-background border-2 rounded-2xl p-2.5 min-w-0 grid gap-1.5 ${
-        onOpen ? "cursor-pointer transition-colors hover:bg-white/[0.03]" : ""
-      }`}
-      style={{
-        gridTemplateRows: "auto auto minmax(0,1fr) auto",
-        borderColor: withAlpha(accent, 0.4),
-        boxShadow: `0 0 12px ${withAlpha(accent, 0.18)}`,
-        paddingLeft: sizes.topCardPaddingX,
-        paddingRight: sizes.topCardPaddingX,
-      }}
-    >
-      {/* عنوان صغير: أيقونة + "القطاعي" - small header: icon + "القطاعي" */}
-      <div className="flex items-center gap-1.5 min-w-0">
-        <Store className="shrink-0" size={card.iconSize} style={{ color: textColor }} strokeWidth={2.2} />
-        <h3 ref={nameRef} className="font-bold text-white whitespace-nowrap min-w-0" style={{ fontSize: `${nameFontSize}px`, lineHeight: BOLD_LINE_HEIGHT }}>
-          القطاعي
-        </h3>
-      </div>
-
-      <div className="min-w-0 grid divide-x divide-x-reverse divide-cardBorder" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-        <RetailColumn label="باكتات" value={packets} available={!!retail} color={textColor} accent={accent} />
-        <RetailColumn label="شكاير" value={sacks} available={!!retail} color={textColor} accent={accent} />
-      </div>
-
-      {/* أكبر الأصناف بلون هادي - the largest items, muted */}
-      {/* contain: size = السطور مش بتطوّل الكارت أبداً، بتاخد المكان الفاضي بس - the rows never make the card taller, they only fill free space */}
-      <div ref={listRef} className="min-h-0 overflow-hidden flex flex-col justify-center" style={{ fontSize: `${card.itemFontSize}px`, contain: "size" }}>
-        {retail && items.length === 0 ? (
-          fit > 0 && (
-            <span className="text-gray-500 whitespace-nowrap" style={{ lineHeight: `${rowHeight}px` }}>
-              مفيش رصيد قطاعي
-            </span>
-          )
-        ) : (
-          shown.map((item) => (
-            <div key={item.itemCode} className="flex items-center justify-between gap-1.5 min-w-0 shrink-0" style={{ height: rowHeight }}>
-              <span className="text-gray-500 truncate min-w-0">{toEnglishDigits(item.name)}</span>
-              <span className={`font-numbers tabular-nums shrink-0 ${item.qty < 0 ? "text-statusRed" : "text-gray-400"}`}>
-                {formatNumber(item.qty)}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-
-      {/* "الإجمالي" زي باقي الكروت - "الإجمالي" like the other cards */}
-      <div
-        className="flex items-center justify-between gap-2 border-t border-cardBorder pt-1 min-w-0"
-        style={{ columnGap: sizes.topCardTotalGap, containerType: "inline-size", containerName: "retail-total" }}
-      >
-        {/* الصف ضيق (1366): كلمة "باكت" / "شكارة" بتستخبى والأرقام تفضل - العمودين اللي فوق بيقولوا مين مين
-            A narrow row (1366) hides the unit words and keeps the numbers; the columns above already name them */}
-        <style>{`@container retail-total (max-width: ${card.hideTotalUnitBelow}px) { .retail-total-unit { display: none; } }`}</style>
-        <span className="font-semibold text-gray-300 shrink-0 whitespace-nowrap" style={{ fontSize: `${totalSizes.totalLabelFontSize}px` }}>
-          الإجمالي
-        </span>
-        <p ref={totalRef} className="min-w-0 whitespace-nowrap text-left">
-          {!retail ? (
-            <span className="font-numbers font-extrabold text-gray-500" style={{ fontSize: `${totalFontSize}px`, lineHeight: NUMBER_LINE_HEIGHT }}>
-              —
-            </span>
-          ) : parts.length === 0 ? (
-            <span className="font-numbers font-extrabold" style={{ fontSize: `${totalFontSize}px`, lineHeight: NUMBER_LINE_HEIGHT, color: textColor }}>
-              0
-            </span>
-          ) : (
-            parts.map((part, index) => (
-              <span key={part.unit}>
-                {index > 0 && <span className="text-gray-500" style={{ fontSize: `${totalSizes.totalUnitFontSize}px` }}> · </span>}
-                <span className="font-numbers font-extrabold tabular-nums" style={{ fontSize: `${totalFontSize}px`, lineHeight: NUMBER_LINE_HEIGHT, color: textColor }}>
-                  {formatNumber(part.value)}
-                </span>
-                <span className="retail-total-unit text-gray-400" style={{ fontSize: `${totalSizes.totalUnitFontSize}px` }}>
-                  {" "}
-                  {part.unit}
-                </span>
-              </span>
-            ))
-          )}
-        </p>
-      </div>
     </div>
   );
 }
@@ -740,7 +562,7 @@ function panelTarget(
   variants: StockVariant[],
   named: boolean,
   totalLow: boolean,
-  extra: { image?: string; icon?: string } = {}
+  extra: { image?: string; icon?: string; title?: string } = {}
 ): Omit<StockPanelTarget, "variant"> {
   const variantLows = Object.fromEntries(variants.map((v) => [v.label, isLow(v)]));
   return {
@@ -748,6 +570,7 @@ function panelTarget(
     name,
     unit,
     variants: named ? variants.map((v) => v.label) : [],
+    variantTitles: Object.fromEntries(variants.flatMap((v) => (v.title ? [[v.label, v.title]] : []))),
     // الكارت كله ناقص زي شارة "محتاج نزوّد" - the whole card is low like its badge
     low: { total: totalLow || variants.some(isLow), variants: variantLows },
     ...extra,
@@ -764,16 +587,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
   const { wood, packaging } = data.rawMaterials;
   const woodTotal = wood.types.reduce((sum, type) => sum + sumQuantities(woodVariants(type)), 0);
   const { count: woodTotalCount } = useCountUp(woodTotal, 500);
-  // كارت مخزن القطاعي بيظهر لو فيه مخزن قطاعي في الكونفج - the retail card shows when retail warehouses are configured
-  const hasRetailCard = dashboardConfig.erp.stock.retailWarehouses.length > 0;
-  // عرض قسم الشكاير لما القطاعي في قسم لوحده: نفس عرض كل كارت شكاير بالظبط زي ما كان والقطاعي في 4 خانات جوه قسم واحد
-  // (sackColumns = نسب الكروت، 10px بين الكروت، 26px إطار القسم وال padding بتاعه، 12px بين الأقسام)
-  // The sacks section width when retail has its own section: every sack card keeps exactly the width it had when the
-  // retail card was the 4th card in the same section (card ratios, 10px card gap, 26px section frame + padding)
   const sackCount = data.sacks.length;
-  const sackWeights = sizes.sackColumns.slice(0, sackCount).reduce((sum, w) => sum + w, 0);
-  const allWeights = sackWeights + (sizes.sackColumns[sackCount] ?? 1);
-  const sacksSectionWidth = `calc((100% - ${26 + 10 * sackCount}px) * ${sackWeights / allWeights} + ${10 * (sackCount - 1) + 26}px)`;
 
   return (
     // الصفوف عمرها ما تصغر عن محتواها (min-content) والمساحة الزيادة بتتوزع بالنسب
@@ -794,7 +608,8 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
           {data.packaged.map((product) => (
             <VariantsCard
               key={product.id}
-              name={product.name}
+              name={product.title ?? product.name}
+              wrapName
               unit={product.unit}
               image={product.image}
               icon={<Package className="w-8 h-8 text-gray-500" />}
@@ -808,7 +623,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
                 ((variant) =>
                   onOpenItem({
                     ...panelTarget("packaged", product.name, product.unit, product.variants, true,
-                      isBelow(sumQuantities(product.variants), product.minimumThreshold), { image: product.image }),
+                      isBelow(sumQuantities(product.variants), product.minimumThreshold), { image: product.image, title: product.title }),
                     variant,
                   }))
               }
@@ -816,11 +631,8 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
           ))}
         </SectionCard>
 
-        {hasRetailCard ? (
-          // الشكاير ومخزن القطاعي: كل واحد في قسم لوحده - sacks and the retail warehouse, each in its own section
-          <div className="grid gap-3 min-w-0" style={{ gridTemplateColumns: `${sacksSectionWidth} minmax(0,1fr)` }}>
-            <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} columns={sackCount} widths={sizes.sackColumns}>
-              {data.sacks.map((sack, index) => (
+        <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} columns={sackCount} widths={sizes.sackColumns}>
+          {data.sacks.map((sack, index) => (
             <VariantsCard
               key={sack.id}
               name={sack.name}
@@ -829,8 +641,8 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               variants={sack.variants}
               accent={colors.sacks}
               totalMinimum={sack.minimumThreshold}
-              numberScale={hasRetailCard ? sizes.sackNumberBoost[index] ?? 1 : 1}
-              tight={hasRetailCard}
+              numberScale={sizes.sackNumberBoost[index] ?? 1}
+              tight
               onOpen={
                 onOpenItem &&
                 ((variant) =>
@@ -842,53 +654,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               }
             />
           ))}
-            </SectionCard>
-            <SectionCard title="مخزن القطاعي" icon={Store} accent={colors.retail} columns={1} fitTitle>
-              <RetailCard
-              retail={data.retail}
-              accent={colors.retail}
-              textColor={colors.retailText}
-              onOpen={
-                onOpenItem &&
-                (() =>
-                  onOpenItem({
-                    group: "retail",
-                    name: "مخزن القطاعي",
-                    unit: "",
-                    variant: null,
-                    variants: [],
-                    low: { total: false, variants: {} },
-                  }))
-              }
-            />
-            </SectionCard>
-          </div>
-        ) : (
-          <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} columns={sackCount}>
-            {data.sacks.map((sack, index) => (
-            <VariantsCard
-              key={sack.id}
-              name={sack.name}
-              unit={sack.unit}
-              icon={sack.icon}
-              variants={sack.variants}
-              accent={colors.sacks}
-              totalMinimum={sack.minimumThreshold}
-              numberScale={hasRetailCard ? sizes.sackNumberBoost[index] ?? 1 : 1}
-              tight={hasRetailCard}
-              onOpen={
-                onOpenItem &&
-                ((variant) =>
-                  onOpenItem({
-                    ...panelTarget("sacks", sack.name, sack.unit, sack.variants, true,
-                      isBelow(sumQuantities(sack.variants), sack.minimumThreshold)),
-                    variant,
-                  }))
-              }
-            />
-          ))}
-          </SectionCard>
-        )}
+        </SectionCard>
       </div>
 
       {/* تحت: المواد الخام كلها في قسم واحد - bottom: all raw materials in one section */}
@@ -953,7 +719,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
             return (
               <VariantsCard
                 key={item.id}
-                name={item.name}
+                name={item.title ?? item.name}
                 unit={item.unit}
                 icon={<Icon className="w-7 h-7" style={{ color: colors.rawMaterials }} />}
                 variants={packagingVariants(item)}
@@ -963,7 +729,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
                   onOpenItem &&
                   (() =>
                     onOpenItem({
-                      ...panelTarget("packaging", item.name, item.unit, packagingVariants(item), false, false, { icon: item.icon }),
+                      ...panelTarget("packaging", item.name, item.unit, packagingVariants(item), false, false, { icon: item.icon, title: item.title }),
                       variant: null,
                     }))
                 }
