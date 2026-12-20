@@ -57,6 +57,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/sales/transfers",
       "/api/sales/cancel-requests",
       "/api/sales/van-loads",
+      "/api/sales/order-requests",
       "/api/customers",
       "/api/customers/details",
       "/api/customers/search",

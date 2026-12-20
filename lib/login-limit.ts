@@ -48,22 +48,25 @@ const memory = new Map<string, { fails: number; until: number }>();
 
 // Adds one attempt and returns the count. Reaching the limit restarts the clock, so the lock lasts LOCK_MINUTES from
 // the last counted try; attempts during the lock don't extend it
-async function add(key: string, limit: number): Promise<number> {
+async function add(key: string, limit: number, minutes = LOCK_MINUTES): Promise<number> {
   const rows = await query(
     `INSERT INTO login_attempts AS a (key, fails, expires_at) VALUES ($1, 1, now() + $3 * interval '1 minute')
      ON CONFLICT (key) DO UPDATE SET
        fails = CASE WHEN a.expires_at <= now() THEN 1 ELSE a.fails + 1 END,
        expires_at = CASE WHEN a.expires_at <= now() OR a.fails + 1 = $2::int THEN now() + $3 * interval '1 minute' ELSE a.expires_at END
      RETURNING fails`,
-    [key, limit, LOCK_MINUTES]
+    [key, limit, minutes]
   );
   if (rows?.[0]) return Number(rows[0].fails);
   const now = Date.now();
   const hit = memory.get(key);
   const fails = hit && hit.until > now ? hit.fails + 1 : 1;
-  memory.set(key, { fails, until: fails === 1 || fails === limit ? now + LOCK_MINUTES * 60_000 : hit!.until });
+  memory.set(key, { fails, until: fails === 1 || fails === limit ? now + minutes * 60_000 : hit!.until });
   return fails;
 }
+
+// The same counter for other limits (the /prices order requests): counts one and returns the total in the window
+export const hitLimit = (key: string, limit: number, minutes: number): Promise<number> => add(key, limit, minutes);
 
 export function clientIp(request: NextRequest): string {
   return ((request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown").slice(0, 64);

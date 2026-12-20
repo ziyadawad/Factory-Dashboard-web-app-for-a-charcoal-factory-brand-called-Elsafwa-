@@ -1,0 +1,47 @@
+import { NextRequest, NextResponse } from "next/server";
+import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
+import { decideOrder, OrderError, orderList, orderSummary } from "@/lib/order-requests";
+import { auditShareWrite, shareSource } from "@/lib/share-audit";
+import { DASHBOARD_ACTOR } from "@/lib/van-loads";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+// 🛎️ طلبات العملاء للداشبورد (الباسورد، أو لينك المبيعات وكتاباته بتتسجل share:sales). مفيش ERPNext ولا مسح
+// GET → ملخص الجديد (الشارة والصوت) | ?status=new|handled|all → الطلبات
+// Customer order requests for the dashboard (the password, or the sales share link, logged as share:sales). No ERPNext, no delete
+// GET → the new ones' summary (badge + chime) | ?status=new|handled|all → the requests
+function fail(e: unknown, what: string) {
+  if (e instanceof OrderError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
+  console.error(`[order-requests] ${what} failed:`, e instanceof Error ? e.name : "unknown");
+  return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
+}
+
+export async function GET(request: NextRequest) {
+  const denied = salaryAuthError(request); // بيانات عملاء: مقفول لو الباسورد مش متظبط - customer data: closed when no password is set
+  if (denied) return denied;
+  const status = request.nextUrl.searchParams.get("status");
+  try {
+    return NextResponse.json(status ? await orderList(status) : await orderSummary(), { headers: NO_STORE });
+  } catch (e) {
+    return fail(e, "read");
+  }
+}
+
+// POST { action: "handled" | "cancelled", id }. لينك المشاركة: "handled" بس - a share link may only mark "handled"
+export async function POST(request: NextRequest) {
+  const denied = salaryAuthError(request); // بيانات عملاء: مقفول لو الباسورد مش متظبط - customer data: closed when no password is set
+  if (denied) return denied;
+  const unlogged = await auditShareWrite(request);
+  if (unlogged) return unlogged;
+  const share = shareSource(request);
+  try {
+    const { action, id } = ((await request.json()) ?? {}) as Record<string, unknown>;
+    if (action !== "handled" && action !== "cancelled") return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    if (share && action !== "handled") return NextResponse.json({ error: "الإلغاء من الداشبورد الرئيسي بس" }, { status: 403, headers: NO_STORE });
+    return NextResponse.json({ ok: true, request: await decideOrder(id, action, share ?? DASHBOARD_ACTOR) }, { headers: NO_STORE });
+  } catch (e) {
+    if (e instanceof SyntaxError) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    return fail(e, "write");
+  }
+}

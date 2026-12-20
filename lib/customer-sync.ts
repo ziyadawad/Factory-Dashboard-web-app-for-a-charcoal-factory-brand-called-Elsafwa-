@@ -11,6 +11,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "./arabic";
 import { customerStore, type DraftEntry, type DraftFields, type SheetItem } from "./customer-store";
 import { customerRows, invalidateCustomers, patchCustomer, type CustomerPatch } from "./customers";
+import { routeForArea } from "./area-route";
 import { isGovernorate, isMisfit } from "./customer-insights";
 import { MOVE_DIST, MOVE_FACTORY, type CustomerRow, type SyncSummary } from "./customer-types";
 import { erpInsert, erpPost, erpRenameCustomer } from "./erp";
@@ -773,16 +774,7 @@ export async function auditDecisions(): Promise<{ routes: RouteAudit[]; salesPer
   return { routes: Array.from(out.values()), salesPersons: await salesPersonsOf() };
 }
 
-// ===== المنطقة ← الخط (customers.areaRoutes، وإلا governorateRoutes) - area → route =====
-const AREA_ROUTES = new Map(Object.entries(cfg.areaRoutes).map(([k, v]) => [normalizeArabic(k), v]));
-const GOV_ROUTES = new Map(Object.entries(cfg.governorateRoutes).map(([k, v]) => [normalizeArabic(k).replace(/^ال/, ""), v]));
 const REP_IDS = new Set(dashboardConfig.sales.reps.map((r) => r.id));
-export function routeForArea(area: string, governorate: string): string {
-  const a = area && !isGovernorate(area) ? AREA_ROUTES.get(normalizeArabic(area)) : undefined;
-  if (a) return a;
-  const g = GOV_ROUTES.get(normalizeArabic(governorate || (isGovernorate(area) ? area : "")).replace(/^ال/, ""));
-  return g ?? "";
-}
 
 // ===== 📥 استيراد كل الشيتات: اللي مش مربوط يتعمل، والمربوط ياخد الخانات الناقصة بس =====
 // Importing every sheet customer: unlinked ones are created; linked ones get only the fields ERPNext is missing

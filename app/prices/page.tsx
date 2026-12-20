@@ -1,12 +1,16 @@
-// 🛒 "منتجاتنا وأسعارنا": صفحة عامة (من غير دخول، قراية بس) بيفتحها الـ QR اللي على كل فاتورة. منتجات بصورها ومقاساتها
+// 🛒 "منتجاتنا وأسعارنا": صفحة عامة (من غير دخول) بيفتحها الـ QR اللي على كل فاتورة. منتجات بصورها ومقاساتها
 // وأسعارها من قايمة أسعار البيع — مفيش أرصدة ولا تكاليف ولا عملاء ولا أسرار. ثابتة وبتتجدد كل 10 دقايق
-// "Our products & prices": a public page (no login, read only) opened by the QR on every receipt. Products with photos,
+// الطلب من الصفحة (OrderCart) = طلب في Neon بس، مفيش كتابة في ERPNext
+// "Our products & prices": a public page (no login; an order from it is a Neon request only, never ERPNext)
+// opened by the QR on every receipt. Products with photos,
 // sizes and selling-price-list prices — no stock, costs, customers or secrets. Static, refreshed every 10 minutes
 import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { cardId, erpId, orderAreas, orderProducts, sackId } from "@/lib/order-catalog";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
+import OrderCart, { QtyStepper } from "@/components/prices/OrderCart";
 import SackArt from "@/components/prices/SackArt";
 import ProductPhoto from "@/components/prices/ProductPhoto";
 
@@ -67,6 +71,32 @@ export default async function PricesPage() {
   const products = await load();
   return (
     <main className="pr-root" dir="rtl">
+      <OrderCart products={orderProducts(products ?? [])} areas={orderAreas()}>
+      {/* 📞 أرقامنا فوق وثابتة مع السكرول (call / whatsapp في config) - our numbers on top, staying put while scrolling */}
+      {CONTACTS.length > 0 && (
+        <nav className="pr-top" aria-label="للتواصل والطلبات">
+          {CONTACTS.filter((c) => c.call).map((c) => (
+            <a key={c.tel} href={`tel:${c.tel}`} className="pr-chip pr-chip-call" aria-label={`اتصل ${c.display}`}>
+              <span aria-hidden>📞</span>
+              <span dir="ltr" className="font-numbers">
+                {c.display}
+              </span>
+            </a>
+          ))}
+          {CONTACTS.filter((c) => c.whatsapp).map((c) => (
+            <a
+              key={`wa-${c.tel}`}
+              href={`https://wa.me/${c.waNumber}?text=${encodeURIComponent(dashboardConfig.company.whatsappText)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pr-chip pr-chip-wa"
+              aria-label={`واتساب ${c.display}`}
+            >
+              <WhatsAppIcon /> <span>واتساب</span>
+            </a>
+          ))}
+        </nav>
+      )}
       <span aria-hidden className="pr-glow pr-glow-a" />
       <span aria-hidden className="pr-glow pr-glow-b" />
       <header className="pr-head">
@@ -128,6 +158,7 @@ export default async function PricesPage() {
                       <b className="pr-price pr-price-big">
                         <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>
                       </b>
+                      {p.price > 0 && <QtyStepper id={cardId(p.itemCode)} name={p.name} />}
                     </div>
                   </article>
                 );
@@ -153,6 +184,7 @@ export default async function PricesPage() {
                             <b className="pr-price">
                               <span className="font-numbers">{money(u.rate)}</span> <small>ج.م</small>
                             </b>
+                            <QtyStepper id={erpId(u.label)} name={u.label} />
                           </li>
                         ))}
                       </ul>
@@ -189,6 +221,7 @@ export default async function PricesPage() {
                       <b className="pr-price">
                         <span className="font-numbers">{money(sack.price)}</span> <small>ج.م</small>
                       </b>
+                      {sack.price > 0 && <QtyStepper id={sackId(sack.name)} name={sack.name} />}
                     </li>
                   </ul>
                 </div>
@@ -198,44 +231,11 @@ export default async function PricesPage() {
         </div>
       )}
 
-      {/* 📞 للتواصل والطلبات: كل رقم صف كبير فيه الزراير بتاعته (call / whatsapp في config) - each number with its buttons */}
-      {CONTACTS.length > 0 && (
-        <section className="pr-contact">
-          <h2 className="pr-contact-title">📞 للتواصل والطلبات</h2>
-          <ul className="pr-contact-list">
-            {CONTACTS.map((c) => (
-              <li key={c.tel} className="pr-contact-row">
-                <span dir="ltr" className="pr-contact-num font-numbers">
-                  {c.display}
-                </span>
-                <div className="pr-contact-btns">
-                  {c.call && (
-                    <a href={`tel:${c.tel}`} className="pr-btn pr-call" aria-label={`اتصل ${c.display}`}>
-                      📞 اتصل
-                    </a>
-                  )}
-                  {c.whatsapp && (
-                    <a
-                      href={`https://wa.me/${c.waNumber}?text=${encodeURIComponent(dashboardConfig.company.whatsappText)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="pr-btn pr-wa"
-                      aria-label={`واتساب ${c.display}`}
-                    >
-                      <WhatsAppIcon /> WhatsApp
-                    </a>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
       <footer className="pr-foot">
         {cfg.address && <p className="pr-address">📍 {cfg.address}</p>}
         <p className="pr-note">الأسعار بتتحدث أول بأول · {COMPANY}</p>
       </footer>
+      </OrderCart>
     </main>
   );
 }

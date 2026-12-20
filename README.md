@@ -15,6 +15,10 @@
 ## fifth Page
 ![fifth page](fifth%20page.png)
 
+## طلبات العملاء من /prices (Order requests)
+
+العميل بيطلب من صفحة الأسعار، والطلب بيظهر في مبيعات المناديب ← 🛎️ الطلبات (Neon بس، من غير ERPNext). التفاصيل: [docs/order-requests.md](docs/order-requests.md)
+
 ## مراجعة الإنتاج (Production Audit)
 أداة بتقرا بس من ERPNext (مش بتغير أي حاجة) وبتراجع الإنتاج يوم بيوم من حركات Stock Entry نوعها Manufacture،
 عشان تلاقي الأيام اللي متسجلش فيها إنتاج، أو صنف غلط، أو كمية غريبة، أو حركة اتسجلت متأخر.

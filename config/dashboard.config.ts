@@ -1273,6 +1273,15 @@ export const dashboardConfig = {
       { name: "شكارة مانجو", price: 575, grade: "", accent: "#F5B800" },
       { name: "شكارة برتقال", price: 600, grade: "", accent: "#F97316" },
     ] as { name: string; price: number; grade: string; accent: string }[],
+    // 🛒 طلبات العملاء من /prices (جدول order_requests في Neon، من غير ERPNext) - customer order requests from /prices (Neon only)
+    orders: {
+      perHour: 5, // أقصى طلبات من نفس الـ IP في الساعة - max requests per IP per hour
+      refreshSeconds: 60, // شارة "🛎️ الطلبات" بتتحدث كل كام - how often the header badge refreshes
+      otherLine: "مناطق أخرى", // منطقة مش في customers.areaRoutes - an area not in customers.areaRoutes
+      // مناطق في خريطة العملاء مش بتظهر في فورم الطلب (غلطات كتابة أو مكان مش معروف). الشوارع بتتشال لوحدها
+      // Areas of the customers map left out of the order form (typos or unclear places). Streets are left out automatically
+      hiddenAreas: ["كقر الشوبك", "مسطر", "شبرة الخيمه", "الزقاززيق", "الامرية", "التفتيش", "العزبة", "العرب", "الصحافة", "الجبل", "العشرين", "صنيه 14", "كمال الشافعى", "مؤسسة الزكاة"] as string[],
+    },
   },
 
   sales: {
