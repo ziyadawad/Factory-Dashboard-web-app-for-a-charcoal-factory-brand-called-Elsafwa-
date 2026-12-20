@@ -11,6 +11,7 @@ import Keypad from "../operator/Keypad";
 import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt } from "@/lib/rep-types";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
+import PrinterBar from "./PrinterBar";
 
 export type Cart = Record<string, number>; // item code → qty
 // الدفع: نقدي / فودافون كاش / انستاباي / ⏳ تحويل آجل (كله) / آجل / تقسيم (كذا جزء من دول، والباقي آجل)
@@ -315,13 +316,26 @@ export default function InvoiceForm({
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
   const partReady = (p: { method: RepPartMethod; target: string | null }) =>
     p.method === "transfer" ? true : p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === targetOf(options, p.method, p.target) && !w.problem);
-  const payReady = !t.over && t.parts.every(partReady);
   const setPart = (i: number, patch: Partial<DraftPart>) => setDraft({ ...draft, parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   // حدود الخصم: أكبر من المسموح = لازم رقم المدير (والسيرفر بيتأكد منه) - discount limits: above = the manager PIN needed
   const rules = options.rep.discount;
   const overLimit = t.discount > 0 && (t.discount > rules.maxAmount + 0.001 || t.percent > rules.maxPercent + 0.001);
   const discountReady = !overLimit || (rules.managerApproval && draft.managerPin.length >= 4);
-  const canSave = !!draft.customer && t.lines.length > 0 && !saving && !saved && (draft.pay !== "part" || t.paid > 0) && payReady && discountReady;
+  // ليه الحفظ مقفول (null = الفاتورة جاهزة). الطابعة ملهاش دعوة بالحفظ خالص - why saving is off (null = ready); the printer never matters here
+  const blocked = (): string | null => {
+    if (!draft.customer) return "اختار العميل الأول";
+    if (!t.lines.length) return "اختار صنف واحد على الأقل";
+    if (!discountReady) return rules.managerApproval ? "الخصم أكبر من المسموح — اكتب رقم المدير السري" : "الخصم أكبر من المسموح — قلل الخصم";
+    if (t.over) return "المدفوع أكبر من الإجمالي — راجع المبالغ";
+    if (draft.pay === "part" && t.paid <= 0) return "اكتب المبلغ المدفوع في التقسيم";
+    const bad = t.parts.find((p) => !partReady(p));
+    if (!bad) return null;
+    if (bad.method === "cash") return `خزنة الكاش: ${options.payTargets.cash.problem}`;
+    const target = targetsFor(options, bad.method).find((w) => w.id === targetOf(options, bad.method, bad.target));
+    return target?.problem ?? (bad.method === "vodafone" ? "اختار محفظة فودافون كاش" : "حساب انستاباي مش متظبط — كلم الإدارة");
+  };
+  const saveBlock = blocked();
+  const canSave = !saveBlock && !saving && !saved;
 
   return (
     <div className="flex flex-col gap-4">
@@ -746,7 +760,7 @@ export default function InvoiceForm({
             </p>
           )}
           {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
-          {!error && overLimit && !discountReady && <p className="text-center text-[15px] font-bold text-statusRed">الخصم أكبر من المسموح</p>}
+          <PrinterBar busy={printing} onSettings={onSettings} />
           <button
             type="button"
             disabled={!canSave}
@@ -755,13 +769,14 @@ export default function InvoiceForm({
           >
             {saved ? <><Check size={24} /> اتحفظت · {money(saved.total)}</> : saving ? "بيسجل…" : `💾 حفظ الفاتورة · ${money(t.total)}`}
           </button>
-          {/* باهتين لحد ما الفاتورة تتحفظ - dimmed until the invoice is saved */}
+          {saveBlock && !saving && !saved && <p className="text-center text-[15px] font-bold text-statusAmber">☝️ {saveBlock}</p>}
+          {/* الاتنين نفس الرمادي لحد ما الفاتورة تتحفظ - both the same grey until the invoice is saved */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={!saved || printing}
               onClick={onPrint}
-              className={`h-[52px] rounded-2xl bg-brandBlue text-[18px] font-extrabold text-white disabled:opacity-30 ${saved ? "rep-ready" : ""}`}
+              className={`h-[52px] rounded-2xl text-[18px] font-extrabold ${saved ? "rep-ready bg-brandBlue text-white disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
               {printing ? "بيطبع…" : "🖨️ طباعة"}
             </button>
@@ -769,7 +784,7 @@ export default function InvoiceForm({
               type="button"
               disabled={!saved || printing}
               onClick={onFinish}
-              className={`flex h-[52px] flex-col items-center justify-center rounded-2xl bg-statusGreen text-[16px] font-extrabold leading-[1.45] text-black disabled:opacity-30 ${saved ? "rep-ready" : ""}`}
+              className={`flex h-[52px] flex-col items-center justify-center rounded-2xl text-[16px] font-extrabold leading-[1.45] ${saved ? "rep-ready bg-statusGreen text-black disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
               🌱 حافظ على البيئة
               <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>

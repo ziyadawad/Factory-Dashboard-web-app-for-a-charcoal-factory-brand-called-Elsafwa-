@@ -1065,6 +1065,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .rep-ready {
   animation: rep-ready 700ms ease-out 2;
 }
+/* 🔴 الطابعة مش متوصلة: نبض خفيف عشان يتشاف - the printer isn't connected: a slight pulse so it is noticed */
+.rep-printer-off {
+  animation: rep-printer-off 2.2s ease-in-out infinite;
+}
+@keyframes rep-printer-off {
+  50% { box-shadow: 0 0 14px 1px rgba(239, 68, 68, 0.45); }
+}
 @keyframes rep-ready {
   50% { box-shadow: 0 0 22px 4px rgba(255, 255, 255, 0.35); }
 }
@@ -1074,6 +1081,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @media (prefers-reduced-motion: reduce) {
   .rep-glow-top,
   .rep-ready,
+  .rep-printer-off,
   .rep-tab-in {
     animation: none;
   }

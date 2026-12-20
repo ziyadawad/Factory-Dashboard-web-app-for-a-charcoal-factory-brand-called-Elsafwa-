@@ -57,8 +57,8 @@ type BtCharacteristic = {
 };
 type BtService = { getCharacteristics: () => Promise<BtCharacteristic[]> };
 type BtServer = { connected: boolean; getPrimaryServices: () => Promise<BtService[]>; disconnect: () => void };
-type BtDevice = { id: string; name?: string; gatt?: { connect: () => Promise<BtServer>; connected: boolean } };
-type Bluetooth = { getAvailability?: () => Promise<boolean>; requestDevice: (o: unknown) => Promise<BtDevice>; getDevices?: () => Promise<BtDevice[]> };
+type BtDevice = { id: string; name?: string; gatt?: { connect: () => Promise<BtServer>; connected: boolean; disconnect?: () => void }; addEventListener?: (type: string, run: () => void) => void };
+type Bluetooth = Partial<Pick<EventTarget, "addEventListener" | "removeEventListener">> & { getAvailability?: () => Promise<boolean>; requestDevice: (o: unknown) => Promise<BtDevice>; getDevices?: () => Promise<BtDevice[]> };
 type UsbEndpoint = { endpointNumber: number; direction: "in" | "out"; type: string };
 type UsbInterface = { interfaceNumber: number; alternate: { endpoints: UsbEndpoint[] } };
 type UsbDevice = {
@@ -67,7 +67,7 @@ type UsbDevice = {
   open: () => Promise<void>; selectConfiguration: (n: number) => Promise<void>; claimInterface: (n: number) => Promise<void>;
   transferOut: (ep: number, data: BufferSource) => Promise<unknown>;
 };
-type Usb = { requestDevice: (o: unknown) => Promise<UsbDevice>; getDevices: () => Promise<UsbDevice[]> };
+type Usb = { requestDevice: (o: unknown) => Promise<UsbDevice>; getDevices: () => Promise<UsbDevice[]>; addEventListener?: (type: string, run: () => void) => void };
 
 const nav = () => (typeof navigator === "undefined" ? {} : (navigator as unknown as { bluetooth?: Bluetooth; usb?: Usb }));
 export const bluetoothSupported = () => !!nav().bluetooth;
@@ -101,7 +101,7 @@ class BluetoothStateError extends Error {
   }
 }
 // false = مقفول أكيد؛ متصفح مش بيقول = بنكمل - false = surely off; a browser that doesn't tell = carry on
-const bluetoothOff = async () => (await nav().bluetooth?.getAvailability?.().catch(() => true)) === false;
+export const bluetoothOff = async () => (await nav().bluetooth?.getAvailability?.().catch(() => true)) === false;
 async function requireBluetooth(): Promise<Bluetooth> {
   const bt = nav().bluetooth;
   if (!bt) throw new BluetoothStateError("unsupported");
@@ -120,34 +120,100 @@ const PRINT_ERRORS = {
 };
 // أي غلط طباعة ← رسالة واضحة للمندوب، والغلط الأصلي في الـ console بس
 // Any print error → a clear message for the rep; the technical error goes to the console only
-export async function printErrorText(error: unknown): Promise<string> {
+// own = كلام مختلف لنفس الغلط حسب المكان (شريط الطابعة) - own = different words for the same error by place (the printer bar)
+export async function printErrorText(error: unknown, own: Partial<typeof PRINT_ERRORS> = {}): Promise<string> {
+  const PRINT_TEXT = { ...PRINT_ERRORS, ...own };
   console.error("[print]", error);
   // رسالة عربي جاهزة (مفيش طابعة محفوظة / فيه طباعة شغالة) - already a message for the rep
   if (error instanceof NoPrinterError || error instanceof PrintBusyError) return error.message;
-  if (error instanceof BluetoothStateError) return PRINT_ERRORS[error.state];
+  if (error instanceof BluetoothStateError) return PRINT_TEXT[error.state];
   const name = error instanceof Error || error instanceof DOMException ? error.name : "";
   const text = error instanceof Error || error instanceof DOMException ? error.message : String(error);
   // Chrome بيقول NotFoundError على الرفض كمان، فالكلام بيتشاف الأول - Chrome also uses NotFoundError for a refusal, so the text comes first
-  if (name === "NotAllowedError" || /denied|permission to scan|disabled web bluetooth|globally disabled|permissions policy/i.test(text)) return PRINT_ERRORS.denied;
-  if (/adapter (is )?not available|bluetooth (is )?(turned )?off/i.test(text)) return PRINT_ERRORS.off;
+  if (name === "NotAllowedError" || /denied|permission to scan|disabled web bluetooth|globally disabled|permissions policy/i.test(text)) return PRINT_TEXT.denied;
+  if (/adapter (is )?not available|bluetooth (is )?(turned )?off/i.test(text)) return PRINT_TEXT.off;
   // الطباعة وقفت في النص: ممكن البلوتوث نفسه اتقفل - stopped midway: Bluetooth itself may have been turned off
-  if ((name === "NotFoundError" || name === "NetworkError" || error instanceof FastModeError) && loadPrinter()?.kind !== "usb" && (await bluetoothOff())) return PRINT_ERRORS.off;
-  if (error instanceof FastModeError || /gatt server is disconnected|gatt operation/i.test(text)) return PRINT_ERRORS.lost;
-  if (name === "NotFoundError" || name === "AbortError") return PRINT_ERRORS.cancelled;
-  if (name === "NetworkError" || /out of range|no longer in range|connection (attempt )?failed/i.test(text)) return PRINT_ERRORS.unreachable;
-  return PRINT_ERRORS.other;
+  if ((name === "NotFoundError" || name === "NetworkError" || error instanceof FastModeError) && loadPrinter()?.kind !== "usb" && (await bluetoothOff())) return PRINT_TEXT.off;
+  if (error instanceof FastModeError || /gatt server is disconnected|gatt operation/i.test(text)) return PRINT_TEXT.lost;
+  if (name === "NotFoundError" || name === "AbortError") return PRINT_TEXT.cancelled;
+  if (name === "NetworkError" || /out of range|no longer in range|connection (attempt )?failed/i.test(text)) return PRINT_TEXT.unreachable;
+  return PRINT_TEXT.other;
 }
 
-type Link = { kind: "bluetooth"; ch: BtCharacteristic; server: BtServer } | { kind: "usb"; device: UsbDevice; ep: number };
+type Link = { kind: "bluetooth"; ch: BtCharacteristic; server: BtServer; device: BtDevice } | { kind: "usb"; device: UsbDevice; ep: number };
 let link: Link | null = null;
+const linkAlive = () => (link?.kind === "bluetooth" ? link.server.connected : link?.kind === "usb" ? link.device.opened : false);
+
+// ===== حالة الطابعة للشاشة (شريط فوق زرار الحفظ) - the printer's status for the screen (the bar above Save) =====
+export type PrinterStatus = { phase: "off" | "connecting" | "connected"; name: string };
+const NOT_CONNECTED: PrinterStatus = { phase: "off", name: "" };
+let status: PrinterStatus = NOT_CONNECTED;
+let connecting = 0; // محاولات توصيل شغالة - connection attempts running now
+const listeners = new Set<() => void>();
+function refreshStatus() {
+  const phase = connecting > 0 ? "connecting" : linkAlive() ? "connected" : "off";
+  const name = phase === "connected" ? loadPrinter()?.name ?? "" : "";
+  if (phase === status.phase && name === status.name) return;
+  status = { phase, name };
+  listeners.forEach((run) => run());
+}
+async function whileConnecting<T>(job: Promise<T>): Promise<T> {
+  connecting++;
+  refreshStatus();
+  try {
+    return await job;
+  } finally {
+    connecting--;
+    refreshStatus();
+  }
+}
+export const printerStatus = () => status;
+export const printerStatusOnServer = () => NOT_CONNECTED;
+export function watchPrinter(run: () => void): () => void {
+  listeners.add(run);
+  return () => void listeners.delete(run);
+}
+// البلوتوث اتفتح / اتقفل من الموبايل (لو المتصفح بيقول) - Bluetooth switched on / off on the phone (if the browser tells)
+export function watchBluetooth(run: () => void): () => void {
+  const bt = nav().bluetooth;
+  bt?.addEventListener?.("availabilitychanged", run);
+  return () => bt?.removeEventListener?.("availabilitychanged", run);
+}
+// الطابعة اتقفلت أو بعدت: الوصلة بتتشال والشريط بيتغير لوحده - the printer went off or away: the link is dropped and the bar changes by itself
+const watched = new WeakSet<object>();
+function watchDrop(source: { addEventListener?: (type: string, run: () => void) => void }, event: string) {
+  if (watched.has(source)) return;
+  watched.add(source);
+  source.addEventListener?.(event, () => {
+    if (link && !linkAlive()) link = null;
+    refreshStatus();
+  });
+}
+// المتصفح ممكن يفضل مستني طابعة مقفولة للأبد - the browser may wait forever for a printer that is off
+const CONNECT_MS = 20_000;
+async function gattConnect(gatt: NonNullable<BtDevice["gatt"]>): Promise<BtServer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      if (!gatt.connected) gatt.disconnect?.(); // بيلغي المحاولة - cancels the attempt
+      reject(new DOMException("connection attempt failed: timeout", "NetworkError"));
+    }, CONNECT_MS);
+  });
+  try {
+    return await Promise.race([gatt.connect(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function bluetoothLink(device: BtDevice): Promise<Link> {
   if (!device.gatt) throw new Error("الجهاز ده مش طابعة Bluetooth");
-  const server = await device.gatt.connect();
+  watchDrop(device, "gattserverdisconnected");
+  const server = await gattConnect(device.gatt);
   const services = await server.getPrimaryServices();
   for (const s of services) {
     for (const ch of await s.getCharacteristics().catch(() => [] as BtCharacteristic[])) {
-      if (ch.properties.write || ch.properties.writeWithoutResponse) return { kind: "bluetooth", ch, server };
+      if (ch.properties.write || ch.properties.writeWithoutResponse) return { kind: "bluetooth", ch, server, device };
     }
   }
   server.disconnect();
@@ -155,6 +221,8 @@ async function bluetoothLink(device: BtDevice): Promise<Link> {
 }
 
 async function usbLink(device: UsbDevice): Promise<Link> {
+  const usb = nav().usb;
+  if (usb) watchDrop(usb, "disconnect");
   if (!device.opened) await device.open();
   if (!device.configuration) await device.selectConfiguration(1);
   for (const intf of device.configuration?.interfaces ?? []) {
@@ -167,11 +235,19 @@ async function usbLink(device: UsbDevice): Promise<Link> {
 }
 
 // اختيار طابعة جديدة (لازم بعد ضغطة) - pick a new printer (needs a tap)
-export async function pickPrinter(kind: PrinterKind): Promise<SavedPrinter> {
+export const pickPrinter = (kind: PrinterKind): Promise<SavedPrinter> => whileConnecting(choosePrinter(kind));
+// كل اختيار جديد بيلغي نتيجة أي توصيل في الخلفية أقدم منه - a new choice cancels the result of any older background connection
+let choice = 0;
+function takeLink(next: Link) {
+  if (link?.kind === "bluetooth" && !(next.kind === "bluetooth" && next.device.id === link.device.id)) link.server.disconnect();
+  link = next;
+  choice++;
+}
+async function choosePrinter(kind: PrinterKind): Promise<SavedPrinter> {
   if (kind === "bluetooth") {
     const bt = await requireBluetooth(); // قبل ما قايمة الأجهزة تتفتح - before the device chooser opens
     const device = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
-    link = await bluetoothLink(device);
+    takeLink(await bluetoothLink(device));
     const saved = { kind, id: device.id, name: device.name || "طابعة Bluetooth" };
     savePrinter(saved);
     return saved;
@@ -179,7 +255,7 @@ export async function pickPrinter(kind: PrinterKind): Promise<SavedPrinter> {
   const usb = nav().usb;
   if (!usb) throw new Error("المتصفح ده مفيهوش USB");
   const device = await usb.requestDevice({ filters: [] });
-  link = await usbLink(device);
+  takeLink(await usbLink(device));
   const saved = { kind, id: `${device.vendorId}:${device.productId}:${device.serialNumber ?? ""}`, name: device.productName || "طابعة USB", vendorId: device.vendorId, productId: device.productId };
   savePrinter(saved);
   return saved;
@@ -188,7 +264,9 @@ export async function pickPrinter(kind: PrinterKind): Promise<SavedPrinter> {
 export function forgetPrinter() {
   if (link?.kind === "bluetooth") link.server.disconnect();
   link = null;
+  choice++;
   savePrinter(null);
+  refreshStatus();
 }
 
 // نرجع للطابعة المحفوظة من غير ما نسأل (لو المتصفح بيسمح) - reconnect to the saved printer without a prompt (if allowed)
@@ -200,13 +278,14 @@ let linking: Promise<Link> | null = null;
 async function ensureLink(): Promise<Link> {
   if (link?.kind === "bluetooth" && link.server.connected) return link;
   if (link?.kind === "usb" && link.device.opened) return link;
-  linking ??= connectLink().finally(() => {
+  linking ??= whileConnecting(connectLink()).finally(() => {
     linking = null;
   });
   return linking;
 }
 // وصّل الطابعة المحفوظة من بدري (وهي الفاتورة بتترسم) عشان مفيش وقت اتصال ساعة الطباعة - connect early (while the receipt
 // renders) so printing has no connect delay. الغلط بيتساب للطباعة نفسها - errors are left to the print itself
+export const connectSavedPrinter = async (): Promise<void> => void (await ensureLink());
 export function connectPrinterEarly() {
   if (!loadPrinter()) return;
   ensureLink().catch(() => {});
@@ -215,6 +294,7 @@ async function connectLink(): Promise<Link> {
   if (link?.kind === "bluetooth" && link.server.connected) return link;
   if (link?.kind === "usb" && link.device.opened) return link;
   const saved = loadPrinter();
+  const mine = choice;
   if (saved?.kind === "bluetooth") await requireBluetooth();
   if (!saved) throw new NoPrinterError("مفيش طابعة متوصلة — اختار طابعة من الإعدادات");
   if (saved.kind === "bluetooth") {
@@ -222,7 +302,15 @@ async function connectLink(): Promise<Link> {
     const device = devices.find((d) => d.id === saved.id);
     // Bluefy (آيفون) مش بيفتكر الطابعة بعد ما الصفحة تتقفل - Bluefy (iPhone) doesn't remember the printer after a reload
     if (!device) throw new NoPrinterError("وصّل الطابعة تاني (اضغط \"اختار طابعة\" في الإعدادات)");
-    link = await bluetoothLink(device);
+    const made = await bluetoothLink(device);
+    if (mine !== choice) {
+      // المندوب اختار طابعة (أو نساها) وإحنا بنوصّل - the rep picked (or forgot) a printer meanwhile
+      const now = link as Link | null;
+      if (made.kind === "bluetooth" && !(now?.kind === "bluetooth" && now.device.id === device.id)) made.server.disconnect();
+      if (now && linkAlive()) return now;
+      throw new NoPrinterError("مفيش طابعة متوصلة — اختار طابعة من الإعدادات");
+    }
+    link = made;
     return link;
   }
   const devices = (await nav().usb?.getDevices().catch(() => [])) ?? [];
@@ -936,14 +1024,20 @@ export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper(
   return printCanvas(await renderReceipt(r, paper, { nativeQr: loadNativeQr() === "yes" }));
 }
 
-// طباعة من ضغطة واحدة: لو مفيش طابعة محفوظة (أو المتصفح نسيها) قايمة الأجهزة بتتفتح الأول
-// Print from one tap: with no saved printer (or one the browser forgot) the device chooser opens first
+// طباعة من ضغطة واحدة: لو الطابعة مش متوصلة بنجرب المحفوظة لحظة، ولو مردتش قايمة الأجهزة بتتفتح الأول. المهلة قصيرة
+// عشان المتصفح بيسمح بالقايمة ثواني بس بعد الضغطة
+// Print from one tap: when not connected, the saved printer is tried for a moment; if it doesn't answer the chooser opens
+// first. The wait is short because the browser only allows the chooser for a few seconds after the tap
 export async function printReceiptAsking(r: RepReceipt): Promise<PrintStats> {
   const saved = loadPrinter();
   if (saved?.kind !== "usb" && !(link?.kind === "bluetooth" && link.server.connected)) {
-    const bt = await requireBluetooth();
-    const known = saved ? (await bt.getDevices?.().catch(() => [])) ?? [] : [];
-    if (!known.some((d) => d.id === saved?.id)) await pickPrinter("bluetooth");
+    await requireBluetooth();
+    if (saved) await Promise.race([ensureLink().catch(() => {}), sleep(2500)]);
+    if (!linkAlive()) {
+      await pickPrinter("bluetooth").catch((error) => {
+        if (!linkAlive()) throw error; // المحفوظة ردت والقايمة مفتوحة - the saved one answered while the chooser was open
+      });
+    }
   }
   return printReceipt(r);
 }
