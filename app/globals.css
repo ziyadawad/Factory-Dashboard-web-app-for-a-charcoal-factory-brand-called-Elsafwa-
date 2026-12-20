@@ -1061,11 +1061,19 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+/* طباعة / حافظ على البيئة بينوروا أول ما الفاتورة تتحفظ - print / no paper light up once the invoice is saved */
+.rep-ready {
+  animation: rep-ready 700ms ease-out 2;
+}
+@keyframes rep-ready {
+  50% { box-shadow: 0 0 22px 4px rgba(255, 255, 255, 0.35); }
+}
 .rep-tab-line {
   box-shadow: 0 0 12px 2px rgba(255, 122, 0, 0.7);
 }
 @media (prefers-reduced-motion: reduce) {
   .rep-glow-top,
+  .rep-ready,
   .rep-tab-in {
     animation: none;
   }

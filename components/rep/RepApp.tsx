@@ -13,7 +13,7 @@ import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedIn
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
 import InvoiceForm, { Draft, emptyDraft, isMoney, methodText, numbersOf, reasonOf, totalsOf } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
-import { warmUpPrinting } from "@/lib/rep-print";
+import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
 import MyTransfers, { openCount } from "./MyTransfers";
 import MyLoads from "./MyLoads";
@@ -77,6 +77,11 @@ export default function RepApp() {
   // فاتورة شبهها: نفس الـ uuid لو قال "أيوه" - a similar invoice: the same uuid if he says yes
   const [duplicate, setDuplicate] = useState<{ message: string; uuid: string } | null>(null);
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
+  // الفاتورة اللي لسه متسجلة: الفورم مقفول عليها لحد ما يطبع أو يختار من غير ورق. options = نسخة وقت الحفظ (المخزن بعدها اتغير)
+  // The invoice just saved: the form stays locked on it until he prints or goes paperless. options = the copy at saving
+  const [saved, setSaved] = useState<{ uuid: string; receipt: RepReceipt; options: RepOptions } | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   // ✏️ بيعدل فاتورة مستنية (نفس الـ uuid = مفيش نسختين) - editing a waiting invoice (the same uuid = never two copies)
   const [editing, setEditing] = useState<QueuedInvoice | null>(null);
@@ -154,7 +159,7 @@ export default function RepApp() {
       window.removeEventListener("focus", check);
     };
   }, []);
-  const busyWithInvoice = saving || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
+  const busyWithInvoice = saving || !!saved || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
   useEffect(() => {
     if (updateReady && !busyWithInvoice) window.location.reload();
   }, [updateReady, busyWithInvoice]);
@@ -292,8 +297,38 @@ export default function RepApp() {
   const takeStock = (cart: Record<string, number>) =>
     setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
 
+  // اتحفظت: الطباعة اختياره، والطابعة بتتوصل من دلوقتي - saved: printing is his choice; the printer connects meanwhile
+  const markSaved = (uuid: string, r: RepReceipt, at: RepOptions) => {
+    setSaved({ uuid, receipt: r, options: at });
+    setPrintError(null);
+    if (!needsBluefy()) connectPrinterEarly();
+  };
+  // خلص: فاتورة جديدة فاضية - done: a new empty invoice
+  const finishInvoice = () => {
+    setSaved(null);
+    setPrintError(null);
+    setSaveError(null);
+    setDraft(emptyDraft());
+    setBalance(undefined);
+  };
+  // الطباعة بس (الفاتورة متسجلة خلاص، عمرها ما بتتحفظ تاني) - printing only (already saved, never saved again)
+  const printSaved = async () => {
+    if (!saved || printing) return;
+    setPrinting(true);
+    setPrintError(null);
+    try {
+      await printReceiptAsking(saved.receipt);
+      finishInvoice();
+      setToast({ text: "✓ الفاتورة اتطبعت", tone: "ok" });
+    } catch (e) {
+      setPrintError(await printErrorText(e));
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const save = async (confirmDuplicate = false, uuid?: string) => {
-    if (!options || !draft.customer) return;
+    if (!options || !draft.customer || saved) return;
     const edit = editing;
     const t = totalsOf(draft, options.products, options);
     const request = {
@@ -328,10 +363,8 @@ export default function RepApp() {
       }
       setListVersion((v) => v + 1);
       if (!edit) takeStock(draft.cart);
-      setReceipt({ r: r.receipt, auto: true });
+      markSaved(request.uuid, r.receipt, options);
       if ((r.receipt.transfer ?? 0) > 0) loadTransfers();
-      setDraft(emptyDraft());
-      setBalance(undefined);
       loadOptions();
     } catch (e) {
       if (e instanceof RepFetchError && e.status === 409 && typeof e.body.duplicate === "string") {
@@ -374,9 +407,7 @@ export default function RepApp() {
         await refreshQueue();
         setEditing(null);
         if (!edit) takeStock(draft.cart);
-        setReceipt({ r: temp, auto: true });
-        setDraft(emptyDraft());
-        setBalance(undefined);
+        markSaved(request.uuid, temp, options);
       } else {
         // ERPNext رد ورفض: السبب الحقيقي بالعربي، والفاتورة فاضلة في الفورم يصلحها. لو بيعدل مستنية = السبب بيتحفظ عليها
         // ERPNext answered and refused: the real reason in Arabic; the invoice stays in the form to fix
@@ -522,7 +553,7 @@ export default function RepApp() {
           <>
             {editing && (
               <div className="mb-3 flex items-center gap-2 rounded-2xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2">
-                <p className="flex-1 text-[15px] font-extrabold text-sky-300">✏️ بتعدّل فاتورة مستنية — {editing.receipt.customerName}. «حفظ» = تتبعت وتتطبع</p>
+                <p className="flex-1 text-[15px] font-extrabold text-sky-300">✏️ بتعدّل فاتورة مستنية — {editing.receipt.customerName}. «حفظ» = تتبعت</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -537,7 +568,21 @@ export default function RepApp() {
                 </button>
               </div>
             )}
-            <InvoiceForm options={options} draft={draft} setDraft={setDraft} balance={draft.customer ? balance : undefined} onSave={() => save(false)} saving={saving} error={saveError} />
+            <InvoiceForm
+              options={saved?.options ?? options}
+              draft={draft}
+              setDraft={setDraft}
+              balance={draft.customer ? balance : undefined}
+              onSave={() => save(false)}
+              saving={saving}
+              error={saveError}
+              saved={saved?.receipt ?? null}
+              printing={printing}
+              printError={printError}
+              onPrint={printSaved}
+              onFinish={finishInvoice}
+              onSettings={() => setTab("settings")}
+            />
           </>
         ) : (
           <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
@@ -560,7 +605,8 @@ export default function RepApp() {
           onReprint={(r) => setReceipt({ r, auto: true })}
           onSend={(uuid) => flush({ only: uuid })}
           onEdit={(q) => {
-            if (!options) return;
+            if (!options || printing) return;
+            finishInvoice(); // اللي اتحفظت قبلها خلصت - the one saved before it is done
             setEditing(q);
             setDraft(draftFromQueued(q, options));
             setSaveError(q.status === "failed" ? q.error ?? null : null);
@@ -622,6 +668,7 @@ export default function RepApp() {
                   const d = deleting;
                   setDeleting(null);
                   await dropQueued(d.uuid);
+                  if (saved?.uuid === d.uuid) finishInvoice();
                   if (editing?.uuid === d.uuid) {
                     setEditing(null);
                     setDraft(emptyDraft());

@@ -7,11 +7,10 @@ import { Bluetooth, Copy, ExternalLink, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
   bluetoothSupported, connectPrinterEarly, forgetPrinter, loadNativeQr, loadPaper, loadPrinter, NativeQrState, needsBluefy, NoPrinterError, PaperWidth, pickPrinter,
-  PrintBusyError, printQrTest, printReceipt, PrintStats, receiptPreview, saveNativeQr, savePaper, SavedPrinter, testReceipt, usbSupported,
+  PrintBusyError, printErrorText, printQrTest, printReceipt, PrintStats, receiptPreview, saveNativeQr, savePaper, SavedPrinter, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const BLUEFY = dashboardConfig.sales.repApp.bluefy;
 
 // 🍏 الآيفون من غير Web Bluetooth: نزّل Bluefy وافتح الأبلكيشن منه - iPhone without Web Bluetooth: get Bluefy and open the app in it
@@ -66,8 +65,8 @@ export function BluefyGuide() {
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
 
 
-// بعد "حفظ وطباعة" (وأي إعادة طباعة): بتطبع على البلوتوث لوحدها لو فيه طابعة محفوظة، والزرار موجود لو حاجة وقفت
-// After "حفظ وطباعة" (and any reprint): prints over Bluetooth by itself when a printer is saved; the button stays in case
+// إعادة الطباعة: بتطبع على البلوتوث لوحدها لو فيه طابعة محفوظة، والزرار موجود لو حاجة وقفت
+// A reprint: prints over Bluetooth by itself when a printer is saved; the button stays in case
 export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { receipt: RepReceipt; autoPrint: boolean; onClose: () => void; onSettings: () => void }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -85,7 +84,10 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     setPreview(null);
     receiptPreview(receipt)
       .then((url) => !stopped && setPreview(url))
-      .catch((e) => !stopped && setError(`مقدرتش أرسم الفاتورة: ${errText(e)}`));
+      .catch((e) => {
+        console.error("[print] preview:", e);
+        if (!stopped) setError("مقدرتش أرسم الفاتورة — حاول تاني");
+      });
     return () => {
       stopped = true;
     };
@@ -105,7 +107,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       if (e instanceof PrintBusyError) return;
       setStatus(null);
       setNoPrinter(e instanceof NoPrinterError && bluetoothSupported());
-      setError(e instanceof NoPrinterError ? e.message : `الطباعة فشلت: ${errText(e)}`);
+      setError(await printErrorText(e));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -128,7 +130,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
       await pickPrinter("bluetooth");
       await print();
     } catch (e) {
-      if (!(e instanceof Error && e.name === "NotFoundError")) setError(errText(e));
+      setError(await printErrorText(e));
     }
   };
 
@@ -207,7 +209,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
       setNativeQr(loadNativeQr());
       setMsg({ ok: true, text: "✓ الطابعة اتوصلت واتحفظت" });
     } catch (e) {
-      if (!(e instanceof Error && e.name === "NotFoundError")) setMsg({ ok: false, text: errText(e) });
+      setMsg({ ok: false, text: await printErrorText(e) });
     } finally {
       setBusy(false);
     }
@@ -221,7 +223,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
     try {
       await job();
     } catch (e) {
-      if (!(e instanceof PrintBusyError)) setMsg({ ok: false, text: errText(e) });
+      if (!(e instanceof PrintBusyError)) setMsg({ ok: false, text: await printErrorText(e) });
     } finally {
       busyRef.current = false;
       setBusy(false);

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
-import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt } from "@/lib/rep-types";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 
@@ -252,6 +252,12 @@ export default function InvoiceForm({
   onSave,
   saving,
   error,
+  saved,
+  printing,
+  printError,
+  onPrint,
+  onFinish,
+  onSettings,
 }: {
   options: RepOptions;
   draft: Draft;
@@ -260,6 +266,12 @@ export default function InvoiceForm({
   onSave: () => void;
   saving: boolean;
   error: string | null;
+  saved: RepReceipt | null; // اتحفظت: الفورم مقفول لحد ما يطبع أو يخلص من غير ورق - saved: the form is locked until print / finish
+  printing: boolean;
+  printError: string | null;
+  onPrint: () => void;
+  onFinish: () => void;
+  onSettings: () => void;
 }) {
   const [picking, setPicking] = useState(false);
   // تحذير بعد عميل جديد (زي "العنوان ما اتسجلش") - a warning after a new customer (e.g. the address didn't save)
@@ -294,6 +306,11 @@ export default function InvoiceForm({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // inert = ولا لمس ولا كيبورد على فاتورة اتحفظت - inert = no touch or keyboard on a saved invoice
+  const lockRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    lockRef.current?.toggleAttribute("inert", !!saved);
+  }, [saved]);
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
   const partReady = (p: { method: RepPartMethod; target: string | null }) =>
@@ -304,10 +321,12 @@ export default function InvoiceForm({
   const rules = options.rep.discount;
   const overLimit = t.discount > 0 && (t.discount > rules.maxAmount + 0.001 || t.percent > rules.maxPercent + 0.001);
   const discountReady = !overLimit || (rules.managerApproval && draft.managerPin.length >= 4);
-  const canSave = !!draft.customer && t.lines.length > 0 && !saving && (draft.pay !== "part" || t.paid > 0) && payReady && discountReady;
+  const canSave = !!draft.customer && t.lines.length > 0 && !saving && !saved && (draft.pay !== "part" || t.paid > 0) && payReady && discountReady;
 
   return (
     <div className="flex flex-col gap-4">
+      {/* بعد الحفظ: الفاتورة للعرض بس - after saving the invoice is read-only */}
+      <div ref={lockRef} className={`flex flex-col gap-4 ${saved ? "pointer-events-none opacity-60" : ""}`}>
       {/* العميل - the customer */}
       <button type="button" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
         <span className="text-[28px]">👤</span>
@@ -699,9 +718,11 @@ export default function InvoiceForm({
         )}
       </div>
 
+      </div>
+
       {/* مكان بطول شريط الحفظ بالظبط (بيتقاس) عشان ميغطيش آخر كارت - room exactly as tall as the save bar (measured) */}
       <div aria-hidden style={{ height: barHeight }} />
-      {/* حفظ وطباعة (ثابت فوق شريط التابات على الموبايل، وتحت خالص على الشاشات الواسعة) - save and print (fixed above
+      {/* الحفظ، وتحته طباعة / من غير ورق بعد ما تتحفظ (ثابت فوق شريط التابات على الموبايل، وتحت خالص على الشاشات الواسعة) - save, then print / no paper once saved (fixed above
           the phone tab bar; at the very bottom on wide screens) */}
       <div
         ref={barRef}
@@ -709,16 +730,51 @@ export default function InvoiceForm({
         className="fixed inset-x-0 z-30 border-t border-white/10 bg-background/90 backdrop-blur-md px-4 pt-3 pb-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       >
         <div className="mx-auto max-w-[560px] flex flex-col gap-2">
+          {saved && (
+            <p role="status" className={`text-center text-[16px] font-extrabold ${saved.temporary ? "text-statusAmber" : "text-statusGreen"}`}>
+              {saved.temporary ? "⏳ مفيش نت — الفاتورة اتحفظت على الموبايل وهتتبعت لوحدها" : "✅ الفاتورة اتحفظت"}{" "}
+              <span dir={saved.temporary ? "rtl" : "ltr"} className="inline-block font-numbers">{saved.name}</span>
+            </p>
+          )}
+          {saved?.paymentError && <p className="text-center text-[15px] font-bold text-statusRed">⚠ {saved.paymentError}</p>}
+          {printError && (
+            <p role="alert" className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-center text-[15px] font-bold text-statusRed">
+              {printError}{" "}
+              <button type="button" onClick={onSettings} className="underline underline-offset-4">
+                الإعدادات
+              </button>
+            </p>
+          )}
           {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
           {!error && overLimit && !discountReady && <p className="text-center text-[15px] font-bold text-statusRed">الخصم أكبر من المسموح</p>}
           <button
             type="button"
             disabled={!canSave}
             onClick={onSave}
-            className="h-16 w-full rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[21px] font-extrabold flex items-center justify-center gap-2 shadow-[0_8px_30px_rgba(255,122,0,0.35)] disabled:opacity-45"
+            className="h-14 w-full rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[21px] font-extrabold flex items-center justify-center gap-2 shadow-[0_8px_30px_rgba(255,122,0,0.35)] disabled:opacity-45"
           >
-            <Check size={24} /> {saving ? "بيسجل…" : `حفظ وطباعة · ${money(t.total)}`}
+            {saved ? <><Check size={24} /> اتحفظت · {money(saved.total)}</> : saving ? "بيسجل…" : `💾 حفظ الفاتورة · ${money(t.total)}`}
           </button>
+          {/* باهتين لحد ما الفاتورة تتحفظ - dimmed until the invoice is saved */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!saved || printing}
+              onClick={onPrint}
+              className={`h-[52px] rounded-2xl bg-brandBlue text-[18px] font-extrabold text-white disabled:opacity-30 ${saved ? "rep-ready" : ""}`}
+            >
+              {printing ? "بيطبع…" : "🖨️ طباعة"}
+            </button>
+            <button
+              type="button"
+              disabled={!saved || printing}
+              onClick={onFinish}
+              className={`flex h-[52px] flex-col items-center justify-center rounded-2xl bg-statusGreen text-[16px] font-extrabold leading-[1.45] text-black disabled:opacity-30 ${saved ? "rep-ready" : ""}`}
+            >
+              🌱 حافظ على البيئة
+              <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>
+            </button>
+          </div>
         </div>
       </div>
 
