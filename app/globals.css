@@ -2526,6 +2526,15 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .pr-ladder ol { width: auto; padding: 0; }
   .pr-ladder li, .pr-ladder li.pr-rung-best { flex: 1 1 0; }
 }
+/* تطبيق الفواتير: نفس الشريط أصغر، والست شرايح باينين جنب بعض - the invoice app: the same strip, smaller, all six steps in view */
+.pr-ladder-sm { margin: 0; }
+.pr-ladder-sm .pr-ladder-strip { margin: 0; padding: 4px 0; overflow: visible; }
+.pr-ladder-sm ol { width: auto; gap: 4px; padding: 0; }
+.pr-ladder-sm li, .pr-ladder-sm li.pr-rung-best { flex: 1 1 0; min-width: 0; padding: 5px 1px; border-radius: 12px; }
+.pr-ladder-sm .pr-rung-range { font-size: 0; }
+.pr-ladder-sm .pr-rung-range > span { font-size: min(13px, 3.4vw); }
+.pr-ladder-sm li b { font-size: min(18px, 4.8vw); }
+.pr-ladder-sm li.pr-rung-now { transform: none; }
 .pr-price-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .pr-old { font-size: 17px; font-weight: 800; color: #9ca3af; text-decoration: line-through; text-decoration-color: #f87171; text-decoration-thickness: 2px; }
 .pr-sum .pr-old { font-size: 14px; }

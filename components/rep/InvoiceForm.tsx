@@ -9,6 +9,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt } from "@/lib/rep-types";
+import { priceInvoice } from "@/lib/price-book";
+import { tierRange, type GroupState } from "@/lib/price-tiers";
+import { OldPrice, TierStrip } from "../prices/TierStrip";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 import PrinterBar from "./PrinterBar";
@@ -79,17 +82,14 @@ function InstapayAccount({ options }: { options: RepOptions }) {
 }
 
 
-// الإجماليات من الأسعار اللي على الموبايل (السيرفر بيحسبها تاني من قايمة الأسعار) - totals from the phone's prices
-export function totalsOf(draft: Draft, products: RepProduct[], options?: RepOptions) {
+// الإجماليات من أسعار يوم priceDate بشرايح الكمية (lib/price-book.ts، نفس حساب السيرفر، والسيرفر بيحسبها تاني قبل الحفظ)
+// The totals at priceDate's prices with the quantity tiers (lib/price-book.ts, the server's own math; it recomputes before saving)
+export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptions | undefined, priceDate: string) {
   const byCode = new Map(products.map((p) => [p.code, p]));
-  const lines = Object.entries(draft.cart)
-    .filter(([, q]) => q > 0)
-    .map(([code, qty]) => {
-      const p = byCode.get(code);
-      const rate = p?.rate ?? 0;
-      return { code, name: p?.name ?? code, qty, rate, amount: Math.round(qty * rate * 100) / 100 };
-    });
-  const subtotal = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+  const cart = Object.entries(draft.cart).filter(([, q]) => q > 0);
+  const priced = priceInvoice(cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
+  const lines = priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
+  const subtotal = priced.total;
   // النسبة بتتحسب من الإجمالي قبل الخصم - a percent is taken from the total before the discount
   const value = Math.max(0, Number(draft.discount) || 0);
   const discount = Math.min(subtotal, Math.round((draft.discountMode === "percent" ? (subtotal * value) / 100 : value) * 100) / 100);
@@ -116,7 +116,7 @@ export function totalsOf(draft: Draft, products: RepProduct[], options?: RepOpti
   const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
   const remaining = r2(total - paid);
   // credit = الآجل العادي (من غير التحويل) - plain credit (without the transfer)
-  return { lines, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining, transfer, credit: r2(remaining - transfer) };
+  return { lines, states: priced.states, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining, transfer, credit: r2(remaining - transfer) };
 }
 
 function CustomerPicker({
@@ -204,9 +204,32 @@ function CustomerPicker({
   );
 }
 
-function ProductCard({ p, qty, onQty, quick, where = "في العربية" }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[]; where?: string }) {
+// "زوّد 2 باكت والسعر ينزل لـ 525": بيتكتب دايما (نفس الارتفاع) عشان الكروت متتحركش تحت إيد المندوب
+// The upsell line: always there (same height), so the cards don't move under the rep's finger
+function TierNudge({ s }: { s: GroupState }) {
+  const { tiers } = s.group;
+  const best = !s.next;
+  return (
+    <p className={`mt-1 text-[15px] font-extrabold leading-[1.6] ${best ? "text-yellow-300" : s.count > 0 ? "text-[#ffd7ad]" : "text-gray-400"}`} aria-live="polite">
+      {best ? (
+        "🔥 ده أحسن سعر"
+      ) : s.count > 0 ? (
+        <>
+          ✨ زوّد <span className="font-numbers">{s.next!.need}</span> باكت والسعر ينزل لـ <span className="font-numbers">{money(s.next!.price)}</span>
+        </>
+      ) : (
+        <>
+          شكّل المقاسات: <span className="font-numbers" dir="ltr">{tierRange(tiers, 1)}</span> باكت = <span className="font-numbers">{money(tiers[1]?.price ?? tiers[0].price)}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+// price = سعر الشريحة الحالية، base = السعر من غير كمية (مشطوب لما الشريحة أرخص) - price = the current tier's, base = with no quantity (struck when cheaper)
+function ProductCard({ p, price, base, qty, onQty, quick, where = "في العربية" }: { p: RepProduct; price: number | null; base: number | null; qty: number; onQty: (q: number) => void; quick: number[]; where?: string }) {
   const max = Math.floor(p.stock);
-  const unregistered = p.registered === false || p.rate === null;
+  const unregistered = p.registered === false || price === null;
   const disabled = unregistered || max <= 0;
   const set = (q: number) => onQty(Math.max(0, Math.min(max, q)));
   // الصورة مش موجودة (لسه متحطتش): .jpg بنفس الاسم، وبعدين الأيقونة (نفس /prices) - a missing photo: same-name .jpg, then the icon
@@ -226,11 +249,11 @@ function ProductCard({ p, qty, onQty, quick, where = "في العربية" }: { 
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-300">
-            {unregistered || p.rate === null ? (
+            {unregistered || price === null ? (
               <span className="font-bold text-statusAmber">مش متسجل في السيستم</span>
             ) : (
               <>
-                <b className="font-numbers text-brandOrange">{money(p.rate)}</b> ج.م
+                <b className="font-numbers text-brandOrange">{money(price)}</b> ج.م{base !== null && base > price && <> <OldPrice value={base} /></>}
                 <span className="text-gray-400"> · {where} </span>
                 <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
               </>
@@ -260,6 +283,7 @@ function ProductCard({ p, qty, onQty, quick, where = "في العربية" }: { 
 
 export default function InvoiceForm({
   options,
+  priceDate,
   draft,
   setDraft,
   balance,
@@ -274,6 +298,7 @@ export default function InvoiceForm({
   onSettings,
 }: {
   options: RepOptions;
+  priceDate: string; // أسعار أنهي يوم (القاهرة) - which day's prices (Cairo)
   draft: Draft;
   setDraft: (d: Draft) => void;
   balance: number | null | undefined; // undefined = بيتجاب - loading
@@ -299,7 +324,11 @@ export default function InvoiceForm({
     setCopied(n);
     setTimeout(() => setCopied((c) => (c === n ? null : c)), 2000);
   };
-  const t = totalsOf(draft, options.products, options);
+  const t = totalsOf(draft, options.products, options, priceDate);
+  // سعر كل كارت دلوقتي: شريحة مجموعته من اللي في الفاتورة (قبل يوم السريان = سعر ERPNext) - every card's price now: its group's
+  // tier from what's in the invoice (before the effective date = the ERPNext price)
+  const shelf = priceInvoice(options.products.map((p) => ({ key: p.code, name: p.name, qty: draft.cart[p.code] ?? 0, rate: p.rate })), priceDate);
+  const cards = new Map(shelf.lines.map((l) => [l.id, l]));
   // الأصناف في أقسام بعناوين (نفس /prices): صغير · وسط · كبير · جامبو، وبعدين ربع · نص · كيلو · 2 كيلو · 3 كيلو
   // The items in titled sections (same as /prices)
   const sectionTitles = options.sections ?? [];
@@ -384,8 +413,16 @@ export default function InvoiceForm({
                 {sec.note && <span className="text-[0.72em] font-bold opacity-80"> {sec.note}</span>}
               </h3>
             )}
+            {shelf.states
+              .filter((s) => shelf.lines.some((l) => l.group === s.group.id && sec.items.some((p) => p.code === l.id)))
+              .map((s) => (
+                <div key={s.group.id} className="-mt-1">
+                  <TierStrip state={s} compact />
+                  <TierNudge s={s} />
+                </div>
+              ))}
             {sec.items.map((p) => (
-              <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
+              <ProductCard key={p.code} p={p} price={cards.get(p.code)?.price || null} base={cards.get(p.code)?.base || null} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
             ))}
           </section>
         ))}

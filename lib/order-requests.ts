@@ -7,7 +7,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { hitLimit, peekLimit } from "./login-limit";
 import { isOrderGovernorate, routeOrder, type Routed } from "./order-areas";
-import { orderCatalog, OTHER_LINE, TIER_GROUPS, type OrderProduct } from "./order-catalog";
+import { orderCatalog, OTHER_LINE, tierGroups, type OrderProduct } from "./order-catalog";
 import { priceCart, type PricedLine } from "./price-tiers";
 import { cleanCode, cleanPhone, CODE_ALPHABET, ORDER_LIMITS, PHONE_RE } from "./order-rules";
 
@@ -235,7 +235,8 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
     return { product, qty };
   });
   // الشرايح من config على السيرفر؛ أي سعر جاي من المتصفح بيتساب - the tiers come from config here; any price sent by the browser is ignored
-  const { lines: items, total } = priceCart(chosen, TIER_GROUPS);
+  const groups = tierGroups();
+  const { lines: items, total } = priceCart(chosen, groups);
   // الخط من السيرفر بس: أي خط جاي من المتصفح بيتساب - the line comes from the server only; one sent by the browser is ignored
   const route = await routeOrder(governorate, areaText, body.areaOther === true);
   if (!route) throw new OrderError('المنطقة مش في قايمة المحافظة دي — اختار من القايمة أو "مش لاقي منطقتي"');
@@ -244,7 +245,7 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
     throw new OrderError("السعر اتحدّث — راجع الإجمالي الجديد وابعت تاني", 409, {
       prices: Object.fromEntries(items.map((i) => [i.id, i.price])), // لصفحة قديمة مفتوحة من قبل الشرايح - for a page opened before the tiers existed
       base: Object.fromEntries(items.map((i) => [i.id, i.base])),
-      groups: TIER_GROUPS,
+      groups,
     });
   }
 

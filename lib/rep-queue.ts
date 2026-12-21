@@ -90,7 +90,7 @@ export async function flushQueue(
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
         // من الطابور: التكرار اتأكد قبل كده على الموبايل - from the queue: the duplicate was already confirmed on the phone
-        body: JSON.stringify({ ...item.request, confirmDuplicate: true }),
+        body: JSON.stringify({ ...item.request, confirmDuplicate: true, queued: true }),
       });
       const body = (await res.json().catch(() => ({}))) as { receipt?: RepReceipt; error?: string; queue?: boolean; purge?: boolean };
       if (res.ok && body.receipt) {

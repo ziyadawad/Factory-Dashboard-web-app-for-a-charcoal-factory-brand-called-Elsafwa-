@@ -1,12 +1,12 @@
-// 📉 سلّم أسعار /prices: نفس الحساب في الصفحة وعلى السيرفر. الأرقام نفسها في config (prices.tierGroups) بس، ومفيش هنا أي import
+// 📉 سلّم الأسعار بالكمية: نفس الحساب على /prices وتطبيق الفواتير والسيرفر. الأرقام نفسها في config (prices.versions) بس، ومفيش هنا أي import
 // من config عشان ميتبعتش للمتصفح. الشريحة = مجموع باكتات المجموعة كلها في السلة، وسعرها على كل باكتات المجموعة
-// The /prices quantity tiers: the same math on the page and the server. The numbers live only in config (prices.tierGroups);
-// config is not imported here, so it never reaches the browser. The tier = the group's total packets in the cart, and its
+// The quantity tiers: the same math on /prices, in the invoice app and on the server. The numbers live only in config
+// (prices.versions); config is not imported here, so it never reaches the /prices browser. The tier = the group's total packets in the cart, and its
 // price applies to every packet of the group
 export type Tier = { from: number; price: number };
 export type TierGroup = { id: string; name: string; short: string; tiers: Tier[] };
 export type Priceable = { id: string; name: string; price: number; group?: string }; // price = من غير خصم - before any discount
-export type PricedLine = { id: string; name: string; qty: number; base: number; price: number; total: number; saved: number; tier?: string };
+export type PricedLine = { id: string; name: string; qty: number; base: number; price: number; total: number; saved: number; tier?: string; group?: string };
 export type GroupState = { group: TierGroup; count: number; at: number; next: { need: number; price: number; progress: number } | null };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -28,7 +28,7 @@ export function priceCart(items: { product: Priceable; qty: number }[], groups: 
   const lines = items.map(({ product: p, qty }): PricedLine => {
     const s = states.find((x) => x.group.id === p.group);
     const price = s ? s.group.tiers[s.at].price : p.price;
-    return { id: p.id, name: p.name, qty, base: p.price, price, total: round2(price * qty), saved: round2((p.price - price) * qty), ...(s ? { tier: tierRange(s.group.tiers, s.at) } : {}) };
+    return { id: p.id, name: p.name, qty, base: p.price, price, total: round2(price * qty), saved: round2((p.price - price) * qty), ...(s ? { tier: tierRange(s.group.tiers, s.at), group: s.group.id } : {}) };
   });
   const sum = (pick: (l: PricedLine) => number) => round2(lines.reduce((t, l) => t + pick(l), 0));
   return { lines, states, total: sum((l) => l.total), saved: sum((l) => l.saved) };

@@ -7,7 +7,7 @@ export interface RepProduct {
   name: string; // "ربع كيلو" / "ربع كيلو كامل" / "شكاير برتقال ناعم"
   group: RepProductGroup;
   image: string | null; // من /public/products (زي صفحة المخازن) - from /public/products (like the stock page)
-  rate: number | null; // سعر قايمة الأسعار، null = مفيش سعر (مينفعش يتباع) - the price list rate; null = no price
+  rate: number | null; // سعر قايمة ERPNext (أسعار config بتغلبه من يوم سريانها، lib/price-book.ts)، null = مفيش سعر (مينفعش يتباع) - the price list rate; null = no price
   stock: number; // رصيد عربية المندوب - the rep's van stock
   uom: string;
   packets?: number; // كام باكت في الوحدة (كرتونة = 10 مثلا) - packets per unit (e.g. a carton = 10)
@@ -124,6 +124,8 @@ export interface RepInvoiceRequest {
   managerPin?: string | null; // موافقة المدير على خصم أكبر من الحد - the manager's approval above the limit
   confirmDuplicate?: boolean;
   createdAt: string; // ISO، وقت ما اتعملت على الموبايل - when it was made on the phone
+  total?: number; // الإجمالي اللي المندوب شافه: للمقارنة بس، السيرفر بيحسبه من الأول - the total the rep saw: only compared; the server works it out itself
+  queued?: boolean; // من طابور الموبايل (اتعملت من غير نت) - from the phone's queue (made offline)
 }
 
 export interface RepReceiptItem {

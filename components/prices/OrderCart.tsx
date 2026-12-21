@@ -10,8 +10,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { cleanCode, cleanPhone, digitsOnly, ORDER_LIMITS, PHONE_RE } from "@/lib/order-rules";
 import type { OrderStatus, PublicOrder } from "@/lib/order-requests";
-import { bestPrice, packetsText, priceCart, tierRange, type GroupState, type Priceable, type PricedLine, type TierGroup } from "@/lib/price-tiers";
+import { bestPrice, packetsText, priceCart, type GroupState, type Priceable, type PricedLine, type TierGroup } from "@/lib/price-tiers";
 import AreaPicker, { NOT_LISTED } from "./AreaPicker";
+import { OldPrice, TierStrip } from "./TierStrip";
 
 type AreaGroup = { name: string; areas: string[] };
 type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void; open: (tab?: Tab) => void; states: GroupState[] };
@@ -82,42 +83,17 @@ export function QtyStepper({ id, name }: { id: string; name: string }) {
 // 📉 "سلّم الأسعار" تحت عنوان المجموعة: اللي اتوصله مليان، والحالي منوّر. على الموبايل بيتسحب بالجنب ولوحده بيروح للحالي
 // The group's price ladder: reached steps are filled, the current one glows. On phones it scrolls sideways, moving to the current step by itself
 export function PriceLadder({ id }: { id: string }) {
-  const strip = useRef<HTMLDivElement>(null);
   const s = useContext(CartContext)?.states.find((x) => x.group.id === id);
-  const at = s && s.count > 0 ? s.at : -1;
-  const moved = useRef(false);
-  useEffect(() => {
-    const el = strip.current;
-    const step = el?.querySelectorAll("li")[Math.max(0, at)];
-    if (!el || !step || (at < 0 && !moved.current)) return;
-    moved.current = true;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollTo({ left: step.offsetLeft - (el.clientWidth - step.offsetWidth) / 2, behavior: calm ? "auto" : "smooth" });
-  }, [at]);
   if (!s) return null;
-  const { name, tiers } = s.group;
   return (
-    <div className="pr-ladder">
-      <p className="pr-ladder-title">
-        💰 سلّم الأسعار <span>{name} (شكّل المقاسات)</span>
-      </p>
-      <div ref={strip} className="pr-ladder-strip" role="group" aria-label={`سلّم أسعار ${name}`} tabIndex={0}>
-        <ol>
-          {tiers.map((t, i) => {
-            const last = i === tiers.length - 1;
-            return (
-              <li key={t.from} className={`${i <= at ? "pr-rung-on" : ""}${i === at ? " pr-rung-now" : ""}${last ? " pr-rung-best" : ""}`} aria-current={i === at ? "step" : undefined}>
-                <span className="pr-rung-range">
-                  <span className="font-numbers" dir="ltr">{tierRange(tiers, i)}</span> باكت
-                </span>
-                <b className="font-numbers">{money(t.price)}</b>
-                <small>{last ? "🔥 أحسن سعر" : i === at ? "✓ سعرك دلوقتي" : "ج.م للباكت"}</small>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-    </div>
+    <TierStrip
+      state={s}
+      title={
+        <p className="pr-ladder-title">
+          💰 سلّم الأسعار <span>{s.group.name} (شكّل المقاسات)</span>
+        </p>
+      }
+    />
   );
 }
 
@@ -137,14 +113,6 @@ export function CardPrice({ price, group }: { price: number; group?: string }) {
       </div>
       {s && best < base && <p className={`pr-best${now === best ? " pr-best-on" : ""}`}>{now === best ? "🔥 أحسن سعر" : `يوصل لـ ${money(best)} ج.م 🔥`}</p>}
     </>
-  );
-}
-function OldPrice({ value }: { value: number }) {
-  return (
-    <del className="pr-old font-numbers">
-      <span className="pr-sr">بدل </span>
-      {money(value)}
-    </del>
   );
 }
 function SavedRow({ saved }: { saved: number }) {

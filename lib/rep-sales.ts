@@ -23,6 +23,7 @@ import {
 import { blobConfigured, blobToken } from "./wa-store";
 import { put } from "@vercel/blob";
 import { exactGovernorate, withGovernorate } from "./governorates";
+import { invoicePriceDate, priceInvoice, priceVersionOn, versionPrice } from "./price-book";
 import { codeOfKey, itemKey } from "./rep-item-key";
 import {
   RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
@@ -130,7 +131,7 @@ async function existingItems(codes: string[]): Promise<Set<string> | null> {
 
 const pricesCache = cached<Map<string, { rate: number; uom: string }>>(CACHE_MS);
 // يوزر الداشبورد مش بيقرا Item Price (403)، فالأسعار بيوزر المبيعات - the dashboard user can't read Item Price: sales user
-async function prices(codes: string[], fresh = false): Promise<Map<string, { rate: number; uom: string }>> {
+async function prices(codes: string[], fresh = false, date = erpToday()): Promise<Map<string, { rate: number; uom: string }>> {
   const load = async () => {
     const rows = await listAs<{ item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null }>({
       doctype: "Item Price",
@@ -143,12 +144,11 @@ async function prices(codes: string[], fresh = false): Promise<Map<string, { rat
     const units = new Map(
       (await list<{ name: string; stock_uom: string }>({ doctype: "Item", filters: [["name", "in", codes]], fields: ["name", "stock_uom"], limit_page_length: 0 })).map((i) => [i.name, i.stock_uom])
     );
-    const today = erpToday();
     const map = new Map<string, { rate: number; uom: string }>();
     // الأحدث اللي بدأ خلاص يكسب - the latest one already valid wins
     for (const r of rows) {
       if (r.uom && units.get(r.item_code) && r.uom !== units.get(r.item_code)) continue;
-      if (!r.valid_from || r.valid_from <= today) map.set(r.item_code, { rate: num(r.price_list_rate), uom: r.uom ?? "" });
+      if (!r.valid_from || r.valid_from <= date) map.set(r.item_code, { rate: num(r.price_list_rate), uom: r.uom ?? "" });
     }
     return map;
   };
@@ -399,6 +399,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const all = route.list;
   // الأخيرين من خطه بس - the recent ones from his route only
   const recent = recentAll.filter((id) => route.ids.has(id));
+  const version = priceVersionOn(erpToday());
   return {
     rep: {
       id: rep.id, name: rep.name, van: rep.van, discount: discountRules(rep),
@@ -414,7 +415,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
         ...i, code: itemKey(i.code), rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
         // الأصناف اللي مش مقاسات باكت (زي كرتونة الفحم المضغوط) = 0 باكت - non-packet items (the compressed carton) = 0 packets
         packets: packetItems.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
-        registered: (existing === null || existing.has(i.code)) && rate !== null && rate > 0,
+        registered: (existing === null || existing.has(i.code)) && ((rate !== null && rate > 0) || (!!version && versionPrice(version, i.code) !== null)),
       };
     }),
     sections: catalogSections(),
@@ -845,23 +846,41 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const known = new Map(catalog().map((c) => [c.code, c]));
   for (const it of items) if (!known.has(it.code)) throw new RepError(`صنف مش في القايمة: ${it.code}`);
   const codes = items.map((i) => i.code);
+  // 💰 يوم التسعير: النهارده بساعة السيرفر، إلا فاتورة من طابور الموبايل اتعملت قبل تغيير السعر. من غير total = نسخة قديمة من التطبيق
+  // The pricing day: today by the server's clock, except an invoice from the phone's queue made before a price change. No
+  // total = an old copy of the app
+  const oldApp = typeof body.total !== "number";
+  const priceDate = body.queued === true || oldApp ? invoicePriceDate(body.createdAt, erpToday(), Date.now()) : erpToday();
   const [priceMap, stock, previousBalance, customerAddress] = await Promise.all([
-    prices(codes, true), vanStock(rep.warehouse, codes), customerBalance(customer), addressOf(customer),
+    prices(codes, true, priceDate), vanStock(rep.warehouse, codes), customerBalance(customer), addressOf(customer),
   ]);
-  let subtotal = 0;
+  // الشريحة وسعر كل سطر من config على السيرفر؛ أي سعر جاي من الموبايل بيتساب - every line's tier and rate from config, here; a price sent by the phone is ignored
+  const priced = priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
+  const rates = new Map(priced.lines.map((l) => [l.id, l.price]));
+  const rateOf = (code: string) => rates.get(itemKey(code)) ?? 0;
   for (const it of items) {
     const name = known.get(it.code)!.name;
-    const price = priceMap.get(it.code);
-    if (!price || !(price.rate > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
+    if (!(rateOf(it.code) > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
     const available = stock.get(it.code) ?? 0;
     if (it.qty > available) throw new RepError(`${name}: الموجود في ${isFactory(rep) ? "المصنع" : "العربية"} ${Math.max(0, available)} بس`, 409, { code: itemKey(it.code), available });
-    subtotal += it.qty * price.rate;
   }
-  subtotal = money(subtotal);
+  const subtotal = priced.total;
   // الخصم بالجنيه والنسبة (السيرفر بيحسبهم من الأسعار، مش من الموبايل) - the discount in EGP and % (from server prices)
   const discount = money(discountMode === "percent" ? (subtotal * discountValue) / 100 : discountValue);
   const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
   if (discount >= subtotal) throw new RepError("الخصم أكبر من الفاتورة");
+  const total = money(subtotal - discount);
+  // الإجمالي على الموبايل غير اللي السيرفر حسبه: الفاتورة متتعملش، والموبايل ياخد الأسعار الصح والمندوب يراجع ويحفظ تاني
+  // The phone's total differs from the server's: no invoice; the phone gets the right prices and the rep checks and saves again
+  if (oldApp ? priceVersionOn(priceDate) !== null : Math.abs(body.total! - total) > 0.01) {
+    throw new RepError(
+      oldApp
+        ? "الأسعار اتغيرت والتطبيق ده نسخة قديمة — اقفله وافتحه تاني واعمل الفاتورة من جديد"
+        : `الأسعار اتحدّثت — الإجمالي الصح ${total.toLocaleString("en-US")} ج.م. راجع الفاتورة واحفظ تاني`,
+      409,
+      { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate }
+    );
+  }
   let approved = false;
   if (discount > 0 && (discount > rules.maxAmount + 0.001 || percent > rules.maxPercent + 0.001)) {
     // أكبر من المسموح: لازم رقم المدير - above the limit: the manager PIN is required
@@ -871,7 +890,6 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     if (!check.ok) throw new RepError(check.message ?? "رقم المدير غلط", 403, { overLimit: true, managerPin: false });
     approved = true;
   }
-  const total = money(subtotal - discount);
   // 🧪 فاتورة تجربة (من الكونفج): متتبعتش أبدا، والموبايل بيمسحها من الطابور - a test invoice: never sent; the phone drops it
   const madeAt = Date.parse(typeof body.createdAt === "string" ? body.createdAt : "") || 0;
   const test = (app.blockedTestInvoices ?? []).find(
@@ -921,10 +939,10 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     cost_center: app.costCenter,
     branch: app.branch,
     items: items.map((it) => ({
-      item_code: it.code, qty: it.qty, rate: priceMap.get(it.code)!.rate, price_list_rate: priceMap.get(it.code)!.rate, warehouse: rep.warehouse,
+      item_code: it.code, qty: it.qty, rate: rateOf(it.code), price_list_rate: rateOf(it.code), warehouse: rep.warehouse,
       cost_center: app.costCenter, branch: app.branch,
     })),
-    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""} ${REF(uuid)}`,
+    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""}${priceDate !== erpToday() ? ` — بأسعار يوم ${priceDate} (اتعملت من غير نت)` : ""} ${REF(uuid)}`,
     docstatus: 1,
   };
   // خصم إضافي على Grand Total: نسبة = additional_discount_percentage، مبلغ = discount_amount
@@ -947,6 +965,9 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   let left = grand;
   const partsDone: { text: string; amount: number; numbers?: string[]; failed?: boolean }[] = [];
   const failures: string[] = [];
+  // ERPNext لازم يسجل نفس الأسعار اللي اتبعتت - ERPNext must have recorded the very rates it was sent
+  const wrongPrice = Math.abs(num(inv.total) - subtotal) > 0.01;
+  if (wrongPrice) console.error(`[rep] ${name}: ERPNext total ${num(inv.total)} ≠ priced ${subtotal}`);
   for (const part of parts) {
     const amount = money(Math.min(part.amount, left));
     if (amount <= 0) break;
@@ -1012,13 +1033,15 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       newBalance: money(previousBalance + grand - paidDone),
       companyName: app.companyName,
       thanks: app.thanks,
-      paymentError: paymentError
-        ? !partsDone.some((d) => d.failed)
+      paymentError: [
+        wrongPrice && "السعر اتسجل مختلف في ERPNext — راجع الإجمالي وبلّغ الحسابات",
+        paymentError &&
+          (!partsDone.some((d) => d.failed)
           ? "الفاتورة اتسجلت بس التحويل الآجل ما اتسجلش في «تحويلات مستنية» — بلّغ الحسابات"
           : partsDone.length > 1
           ? `الفاتورة اتسجلت بس ${partsDone.filter((d) => d.failed).length === partsDone.length ? "الدفعات" : "جزء من الدفع"} ما اتسجلش — بلّغ الحسابات`
-          : `الفاتورة اتسجلت بس الدفعة ما اتسجلتش (${failures[0]}) — بلّغ الحسابات`
-        : null,
+          : `الفاتورة اتسجلت بس الدفعة ما اتسجلتش (${failures[0]}) — بلّغ الحسابات`),
+      ].filter(Boolean).join(" · ") || null,
     },
   };
 }

@@ -20,6 +20,7 @@ import MyLoads from "./MyLoads";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
+import { cairoDate, invoicePriceDate } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
@@ -79,13 +80,22 @@ export default function RepApp() {
   const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
   // الفاتورة اللي لسه متسجلة: الفورم مقفول عليها لحد ما يطبع أو يختار من غير ورق. options = نسخة وقت الحفظ (المخزن بعدها اتغير)
   // The invoice just saved: the form stays locked on it until he prints or goes paperless. options = the copy at saving
-  const [saved, setSaved] = useState<{ uuid: string; receipt: RepReceipt; options: RepOptions } | null>(null);
+  const [saved, setSaved] = useState<{ uuid: string; receipt: RepReceipt; options: RepOptions; priceDate: string } | null>(null);
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
   // ✏️ بيعدل فاتورة مستنية (نفس الـ uuid = مفيش نسختين) - editing a waiting invoice (the same uuid = never two copies)
   const [editing, setEditing] = useState<QueuedInvoice | null>(null);
   const [deleting, setDeleting] = useState<QueuedInvoice | null>(null);
+  // 💰 أسعار أنهي يوم: النهارده (القاهرة) من ساعة الموبايل، ولو السيرفر قال يوم تاني (ساعة الموبايل غلط) بنمشي وراه. فاتورة مستنية
+  // بتتعدل = بأسعار يومها طول المهلة، زي السيرفر - which day's prices: today (Cairo) by the phone's clock; when the server says another
+  // day (a wrong phone clock) it wins. A waiting invoice being edited keeps its own day's prices within the limit, like the server
+  const [dateFix, setDateFix] = useState<{ phone: string; server: string } | null>(null);
+  const priceDateAt = (now: number) => {
+    const phone = cairoDate(now);
+    const today = dateFix?.phone === phone ? dateFix.server : phone;
+    return editing ? invoicePriceDate(editing.createdAt, today, now) : today;
+  };
   const [listVersion, setListVersion] = useState(0);
   // 🔄 بيحدّث تبويب التحميل كمان (حمولة العربية) - 🔄 also refreshes the load tab (the van load)
   const [loadsVersion, setLoadsVersion] = useState(0);
@@ -298,8 +308,8 @@ export default function RepApp() {
     setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
 
   // اتحفظت: الطباعة اختياره، والطابعة بتتوصل من دلوقتي - saved: printing is his choice; the printer connects meanwhile
-  const markSaved = (uuid: string, r: RepReceipt, at: RepOptions) => {
-    setSaved({ uuid, receipt: r, options: at });
+  const markSaved = (uuid: string, r: RepReceipt, at: RepOptions, priceDate: string) => {
+    setSaved({ uuid, receipt: r, options: at, priceDate });
     setPrintError(null);
     if (!needsBluefy()) connectPrinterEarly();
   };
@@ -330,7 +340,15 @@ export default function RepApp() {
   const save = async (confirmDuplicate = false, uuid?: string) => {
     if (!options || !draft.customer || saved) return;
     const edit = editing;
-    const t = totalsOf(draft, options.products, options);
+    const now = Date.now();
+    const priceDate = priceDateAt(now);
+    const t = totalsOf(draft, options.products, options, priceDate);
+    // اليوم اتغير والفورم مفتوح: المندوب يشوف الإجمالي الجديد الأول - the day changed with the form open: the rep sees the new total first
+    if (t.total !== totalsOf(draft, options.products, options, priceDateAt(clock)).total) {
+      setClock(now);
+      setSaveError(`الأسعار الجديدة بدأت — الإجمالي بقى ${money(t.total)} ج.م. راجع الفاتورة واحفظ تاني`);
+      return;
+    }
     const request = {
       uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
@@ -347,7 +365,9 @@ export default function RepApp() {
       discountReason: t.discount > 0 ? reasonOf(draft) || null : null,
       managerPin: draft.managerPin || null,
       confirmDuplicate,
-      createdAt: edit?.createdAt ?? new Date().toISOString(),
+      createdAt: edit?.createdAt ?? new Date(now).toISOString(),
+      total: t.total,
+      ...(edit ? { queued: true } : {}),
     };
     setSaving(true);
     setSaveError(null);
@@ -363,7 +383,7 @@ export default function RepApp() {
       }
       setListVersion((v) => v + 1);
       if (!edit) takeStock(draft.cart);
-      markSaved(request.uuid, r.receipt, options);
+      markSaved(request.uuid, r.receipt, options, priceDate);
       if ((r.receipt.transfer ?? 0) > 0) loadTransfers();
       loadOptions();
     } catch (e) {
@@ -408,7 +428,7 @@ export default function RepApp() {
         await refreshQueue();
         setEditing(null);
         if (!edit) takeStock(draft.cart);
-        markSaved(request.uuid, temp, options);
+        markSaved(request.uuid, temp, options, priceDate);
       } else {
         // ERPNext رد ورفض: السبب الحقيقي بالعربي، والفاتورة فاضلة في الفورم يصلحها. لو بيعدل مستنية = السبب بيتحفظ عليها
         // ERPNext answered and refused: the real reason in Arabic; the invoice stays in the form to fix
@@ -418,7 +438,14 @@ export default function RepApp() {
           await putQueued({ ...edit, request: { ...request, confirmDuplicate: true }, status: "failed", error: reason, tries: edit.tries + 1 }).catch(() => {});
           await refreshQueue();
         }
-        if (e instanceof RepFetchError && e.status === 409) loadOptions();
+        const fixed = e instanceof RepFetchError ? (e.body.prices as Record<string, number | null> | undefined) : undefined;
+        if (fixed) {
+          // السيرفر حسب إجمالي تاني: أسعاره ويومه بيتحطوا على طول - the server's total differs: its prices and day are applied at once
+          setOptions((o) => (o ? { ...o, products: o.products.map((p) => (p.code in fixed ? { ...p, rate: fixed[p.code] } : p)) } : o));
+          const server = (e as RepFetchError).body.priceDate;
+          if (!edit && typeof server === "string") setDateFix({ phone: cairoDate(Date.now()), server });
+          setClock(Date.now());
+        } else if (e instanceof RepFetchError && e.status === 409) loadOptions();
       }
     } finally {
       setSaving(false);
@@ -581,8 +608,12 @@ export default function RepApp() {
             )}
             <InvoiceForm
               options={saved?.options ?? options}
+              priceDate={saved?.priceDate ?? priceDateAt(clock)}
               draft={draft}
-              setDraft={setDraft}
+              setDraft={(d) => {
+                setDraft(d);
+                setSaveError(null); // الرسالة كانت على الفاتورة قبل التغيير ده - the message was about the invoice before this change
+              }}
               balance={draft.customer ? balance : undefined}
               onSave={() => save(false)}
               saving={saving}

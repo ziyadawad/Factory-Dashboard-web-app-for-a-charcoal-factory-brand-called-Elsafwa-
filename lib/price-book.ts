@@ -1,0 +1,49 @@
+// 💰 الأسعار بتاريخ السريان: المصدر الوحيد هو config (prices.versions)، ونفس الدوال على /prices وعلى تطبيق الفواتير وعلى السيرفر.
+// النسخة الشغالة = آخر effectiveFrom بدأ (بتوقيت القاهرة). قبل أول نسخة: تطبيق الفواتير ماشي بأسعار ERPNext زي ما كان
+// متستوردش الملف ده في كومبوننت على /prices (بيستورد config) - do not import this in a /prices client component (it imports config)
+// Dated prices: config (prices.versions) is the only source, and /prices, the invoice app and the server share these
+// functions. The active version = the latest effectiveFrom already started (Cairo). Before the first one the invoice app
+// keeps the ERPNext prices
+import { dashboardConfig } from "@/config/dashboard.config";
+import { priceCart, type TierGroup } from "./price-tiers";
+import { codeOfKey } from "./rep-item-key";
+
+const { versions, queuedInvoiceHours } = dashboardConfig.prices;
+export type PriceVersion = (typeof versions)[number];
+const ORDERED = [...versions].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+
+export const cairoDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date(ms));
+
+// النسخة الشغالة يوم date ("YYYY-MM-DD")، null = لسه مفيش - the version active on that day; null = none yet
+export const priceVersionOn = (date: string): PriceVersion | null => ORDERED.filter((v) => v.effectiveFrom <= date).pop() ?? null;
+// /prices بتعرض أول نسخة حتى قبل ما تبدأ (اتعلنت للعملاء) - /prices shows the first version even before it starts (already announced)
+export const publicPriceVersion = (date: string): PriceVersion => priceVersionOn(date) ?? ORDERED[0];
+
+export const versionGroups = (v: PriceVersion): TierGroup[] => v.tierGroups.map(({ id, name, short, tiers }) => ({ id, name, short, tiers }));
+export const versionGroupOf = (v: PriceVersion, itemCode: string) => v.tierGroups.find((g) => g.itemCodes.includes(itemCode));
+// سعر أول شريحة أو السعر الثابت؛ null = الصنف مش في النسخة - the first tier's price or the fixed one; null = not in the version
+export const versionPrice = (v: PriceVersion, itemCode: string): number | null => versionGroupOf(v, itemCode)?.tiers[0].price ?? v.fixed[itemCode] ?? null;
+
+// ===== تطبيق الفواتير - the invoice app =====
+// key = مفتاح التطبيق "name:…" دايما (كود لوحده ممكن يتقرا ككود قديم، rep-item-key.ts)، rate = سعر ERPNext. نفس الحساب على الموبايل (عرض) وعلى السيرفر (الفاتورة)
+// key = always the "name:…" app key (a bare code could be read as an old one, rep-item-key.ts), rate = the ERPNext price. The same math on the phone (display) and the server (the invoice)
+export function priceInvoice(items: { key: string; name: string; qty: number; rate: number | null }[], date: string) {
+  const v = priceVersionOn(date);
+  return priceCart(
+    items.map((it) => {
+      const code = codeOfKey(it.key);
+      return { qty: it.qty, product: { id: it.key, name: it.name, price: (v && versionPrice(v, code)) ?? it.rate ?? 0, group: v ? versionGroupOf(v, code)?.id : undefined } };
+    }),
+    v ? versionGroups(v) : []
+  );
+}
+
+// يوم تسعير الفاتورة = النهارده. فاتورة اتعملت من غير نت (واتطبعت للعميل) قبل التغيير بتفضل بسعر يومها لو وصلت خلال
+// queuedInvoiceHours؛ بعد كده سعر النهارده - an invoice is priced at today's prices. One made offline (and printed for the
+// customer) before a change keeps its own day's prices if it arrives within queuedInvoiceHours; later = today's
+export function invoicePriceDate(createdAt: unknown, today: string, now: number): string {
+  const made = typeof createdAt === "string" ? Date.parse(createdAt) : NaN;
+  if (!Number.isFinite(made) || made > now || now - made > queuedInvoiceHours * 3_600_000) return today;
+  const date = cairoDate(made);
+  return date < today ? date : today;
+}

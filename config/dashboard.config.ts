@@ -1241,10 +1241,10 @@ export const dashboardConfig = {
   prices: {
     // 🛒 منتجات /prices بالترتيب (كل واحد كارت لوحده). itemCode = كود الصنف في ERPNext (مش الاسم، فتغيير الاسم في
     // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت (الشريحة "📦 الباكت = …")، bag =
-    // كلام الشريحة للكيس اللي لوحده بس (bags = 0)، price = السعر (ج.م)، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
+    // كلام الشريحة للكيس اللي لوحده بس (bags = 0)، السعر من versions تحت، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
     // The /prices products in order (one card each). itemCode = the ERPNext item code (not the name, so renaming an item
     // in ERPNext breaks nothing), name = shown name, bags = bags per packet (the "📦 الباكت = …" chip), bag = the chip text
-    // for a single bag only (bags = 0), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
+    // for a single bag only (bags = 0), the price comes from versions below, image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
     products: [
       { itemCode: "باكت ربع", name: "ربع", bags: 40, bag: "", image: "ربع كيلو" },
       { itemCode: "باكت صغير", name: "صغير", bags: 40, bag: "", image: "ربع كيلو" },
@@ -1255,28 +1255,46 @@ export const dashboardConfig = {
       { itemCode: "باكت 2 كيلو", name: "2 كيلو", bags: 5, bag: "", image: "2 كيلو" },
       { itemCode: "باكت جامبو", name: "جامبو", bags: 5, bag: "", image: "2 كيلو" },
       // كيس لوحده (مش باكت): bags = 0 فالشريحة بتكتب bag بدل "📦 الباكت = …" - a single bag: the chip shows `bag` instead
-      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 140, image: "3 كيلو" },
+      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
       // Compressed charcoal: chip = the whole chip text, photo = a direct public file (missing = the icon in its place)
-      { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.webp", icon: "🧱" },
-    ] as { itemCode: string; name: string; bags: number; bag: string; price?: number; image: string; chip?: string; photo?: string; icon?: string }[],
-    // 📉 سلّم الأسعار بالكمية: المصدر الوحيد لأسعار الباكتات على /prices (الصفحة وحساب الطلب على السيرفر). from = من كام باكت، price
-    // = سعر الباكت (ج.م). العدد = مجموع باكتات المجموعة كلها في السلة، وسعر الشريحة على كلهم. الأصناف اللي هنا مالهاش price فوق،
-    // واللي مش هنا (الكرتونة وكيس 3 كيلو والشكاير) سعرها ثابت. short = الاسم القصير في شريط السلة. أسعار تطبيق المناديب من ERPNext مش من هنا
-    // Quantity tiers: the only source of the packet prices on /prices (the page and the server's order total). from = starting
-    // at how many packets, price = per packet (EGP). The count is the whole group's packets in the cart, and the tier's price
-    // applies to all of them. Items listed here have no price above; the rest (the carton, the 3 kg bag, sacks) have one fixed
-    // price. short = the short name in the cart bar. The rep app's prices come from ERPNext, not from here
-    tierGroups: [
+      { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", image: "", photo: "/products/compressed-carton.webp", icon: "🧱" },
+    ] as { itemCode: string; name: string; bags: number; bag: string; image: string; chip?: string; photo?: string; icon?: string }[],
+    // 📉 الأسعار وسلّم الكمية: المصدر الوحيد لـ /prices ولتطبيق الفواتير (/rep والمصنع)، الشاشة وحساب السيرفر (lib/price-book.ts).
+    // تغيير الأسعار الجاي = نسخة جديدة هنا بـ effectiveFrom بتاعها (بتوقيت القاهرة من 00:00)، والقديمة تفضل مكانها لحد ما اليوم ييجي.
+    // قبل أول نسخة تطبيق الفواتير ماشي بأسعار ERPNext (sales.priceList).
+    // tierGroups: from = من كام باكت، price = سعر الباكت (ج.م). العدد = مجموع باكتات المجموعة كلها في السلة / الفاتورة، وسعر الشريحة على
+    // كلهم. short = الاسم القصير. fixed = أصناف سعرها ثابت من غير شرايح (كود الصنف ← السعر). صنف مش هنا = سعره من ERPNext
+    // Prices and quantity tiers: the only source for /prices and the invoice app (/rep and the factory), on screen and on the
+    // server (lib/price-book.ts). The next price change = a new version here with its own effectiveFrom (Cairo, from 00:00);
+    // keep the old one until that day comes. Before the first version the invoice app uses the ERPNext prices.
+    // tierGroups: from = starting at how many packets, price = per packet (EGP). The count is the whole group's packets in the
+    // cart / invoice, and the tier's price applies to all of them. short = the short name. fixed = items with one price and no
+    // tiers (item code → price). An item not listed here keeps its ERPNext price
+    versions: [
       {
-        id: "basic", name: "الباكت الأساسي", short: "الأساسي", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"],
-        tiers: [{ from: 1, price: 530 }, { from: 6, price: 525 }, { from: 11, price: 520 }, { from: 26, price: 515 }, { from: 51, price: 510 }, { from: 101, price: 500 }],
+        effectiveFrom: "2026-12-22",
+        tierGroups: [
+          {
+            id: "basic", name: "الباكت الأساسي", short: "الأساسي", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"],
+            tiers: [{ from: 1, price: 530 }, { from: 6, price: 525 }, { from: 11, price: 520 }, { from: 26, price: 515 }, { from: 51, price: 510 }, { from: 101, price: 500 }],
+          },
+          {
+            id: "full", name: "الباكت الكامل", short: "الكامل", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو"],
+            tiers: [{ from: 1, price: 650 }, { from: 6, price: 645 }, { from: 11, price: 640 }, { from: 26, price: 635 }, { from: 51, price: 630 }, { from: 101, price: 625 }],
+          },
+        ],
+        fixed: { "كيس 3 كيلو جازورينا": 140, "كارتونة فحم مضغوط": 500 },
       },
-      {
-        id: "full", name: "الباكت الكامل", short: "الكامل", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو"],
-        tiers: [{ from: 1, price: 650 }, { from: 6, price: 645 }, { from: 11, price: 640 }, { from: 26, price: 635 }, { from: 51, price: 630 }, { from: 101, price: 625 }],
-      },
-    ] as { id: string; name: string; short: string; itemCodes: string[]; tiers: { from: number; price: number }[] }[],
+    ] as {
+      effectiveFrom: string;
+      tierGroups: { id: string; name: string; short: string; itemCodes: string[]; tiers: { from: number; price: number }[] }[];
+      fixed: Record<string, number>;
+    }[],
+    // فاتورة اتعملت من غير نت قبل تغيير السعر ووصلت بعده: بتفضل بسعر يومها لو وصلت خلال كام ساعة (العميل معاه النسخة المطبوعة)
+    // An invoice made offline before a price change and received after it keeps its own day's prices when it arrives within
+    // this many hours (the customer already holds the printed copy)
+    queuedInvoiceHours: 24,
     // أقسام /prices من فوق لتحت: title = العنوان (أيقونة + اسم)، itemCodes = المنتجات بالترتيب (من products فوق)،
     // withErp = يضيف في آخره اللي فاضل من قايمة أسعار ERPNext (كيس 3 كيلو). الشكاير قسم لوحدها تحت
     // The /prices sections top to bottom: title (icon + name), itemCodes = the products in order (from products above),
@@ -1430,9 +1448,9 @@ export const dashboardConfig = {
     // ===== تطبيق "📱 فواتير مصنع الصفوة" (/rep): المندوب بيعمل فاتورة بيع من الموبايل ويطبعها على طابعة حرارية =====
     // الدخول: المندوب + رقم سري 4 أرقام من REP_PINS (JSON في Vercel: {"karim":"1234",...})، والكتابة في ERPNext بيوزر
     // لوحده SALES_API_KEY / SALES_API_SECRET (Sales User + Accounts User + Stock User). الفاتورة: set_warehouse = عربية
-    // المندوب، update_stock = 1، السعر من priceList (السيرفر بيحسبه، مش الموبايل)، والمدفوع = Payment Entry على الفاتورة
+    // المندوب، update_stock = 1، السعر من prices.versions حسب التاريخ والكمية، وإلا priceList (السيرفر بيحسبه، مش الموبايل)، والمدفوع = Payment Entry على الفاتورة
     // The rep app: login = rep + a 4-digit PIN from REP_PINS (JSON in Vercel); writes use a dedicated ERPNext user
-    // (SALES_API_KEY / SALES_API_SECRET). Invoice: set_warehouse = the rep's van, update_stock = 1, rates from priceList
+    // (SALES_API_KEY / SALES_API_SECRET). Invoice: set_warehouse = the rep's van, update_stock = 1, rates from prices.versions by date and quantity, else priceList
     // (computed on the server, never trusted from the phone); the paid part = a Payment Entry against the invoice
     repAppUrl: "https://elsafwadashboard.vercel.app/rep",
     priceList: "Standard Selling", // قايمة الأسعار في ERPNext بالظبط - the ERPNext Price List, spelled exactly
