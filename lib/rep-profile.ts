@@ -47,7 +47,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     const sold = (list: NonNullable<typeof d>["days"]) => list.reduce((s, x) => s + x.invoices.filter((i) => !i.isReturn).length, 0);
     const day = d?.days.find((x) => x.date === today);
     return {
-      ...salesOnly(rep, month, current, asOf, d),
+      ...salesOnly(rep, month, current, d),
       today: month !== current || !d ? null : { packets: r2(day?.packets ?? 0), amount: r2(day?.amount ?? 0), invoices: day ? sold([day]) : 0 },
     };
   }
@@ -62,7 +62,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
   ]);
 
   // المبيعات - sales
-  const salesPart = salesOf(month, asOf, details);
+  const salesPart = salesOf(details);
 
   // العملاء: خطه (من غير اللي اتشالوا) - customers: his route (minus the removed)
   let customersPart: RepProfile["customers"] = null;
@@ -110,7 +110,6 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     month,
     currentMonth: current,
     months: details?.months?.length ? Array.from(new Set([current, ...details.months])).sort().reverse() : [current],
-    asOf,
     sales: salesPart,
     customers: customersPart,
     debt,
@@ -122,13 +121,10 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
 
 // 📦 جزء المبيعات (المناديب والمصنع) - the sales part (reps and the factory)
 type Details = Awaited<ReturnType<typeof repDetails>>;
-function salesOf(month: string, asOf: string, details: Details): RepProfile["sales"] {
+function salesOf(details: Details): RepProfile["sales"] {
   if (!details) return null;
-  const byDate = new Map(details.days.map((d) => [d.date, d.packets]));
-  const days: { date: string; packets: number }[] = [];
-  // الشهر كله (الأيام الجاية فاضية) عشان العواميد متتمطش أول الشهر - the whole month (coming days empty)
-  for (let d = `${month}-01`; d <= lastDayOf(month); d = nextDay(d)) days.push({ date: d, packets: d <= asOf ? r2(byDate.get(d) ?? 0) : 0 });
-  const selling = days.filter((d) => d.packets > 0);
+  // أيام البيع، الأقدم الأول (التعادل في أحسن يوم = الأقدم) - the selling days, oldest first (a tied best day = the earliest)
+  const selling = details.days.map((d) => ({ date: d.date, packets: r2(d.packets) })).filter((d) => d.packets > 0).reverse();
   const best = selling.reduce<{ date: string; packets: number } | null>((b, d) => (!b || d.packets > b.packets ? d : b), null);
   const n = sales.products.length;
   const cols = details.total.columns;
@@ -149,21 +145,20 @@ function salesOf(month: string, asOf: string, details: Details): RepProfile["sal
     sellingDays: selling.length,
     avgPerDay: selling.length ? r2(packets / selling.length) : 0,
     bestDay: best,
-    days,
+    days: [], // للموبايلات اللي لسه فاتحة النسخة القديمة (رسمة الأيام اتشالت) - for phones still on the old page (its daily chart is gone)
     products,
     invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0) + (details.extras?.invoices ?? 0),
   };
 }
 
 // 🏭 بروفايل المصنع: المبيعات بس - the factory profile: sales only
-function salesOnly(rep: RepConfig, month: string, current: string, asOf: string, details: Details): RepProfile {
+function salesOnly(rep: RepConfig, month: string, current: string, details: Details): RepProfile {
   return {
     rep: { id: rep.id, name: rep.name, van: rep.van, route: null, color: "#FF7A00", factory: true, subtitle: FACTORY.subtitle },
     month,
     currentMonth: current,
     months: details?.months?.length ? Array.from(new Set([current, ...details.months])).sort().reverse() : [current],
-    asOf,
-    sales: salesOf(month, asOf, details),
+    sales: salesOf(details),
     customers: null,
     debt: null,
     attendance: null,
@@ -186,10 +181,6 @@ async function leaderboardOf(rep: RepConfig, month: string): Promise<RepProfileL
   return sales.reps
     .map((r, i) => ({ position: 1 + packets.filter((p) => p > packets[i]).length, repName: r.name, photo: `/reps/${r.id}.jpg`, isMe: r.id === rep.id }))
     .sort((a, b) => a.position - b.position);
-}
-
-function nextDay(d: string): string {
-  return new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 }
 
 // التحصيل: دفعات على خزنته، أو دفعات من التطبيق باسمه (فودافون / انستاباي حسابات مشتركة)

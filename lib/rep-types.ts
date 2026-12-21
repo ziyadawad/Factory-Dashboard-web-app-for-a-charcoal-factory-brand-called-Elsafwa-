@@ -222,7 +222,6 @@ export interface RepProfile {
   month: string;
   currentMonth: string;
   months: string[]; // الأحدث الأول - newest first
-  asOf: string; // آخر يوم متحسب (النهارده أو آخر الشهر) - the last counted day
   sales: {
     packets: number;
     amount: number;
@@ -231,7 +230,7 @@ export interface RepProfile {
     sellingDays: number;
     avgPerDay: number;
     bestDay: RepProfileDay | null;
-    days: RepProfileDay[]; // كل أيام الشهر (بعد asOf = 0) - every day of the month (after asOf = 0)
+    days: []; // فاضية دايما (موبايلات لسه على النسخة القديمة) - always empty (phones still on the old page)
     products: { label: string; packets: number }[];
     invoices: number;
   } | null; // null = ERPNext مردش - ERPNext failed

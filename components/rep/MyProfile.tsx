@@ -174,7 +174,6 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   const factory = !!rep.factory;
   const board = data.leaderboard?.length ? data.leaderboard : null;
   const percent = sales && sales.target > 0 ? Math.round((sales.packets / sales.target) * 100) : 0;
-  const maxDay = Math.max(1, ...(sales?.days.map((d) => d.packets) ?? [1]));
   // التقويم بيبدأ يوم السبت - the calendar starts on Saturday
   const lead = attendance?.calendar.length ? (new Date(`${attendance.calendar[0].date}T00:00:00Z`).getUTCDay() + 1) % 7 : 0;
 
@@ -285,17 +284,6 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
               <Stat label="فاضل" value={num(sales.remaining)} tone={sales.remaining > 0 ? "text-statusAmber" : "text-statusGreen"} />
               <Stat label="متوسط اليوم" value={num(sales.avgPerDay)} sub={`${sales.sellingDays} يوم بيع`} />
               <Stat label="أحسن يوم" value={sales.bestDay ? num(sales.bestDay.packets) : "—"} sub={sales.bestDay ? `${dayName(sales.bestDay.date)} ${dm(sales.bestDay.date)}` : undefined} />
-            </div>
-            {/* الأيام - the daily bars */}
-            <div className="flex h-24 items-end gap-[2px] rounded-xl bg-background/60 px-2 pt-2 pb-1" dir="ltr" aria-label="الباكت كل يوم">
-              {sales.days.map((d) => (
-                <div key={d.date} className="flex h-full flex-1 flex-col justify-end" title={`${dm(d.date)}: ${num(d.packets)}`}>
-                  <div
-                    className={`w-full rounded-t-sm ${sales.bestDay?.date === d.date ? "bg-statusGreen" : d.packets > 0 ? "bg-brandOrange" : d.date > data.asOf ? "bg-gray-800" : "bg-gray-600"}`}
-                    style={{ height: d.packets > 0 ? `${Math.max(6, (d.packets / maxDay) * 100)}%` : 2 }}
-                  />
-                </div>
-              ))}
             </div>
             <div className="grid grid-cols-3 gap-2">
               {sales.products.map((p) => (
