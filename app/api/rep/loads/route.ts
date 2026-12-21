@@ -1,9 +1,12 @@
 import { NextRequest } from "next/server";
-import { repAuth } from "@/lib/rep-auth";
+import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repCancelLoad, repCreateLoad, repEditLoad, repLoads, vanLoadNow } from "@/lib/van-loads";
 
 export const dynamic = "force-dynamic";
+
+// 🏭 المصنع ملوش عربية ولا تاب تحميل - the factory has no van and no load tab
+const NO_TRUCK = () => repJson({ error: "المصنع ملوش عربية تتحمّل" }, 403);
 
 // 🚚 طلبات التحميل بتاعة المندوب: Neon بس (ERPNext مبيتلمسش ورصيد العربية مبيتغيرش لحد ما الإدارة تعتمد)
 // GET = طلباته (المستنية + آخر 14 يوم) + حمولة العربية دلوقتي، POST = طلب جديد، PUT = تعديل (وهو مستني بس)، DELETE = إلغاء (وهو مستني بس)
@@ -11,6 +14,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return NO_TRUCK();
   try {
     // الطلبات + حمولة العربية دلوقتي (من ERPNext، قراية بس) - the requests + the current van load (ERPNext, read-only)
     const [loads, van] = await Promise.all([repLoads(rep), vanLoadNow(rep).catch(() => null)]);
@@ -22,6 +26,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return NO_TRUCK();
   try {
     return repJson({ load: await repCreateLoad(rep, await request.json()) });
   } catch (e) {
@@ -31,6 +36,7 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return NO_TRUCK();
   try {
     return repJson({ load: await repEditLoad(rep, await request.json()) });
   } catch (e) {
@@ -40,6 +46,7 @@ export async function PUT(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return NO_TRUCK();
   try {
     const body = (await request.json()) as { id?: unknown };
     return repJson({ load: await repCancelLoad(rep, body.id) });

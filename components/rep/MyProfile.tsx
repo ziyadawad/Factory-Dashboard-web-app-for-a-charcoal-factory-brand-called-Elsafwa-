@@ -169,6 +169,9 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
   }
 
   const { rep, sales, customers, debt, attendance, collections } = data;
+  // 🏭 المصنع: النهارده + الشهر بس (من غير تارجت ولا ترتيب ولا عملاء ولا حضور ولا تحصيل)
+  // The factory: today + the month only (no target, ranking, customers, attendance or collections)
+  const factory = !!rep.factory;
   const board = data.leaderboard?.length ? data.leaderboard : null;
   const percent = sales && sales.target > 0 ? Math.round((sales.packets / sales.target) * 100) : 0;
   const maxDay = Math.max(1, ...(sales?.days.map((d) => d.packets) ?? [1]));
@@ -179,7 +182,13 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
     <div className="flex flex-col gap-3 pb-6">
       {/* الهيدر - the header */}
       <div className={`${card} flex items-center gap-2.5`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
-        <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
+        {factory ? (
+          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[34px]" aria-hidden>
+            🏭
+          </span>
+        ) : (
+          <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
+        )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[21px] font-extrabold text-white">{rep.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-gray-400">
@@ -188,7 +197,7 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
                 {rep.route}
               </span>
             )}
-            <span>🚚 {rep.van}</span>
+            <span>{factory ? `🏭 ${rep.van}` : `🚚 ${rep.van}`}</span>
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
@@ -213,11 +222,47 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
       </div>
 
 
+      {/* 🏭 المصنع: مبيعات النهارده (الشهر الحالي بس) - the factory: today's sales (current month only) */}
+      {factory && data.month === data.currentMonth && (
+        <div className={`${card} flex flex-col gap-3`}>
+          <p className="text-[18px] font-extrabold text-white">📅 النهارده</p>
+          {!data.today ? (
+            <p className="text-gray-400">مش قادر يجيب مبيعات النهارده دلوقتي</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              <Stat label="باكت" value={num(data.today.packets)} />
+              <Stat label="ج.م" value={money(data.today.amount)} tone="text-brandOrange" />
+              <Stat label="فاتورة" value={num(data.today.invoices)} />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 📦 المبيعات - sales */}
       <div className={`${card} flex flex-col gap-3`}>
         <p className="text-[18px] font-extrabold text-white">📦 مبيعات {monthText(data.month)}</p>
         {!sales ? (
           <p className="text-gray-400">مش قادر يجيب المبيعات دلوقتي</p>
+        ) : factory ? (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              <Stat label="باكت" value={num(sales.packets)} />
+              <Stat label="ج.م" value={money(sales.amount)} tone="text-brandOrange" />
+              <Stat label="فاتورة" value={num(sales.invoices)} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Stat label="متوسط اليوم" value={num(sales.avgPerDay)} sub={`${sales.sellingDays} يوم بيع`} />
+              <Stat label="أحسن يوم" value={sales.bestDay ? num(sales.bestDay.packets) : "—"} sub={sales.bestDay ? `${dayName(sales.bestDay.date)} ${dm(sales.bestDay.date)}` : undefined} />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {sales.products.map((p) => (
+                <div key={p.label} className="rounded-xl bg-background/60 px-2 py-1.5 text-center">
+                  <p className="text-[13px] font-bold text-gray-400">{p.label}</p>
+                  <p className="font-numbers text-[18px] font-extrabold text-white">{num(p.packets)}</p>
+                </div>
+              ))}
+            </div>
+          </>
         ) : (
           <>
             <div className="flex items-center gap-4">
@@ -264,129 +309,136 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
         )}
       </div>
 
-      {/* 👥 العملاء والمديونية - customers and debt */}
-      <div className={`${card} flex flex-col gap-3`}>
-        <div className="flex items-center gap-2">
-          <p className="flex-1 text-[18px] font-extrabold text-white">👥 عملائي</p>
-          <button
-            type="button"
-            disabled={customersCount === null}
-            onClick={() => onOpenCustomers()}
-            className="flex h-11 items-center gap-1.5 rounded-xl bg-brandOrange px-3.5 text-[15px] font-extrabold text-white shadow-[0_6px_20px_rgba(255,122,0,0.35)] disabled:opacity-50"
-          >
-            👥 عملائي <span className="font-numbers">({customersCount ?? "…"})</span> ←
-          </button>
-        </div>
-        {!customers ? (
-          <p className="text-gray-400">مش قادر يجيب العملاء دلوقتي</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-2">
-            <Stat label="على خطي" value={num(customers.total)} />
-            <Stat label="اشتروا الشهر" value={num(customers.bought)} tone="text-statusGreen" />
-            <Stat label="جداد الشهر" value={num(customers.new)} tone="text-sky-300" />
-            <Stat label="متوقفين" value={num(customers.stopped)} tone="text-statusRed" sub={`مشتروش من ${customers.stoppedDays}+ يوم`} />
+      {/* 👥 العملاء والمديونية - customers and debt (مش للمصنع - not for the factory) */}
+      {!factory && (
+        <div className={`${card} flex flex-col gap-3`}>
+          <div className="flex items-center gap-2">
+            <p className="flex-1 text-[18px] font-extrabold text-white">👥 عملائي</p>
+            <button
+              type="button"
+              disabled={customersCount === null}
+              onClick={() => onOpenCustomers()}
+              className="flex h-11 items-center gap-1.5 rounded-xl bg-brandOrange px-3.5 text-[15px] font-extrabold text-white shadow-[0_6px_20px_rgba(255,122,0,0.35)] disabled:opacity-50"
+            >
+              👥 عملائي <span className="font-numbers">({customersCount ?? "…"})</span> ←
+            </button>
           </div>
-        )}
-        {debt && (
-          <>
-            <div className="flex items-baseline justify-between rounded-xl bg-statusRed/10 px-3 py-2">
-              <span className="text-[15px] font-bold text-gray-200">
-                المديونية <span className="text-[12px] text-gray-400">(لحد النهارده · {debt.customers} عميل)</span>
-              </span>
-              <span className="font-numbers text-[22px] font-extrabold text-statusRed">{money(debt.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-            </div>
-            {debt.top.map((c, i) => (
-              <button key={c.name} type="button" onClick={() => onOpenCustomers(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
-                <span className="font-numbers text-[13px] text-gray-400">{i + 1}</span>
-                <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-white">{c.name}</span>
-                <span className="font-numbers text-[16px] font-extrabold text-statusRed">{money(c.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-                <span className="text-gray-400">←</span>
-              </button>
-            ))}
-          </>
-        )}
-      </div>
-
-      {/* 🕘 الحضور - attendance */}
-      <div className={`${card} flex flex-col gap-3`}>
-        <p className="text-[18px] font-extrabold text-white">🕘 الحضور</p>
-        {!attendance ? (
-          <p className="text-gray-400">مفيش بيانات بصمة ليك</p>
-        ) : (
-          <>
+          {!customers ? (
+            <p className="text-gray-400">مش قادر يجيب العملاء دلوقتي</p>
+          ) : (
             <div className="grid grid-cols-2 gap-2">
-              <Stat label="حاضر" value={num(attendance.present)} tone="text-statusGreen" sub="يوم" />
-              <Stat label="غايب" value={num(attendance.absent)} tone={attendance.absent ? "text-statusRed" : "text-white"} sub="يوم" />
-              <Stat label="جمع اشتغلتها" value={num(attendance.fridays)} tone="text-sky-300" />
-              <Stat label="أول بصمة النهارده" value={attendance.todayFirstPunch ?? "—"} tone={attendance.todayFirstPunch ? "text-white" : "text-gray-500"} />
+              <Stat label="على خطي" value={num(customers.total)} />
+              <Stat label="اشتروا الشهر" value={num(customers.bought)} tone="text-statusGreen" />
+              <Stat label="جداد الشهر" value={num(customers.new)} tone="text-sky-300" />
+              <Stat label="متوقفين" value={num(customers.stopped)} tone="text-statusRed" sub={`مشتروش من ${customers.stoppedDays}+ يوم`} />
             </div>
-            {attendance.absentDates.length > 0 && (
-              <p className="text-[14px] text-gray-300">
-                <span className="font-bold text-statusRed">أيام الغياب: </span>
-                {attendance.absentDates.map((d) => `${dayName(d)} ${dm(d)}`).join(" · ")}
-              </p>
-            )}
-            <div className="grid grid-cols-7 gap-1 text-center">
-              {["س", "ح", "ن", "ث", "ر", "خ", "ج"].map((d) => (
-                <span key={d} className="text-[12px] font-bold text-gray-400">
-                  {d}
+          )}
+          {debt && (
+            <>
+              <div className="flex items-baseline justify-between rounded-xl bg-statusRed/10 px-3 py-2">
+                <span className="text-[15px] font-bold text-gray-200">
+                  المديونية <span className="text-[12px] text-gray-400">(لحد النهارده · {debt.customers} عميل)</span>
                 </span>
+                <span className="font-numbers text-[22px] font-extrabold text-statusRed">{money(debt.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
+              </div>
+              {debt.top.map((c, i) => (
+                <button key={c.name} type="button" onClick={() => onOpenCustomers(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
+                  <span className="font-numbers text-[13px] text-gray-400">{i + 1}</span>
+                  <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-white">{c.name}</span>
+                  <span className="font-numbers text-[16px] font-extrabold text-statusRed">{money(c.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
+                  <span className="text-gray-400">←</span>
+                </button>
               ))}
-              {Array.from({ length: lead }, (_, i) => (
-                <span key={`b${i}`} />
-              ))}
-              {attendance.calendar.map((d) => (
-                <span
-                  key={d.date}
-                  title={d.date}
-                  className={`relative flex h-9 items-center justify-center rounded-lg font-numbers text-[14px] font-bold ${d.fridayWork ? "bg-sky-400/80 text-black" : d.status === "future" && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 5 ? "bg-gray-700/60 text-gray-400" : CAL[d.status]}`}
-                >
-                  {Number(d.date.slice(8, 10))}
-                  {d.half && <span className="absolute bottom-0.5 text-[9px] leading-none">½</span>}
-                </span>
-              ))}
-            </div>
-            <p className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-gray-400">
-              <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusGreen/80" /> حاضر</span>
-              <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusRed/80" /> غايب</span>
-              <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-gray-600/70" /> جمعة / إجازة</span>
-              <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-400/80" /> جمعة اشتغلتها</span>
-              <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusAmber/70" /> إذن / إجازة</span>
-            </p>
-          </>
-        )}
-      </div>
+            </>
+          )}
+        </div>
+      )}
 
-      {/* 💰 التحصيل - collections */}
-      <div className={`${card} flex flex-col gap-2`}>
-        <p className="text-[18px] font-extrabold text-white">💰 التحصيل</p>
-        {!collections ? (
-          <p className="text-gray-400">مش قادر يجيب التحصيل دلوقتي</p>
-        ) : (
-          <>
-            {(
-              [
-                ["💵 نقدي", collections.cash],
-                ["📱 فودافون كاش", collections.vodafone],
-                ["🏦 انستاباي", collections.instapay],
-                ...(collections.other > 0 ? ([["أخرى", collections.other]] as [string, number][]) : []),
-              ] as [string, number][]
-            ).map(([label, v]) => (
-              <p key={label} className="flex justify-between rounded-xl bg-background/60 px-3 py-2 text-[16px]">
-                <span className="font-bold text-gray-200">{label}</span>
-                <span className="font-numbers font-extrabold text-white">{money(v)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-              </p>
-            ))}
-            <p className="flex justify-between rounded-xl bg-statusGreen/10 px-3 py-2 text-[17px]">
-              <span className="font-extrabold text-statusGreen">الإجمالي</span>
-              <span className="font-numbers font-extrabold text-statusGreen">{money(collections.total)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-            </p>
-            <p className="text-center text-[13px] text-gray-400">
-              {num(collections.payments)} دفعة{sales ? ` · ${num(sales.invoices)} فاتورة الشهر` : ""}
-            </p>
-          </>
-        )}
-      </div>
+      {/* الحضور والتحصيل (مش للمصنع) - attendance and collections (not for the factory) */}
+      {!factory && (
+        <>
+          {/* 🕘 الحضور - attendance */}
+          <div className={`${card} flex flex-col gap-3`}>
+            <p className="text-[18px] font-extrabold text-white">🕘 الحضور</p>
+            {!attendance ? (
+              <p className="text-gray-400">مفيش بيانات بصمة ليك</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <Stat label="حاضر" value={num(attendance.present)} tone="text-statusGreen" sub="يوم" />
+                  <Stat label="غايب" value={num(attendance.absent)} tone={attendance.absent ? "text-statusRed" : "text-white"} sub="يوم" />
+                  <Stat label="جمع اشتغلتها" value={num(attendance.fridays)} tone="text-sky-300" />
+                  <Stat label="أول بصمة النهارده" value={attendance.todayFirstPunch ?? "—"} tone={attendance.todayFirstPunch ? "text-white" : "text-gray-500"} />
+                </div>
+                {attendance.absentDates.length > 0 && (
+                  <p className="text-[14px] text-gray-300">
+                    <span className="font-bold text-statusRed">أيام الغياب: </span>
+                    {attendance.absentDates.map((d) => `${dayName(d)} ${dm(d)}`).join(" · ")}
+                  </p>
+                )}
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {["س", "ح", "ن", "ث", "ر", "خ", "ج"].map((d) => (
+                    <span key={d} className="text-[12px] font-bold text-gray-400">
+                      {d}
+                    </span>
+                  ))}
+                  {Array.from({ length: lead }, (_, i) => (
+                    <span key={`b${i}`} />
+                  ))}
+                  {attendance.calendar.map((d) => (
+                    <span
+                      key={d.date}
+                      title={d.date}
+                      className={`relative flex h-9 items-center justify-center rounded-lg font-numbers text-[14px] font-bold ${d.fridayWork ? "bg-sky-400/80 text-black" : d.status === "future" && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 5 ? "bg-gray-700/60 text-gray-400" : CAL[d.status]}`}
+                    >
+                      {Number(d.date.slice(8, 10))}
+                      {d.half && <span className="absolute bottom-0.5 text-[9px] leading-none">½</span>}
+                    </span>
+                  ))}
+                </div>
+                <p className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-gray-400">
+                  <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusGreen/80" /> حاضر</span>
+                  <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusRed/80" /> غايب</span>
+                  <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-gray-600/70" /> جمعة / إجازة</span>
+                  <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-400/80" /> جمعة اشتغلتها</span>
+                  <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusAmber/70" /> إذن / إجازة</span>
+                </p>
+              </>
+            )}
+          </div>
+
+          {/* 💰 التحصيل - collections */}
+          <div className={`${card} flex flex-col gap-2`}>
+            <p className="text-[18px] font-extrabold text-white">💰 التحصيل</p>
+            {!collections ? (
+              <p className="text-gray-400">مش قادر يجيب التحصيل دلوقتي</p>
+            ) : (
+              <>
+                {(
+                  [
+                    ["💵 نقدي", collections.cash],
+                    ["📱 فودافون كاش", collections.vodafone],
+                    ["🏦 انستاباي", collections.instapay],
+                    ...(collections.other > 0 ? ([["أخرى", collections.other]] as [string, number][]) : []),
+                  ] as [string, number][]
+                ).map(([label, v]) => (
+                  <p key={label} className="flex justify-between rounded-xl bg-background/60 px-3 py-2 text-[16px]">
+                    <span className="font-bold text-gray-200">{label}</span>
+                    <span className="font-numbers font-extrabold text-white">{money(v)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
+                  </p>
+                ))}
+                <p className="flex justify-between rounded-xl bg-statusGreen/10 px-3 py-2 text-[17px]">
+                  <span className="font-extrabold text-statusGreen">الإجمالي</span>
+                  <span className="font-numbers font-extrabold text-statusGreen">{money(collections.total)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
+                </p>
+                <p className="text-center text-[13px] text-gray-400">
+                  {num(collections.payments)} دفعة{sales ? ` · ${num(sales.invoices)} فاتورة الشهر` : ""}
+                </p>
+              </>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -4,13 +4,14 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useIdleClose } from "@/lib/useIdleClose";
 import type { RepPanelPlace } from "@/lib/customer-link";
 import useSWR from "swr";
-import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Truck, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Factory, Truck, X } from "lucide-react";
 import { RepDay, RepDebt, RepDetails, RepInvoice, RepSales, RepYear } from "@/lib/types";
 import ActivityDetailsPanel from "./ActivityDetailsPanel";
 import { ReceiptSheet } from "./rep/Printing";
 import type { RepReceipt } from "@/lib/rep-types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
+import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
 
 // ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
@@ -492,7 +493,8 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
         <div className="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 border-b border-cardBorder">
           <h2 className="font-extrabold text-white text-[26px] leading-[1.6] truncate">{toEnglishDigits(rep.name)}</h2>
           <span className="shrink-0 flex items-center gap-1.5 rounded-full border border-brandOrange/40 bg-brandOrange/10 text-brandOrange px-3 font-semibold text-lg leading-[1.75]">
-            <Truck size={20} />
+            {/* 🏭 المصنع (بيع مباشر) مكان العربية - the factory instead of a van */}
+            {rep.name === dashboardConfig.sales.factory.name ? <Factory size={20} /> : <Truck size={20} />}
             {toEnglishDigits(rep.van)}
           </span>
           {/* اختيار الشهر - the month picker */}
@@ -610,10 +612,13 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
                   الإجمالي{" "}
                   <Num value={headPackets} className={`text-[28px] font-extrabold ${reached ? "text-statusGreen" : "text-white"}`} /> باكت
                 </p>
-                <p className="text-lg text-gray-400">
-                  التارجت <Num value={headTarget} className="text-gray-200 font-bold" />{" "}
-                  <Percent value={percent} className={`text-[26px] font-extrabold ${reached ? "text-statusGreen" : "text-brandOrange"}`} />
-                </p>
+                {/* مفيش تارجت (🏭 المصنع) = من غير سطر التارجت - no target (the factory) = no target line */}
+                {headTarget > 0 && (
+                  <p className="text-lg text-gray-400">
+                    التارجت <Num value={headTarget} className="text-gray-200 font-bold" />{" "}
+                    <Percent value={percent} className={`text-[26px] font-extrabold ${reached ? "text-statusGreen" : "text-brandOrange"}`} />
+                  </p>
+                )}
               </>
             )}
             <button

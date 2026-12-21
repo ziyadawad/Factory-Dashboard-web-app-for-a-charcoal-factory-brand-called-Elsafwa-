@@ -1,8 +1,9 @@
-// Service worker لتطبيق المناديب: "Add to Home screen" + الصفحة نفسها والصور تفتح من غير نت (الطابور في IndexedDB)
+// Service worker لتطبيق "فواتير مصنع الصفوة": "Add to Home screen" + الصفحة نفسها والصور تفتح من غير نت (الطابور في IndexedDB)
 // الـ API عمره ما بيتكاش (الأرصدة والأسعار لازم تبقى حية)
 // Rep app service worker: "Add to Home screen" + the page shell and images open offline (the queue lives in IndexedDB).
 // The API is never cached (stock and prices must be live)
-const CACHE = "rep-shell-v2";
+// v3: الاسم الجديد "فواتير مصنع الصفوة" في الـ manifest (الكاش القديم بيتمسح لوحده) - v3: the new name in the manifest (old cache dropped)
+const CACHE = "rep-shell-v3";
 const SHELL = ["/rep", "/rep/manifest.webmanifest", "/rep/logo-round.png", "/rep/icon-192.png", "/brand/logo-round.png", "/rep/fonts/receipt-cairo-arabic.woff2", "/rep/fonts/receipt-cairo-latin.woff2"];
 
 self.addEventListener("install", (event) => {

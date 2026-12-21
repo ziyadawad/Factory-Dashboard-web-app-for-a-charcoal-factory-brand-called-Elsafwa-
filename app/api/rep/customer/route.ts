@@ -1,11 +1,15 @@
 import { NextRequest } from "next/server";
-import { repAuth } from "@/lib/rep-auth";
+import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createCustomer, customerBalance, editCustomer, removeCustomer, restoreCustomer } from "@/lib/rep-sales";
 import { RepNewCustomer } from "@/lib/rep-types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+
+// 🏭 المصنع بيبيع لعملاء ERPNext الموجودين بس: مفيش إضافة / تعديل / شيل عملاء من هنا (مفيش كتابة في ERPNext غير الفاتورة والدفع)
+// The factory sells to existing ERPNext customers only: no add / edit / remove here (no ERPNext write but invoice + payment)
+const FACTORY_NO_EDIT = () => repJson({ error: "المصنع بيبيع لعملاء ERPNext الموجودين بس — العميل الجديد يتسجل من الإدارة" }, 403);
 
 // رصيد عميل: ?id= - a customer's balance
 export async function GET(request: NextRequest) {
@@ -24,6 +28,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
     const body = (await request.json()) as Partial<RepNewCustomer>;
     return repJson(await createCustomer(body, rep));
@@ -37,6 +42,7 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const id = typeof body.id === "string" ? body.id : "";
@@ -53,6 +59,7 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
+  if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
     const body = (await request.json()) as { id?: unknown; reason?: unknown };
     const id = typeof body.id === "string" ? body.id : "";

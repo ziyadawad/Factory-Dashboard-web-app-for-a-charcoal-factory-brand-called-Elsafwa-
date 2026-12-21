@@ -5,16 +5,18 @@ import RepApp from "@/components/rep/RepApp";
 import RepLogin from "@/components/rep/RepLogin";
 import { REP_COOKIE, repFromCookie, repPins, repsConfigured } from "@/lib/rep-auth";
 
-// تطبيق فواتير المناديب: برّه تقليب صفحات التلفزيون وليه رقم سري لكل مندوب (الـ middleware سايبه)
+// تطبيق "فواتير مصنع الصفوة": برّه تقليب صفحات التلفزيون وليه رقم سري لكل مندوب وللمصنع (الـ middleware سايبه)
 // The rep invoices app: outside the TV rotation, a PIN per rep (the middleware leaves it alone)
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "فواتير المناديب - الصفوة",
+  title: "فواتير مصنع الصفوة",
   description: "فواتير البيع من الموبايل والطباعة على طابعة حرارية",
   manifest: "/rep/manifest.webmanifest",
   icons: { icon: "/rep/icon-192.png", apple: "/rep/apple-touch-icon.png" },
-  appleWebApp: { capable: true, title: "فواتير المناديب", statusBarStyle: "black-translucent" },
+  // اسم الأيقونة على الآيفون (قصير عشان ميتقصش) - the iPhone home-screen label (short so it isn't cut)
+  appleWebApp: { capable: true, title: "فواتير الصفوة", statusBarStyle: "black-translucent" },
+  applicationName: "فواتير مصنع الصفوة",
   robots: { index: false, follow: false },
 };
 
@@ -31,5 +33,8 @@ export default async function RepPage() {
   if (rep) return <RepApp />;
   const pins = repPins();
   const reps = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, ready: !!pins[r.id] }));
-  return <RepLogin configured={repsConfigured()} reps={reps} />;
+  // 🏭 الكارت الخامس: المصنع (بيع مباشر) - the 5th card: the factory (direct sales)
+  const f = dashboardConfig.sales.factory;
+  const factory = { id: f.id, name: f.name, van: f.subtitle, ready: !!pins[f.id], factory: true };
+  return <RepLogin configured={repsConfigured()} reps={[...reps, factory]} />;
 }

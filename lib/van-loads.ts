@@ -11,7 +11,7 @@ import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpCreateVanTransfer, erpDocUrl, erpOutcomeUnknown, erpPost, ErpWriteBlocked } from "./erp";
-import { repById, type RepConfig } from "./rep-auth";
+import { isFactory, repById, type RepConfig } from "./rep-auth";
 import { catalog, catalogSections, erpReasonAr, forgetRepOptions, RepError } from "./rep-sales";
 
 const cfg = dashboardConfig.sales.vanLoading;
@@ -177,6 +177,8 @@ const cleanText = (v: unknown, max: number) => (typeof v === "string" ? v.replac
 const repOrThrow = (repId: string): RepConfig => {
   const rep = repById(repId);
   if (!rep) throw new RepError("المندوب ده مش في الكونفج", 404);
+  // 🏭 المصنع ملوش عربية: مفيش تحميل ولا تفريغ - the factory has no van: no load / unload
+  if (isFactory(rep)) throw new RepError("المصنع ملوش عربية تتحمّل", 400);
   return rep;
 };
 function warehousesFor(rep: RepConfig, kind: VanLoadKind, source: string) {

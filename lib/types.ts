@@ -482,6 +482,9 @@ export interface SalesReps {
   totalPackets: number;
   totalTarget: number;
   totalDebt: number | null; // إجمالي مديونية المناديب - all reps' outstanding debt
+  // 🏭 مبيعات المصنع المباشرة (مخزن المصنع) — برّه أرقام المناديب والإجمالي فوق. null = ERPNext مردش
+  // The factory's direct sales (its warehouse) — outside the reps' numbers and the total above. null = failed
+  factory?: { name: string; van: string; packets: number; amount: number; invoices: number } | null;
   offline: boolean;
 }
 

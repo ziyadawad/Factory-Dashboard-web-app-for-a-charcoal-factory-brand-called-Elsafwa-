@@ -175,7 +175,7 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   // operator = شاشة الأوبريتر ليها رقم سري لوحدها (OPERATOR_PIN) - the operator screen has its own PIN
-  // rep = تطبيق فواتير المناديب، رقم سري لكل مندوب (REP_PINS)، و rep-sw.js والصور بتاعته - the rep app (REP_PINS) and its files
+  // rep = تطبيق "فواتير مصنع الصفوة"، رقم سري لكل مندوب وللمصنع (REP_PINS)، و rep-sw.js والصور بتاعته - the rep app (REP_PINS) and its files
   // كل حاجة ما عدا ملفات Next الثابتة: الـ middleware نفسه بيسيب اللي كان القديم سايبه (PROTECTED_PAGE)، وبيفحص /api
   // و/link/ عشان لينكات المشاركة - everything but Next's static files: the middleware itself skips what the old matcher
   // skipped (PROTECTED_PAGE) and checks /api and /link/ for the share links

@@ -8,7 +8,7 @@ import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStat
 import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import { redis, redisSettings } from "./redis";
-import { managerPinOk, managerPinSet, RepConfig, repById } from "./rep-auth";
+import { FACTORY, isFactory, managerPinOk, managerPinSet, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
 import { isMisfit } from "./customer-insights";
@@ -218,7 +218,8 @@ export async function routeCustomers(rep: RepConfig): Promise<{ ids: Set<string>
     store ? store.repRemoved().catch(() => []) : Promise.resolve([]),
     store ? store.list().then((x) => x.states).catch(() => []) : Promise.resolve([]),
   ]);
-  const gone = new Set([...removed.map((r) => r.id), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
+  // 🏭 المصنع: شيل مندوب لعميل من خطه مش بيشيله من قايمة المصنع - a rep's removal never hides a customer from the factory
+  const gone = new Set([...(isFactory(rep) ? [] : removed.map((r) => r.id)), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
   const list = base.list.filter((c) => !gone.has(c.id));
   return { ids: new Set(list.map((c) => c.id)), list };
 }
@@ -232,6 +233,14 @@ async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepC
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
   const value = await (async () => {
     const { rows } = await customerRows();
+    // 🏭 المصنع: كل العملاء (أي خط / منطقة / مندوب) + الموزعين بعلامة "موزع"، الموزعين الأول
+    // The factory: every customer (any route / area / rep) + the distributors tagged "موزع", distributors first
+    if (isFactory(rep)) {
+      const list: RepCustomer[] = rows
+        .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: routeAddress(r), ...(r.isDistributor ? { distributor: true } : {}) }))
+        .sort((a, b) => Number(!!b.distributor) - Number(!!a.distributor) || a.name.localeCompare(b.name, "ar"));
+      return { ids: new Set(list.map((c) => c.id)), list };
+    }
     const mine = rows.filter((r) => !r.isDistributor && !isMisfit(r) && r.repId === rep.id);
     const list: RepCustomer[] = mine
       .map((r) => ({ id: r.id, name: r.name, phone: r.mobile, area: r.area, address: routeAddress(r) }))
@@ -394,7 +403,8 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
     rep: {
       id: rep.id, name: rep.name, van: rep.van, discount: discountRules(rep),
       color: (dashboardConfig.customers.repColors as Record<string, string>)[rep.id] ?? "#FF7A00",
-      route: dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name ?? null,
+      route: isFactory(rep) ? null : dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name ?? null,
+      ...(isFactory(rep) ? { factory: true, subtitle: FACTORY.subtitle } : {}),
     },
     payTargets: pay,
     today: erpToday(),
@@ -844,7 +854,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
     const price = priceMap.get(it.code);
     if (!price || !(price.rate > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
     const available = stock.get(it.code) ?? 0;
-    if (it.qty > available) throw new RepError(`${name}: الموجود في العربية ${Math.max(0, available)} بس`, 409, { code: itemKey(it.code), available });
+    if (it.qty > available) throw new RepError(`${name}: الموجود في ${isFactory(rep) ? "المصنع" : "العربية"} ${Math.max(0, available)} بس`, 409, { code: itemKey(it.code), available });
     subtotal += it.qty * price.rate;
   }
   subtotal = money(subtotal);
@@ -984,6 +994,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       time,
       repName: rep.name,
       van: rep.van,
+      ...(isFactory(rep) ? { factory: true } : {}),
       customerName: aliasText(String(inv.customer_name ?? customer)),
       customerAddress,
       items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty), rate: num(l.rate), amount: num(l.amount) })),
@@ -1050,6 +1061,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     time: String(inv.posting_time ?? "").slice(0, 5),
     repName: rep.name,
     van: rep.van,
+    ...(isFactory(rep) ? { factory: true } : {}),
     customerName: aliasText(String(inv.customer_name ?? inv.customer)),
     // عنوان الفاتورة نفسها (address_display)، وإلا عنوان العميل - the invoice's own address, else the customer's
     customerAddress:
@@ -1126,8 +1138,9 @@ export async function repInvoices(rep: RepConfig, fromRaw: unknown, toRaw: unkno
 export async function receiptForDashboard(name: string): Promise<RepReceipt> {
   const { message: inv } = await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name }, true);
   const whs = new Set(((inv.items as Record<string, unknown>[] | undefined) ?? []).map((l) => String(l.warehouse ?? "")));
-  const rep = dashboardConfig.sales.reps.find((r) => r.warehouse && whs.has(r.warehouse));
-  if (!rep) throw new RepError("الفاتورة دي مش من عربية مندوب", 404);
+  // + 🏭 المصنع (مخزن المصنع) - + the factory (its warehouse)
+  const rep = [...dashboardConfig.sales.reps, FACTORY].find((r) => r.warehouse && whs.has(r.warehouse));
+  if (!rep) throw new RepError("الفاتورة دي مش من عربية مندوب ولا من المصنع", 404);
   return { ...(await invoiceReceipt(rep, name)), copy: true };
 }
 

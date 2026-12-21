@@ -133,6 +133,10 @@ function CustomerPicker({
   const norm = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, "").toLowerCase();
   const byId = useMemo(() => new Map(options.customers.map((c) => [c.id, c])), [options.customers]);
   const recent = options.recent.map((id) => byId.get(id)).filter(Boolean) as RepCustomer[];
+  // 🏭 المصنع: الموزعين تحت الأخيرين على طول (من غير بحث)، ومفيش "عميل جديد" (المصنع بيبيع لعملاء ERPNext الموجودين بس)
+  // The factory: the distributors listed under the recent ones (no search needed), and no "new customer"
+  const factory = !!options.rep.factory;
+  const distributors = factory ? options.customers.filter((c) => c.distributor && !options.recent.includes(c.id)) : [];
   // البحث بالاسم أو الموبايل أو المنطقة / العنوان - search by name, mobile or area / address
   const found = useMemo(() => {
     const key = norm(q);
@@ -149,7 +153,10 @@ function CustomerPicker({
   const Row = ({ c }: { c: RepCustomer }) => (
     <button type="button" onClick={() => onPick(c)} className="flex w-full items-center gap-3 rounded-xl border border-cardBorder bg-card/80 px-4 py-3 text-start active:bg-white/10">
       <span className="flex-1 min-w-0">
-        <span className="block truncate text-[18px] font-bold text-white">{c.name}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[18px] font-bold text-white">{c.name}</span>
+          {c.distributor && <span className="shrink-0 rounded-md border border-cyan-400/60 bg-cyan-400/15 px-1.5 text-[12px] font-black leading-[20px] text-cyan-300">موزع</span>}
+        </span>
         {/* المنطقة / العنوان تحت الاسم - the area / address under the name */}
         {(c.address || c.area) && <span className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
         {c.phone && <span dir="ltr" className="block text-[14px] font-numbers text-gray-400 text-end">{c.phone}</span>}
@@ -170,9 +177,11 @@ function CustomerPicker({
           <Search size={20} className="text-gray-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="flex-1 bg-transparent text-[18px] text-white outline-none" autoFocus />
         </label>
-        <button type="button" onClick={() => setCreating(true)} className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-statusGreen/60 text-[17px] font-bold text-statusGreen">
-          <UserPlus size={20} /> عميل جديد
-        </button>
+        {!factory && (
+          <button type="button" onClick={() => setCreating(true)} className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-statusGreen/60 text-[17px] font-bold text-statusGreen">
+            <UserPlus size={20} /> عميل جديد
+          </button>
+        )}
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pb-4">
           {q.trim() ? (
             found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
@@ -180,6 +189,10 @@ function CustomerPicker({
             <>
               {recent.length > 0 && <p className="text-[14px] font-bold text-gray-400">عملائك الأخيرين</p>}
               {recent.map((c) => (
+                <Row key={c.id} c={c} />
+              ))}
+              {distributors.length > 0 && <p className="pt-2 text-[14px] font-bold text-gray-400">الموزعين</p>}
+              {distributors.map((c) => (
                 <Row key={c.id} c={c} />
               ))}
               <p className="pt-2 text-[14px] text-gray-400">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>
@@ -191,7 +204,7 @@ function CustomerPicker({
   );
 }
 
-function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[] }) {
+function ProductCard({ p, qty, onQty, quick, where = "في العربية" }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[]; where?: string }) {
   const max = Math.floor(p.stock);
   const unregistered = p.registered === false || p.rate === null;
   const disabled = unregistered || max <= 0;
@@ -218,7 +231,7 @@ function ProductCard({ p, qty, onQty, quick }: { p: RepProduct; qty: number; onQ
             ) : (
               <>
                 <b className="font-numbers text-brandOrange">{money(p.rate)}</b> ج.م
-                <span className="text-gray-400"> · في العربية </span>
+                <span className="text-gray-400"> · {where} </span>
                 <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
               </>
             )}
@@ -372,7 +385,7 @@ export default function InvoiceForm({
               </h3>
             )}
             {sec.items.map((p) => (
-              <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
+              <ProductCard key={p.code} p={p} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
             ))}
           </section>
         ))}

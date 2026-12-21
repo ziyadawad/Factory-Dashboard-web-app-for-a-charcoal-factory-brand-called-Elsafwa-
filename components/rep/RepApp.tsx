@@ -1,6 +1,6 @@
 "use client";
 
-// تطبيق فواتير المناديب: "فاتورة جديدة" / "فواتيري النهارده" / "الإعدادات". الأصناف والعملاء بيتحفظوا على الموبايل
+// تطبيق "فواتير مصنع الصفوة" (المناديب + 🏭 المصنع): "فاتورة جديدة" / "فواتيري النهارده" / "الإعدادات". الأصناف والعملاء بيتحفظوا على الموبايل
 // (عشان يقدر يعمل فاتورة من غير نت)، والفاتورة اللي ERPNext ما ردش عليها بتستنى في الطابور وتتطبع "مؤقتة"
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
@@ -382,6 +382,7 @@ export default function RepApp() {
           time,
           repName: options.rep.name,
           van: options.rep.van,
+          ...(options.rep.factory ? { factory: true } : {}),
           customerName: draft.customer.name,
           customerAddress: draft.customer.address ?? draft.customer.area ?? null,
           items: t.lines.map((l) => ({ name: l.name, qty: l.qty, rate: l.rate, amount: l.amount })),
@@ -442,6 +443,9 @@ export default function RepApp() {
     ["today", "📋", "فواتيري النهارده"],
     ["loads", "🚚", "تحميل"],
   ];
+  // 🏭 المصنع ملوش عربية: من غير تاب "تحميل" - the factory has no van: no "تحميل" tab
+  const factory = !!options?.rep.factory;
+  const shownTabs = factory ? tabs.filter(([id]) => id !== "loads") : tabs;
   const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
@@ -454,16 +458,23 @@ export default function RepApp() {
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
         <button type="button" onClick={() => options && (setCustomerQuery(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
-          {options && <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />}
+          {options &&
+            (factory ? (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" aria-hidden>
+                🏭
+              </span>
+            ) : (
+              <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />
+            ))}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير المناديب"}</span>
+            <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير مصنع الصفوة"}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-gray-400">
               {options?.rep.route && (
                 <span className="shrink-0 whitespace-nowrap rounded-md border px-1 text-[11px] font-black leading-[17px]" style={{ color: options.rep.color, borderColor: `${options.rep.color}99`, background: `${options.rep.color}22` }}>
                   {options.rep.route}
                 </span>
               )}
-              <span className="truncate">{options ? `🚚 ${options.rep.van}` : "…"}</span>
+              <span className="truncate">{options ? (factory ? `🏭 ${options.rep.subtitle ?? options.rep.van}` : `🚚 ${options.rep.van}`) : "…"}</span>
             </span>
           </span>
         </button>
@@ -515,8 +526,8 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className="mx-auto grid h-[68px] max-w-[560px] grid-cols-4 px-2">
-          {tabs.map(([id, icon, label]) => (
+        <div className={`mx-auto grid h-[68px] max-w-[560px] px-2 ${factory ? "grid-cols-3" : "grid-cols-4"}`}>
+          {shownTabs.map(([id, icon, label]) => (
             <button
               key={id}
               type="button"
@@ -588,7 +599,7 @@ export default function RepApp() {
           <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
       {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
-      {tab === "loads" && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
+      {tab === "loads" && !factory && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
       {tab === "transfers" && (
         <MyTransfers
           options={options}

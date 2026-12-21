@@ -15,6 +15,14 @@ const app = dashboardConfig.sales.repApp;
 
 export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 
+// 🏭 المصنع (بيع مباشر): بيدخل التطبيق زي مندوب بالظبط (نفس الفاتورة والدفع)، بس مش جوه sales.reps فمش بيتحسب
+// في أرقام المناديب. كل اللي بيدخل التطبيق = المناديب + المصنع
+// The factory (direct sales) logs in like a rep (same invoice and payment), but is not in sales.reps, so it never counts
+// in the reps' numbers. Everyone who can log in = the reps + the factory
+export const FACTORY = dashboardConfig.sales.factory;
+export const appUsers = (): RepConfig[] => [...dashboardConfig.sales.reps, FACTORY];
+export const isFactory = (rep: Pick<RepConfig, "id"> | null | undefined) => !!rep && rep.id === FACTORY.id;
+
 // REP_PINS = {"karim":"1234"} - بيتقري كل طلب، بس أي تعديل في Vercel محتاج Redeploy عشان يوصل
 // Read on every request, but an edit in Vercel only reaches the site after a redeploy
 // المفتاح ممكن يكون id المندوب ("islam")، أو اسم خطه ("خط 3")، أو اسمه بالعربي ("اسلام عوض") - المسافات والهمزات والتاء
@@ -33,7 +41,7 @@ const normKey = (text: string) =>
 
 // المفاتيح المقبولة لكل مندوب، بالترتيب - each rep's accepted keys, in order
 export function repPinKeys(rep: RepConfig): { kind: "id" | "route" | "name"; key: string }[] {
-  const route = dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name;
+  const route = isFactory(rep) ? undefined : dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name;
   return [
     { kind: "id" as const, key: rep.id },
     ...(route ? [{ kind: "route" as const, key: route }] : []),
@@ -73,7 +81,7 @@ function matchPins() {
   const byNorm = new Map<string, PinEntry>();
   for (const e of entries) if (!byNorm.has(normKey(e.key))) byNorm.set(normKey(e.key), e);
   const used = new Set<PinEntry>();
-  const reps = dashboardConfig.sales.reps.map((rep) => {
+  const reps = appUsers().map((rep) => {
     let found: { kind: string; entry: PinEntry } | null = null;
     for (const k of repPinKeys(rep)) {
       const entry = byNorm.get(normKey(k.key));
@@ -113,7 +121,7 @@ export function repPinsStatus() {
   };
 }
 export const repsConfigured = () => Object.keys(repPins()).length > 0;
-export const repById = (id: string) => dashboardConfig.sales.reps.find((r) => r.id === id) ?? null;
+export const repById = (id: string) => appUsers().find((r) => r.id === id) ?? null;
 
 const tokenText = (id: string, pin: string) => `rep:v2:${id}:${pin}`;
 function same(a: string, b: string): boolean {

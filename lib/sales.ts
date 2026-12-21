@@ -564,17 +564,18 @@ async function loadRepDiscounts(from: string, to: string): Promise<Map<string, n
 
 export const salesRepsSection = cachedSection("sales reps", async (today) => {
   const { month, prevMonth, prevMonthStart } = monthBounds(today);
-  const [rows, debts, discounts] = await Promise.all([
+  const [rows, debts, discounts, factory] = await Promise.all([
     loadRepRows(prevMonthStart, today),
     repDebtsOrNull(today),
     loadRepDiscounts(`${month}-01`, today).catch((error) => {
       console.error("[erp] rep discounts failed:", error instanceof Error ? error.message : error);
       return null;
     }),
+    factorySales(month),
   ]);
   const result = repsFrom(rows, month, prevMonth, debts);
   result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
-  return result;
+  return { ...result, factory };
 });
 
 // باكتات المناديب في فترة (نفس حساب صفحة مبيعات المناديب) - the reps' packets in a date range (the reps page math)
@@ -636,15 +637,16 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
   if (!pending) {
     pending = (async () => {
       const bounds = monthBoundsOf(safe, today);
-      const [rows, debts, discounts] = await Promise.all([
+      const [rows, debts, discounts, factory] = await Promise.all([
         loadRepRows(bounds.prevMonthStart, bounds.monthEnd),
         repDebtsOrNull(today),
         loadRepDiscounts(bounds.monthStart, bounds.monthEnd).catch((error) => {
           console.error("[erp] rep discounts failed:", error instanceof Error ? error.message : error);
           return null;
         }),
+        factorySales(safe),
       ]);
-      const result = repsFrom(rows, safe, bounds.prevMonth, debts);
+      const result = { ...repsFrom(rows, safe, bounds.prevMonth, debts), factory };
       result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
       repsMonthGood.set(safe, { at: Date.now(), today, value: result });
       return { ...result, offline: false };
@@ -917,8 +919,29 @@ function repMonths(warehouse: string, today: string): Promise<string[]> {
   });
 }
 
+// + 🏭 المصنع (بيع مباشر من مخزن المصنع) عشان لوحة التفاصيل وبروفايل التطبيق — مش جوه sales.reps فمش بيدخل في أرقام المناديب
+// + the factory (direct sales from its warehouse) for the details panel and the app profile — never in the reps' numbers
 const findRep = (warehouseOrName: string) =>
-  sales.reps.find((r) => r.warehouse === warehouseOrName || r.name === warehouseOrName || r.van === warehouseOrName);
+  [...sales.reps, sales.factory].find((r) => r.warehouse === warehouseOrName || r.name === warehouseOrName || r.van === warehouseOrName);
+
+// 🏭 مبيعات المصنع المباشرة في الشهر (كل فواتير البيع من مخزن المصنع، نفس حساب لوحة المندوب) - null = ERPNext مردش
+// The factory's direct sales this month (every sales invoice from its warehouse, the rep panel's math); null = failed
+async function factorySales(month: string): Promise<SalesReps["factory"]> {
+  try {
+    const d = await repDetails(sales.factory.warehouse, month);
+    if (!d) return null;
+    return {
+      name: sales.factory.name,
+      van: sales.factory.van,
+      packets: d.total.packets,
+      amount: money(d.total.amount + (d.extras?.amount ?? 0)),
+      invoices: d.days.reduce((s, day) => s + day.invoices.filter((i) => !i.isReturn).length, 0) + (d.extras?.invoices ?? 0),
+    };
+  } catch (error) {
+    console.error("[erp] factory sales failed:", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 // الشهر المسموح: من يناير السنة اللي فاتت لحد الشهر الحالي - allowed: January last year .. the current month
 function validMonth(month: string, today: string): boolean {

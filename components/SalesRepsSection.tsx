@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, Crown, Truck } from "lucide-react";
+import { CalendarDays, Crown, Factory, Truck } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { RepDebtSummary, RepSales, SalesReps } from "@/lib/types";
 import { formatDayName, toEnglishDigits } from "@/lib/format";
@@ -382,7 +382,12 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setOpenRep(null);
     onRestored?.();
   }, [onRestored]);
-  const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) : undefined;
+  // 🏭 المصنع: لوحة التفاصيل بنفس شكل المندوب (من غير تارجت ولا مديونية) - the factory: the same panel (no target / debt)
+  const factory = data?.factory ?? null;
+  const factoryRep: RepSales | null = factory
+    ? { name: factory.name, van: factory.van, target: 0, monthPackets: factory.packets, products: [], cartons: [], lastDay: null, sellingDays: 0, lastMonthPackets: 0, isTop: false, debt: null }
+    : null;
+  const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) ?? (factoryRep?.name === openRep ? factoryRep : undefined) : undefined;
 
   if (!data) {
     return (
@@ -432,6 +437,33 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={17} />
         <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={17} />
+        {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
+        {factory && (
+          <button
+            type="button"
+            onClick={() => setOpenRep(factory.name)}
+            className="shrink-0 flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2 min-[1700px]:px-3 py-1.5 text-start hover:bg-cyan-400/20 transition-colors"
+            title="🏭 مبيعات المصنع المباشرة (مخزن المصنع) — مش داخلة في أرقام المناديب"
+          >
+            <Factory size={22} className="shrink-0 text-cyan-300" />
+            {/* الشاشة الواسعة (1700+): العنوان + باكت + ج.م + فواتير، والأضيق: "المصنع" + الباكت بس (التفاصيل في اللوحة)
+                Wide (1700+): title + packets + EGP + invoices; narrower: "المصنع" + packets only (the rest in the panel) */}
+            <span className="flex flex-col leading-tight">
+              <span className="text-[13px] font-bold text-cyan-200 whitespace-nowrap">
+                <span className="hidden min-[1700px]:inline">مبيعات المصنع المباشرة</span>
+                <span className="min-[1700px]:hidden">{factory.name}</span>
+              </span>
+              <span className="whitespace-nowrap text-[15px] font-semibold text-gray-300">
+                <Num value={factory.packets} className="font-extrabold text-white text-[18px]" /> باكت
+                <span className="hidden min-[1700px]:inline">
+                  {" · "}
+                  <Num value={Math.round(factory.amount)} className="font-extrabold text-white text-[18px]" /> ج.م ·{" "}
+                  <Num value={factory.invoices} className="font-bold text-gray-200" /> فاتورة
+                </span>
+              </span>
+            </span>
+          </button>
+        )}
         {data.offline && <OfflineBadge />}
       </SummaryStrip>
 

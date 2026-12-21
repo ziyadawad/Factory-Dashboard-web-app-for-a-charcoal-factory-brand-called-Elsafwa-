@@ -233,7 +233,7 @@ export function PrinterSettings({ rep, companyName, thanks }: { rep: RepInfo; co
   const test = () =>
     run(async () => {
       setSpeed(null);
-      setSpeed(await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks), paper));
+      setSpeed(await printReceipt(testReceipt(rep.name, rep.van, companyName, thanks, !!rep.factory), paper));
       setMsg({ ok: true, text: "✓ ورقة التجربة اتطبعت" });
     });
   // 🧪 اختبار QR: الطابعة بترسم QR بتاعها، والمندوب بيقول طلع ولا لأ (بيتحفظ للطابعة دي) - the printer QR test; the rep

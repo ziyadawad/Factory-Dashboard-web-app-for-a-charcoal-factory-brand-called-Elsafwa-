@@ -24,6 +24,7 @@ export interface RepCustomer {
   phone: string | null;
   area?: string | null; // المنطقة (Territory أو مدينة العنوان) - the area (territory or address city)
   address?: string | null; // العنوان مكتوب سطر واحد - the address on one line
+  distributor?: boolean; // 🏭 في قايمة المصنع: موزع (customers.distributors / مجموعة "موزع") - in the factory list: a distributor
 }
 
 // عميل جديد من التطبيق - a new customer from the app
@@ -42,6 +43,9 @@ export interface RepInfo {
   van: string;
   color?: string; // لون الخط (حلقة الصورة) - the route color (the photo ring)
   route?: string | null; // "خط 2"
+  // 🏭 المصنع (بيع مباشر): من غير عربية ولا تحميل ولا تارجت، وكل العملاء - the factory: no van, loads or target; all customers
+  factory?: boolean;
+  subtitle?: string; // "بيع مباشر من المصنع"
   // حدود الخصم للمندوب ده، وmanagerApproval = فيه MANAGER_PIN (المدير يوافق على أكبر من الحد)
   // This rep's discount limits; managerApproval = MANAGER_PIN is set (the manager may approve above the limit)
   discount: { enabled: boolean; maxPercent: number; maxAmount: number; reasons: string[]; managerApproval: boolean };
@@ -137,6 +141,7 @@ export interface RepReceipt {
   time: string; // HH:mm
   repName: string;
   van: string;
+  factory?: boolean; // 🏭 بيع مباشر من المصنع: الطباعة بتكتب "المصنع" مكان المندوب والعربية - prints "المصنع" instead of rep / van
   customerName: string;
   customerAddress?: string | null; // العنوان على الفاتورة - the address on the receipt
   items: RepReceiptItem[];
@@ -211,7 +216,9 @@ export interface RepProfileCalendarDay {
   fridayWork?: boolean;
 }
 export interface RepProfile {
-  rep: { id: string; name: string; van: string; route: string | null; color: string };
+  rep: { id: string; name: string; van: string; route: string | null; color: string; factory?: boolean; subtitle?: string };
+  // 🏭 المصنع: مبيعات النهارده (الشهر الحالي بس) - the factory: today's sales (current month only)
+  today?: { packets: number; amount: number; invoices: number } | null;
   month: string;
   currentMonth: string;
   months: string[]; // الأحدث الأول - newest first

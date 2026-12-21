@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Keypad from "../operator/Keypad";
 import OperatorShell from "../operator/OperatorShell";
 
-type RepChoice = { id: string; name: string; van: string; ready: boolean };
+// factory = 🏭 المصنع (بيع مباشر)، وvan بتاعه = "بيع مباشر من المصنع" - factory = the factory card; its van = the subtitle
+type RepChoice = { id: string; name: string; van: string; ready: boolean; factory?: boolean };
 
 // الدخول: اختار المندوب، وبعدين الرقم السري (4 أرقام) بيتبعت أول ما الرابع يتكتب - pick the rep, then the 4-digit PIN
 export default function RepLogin({ configured, reps }: { configured: boolean; reps: RepChoice[] }) {
@@ -47,15 +48,15 @@ export default function RepLogin({ configured, reps }: { configured: boolean; re
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img key={pin.length} src="/rep/logo-round.png" alt="الصفوة" className={`h-24 w-24 rounded-full ${rep && pin.length ? "rep-logo-beat" : ""}`} />
           </span>
-          <h1 className="text-[28px] font-extrabold text-white">🧾 فواتير المناديب</h1>
+          <h1 className="text-[28px] font-extrabold text-white">🧾 فواتير مصنع الصفوة</h1>
           <p className="text-gray-400 text-[17px]">{rep ? `${rep.name} — اكتب رقمك السري` : "انت مين؟"}</p>
         </div>
 
         {!rep ? (
           <div className="grid w-full grid-cols-2 gap-3">
             {reps.map((r) => (
-              // الأربعة شكل واحد وكلهم بيتضغطوا؛ اللي ملوش رقم سري على السيرفر بيقول كده لما يتضغط
-              // All four look the same and are all tappable; one with no PIN on the server says so when tapped
+              // كلهم شكل واحد وبيتضغطوا (والمصنع الخامس بعرض الصفين)؛ اللي ملوش رقم سري على السيرفر بيقول كده لما يتضغط
+              // All look the same and are tappable (the 5th, the factory, spans both columns); one with no PIN says so
               <button
                 key={r.id}
                 type="button"
@@ -67,9 +68,9 @@ export default function RepLogin({ configured, reps }: { configured: boolean; re
                   setError(null);
                   setRep(r);
                 }}
-                className="flex flex-col items-center gap-1 rounded-2xl border border-cardBorder bg-card/80 px-3 py-5 active:scale-[0.98]"
+                className={`flex flex-col items-center gap-1 rounded-2xl border border-cardBorder bg-card/80 px-3 py-5 active:scale-[0.98] ${r.factory ? "col-span-2" : ""}`}
               >
-                <span className="text-[34px]">🚚</span>
+                <span className="text-[34px]">{r.factory ? "🏭" : "🚚"}</span>
                 <span className="text-[19px] font-extrabold text-white text-center">{r.name}</span>
                 <span className="text-[14px] text-gray-400">{r.van}</span>
               </button>

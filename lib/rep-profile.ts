@@ -8,7 +8,7 @@ import { customerRows } from "./customers";
 import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { repAttendance } from "./rep-attendance";
-import type { RepConfig } from "./rep-auth";
+import { FACTORY, isFactory, type RepConfig } from "./rep-auth";
 import { payTargets, routeCustomers } from "./rep-sales";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "./rep-types";
 import { cartonLabels, regularLabels, repDetails } from "./sales";
@@ -40,6 +40,17 @@ function lastDayOf(month: string): string {
 async function build(rep: RepConfig, month: string, today: string, current: string): Promise<RepProfile> {
   const asOf = month === current ? today : lastDayOf(month);
   const soft = <T>(p: Promise<T>) => p.catch((e) => (console.warn("[rep-profile]", rep.id, e instanceof Error ? e.message : e), null));
+  // 🏭 المصنع: بروفايل بسيط (النهارده + الشهر) من غير تارجت ولا ترتيب ولا حضور ولا عملاء ولا تحصيل
+  // The factory: a simple profile (today + the month): no target, ranking, attendance, customers or collections
+  if (isFactory(rep)) {
+    const d = await soft(repDetails(rep.warehouse, month));
+    const sold = (list: NonNullable<typeof d>["days"]) => list.reduce((s, x) => s + x.invoices.filter((i) => !i.isReturn).length, 0);
+    const day = d?.days.find((x) => x.date === today);
+    return {
+      ...salesOnly(rep, month, current, asOf, d),
+      today: month !== current || !d ? null : { packets: r2(day?.packets ?? 0), amount: r2(day?.amount ?? 0), invoices: day ? sold([day]) : 0 },
+    };
+  }
   const [details, people, rows, route, presence, collections, leaderboard] = await Promise.all([
     soft(repDetails(rep.warehouse, month)),
     soft(attendanceDetails("reps", month)),
@@ -51,38 +62,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
   ]);
 
   // المبيعات - sales
-  let salesPart: RepProfile["sales"] = null;
-  if (details) {
-    const byDate = new Map(details.days.map((d) => [d.date, d.packets]));
-    const days: { date: string; packets: number }[] = [];
-    // الشهر كله (الأيام الجاية فاضية) عشان العواميد متتمطش أول الشهر - the whole month (coming days empty)
-    for (let d = `${month}-01`; d <= lastDayOf(month); d = nextDay(d)) days.push({ date: d, packets: d <= asOf ? r2(byDate.get(d) ?? 0) : 0 });
-    const selling = days.filter((d) => d.packets > 0);
-    const best = selling.reduce<{ date: string; packets: number } | null>((b, d) => (!b || d.packets > b.packets ? d : b), null);
-    const n = sales.products.length;
-    const cols = details.total.columns;
-    // كل صنف باسمه (من prices.products): العادي بالباكت وبعدين الكامل - each item by its name: regular, then full packs
-    const products = [
-      ...regularLabels().map((label, i) => ({ label, packets: r2(cols[i] ?? 0) })),
-      ...cartonLabels().map((label, i) => ({ label, packets: r2(cols[n + i] ?? 0) })),
-      // الأصناف اللي مش باكت (كرتونة الفحم المضغوط) صنف لوحدها بعددها، ومش داخلة في الباكت
-      // Non-packet items (the compressed carton) as their own item by count, never in the packets
-      ...(details.extras?.items ?? []).map((x) => ({ label: x.label, packets: r2(x.qty) })),
-    ];
-    const packets = r2(details.total.packets);
-    salesPart = {
-      packets,
-      amount: r2(details.total.amount + (details.extras?.amount ?? 0)),
-      target: details.target,
-      remaining: r2(Math.max(0, details.target - packets)),
-      sellingDays: selling.length,
-      avgPerDay: selling.length ? r2(packets / selling.length) : 0,
-      bestDay: best,
-      days,
-      products,
-      invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0) + (details.extras?.invoices ?? 0),
-    };
-  }
+  const salesPart = salesOf(month, asOf, details);
 
   // العملاء: خطه (من غير اللي اتشالوا) - customers: his route (minus the removed)
   let customersPart: RepProfile["customers"] = null;
@@ -137,6 +117,58 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     attendance,
     collections,
     leaderboard,
+  };
+}
+
+// 📦 جزء المبيعات (المناديب والمصنع) - the sales part (reps and the factory)
+type Details = Awaited<ReturnType<typeof repDetails>>;
+function salesOf(month: string, asOf: string, details: Details): RepProfile["sales"] {
+  if (!details) return null;
+  const byDate = new Map(details.days.map((d) => [d.date, d.packets]));
+  const days: { date: string; packets: number }[] = [];
+  // الشهر كله (الأيام الجاية فاضية) عشان العواميد متتمطش أول الشهر - the whole month (coming days empty)
+  for (let d = `${month}-01`; d <= lastDayOf(month); d = nextDay(d)) days.push({ date: d, packets: d <= asOf ? r2(byDate.get(d) ?? 0) : 0 });
+  const selling = days.filter((d) => d.packets > 0);
+  const best = selling.reduce<{ date: string; packets: number } | null>((b, d) => (!b || d.packets > b.packets ? d : b), null);
+  const n = sales.products.length;
+  const cols = details.total.columns;
+  // كل صنف باسمه (من prices.products): العادي بالباكت وبعدين الكامل - each item by its name: regular, then full packs
+  const products = [
+    ...regularLabels().map((label, i) => ({ label, packets: r2(cols[i] ?? 0) })),
+    ...cartonLabels().map((label, i) => ({ label, packets: r2(cols[n + i] ?? 0) })),
+    // الأصناف اللي مش باكت (كرتونة الفحم المضغوط) صنف لوحدها بعددها، ومش داخلة في الباكت
+    // Non-packet items (the compressed carton) as their own item by count, never in the packets
+    ...(details.extras?.items ?? []).map((x) => ({ label: x.label, packets: r2(x.qty) })),
+  ];
+  const packets = r2(details.total.packets);
+  return {
+    packets,
+    amount: r2(details.total.amount + (details.extras?.amount ?? 0)),
+    target: details.target,
+    remaining: r2(Math.max(0, details.target - packets)),
+    sellingDays: selling.length,
+    avgPerDay: selling.length ? r2(packets / selling.length) : 0,
+    bestDay: best,
+    days,
+    products,
+    invoices: details.days.reduce((s, d) => s + d.invoices.filter((i) => !i.isReturn).length, 0) + (details.extras?.invoices ?? 0),
+  };
+}
+
+// 🏭 بروفايل المصنع: المبيعات بس - the factory profile: sales only
+function salesOnly(rep: RepConfig, month: string, current: string, asOf: string, details: Details): RepProfile {
+  return {
+    rep: { id: rep.id, name: rep.name, van: rep.van, route: null, color: "#FF7A00", factory: true, subtitle: FACTORY.subtitle },
+    month,
+    currentMonth: current,
+    months: details?.months?.length ? Array.from(new Set([current, ...details.months])).sort().reverse() : [current],
+    asOf,
+    sales: salesOf(month, asOf, details),
+    customers: null,
+    debt: null,
+    attendance: null,
+    collections: null,
+    leaderboard: null,
   };
 }
 

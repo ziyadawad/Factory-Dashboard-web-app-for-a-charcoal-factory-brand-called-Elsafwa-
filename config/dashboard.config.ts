@@ -1325,11 +1325,11 @@ export const dashboardConfig = {
     // (warehouse في سطور الفاتورة)، لأن Sales Person في الفواتير مش متسجل بانتظام
     // name = اسمه على الشاشة، van = اسم العربية، warehouse = اسم المخزن بالظبط زي ERPNext، target = تارجت مختلف (اختياري)
     // Reps: an invoice counts for the rep whose van warehouse it was sold from (Sales Person is not filled reliably)
-    // تطبيق "فواتير المناديب" (/rep) كمان بيستخدم: id = مفتاح المندوب في REP_PINS (Vercel)، salesPerson = اسم Sales Person
+    // تطبيق "فواتير مصنع الصفوة" (/rep) كمان بيستخدم: id = مفتاح المندوب في REP_PINS (Vercel)، salesPerson = اسم Sales Person
     // في ERPNext (فاضي = من غير Sales Team، الفاتورة بتتحسب له بمخزن العربية زي الداشبورد)، allowDiscount = يقدر يعمل خصم،
     // modeOfPayment = خزنة المندوب في ERPNext (Mode of Payment) اللي المدفوع بيدخلها (فاضي = repApp.modeOfPayment)،
     // cashAccount = حساب بعينه بدل حساب طريقة الدفع (فاضي = الحساب الافتراضي لطريقة الدفع في الشركة)
-    // The "فواتير المناديب" app (/rep) also uses: id = the rep's key in REP_PINS (Vercel), salesPerson = the ERPNext
+    // The "فواتير مصنع الصفوة" app (/rep) also uses: id = the rep's key in REP_PINS (Vercel), salesPerson = the ERPNext
     // Sales Person (empty = no Sales Team; the invoice still counts for him by the van warehouse, like the dashboard),
     // discount = حدود خصم للمندوب ده بس (اختياري، بيغطي على sales.repApp.discount) مثلا discount: { maxPercent: 15 }
     // discount = this rep's own discount limits (optional, overrides sales.repApp.discount), e.g. { maxPercent: 15 }
@@ -1358,6 +1358,39 @@ export const dashboardConfig = {
       cashAccount?: string;
     }[],
 
+    // ===== 🏭 المصنع (بيع مباشر) في تطبيق الفواتير: الكارت الخامس في شاشة الدخول =====
+    // نفس الفاتورة بالظبط، بس من مخزن المصنع (vanLoading.defaultSource) ولكل العملاء والموزعين. مش جوه reps عشان
+    // ميدخلش في أرقام / تارجت / ترتيب أي مندوب. الرقم السري في REP_PINS بالمفتاح "factory" (أو "المصنع").
+    // ERPNext مفيهوش Sales Person "المصنع"، فـ salesPerson فاضي والفاتورة بتتعرف بمخزن المصنع (زي المناديب بعربياتهم)
+    // The factory (direct sales) in the invoice app: the 5th login card. The same invoice, but from the factory warehouse
+    // and for every customer and distributor. Not inside reps, so it never counts in a rep's numbers / target / ranking.
+    // Its PIN: REP_PINS key "factory" (or "المصنع"). ERPNext has no "المصنع" Sales Person, so salesPerson is empty and
+    // the invoice is told apart by the factory warehouse (as the reps are by their vans)
+    factory: {
+      id: "factory",
+      name: "المصنع",
+      subtitle: "بيع مباشر من المصنع",
+      van: "بيع مباشر", // مكان "العربية" في الفاتورة والطلبات - in place of the van on receipts and requests
+      warehouse: "مخزن منتج تام - تعبئة - AC",
+      target: 0, // مفيش تارجت - no target
+      salesPerson: "",
+      modeOfPayment: "", // فاضي = repApp.modeOfPayment (الخزينة) - empty = repApp.modeOfPayment
+      cashAccount: "",
+    } as {
+      id: string;
+      name: string;
+      subtitle: string;
+      van: string;
+      warehouse: string;
+      target: number;
+      employee?: string;
+      monthTargets?: Record<string, number>;
+      salesPerson?: string;
+      modeOfPayment?: string;
+      discount?: { enabled?: boolean; maxPercent?: number; maxAmount?: number };
+      cashAccount?: string;
+    },
+
     // ===== 🚚 تحميل العربيات: Stock Entry (Material Transfer) من المخزن لعربية المندوب (أو العكس للتفريغ) =====
     // المندوب بيبعت طلب من التطبيق (Neon بس، ERPNext مبيتلمسش)، والداشبورد بيعتمد = Stock Entry جديد + submit. عمره ما
     // بيلغي / يعدّل / يمسح Stock Entry: الغلط بيتصلح بحركة عكسية (تفريغ). المخزن = نفس الاسم في ERPNext بالظبط
@@ -1372,7 +1405,7 @@ export const dashboardConfig = {
       historyDays: 14, // السجل (المعتمد / المرفوض) آخر 14 يوم - the history (approved / rejected): last 14 days
     },
 
-    // ===== تطبيق "📱 فواتير المناديب" (/rep): المندوب بيعمل فاتورة بيع من الموبايل ويطبعها على طابعة حرارية =====
+    // ===== تطبيق "📱 فواتير مصنع الصفوة" (/rep): المندوب بيعمل فاتورة بيع من الموبايل ويطبعها على طابعة حرارية =====
     // الدخول: المندوب + رقم سري 4 أرقام من REP_PINS (JSON في Vercel: {"karim":"1234",...})، والكتابة في ERPNext بيوزر
     // لوحده SALES_API_KEY / SALES_API_SECRET (Sales User + Accounts User + Stock User). الفاتورة: set_warehouse = عربية
     // المندوب، update_stock = 1، السعر من priceList (السيرفر بيحسبه، مش الموبايل)، والمدفوع = Payment Entry على الفاتورة

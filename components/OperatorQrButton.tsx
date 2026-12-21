@@ -13,7 +13,7 @@ import { useIdleClose } from "@/lib/useIdleClose";
 
 const OPERATOR_URL = dashboardConfig.it.operatorUrl || "/operator";
 
-// تطبيق على الموبايل (QR + زرار يفتحه): شاشة الأوبريتر وفواتير المناديب - a phone app (QR + open button)
+// تطبيق على الموبايل (QR + زرار يفتحه): شاشة الأوبريتر و"فواتير مصنع الصفوة" - a phone app (QR + open button)
 export type QrApp = { url: string; localPath: string; title: string; subtitle: string; openLabel: string; buttonLabel: string; shortLabel: string; icon: string };
 const OPERATOR_APP: QrApp = {
   url: OPERATOR_URL,
@@ -83,14 +83,15 @@ function OperatorQrPopup({ onClose, app }: { onClose: () => void; app: QrApp }) 
   );
 }
 
-// "📱 أبلكيشن المناديب" في هيدر صفحة مبيعات المناديب - in the reps sales page header
+// تطبيق "فواتير مصنع الصفوة" (المناديب + 🏭 المصنع) في هيدر صفحة مبيعات المناديب - in the reps sales page header
+// الزرار "📱 أبلكيشن الفواتير" بنفس طول الاسم القديم عشان مساحة الهيدر - same length as the old label (header space)
 export const REP_APP: QrApp = {
   url: dashboardConfig.sales.repAppUrl || "/rep",
   localPath: "/rep",
-  title: "📱 أبلكيشن المناديب",
-  subtitle: "امسح الكود بموبايل المندوب — كل مندوب برقمه السري",
+  title: "📱 فواتير مصنع الصفوة",
+  subtitle: "امسح الكود بالموبايل — كل مندوب والمصنع برقمه السري",
   openLabel: "افتح التطبيق",
-  buttonLabel: "📱 أبلكيشن المناديب",
+  buttonLabel: "📱 أبلكيشن الفواتير",
   shortLabel: "أبلكيشن",
   icon: "📱",
 };

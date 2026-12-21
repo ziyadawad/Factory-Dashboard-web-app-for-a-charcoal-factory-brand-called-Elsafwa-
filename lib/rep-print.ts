@@ -708,7 +708,9 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   center("فاتورة رقم", 18);
   center(r.name, 22, 800, true);
   row("التاريخ", `${r.date}  ${formatTime12(r.time, true)}`, 19);
-  row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
+  // 🏭 بيع مباشر من المصنع: "المصنع" مكان المندوب والعربية - factory direct sale: "المصنع" instead of the rep and van
+  if (r.factory) row("البيع", "المصنع — بيع مباشر", 19, 400, 800);
+  else row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
   // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر)، والطويل بيكمل تحته بعرض الورقة، والعنوان تحته
   // The customer: the name on the SAME row as «العميل:» (bold, bigger); a long one continues full width below; then the address
   {
@@ -1086,12 +1088,12 @@ export async function printQrTest(paper: PaperWidth = loadPaper()): Promise<Prin
 }
 
 // فاتورة تجربة - a test receipt
-export function testReceipt(repName: string, van: string, companyName: string, thanks: string): RepReceipt {
+export function testReceipt(repName: string, van: string, companyName: string, thanks: string, factory = false): RepReceipt {
   const now = new Date();
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(now);
   return {
-    name: "TEST-0001", temporary: false, date, time, repName, van, customerName: "طباعة تجربة", customerAddress: "شارع الجمهورية — بنها",
+    name: "TEST-0001", temporary: false, date, time, repName, van, ...(factory ? { factory: true } : {}), customerName: "طباعة تجربة", customerAddress: "شارع الجمهورية — بنها",
     items: [
       { name: "ربع كيلو", qty: 10, rate: 25, amount: 250 },
       { name: "باكت 2 كيلو", qty: 2, rate: 310.5, amount: 621 },

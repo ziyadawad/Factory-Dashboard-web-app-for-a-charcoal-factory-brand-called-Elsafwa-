@@ -237,7 +237,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     return withLiveExits({ ...base, kilns }, liveExits.exits);
   }, [productionRaw, productionError, liveExits.exits, kilnOverrides, kilnLive]);
   const [operatorQrOpen, setOperatorQrOpen] = useState(false);
-  // QR تطبيق فواتير المناديب (صفحة مبيعات المناديب) - the rep invoices app QR (reps sales page)
+  // QR تطبيق "فواتير مصنع الصفوة" (صفحة مبيعات المناديب) - the invoices app QR (reps sales page)
   const [receiptQrOpen, setReceiptQrOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [repQrOpen, setRepQrOpen] = useState(false);
