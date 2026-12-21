@@ -68,6 +68,14 @@ async function add(key: string, limit: number, minutes = LOCK_MINUTES): Promise<
 // The same counter for other limits (the /prices order requests): counts one and returns the total in the window
 export const hitLimit = (key: string, limit: number, minutes: number): Promise<number> => add(key, limit, minutes);
 
+// العدد الحالي من غير ما يزود - the current count without adding one
+export async function peekLimit(key: string): Promise<number> {
+  const rows = await query(`SELECT fails FROM login_attempts WHERE key = $1 AND expires_at > now()`, [key]);
+  if (rows) return rows[0] ? Number(rows[0].fails) : 0;
+  const hit = memory.get(key);
+  return hit && hit.until > Date.now() ? hit.fails : 0;
+}
+
 export function clientIp(request: NextRequest): string {
   return ((request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown").slice(0, 64);
 }

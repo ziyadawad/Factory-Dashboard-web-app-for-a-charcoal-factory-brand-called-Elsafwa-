@@ -6,16 +6,20 @@ import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { routeForArea } from "./area-route";
 import { basketDatabaseUrl } from "./customer-store";
-import { hitLimit } from "./login-limit";
+import { hitLimit, peekLimit } from "./login-limit";
 import { lineOfRoute, orderCatalog, OTHER_LINE, type OrderProduct } from "./order-catalog";
-import { cleanPhone, ORDER_LIMITS, PHONE_RE } from "./order-rules";
+import { cleanCode, cleanPhone, CODE_ALPHABET, ORDER_LIMITS, PHONE_RE } from "./order-rules";
 
 const cfg = dashboardConfig.prices.orders;
 
-export type OrderStatus = "new" | "handled" | "cancelled";
+// اتبعت ← اتأكد ← في الطريق (مع مندوب) ← اتسلّم، أو اتلغى - sent → confirmed → on the way (with a rep) → delivered, or cancelled
+export type OrderStatus = "new" | "confirmed" | "shipping" | "delivered" | "cancelled";
+export const ORDER_STATUSES: OrderStatus[] = ["new", "confirmed", "shipping", "delivered", "cancelled"];
+export type OrderAction = Exclude<OrderStatus, "new">;
 export type OrderItem = { id: string; name: string; qty: number; price: number; total: number };
 export type OrderRequest = {
-  id: number;
+  id: number; // الداخلي - internal
+  code: string | null; // اللي العميل شايفه (الطلبات القديمة من غير) - what the customer sees (old requests have none)
   createdAt: string;
   name: string;
   phone: string;
@@ -26,8 +30,24 @@ export type OrderRequest = {
   items: OrderItem[];
   total: number;
   status: OrderStatus;
-  handledBy: string | null;
+  handledBy: string | null; // آخر تغيير: مين وإمتى - the last change: who and when
   handledAt: string | null;
+  rep: string | null; // id المندوب اللي معاه الطلب - the rep carrying it
+  reason: string | null; // سبب الإلغاء - the cancel reason
+  cancelledBy: "customer" | "dashboard" | null;
+  times: Partial<Record<OrderStatus, string>>; // إمتى وصل كل حالة - when each status was reached
+};
+// اللي العميل يشوفه بس: من غير اسم ولا موبايل ولا عنوان - what the customer may see: no name, phone or address
+export type PublicOrder = {
+  code: string;
+  createdAt: string;
+  items: { name: string; qty: number; price: number; total: number }[];
+  total: number;
+  status: OrderStatus;
+  times: Partial<Record<OrderStatus, string>>;
+  rep: string | null; // الاسم الأول بس - first name only
+  reason: string | null;
+  cancelledBy: "customer" | "dashboard" | null;
 };
 export type OrderSummary = { total: number; byLine: Record<string, number>; ids: number[] };
 
@@ -56,6 +76,19 @@ const SCHEMA = [
      handled_at timestamptz,
      source text NOT NULL DEFAULT 'prices')`,
   `CREATE INDEX IF NOT EXISTS order_requests_status ON order_requests (status, created_at DESC)`,
+  // التتبع: رقم عام عشوائي + المراحل - tracking: a random public number + the stages
+  `ALTER TABLE order_requests
+     ADD COLUMN IF NOT EXISTS code text UNIQUE,
+     ADD COLUMN IF NOT EXISTS rep text,
+     ADD COLUMN IF NOT EXISTS reason text,
+     ADD COLUMN IF NOT EXISTS cancelled_by text,
+     ADD COLUMN IF NOT EXISTS confirmed_at timestamptz,
+     ADD COLUMN IF NOT EXISTS shipped_at timestamptz,
+     ADD COLUMN IF NOT EXISTS delivered_at timestamptz,
+     ADD COLUMN IF NOT EXISTS cancelled_at timestamptz`,
+  // "اتنفذ" القديمة = اتأكد - the old "handled" = confirmed
+  `UPDATE order_requests SET status = 'confirmed', confirmed_at = coalesce(confirmed_at, handled_at) WHERE status = 'handled'`,
+  `UPDATE order_requests SET cancelled_at = handled_at, cancelled_by = 'dashboard' WHERE status = 'cancelled' AND cancelled_at IS NULL`,
 ];
 let client: NeonQueryFunction<false, false> | null = null;
 let ready: Promise<void> | null = null;
@@ -76,8 +109,19 @@ async function query(text: string, params: unknown[] = []): Promise<Record<strin
 const LINES = dashboardConfig.customers.routes.map((r) => r.name);
 const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : null);
 const knownLine = (v: unknown) => (LINES.includes(String(v)) ? String(v) : OTHER_LINE);
+const timesOf = (r: Record<string, unknown>): Partial<Record<OrderStatus, string>> => {
+  const t: Partial<Record<OrderStatus, string>> = { new: iso(r.created_at)! };
+  for (const [s, col] of [["confirmed", "confirmed_at"], ["shipping", "shipped_at"], ["delivered", "delivered_at"], ["cancelled", "cancelled_at"]] as const) {
+    const v = iso(r[col]);
+    if (v) t[s] = v;
+  }
+  return t;
+};
+const cancelledByOf = (v: unknown) => (v === "customer" || v === "dashboard" ? v : null);
+const statusOf = (v: unknown): OrderStatus => (ORDER_STATUSES.includes(v as OrderStatus) ? (v as OrderStatus) : "confirmed");
 const fromRow = (r: Record<string, unknown>): OrderRequest => ({
   id: Number(r.id),
+  code: r.code ? String(r.code) : null,
   createdAt: iso(r.created_at)!,
   name: String(r.name),
   phone: String(r.phone),
@@ -87,10 +131,34 @@ const fromRow = (r: Record<string, unknown>): OrderRequest => ({
   notes: String(r.notes ?? ""),
   items: (typeof r.items === "string" ? JSON.parse(r.items) : r.items) as OrderItem[],
   total: Number(r.total),
-  status: r.status as OrderStatus,
+  status: statusOf(r.status),
   handledBy: r.handled_by ? String(r.handled_by) : null,
   handledAt: iso(r.handled_at),
+  rep: r.rep ? String(r.rep) : null,
+  reason: r.reason ? String(r.reason) : null,
+  cancelledBy: cancelledByOf(r.cancelled_by),
+  times: timesOf(r),
 });
+const REPS = dashboardConfig.sales.reps;
+const firstName = (repId: string | null) => (REPS.find((x) => x.id === repId)?.name ?? "").trim().split(/\s+/)[0] || null;
+const toPublic = (r: Record<string, unknown>): PublicOrder => {
+  const o = fromRow(r);
+  return {
+    code: o.code ?? "",
+    createdAt: o.createdAt,
+    items: o.items.map(({ name, qty, price, total }) => ({ name, qty, price, total })),
+    total: o.total,
+    status: o.status,
+    times: o.times,
+    rep: o.status === "shipping" || o.status === "delivered" ? firstName(o.rep) : null,
+    reason: o.status === "cancelled" ? o.reason : null,
+    cancelledBy: o.cancelledBy,
+  };
+};
+function randomCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  return "SF-" + Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+}
 
 // نص عادي بس: من غير علامات HTML ولا رموز تحكم، بمسافات عادية - plain text only: no HTML marks or control characters
 const plain = (v: unknown) =>
@@ -122,7 +190,7 @@ function readItems(raw: unknown): { id: string; qty: number }[] {
   });
 }
 
-export async function createOrderRequest(body: Record<string, unknown>, ip: string): Promise<{ id: number; total: number }> {
+export async function createOrderRequest(body: Record<string, unknown>, ip: string): Promise<{ code: string; total: number }> {
   // خانة مستخبية: البني آدم مش بيشوفها - the hidden field: people never see it
   if (plain(body[ORDER_LIMITS.trap])) throw new OrderError("الطلب ما اتبعتش — كلمنا على الأرقام اللي فوق");
   const name = field(body.name, "الاسم", 2, ORDER_LIMITS.name);
@@ -154,21 +222,29 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
 
   // نفس الطلب اتبعت تاني (النت قطع) = نفس الرقم، ومش بيتعد في الحد - the same order re-sent (network drop) = the same number, not counted
   if (key) {
-    const [again] = await query(`SELECT id, total FROM order_requests WHERE client_key = $1`, [key]);
-    if (again) return { id: Number(again.id), total: Number(again.total) };
+    const [again] = await query(`SELECT code, total FROM order_requests WHERE client_key = $1`, [key]);
+    if (again) return { code: String(again.code), total: Number(again.total) };
   }
   if ((await hitLimit(`order:${ip}`, cfg.perHour, 60)) > cfg.perHour) {
     throw new OrderError("بعتّ طلبات كتير — استنى ساعة أو كلمنا على الأرقام اللي فوق", 429);
   }
   const line = lineOfRoute(routeForArea(area, ""));
-  const [row] = await query(
-    `INSERT INTO order_requests (client_key, name, phone, address, area, line, notes, items, total)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-     ON CONFLICT (client_key) DO UPDATE SET client_key = excluded.client_key
-     RETURNING id, total`,
-    [key, name, phone, address, area, line, notes, JSON.stringify(items), total]
-  );
-  return { id: Number(row.id), total: Number(row.total) };
+  // الرقم العشوائي اتكرر (نادر جدا): رقم تاني - the random number already exists (very rare): another one
+  for (let tries = 0; ; tries++) {
+    try {
+      const [row] = await query(
+        `INSERT INTO order_requests (client_key, name, phone, address, area, line, notes, items, total, code)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+         ON CONFLICT (client_key) DO UPDATE SET client_key = excluded.client_key
+         RETURNING code, total`,
+        [key, name, phone, address, area, line, notes, JSON.stringify(items), total, randomCode()]
+      );
+      return { code: String(row.code), total: Number(row.total) };
+    } catch (error) {
+      const dup = (error as { code?: string }).code === "23505" && /code/.test(String((error as { constraint?: string }).constraint ?? ""));
+      if (!dup || tries >= 4) throw error;
+    }
+  }
 }
 
 // ===== الداشبورد - the dashboard =====
@@ -180,16 +256,79 @@ export async function orderSummary(): Promise<OrderSummary> {
 }
 const LIST_MAX = 300;
 export async function orderList(filter: string): Promise<{ requests: OrderRequest[]; more: boolean }> {
-  const status = filter === "all" ? null : filter === "handled" ? "handled" : "new";
+  const status = filter === "handled" ? "confirmed" : ORDER_STATUSES.includes(filter as OrderStatus) ? filter : null;
   const rows = await query(`SELECT * FROM order_requests WHERE $1::text IS NULL OR status = $1 ORDER BY created_at DESC LIMIT ${LIST_MAX + 1}`, [status]);
   return { requests: rows.slice(0, LIST_MAX).map(fromRow), more: rows.length > LIST_MAX };
 }
-// "اتنفذ" للجديد بس، والإلغاء للجديد أو اللي اتنفذ. مفيش مسح - handled: from new only; cancelled: from new or handled. Never deleted
-export async function decideOrder(idRaw: unknown, status: "handled" | "cancelled", by: string): Promise<OrderRequest> {
+
+// الحالة الجاية ← الحالات اللي ينفع تيجي منها. مفيش رجوع لورا ومفيش مسح
+// The next status ← the statuses it may come from. No going back, nothing is deleted
+const FROM: Record<OrderAction, OrderStatus[]> = {
+  confirmed: ["new"],
+  shipping: ["new", "confirmed"],
+  delivered: ["new", "confirmed", "shipping"],
+  cancelled: ["new", "confirmed", "shipping"],
+};
+const REASON_MAX = 200;
+export async function decideOrder(idRaw: unknown, action: OrderAction, by: string, extra: { rep?: unknown; reason?: unknown } = {}): Promise<OrderRequest> {
   const id = Number(idRaw);
   if (!Number.isSafeInteger(id) || id < 1) throw new OrderError("طلب غلط");
-  const from = status === "handled" ? ["new"] : ["new", "handled"];
-  const [row] = await query(`UPDATE order_requests SET status = $2, handled_by = $3, handled_at = now() WHERE id = $1 AND status = ANY($4::text[]) RETURNING *`, [id, status, by, from]);
-  if (!row) throw new OrderError("الطلب ده اتقفل قبل كده", 409);
+  if (!FROM[action]) throw new OrderError("طلب غلط");
+  let rep: string | null = null;
+  if (action === "shipping") {
+    rep = typeof extra.rep === "string" && REPS.some((r) => r.id === extra.rep) ? extra.rep : null;
+    if (!rep) throw new OrderError("اختار المندوب");
+  }
+  const reason = action === "cancelled" ? field(extra.reason, "السبب", 0, REASON_MAX) || null : null;
+  const [row] = await query(
+    `UPDATE order_requests SET status = $2, handled_by = $3, handled_at = now(),
+       confirmed_at = CASE WHEN $2 IN ('confirmed', 'shipping', 'delivered') THEN coalesce(confirmed_at, now()) ELSE confirmed_at END,
+       shipped_at = CASE WHEN $2 = 'shipping' THEN now() ELSE shipped_at END,
+       delivered_at = CASE WHEN $2 = 'delivered' THEN now() ELSE delivered_at END,
+       cancelled_at = CASE WHEN $2 = 'cancelled' THEN now() ELSE cancelled_at END,
+       cancelled_by = CASE WHEN $2 = 'cancelled' THEN 'dashboard' ELSE cancelled_by END,
+       rep = coalesce($5, rep),
+       reason = CASE WHEN $2 = 'cancelled' THEN $6 ELSE reason END
+     WHERE id = $1 AND status = ANY($4::text[]) RETURNING *`,
+    [id, action, by, FROM[action], rep, reason]
+  );
+  if (!row) throw new OrderError("الطلب ده اتغيرت حالته قبل كده — حدّث القايمة", 409);
   return fromRow(row);
+}
+
+// ===== التتبع العام (موبايل + رقم الطلب مع بعض بس) - public tracking (the phone + the order number together only) =====
+const NOT_FOUND = "مش لاقيين طلب بالبيانات دي — راجع رقم الموبايل ورقم الطلب";
+const TRACK_PER_10MIN = 60; // كل الطلبات من IP واحد - every lookup from one IP
+const MISSES_PER_30MIN = 10; // المحاولات الغلط من IP واحد - wrong pairs from one IP
+async function guard(ip: string, phoneRaw: unknown, codeRaw: unknown): Promise<{ phone: string; code: string }> {
+  if ((await hitLimit(`track:${ip}`, TRACK_PER_10MIN, 10)) > TRACK_PER_10MIN || (await peekLimit(`trackmiss:${ip}`)) >= MISSES_PER_30MIN) {
+    throw new OrderError("محاولات كتير — استنى شوية أو كلمنا على الأرقام اللي فوق", 429);
+  }
+  const phone = cleanPhone(typeof phoneRaw === "string" ? phoneRaw : "");
+  const code = cleanCode(typeof codeRaw === "string" ? codeRaw : "");
+  if (!PHONE_RE.test(phone) || !code) return miss(ip);
+  return { phone, code };
+}
+// نفس الرد لأي غلط (رقم مش موجود، موبايل مش بتاعه، شكل غلط) فمحدش يعرف إيه اللي غلط - the same reply for any mismatch
+async function miss(ip: string): Promise<never> {
+  await hitLimit(`trackmiss:${ip}`, MISSES_PER_30MIN, 30);
+  throw new OrderError(NOT_FOUND, 404);
+}
+export async function trackOrder(phoneRaw: unknown, codeRaw: unknown, ip: string): Promise<PublicOrder> {
+  const { phone, code } = await guard(ip, phoneRaw, codeRaw);
+  const [row] = await query(`SELECT * FROM order_requests WHERE code = $1 AND phone = $2`, [code, phone]);
+  return row ? toPublic(row) : miss(ip);
+}
+// العميل يلغي بس وهو لسه "اتبعت" - the customer may cancel only while it is still "sent"
+export async function cancelByCustomer(phoneRaw: unknown, codeRaw: unknown, ip: string): Promise<PublicOrder> {
+  const { phone, code } = await guard(ip, phoneRaw, codeRaw);
+  const [row] = await query(
+    `UPDATE order_requests SET status = 'cancelled', cancelled_by = 'customer', cancelled_at = now(), handled_by = 'العميل', handled_at = now()
+     WHERE code = $1 AND phone = $2 AND status = 'new' RETURNING *`,
+    [code, phone]
+  );
+  if (row) return toPublic(row);
+  const [now] = await query(`SELECT * FROM order_requests WHERE code = $1 AND phone = $2`, [code, phone]);
+  if (!now) return miss(ip);
+  throw new OrderError(now.status === "cancelled" ? "الطلب ده اتلغى خلاص" : "الطلب اتأكد خلاص ومينفعش يتلغي من هنا — كلمنا على الأرقام اللي فوق", 409, { order: toPublic(now) });
 }

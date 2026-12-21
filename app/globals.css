@@ -2434,7 +2434,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   justify-content: center;
 }
 /* 📞 أرقامنا فوق /prices، ثابتة مع السكرول - our numbers on top of /prices, sticky while scrolling */
-.pr-top { position: sticky; z-index: 20; top: calc(-1 * max(20px, env(safe-area-inset-top))); display: flex; justify-content: center; gap: clamp(5px, 1.6vw, 10px);
+.pr-top { position: sticky; z-index: 20; top: calc(-1 * max(20px, env(safe-area-inset-top))); display: flex; flex-wrap: wrap; justify-content: center; row-gap: 8px; gap: clamp(5px, 1.6vw, 10px);
   margin: calc(-1 * max(20px, env(safe-area-inset-top))) -16px 14px; padding: max(8px, env(safe-area-inset-top)) 12px 8px;
   background: rgba(9, 12, 19, 0.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255, 138, 31, 0.28); }
 .pr-chip { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 0 clamp(6px, 1.9vw, 16px); border-radius: 9999px; white-space: nowrap;
@@ -2487,6 +2487,51 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-sent { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0 10px; text-align: center; font-size: 19px; font-weight: 800; }
 .pr-sent b { font-size: 28px; color: #ff9d42; }
 @media (prefers-reduced-motion: reduce) { .pr-bar, .pr-sheet { animation: none; } }
+
+/* 🛒 "اطلب / تابع طلبك": سطر لوحده تحت الأرقام على الموبايل، وجنبهم على الشاشة العريضة
+   The entry chip: its own row under the numbers on phones, next to them on wide screens */
+.pr-chip-order { flex: 1 1 100%; max-width: 420px; background: linear-gradient(135deg, rgba(255, 166, 77, 0.28), rgba(255, 138, 31, 0.2)); border: 1px solid #ff8a1f; }
+@media (min-width: 640px) { .pr-chip-order { flex: 0 0 auto; } }
+.pr-chip-cancel { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(248, 113, 113, 0.6); color: #fecaca; }
+.pr-chip:disabled { opacity: 0.6; }
+/* الشاشة الكاملة بتابين - the full-screen two-tab sheet */
+.pr-full-back { align-items: stretch !important; padding: 0 !important; }
+.pr-full { display: flex; flex-direction: column; max-width: 640px; height: 100%; max-height: none !important; padding: 0 !important; border-radius: 0 !important; border: 0 !important; }
+@media (min-width: 700px) { .pr-full { border-inline: 1px solid rgba(255, 138, 31, 0.4) !important; } }
+.pr-full-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 12px 10px; background: #121826; border-bottom: 1px solid rgba(255, 138, 31, 0.3); }
+.pr-tabs { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 16px; background: rgba(0, 0, 0, 0.35); }
+.pr-tabs button { min-height: 44px; border-radius: 12px; font-size: 17px; font-weight: 900; color: #d1d5db; }
+.pr-tabs button[aria-selected="true"] { color: #1a0d00; background: linear-gradient(135deg, #ffa64d, #ff8a1f); }
+.pr-full-body { flex: 1; padding: 14px 14px max(20px, env(safe-area-inset-bottom)); }
+.pr-full-body form { display: flex; flex-direction: column; gap: 12px; }
+.pr-empty-cart { display: flex; flex-direction: column; gap: 6px; padding: 40px 10px; text-align: center; font-size: 17px; font-weight: 800; color: #d1d5db; }
+.pr-empty-cart p:first-child { font-size: 24px; color: #fdba74; }
+.pr-muted { font-size: 14px; font-weight: 700; color: #9ca3af; }
+.pr-track { display: flex; flex-direction: column; gap: 14px; }
+.pr-fresh { padding: 12px 14px; border-radius: 16px; font-size: 17px; font-weight: 800; line-height: 1.7; background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(74, 222, 128, 0.55); color: #bbf7d0; }
+.pr-fresh b { color: #fff; font-size: 19px; }
+.pr-ocard { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 20px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }
+.pr-ocard-new { border-color: #ff8a1f; box-shadow: 0 0 18px rgba(255, 122, 0, 0.25); }
+.pr-ocard-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.pr-ocard-head b { font-size: 21px; font-weight: 900; color: #ff9d42; }
+.pr-steps { display: flex; flex-direction: column; gap: 2px; padding-inline-start: 6px; }
+.pr-steps li { position: relative; display: flex; flex-direction: column; padding: 4px 18px 6px 0; border-inline-start: 2px solid rgba(255, 255, 255, 0.14); font-size: 16px; font-weight: 800; line-height: 1.6; }
+.pr-steps li::before { content: ""; position: absolute; inset-inline-start: -7px; top: 11px; width: 12px; height: 12px; border-radius: 9999px; background: #374151; }
+.pr-steps small { font-size: 13px; font-weight: 700; color: #9ca3af; }
+.pr-step-done { color: #e5e7eb; border-color: #22c55e !important; }
+.pr-step-done::before { background: #22c55e !important; }
+.pr-step-now { color: #fff; border-color: #ff8a1f !important; }
+.pr-step-now::before { background: #ff8a1f !important; box-shadow: 0 0 0 4px rgba(255, 138, 31, 0.25); }
+.pr-step-todo { color: #6b7280; }
+.pr-step-cancel { color: #fca5a5; border-color: #ef4444 !important; }
+.pr-step-cancel::before { background: #ef4444 !important; }
+.pr-ocard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pr-ocard-actions > * { flex: 1 1 auto; }
+.pr-confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(248, 113, 113, 0.5); font-size: 16px; font-weight: 800; }
+.pr-confirm div { display: flex; gap: 8px; }
+.pr-confirm div > * { flex: 1; }
+.pr-track-form { margin-top: 6px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.pr-track-form h3 { font-size: 19px; font-weight: 900; color: #fdba74; }
 
 /* ساعة الهيدر: عرض ثابت (نفس المكان في كل الصفحات) - the header clock: fixed width (same spot on every page) */
 .hdr-clock { width: 180px; }

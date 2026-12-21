@@ -1,22 +1,56 @@
 "use client";
 
-// 🛒 الطلب من صفحة الأسعار: عداد على كل منتج، شريط تحت بالإجمالي، وفورم "اطلب". الأسعار هنا للعرض بس: السيرفر بيحسبها تاني.
+// 🛒 الطلب من صفحة الأسعار: عداد على كل منتج، شريط تحت بالإجمالي، وشاشة كاملة بتابين: "🛒 اطلب" (الفورم) و"📦 طلباتي"
+// (التتبع: الطلبات المحفوظة على الموبايل ده، أو موبايل + رقم الطلب من أي موبايل). الأسعار هنا للعرض بس: السيرفر بيحسبها تاني.
 // مفيش أي import من config هنا عشان ملف الإعدادات ميتبعتش للمتصفح (كل حاجة جاية props)
-// Ordering from the prices page: a counter per product, a bottom bar with the total, and the order form. Prices here are
+// Ordering from the prices page: a counter per product, a bottom bar with the total, and a full-screen sheet with two tabs:
+// "order" (the form) and "my orders" (tracking: the ones saved on this phone, or phone + order number from any phone). Prices here are
 // for display only: the server works them out again. Nothing is imported from config, so the settings file is not sent to
 // the browser (everything comes as props)
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { cleanPhone, digitsOnly, ORDER_LIMITS, PHONE_RE } from "@/lib/order-rules";
+import { cleanCode, cleanPhone, digitsOnly, ORDER_LIMITS, PHONE_RE } from "@/lib/order-rules";
+import type { OrderStatus, PublicOrder } from "@/lib/order-requests";
 
 type Product = { id: string; name: string; price: number };
 type AreaGroup = { line: string; areas: string[] };
-type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void };
+type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void; open: (tab?: Tab) => void };
+type Tab = "order" | "track";
+export type Contact = { display: string; tel: string; waNumber: string; call: boolean; whatsapp: boolean };
 
 const CartContext = createContext<Cart | null>(null);
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const clamp = (n: number) => Math.min(ORDER_LIMITS.qty, Math.max(0, Math.trunc(n) || 0));
 const SAVED_KEY = "elsafwa:order-contact";
 const OTHER = "__other__";
+const MINE_KEY = "elsafwa:my-orders"; // [{ code, phone }] الأحدث الأول - newest first
+const MINE_MAX = 20;
+type Mine = { code: string; phone: string };
+function readMine(): Mine[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((m): m is Mine => typeof m?.code === "string" && typeof m?.phone === "string" && !!cleanCode(m.code) && PHONE_RE.test(m.phone)) : [];
+  } catch {
+    return [];
+  }
+}
+function saveMine(entry: Mine): Mine[] {
+  const list = [entry, ...readMine().filter((m) => m.code !== entry.code)].slice(0, MINE_MAX);
+  try {
+    localStorage.setItem(MINE_KEY, JSON.stringify(list));
+  } catch {}
+  return list;
+}
+
+// "🛒 اطلب / تابع طلبك" فوق جنب أرقامنا - the entry chip on top next to our numbers
+export function OrderEntry() {
+  const cart = useContext(CartContext);
+  if (!cart) return null;
+  return (
+    <button type="button" className="pr-chip pr-chip-order" onClick={() => cart.open()}>
+      <span aria-hidden>🛒</span> اطلب / تابع طلبك
+    </button>
+  );
+}
 
 // [ − ] [ العدد ] [ + ]: العدد بيتكتب كمان (عربي أو إنجليزي) - the count can also be typed (Arabic or Latin digits)
 export function QtyStepper({ id, name }: { id: string; name: string }) {
@@ -45,10 +79,11 @@ export function QtyStepper({ id, name }: { id: string; name: string }) {
   );
 }
 
-export default function OrderCart({ products, areas, children }: { products: Product[]; areas: AreaGroup[]; children: ReactNode }) {
+export default function OrderCart({ products, areas, contacts, children }: { products: Product[]; areas: AreaGroup[]; contacts: Contact[]; children: ReactNode }) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [newPrices, setNewPrices] = useState<Record<string, number>>({}); // أسعار اتغيرت بعد فتح الصفحة - prices that changed since the page opened
-  const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState<Tab | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null); // الطلب اللي لسه اتبعت - the order just sent
   const set = useCallback((id: string, n: number) => {
     setQty((q) => {
       const next = { ...q };
@@ -57,7 +92,10 @@ export default function OrderCart({ products, areas, children }: { products: Pro
       return next;
     });
   }, []);
-  const cart = useMemo(() => ({ qty, set }), [qty, set]);
+  const hasItems = Object.keys(qty).length > 0;
+  // من غير أصناف ومعاه طلبات محفوظة = يفتح على "طلباتي" - no items but saved orders = opens on "my orders"
+  const open = useCallback((tab?: Tab) => setSheet(tab ?? (hasItems || readMine().length === 0 ? "order" : "track")), [hasItems]);
+  const cart = useMemo(() => ({ qty, set, open }), [qty, set, open]);
   const lines = products
     .filter((p) => qty[p.id])
     .map((p) => {
@@ -82,13 +120,32 @@ export default function OrderCart({ products, areas, children }: { products: Pro
                 الإجمالي <b className="font-numbers">{money(total)}</b> ج.م
               </span>
             </p>
-            <button type="button" className="pr-order-btn" onClick={() => setOpen(true)}>
-              اطلب
+            <button type="button" className="pr-order-btn" onClick={() => open("order")}>
+              🛒 اطلب
             </button>
           </div>
         </>
       )}
-      {open && <OrderSheet lines={lines} total={total} areas={areas} onClose={() => setOpen(false)} onPrices={setNewPrices} onSent={() => setQty({})} />}
+      {sheet && (
+        <FullSheet tab={sheet} onTab={setSheet} onClose={() => (setSheet(null), setFresh(null))}>
+          {sheet === "order" ? (
+            <OrderForm
+              lines={lines}
+              total={total}
+              areas={areas}
+              onPrices={setNewPrices}
+              onSent={(code, phone) => {
+                saveMine({ code, phone });
+                setQty({});
+                setFresh(code);
+                setSheet("track");
+              }}
+            />
+          ) : (
+            <TrackTab fresh={fresh} contacts={contacts} />
+          )}
+        </FullSheet>
+      )}
     </CartContext.Provider>
   );
 }
@@ -104,44 +161,19 @@ function newKey(): string {
   }
 }
 
-function OrderSheet({ lines, total, areas, onClose, onPrices, onSent }: { lines: Line[]; total: number; areas: AreaGroup[]; onClose: () => void; onPrices: (p: Record<string, number>) => void; onSent: () => void }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
-  const [area, setArea] = useState("");
-  const [other, setOther] = useState("");
-  const [notes, setNotes] = useState("");
-  const [trap, setTrap] = useState("");
-  const [errors, setErrors] = useState<Partial<Record<Fields, string>>>({});
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<number | null>(null);
-  // نفس المفتاح طول ما الطلب نفسه متغيرش: الإعادة بعد ما النت يقطع مش بتعمل طلب تاني - same key while the order is
-  // unchanged, so a retry after a dropped connection never creates a second order
-  const attempt = useRef({ content: "", key: "" });
+// الشاشة الكاملة: تابين، Escape بيقفل، والتركيز جواها ويرجع مكانه - the full-screen sheet: two tabs; Escape closes;
+// focus stays inside and returns afterwards
+function FullSheet({ tab, onTab, onClose, children }: { tab: Tab; onTab: (t: Tab) => void; onClose: () => void; children: ReactNode }) {
   const card = useRef<HTMLDivElement>(null);
-  const busyRef = useRef(false);
-
-  // بيانات آخر مرة - last time's details
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "{}");
-      if (typeof saved.name === "string") setName(saved.name);
-      if (typeof saved.phone === "string") setPhone(saved.phone);
-      if (typeof saved.address === "string") setAddress(saved.address);
-    } catch {}
-  }, []);
-
-  // Escape بيقفل، والتركيز جوه الفورم ويرجع مكانه - Escape closes; focus stays inside and returns afterwards
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     card.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) return close.current();
+      if (e.key === "Escape" && !document.querySelector(".pr-sheet [data-busy='1']")) return close.current();
       if (e.key !== "Tab" || !card.current) return;
-      const all = Array.from(card.current.querySelectorAll<HTMLElement>("button, input:not([tabindex='-1']), select, textarea")).filter((el) => !el.hasAttribute("disabled"));
+      const all = Array.from(card.current.querySelectorAll<HTMLElement>("a[href], button, input:not([tabindex='-1']), select, textarea")).filter((el) => !el.hasAttribute("disabled"));
       const [first, last] = [all[0], all[all.length - 1]];
       if (!first) return;
       const at = document.activeElement;
@@ -156,9 +188,58 @@ function OrderSheet({ lines, total, areas, onClose, onPrices, onSent }: { lines:
       before?.focus?.();
     };
   }, []);
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "order", label: "🛒 اطلب" },
+    { id: "track", label: "📦 طلباتي" },
+  ];
+  return (
+    <div className="pr-sheet-back pr-full-back">
+      <div ref={card} tabIndex={-1} className="pr-sheet pr-full" role="dialog" aria-modal="true" aria-label="الطلبات">
+        <div className="pr-full-head">
+          <div className="pr-tabs" role="tablist" aria-label="الطلبات">
+            {tabs.map((x) => (
+              <button key={x.id} type="button" role="tab" id={`pr-tab-${x.id}`} aria-selected={tab === x.id} aria-controls="pr-tabpanel" onClick={() => onTab(x.id)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="pr-sheet-x">
+            ✕
+          </button>
+        </div>
+        <div id="pr-tabpanel" role="tabpanel" aria-labelledby={`pr-tab-${tab}`} className="pr-full-body">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; total: number; areas: AreaGroup[]; onPrices: (p: Record<string, number>) => void; onSent: (code: string, phone: string) => void }) {
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [area, setArea] = useState("");
+  const [other, setOther] = useState("");
+  const [notes, setNotes] = useState("");
+  const [trap, setTrap] = useState("");
+  const [errors, setErrors] = useState<Partial<Record<Fields, string>>>({});
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  // نفس المفتاح طول ما الطلب نفسه متغيرش: الإعادة بعد ما النت يقطع مش بتعمل طلب تاني - same key while the order is
+  // unchanged, so a retry after a dropped connection never creates a second order
+  const attempt = useRef({ content: "", key: "" });
+  const busyRef = useRef(false);
+
+  // بيانات آخر مرة - last time's details
   useEffect(() => {
-    if (sent !== null) card.current?.focus();
-  }, [sent]);
+    try {
+      const saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "{}");
+      if (typeof saved.name === "string") setName(saved.name);
+      if (typeof saved.phone === "string") setPhone(saved.phone);
+      if (typeof saved.address === "string") setAddress(saved.address);
+    } catch {}
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -196,8 +277,7 @@ function OrderSheet({ lines, total, areas, onClose, onPrices, onSent }: { lines:
       try {
         localStorage.setItem(SAVED_KEY, JSON.stringify({ name: order.name, phone: order.phone, address: order.address }));
       } catch {}
-      setSent(Number(out.id));
-      onSent();
+      onSent(String(out.code), order.phone);
     } catch {
       setMessage("مفيش نت — جرب تاني (الطلب مش هيتكرر)");
     } finally {
@@ -214,27 +294,18 @@ function OrderSheet({ lines, total, areas, onClose, onPrices, onSent }: { lines:
       </span>
     );
 
+  if (!lines.length)
+    return (
+      <div className="pr-empty-cart">
+        <p>🛒 السلة فاضية</p>
+        <p>اختار الكميات من الصفحة بالـ + وبعدين ارجع هنا</p>
+      </div>
+    );
+
   return (
-    <div className="pr-sheet-back" onClick={() => !busy && onClose()}>
-      <div ref={card} tabIndex={-1} className="pr-sheet" role="dialog" aria-modal="true" aria-labelledby="order-title" onClick={(e) => e.stopPropagation()}>
-        {sent !== null ? (
-          <div className="pr-sent" role="status">
-            <h2 id="order-title">✅ طلبك وصل — هنكلمك قريب</h2>
-            <p>
-              رقم الطلب <b className="font-numbers" dir="ltr">#{sent}</b>
-            </p>
-            <button type="button" className="pr-order-btn" onClick={onClose}>
-              تمام
-            </button>
-          </div>
-        ) : (
+    <div data-busy={busy ? "1" : "0"}>
           <form onSubmit={submit} noValidate>
-            <div className="pr-sheet-head">
-              <h2 id="order-title">🛒 طلبك</h2>
-              <button type="button" onClick={onClose} disabled={busy} aria-label="إغلاق" className="pr-sheet-x">
-                ✕
-              </button>
-            </div>
+            <h2 id="order-title">🛒 طلبك</h2>
             <ul className="pr-sum">
               {lines.map((l) => (
                 <li key={l.id}>
@@ -310,8 +381,219 @@ function OrderSheet({ lines, total, areas, onClose, onPrices, onSent }: { lines:
               {busy ? "جاري الإرسال…" : "إرسال الطلب"}
             </button>
           </form>
+    </div>
+  );
+}
+
+// ===== 📦 طلباتي - my orders =====
+const STEPS: { id: Exclude<OrderStatus, "cancelled">; label: string }[] = [
+  { id: "new", label: "📝 اتبعت" },
+  { id: "confirmed", label: "✅ اتأكد (اتواصلنا معاك)" },
+  { id: "shipping", label: "🚚 في الطريق مع المندوب" },
+  { id: "delivered", label: "📦 اتسلّم" },
+];
+const when = (iso: string) =>
+  new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
+type Found = { mine: Mine; order: PublicOrder | null; error: string | null };
+
+async function lookup(m: Mine): Promise<{ order: PublicOrder | null; error: string | null }> {
+  try {
+    const res = await fetch(`/api/order-requests/track?${new URLSearchParams({ phone: m.phone, order: m.code })}`, { cache: "no-store" });
+    const out = await res.json().catch(() => ({}));
+    return res.ok ? { order: out.order as PublicOrder, error: null } : { order: null, error: String(out.error ?? "مش قادرين نجيب الطلب دلوقتي") };
+  } catch {
+    return { order: null, error: "مفيش نت — جرب تاني" };
+  }
+}
+
+function TrackTab({ fresh, contacts }: { fresh: string | null; contacts: Contact[] }) {
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // الطلبات المحفوظة على الموبايل ده، وبتتحدث كل دقيقة والصفحة ظاهرة - the saved orders, refreshed every minute while visible
+  const refresh = useCallback(async () => {
+    const mine = readMine();
+    const results = await Promise.all(mine.map(async (m) => ({ mine: m, ...(await lookup(m)) })));
+    setFound(results);
+  }, []);
+  useEffect(() => {
+    refresh();
+    const id = window.setInterval(() => document.visibilityState === "visible" && refresh(), 60_000);
+    return () => window.clearInterval(id);
+  }, [refresh]);
+
+  const search = async (e: FormEvent) => {
+    e.preventDefault();
+    const m = { phone: cleanPhone(phone), code: cleanCode(code) };
+    if (!PHONE_RE.test(m.phone) || !m.code) return setFormError("اكتب رقم الموبايل (11 رقم) ورقم الطلب (زي \u2066SF-7K3Q9\u2069)");
+    setBusy(true);
+    setFormError("");
+    const r = await lookup(m);
+    setBusy(false);
+    if (!r.order) return setFormError(r.error ?? "");
+    saveMine(m);
+    setPhone("");
+    setCode("");
+    setFound((list) => [{ mine: m, ...r }, ...(list ?? []).filter((x) => x.mine.code !== m.code)]);
+  };
+
+  const update = (code: string, order: PublicOrder) => setFound((list) => (list ?? []).map((x) => (x.mine.code === code ? { ...x, order, error: null } : x)));
+
+  return (
+    <div className="pr-track">
+      {fresh && (
+        <p className="pr-fresh" role="status">
+          ✅ طلبك وصل — هنكلمك قريب. رقم الطلب <b className="font-numbers" dir="ltr">{fresh}</b>
+        </p>
+      )}
+      {found === null && <p className="pr-muted">جاري التحميل…</p>}
+      {found?.length === 0 && <p className="pr-muted">مفيش طلبات محفوظة على الموبايل ده</p>}
+      {found?.map((f) =>
+        f.order ? (
+          <OrderCard key={f.mine.code} mine={f.mine} order={f.order} contacts={contacts} highlight={f.mine.code === fresh} onChange={(o) => update(f.mine.code, o)} />
+        ) : (
+          <div key={f.mine.code} className="pr-ocard">
+            <p>
+              <b className="font-numbers" dir="ltr">{f.mine.code}</b>
+            </p>
+            <p className="pr-err">{f.error}</p>
+          </div>
+        )
+      )}
+
+      <form onSubmit={search} noValidate className="pr-track-form">
+        <h3>🔎 تابع طلب من موبايل تاني</h3>
+        <label className="pr-field">
+          رقم الموبايل *
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" dir="ltr" maxLength={20} placeholder="01xxxxxxxxx" autoComplete="tel" />
+        </label>
+        <label className="pr-field">
+          رقم الطلب *
+          <input value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" maxLength={12} placeholder="SF-7K3Q9" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+        </label>
+        {formError && (
+          <p className="pr-err pr-err-box" role="alert">
+            {formError}
+          </p>
+        )}
+        <button type="submit" className="pr-order-btn pr-send" disabled={busy}>
+          {busy ? "بندوّر…" : "تابع الطلب"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function OrderCard({ mine, order, contacts, highlight, onChange }: { mine: Mine; order: PublicOrder; contacts: Contact[]; highlight: boolean; onChange: (o: PublicOrder) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const call = contacts.find((c) => c.call);
+  const wa = contacts.find((c) => c.whatsapp);
+  const cancelled = order.status === "cancelled";
+  const reached = cancelled ? STEPS.filter((s) => order.times[s.id]).length : STEPS.findIndex((s) => s.id === order.status) + 1;
+
+  const cancel = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/order-requests/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: mine.phone, order: mine.code }) });
+      const out = await res.json().catch(() => ({}));
+      if (out.order) onChange(out.order as PublicOrder);
+      if (!res.ok) setError(String(out.error ?? "الطلب ما اتلغاش — جرب تاني"));
+      else setAsking(false);
+    } catch {
+      setError("مفيش نت — جرب تاني");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className={`pr-ocard${highlight ? " pr-ocard-new" : ""}`} aria-label={`طلب ${order.code}`}>
+      <div className="pr-ocard-head">
+        <b className="font-numbers" dir="ltr">{order.code}</b>
+        <span className="pr-muted">{when(order.createdAt)}</span>
+      </div>
+      <ul className="pr-sum">
+        {order.items.map((i, k) => (
+          <li key={k}>
+            <span>
+              {i.name}{" "}
+              <small className="font-numbers" dir="ltr">
+                {money(i.qty)} × {money(i.price)}
+              </small>
+            </span>
+            <b className="font-numbers">{money(i.total)}</b>
+          </li>
+        ))}
+        <li className="pr-sum-total">
+          <span>الإجمالي</span>
+          <b>
+            <span className="font-numbers">{money(order.total)}</span> ج.م
+          </b>
+        </li>
+      </ul>
+      <ol className="pr-steps" aria-label="حالة الطلب">
+        {STEPS.map((s, k) => {
+          const done = k < reached;
+          const current = !cancelled && k === reached - 1;
+          return (
+            <li key={s.id} className={done ? (current ? "pr-step-now" : "pr-step-done") : "pr-step-todo"} aria-current={current ? "step" : undefined}>
+              <span>
+                {s.label}
+                {s.id === "shipping" && order.rep && done ? ` ${order.rep}` : ""}
+              </span>
+              {done && order.times[s.id] && <small>{when(order.times[s.id]!)}</small>}
+            </li>
+          );
+        })}
+        {cancelled && (
+          <li className="pr-step-cancel" aria-current="step">
+            <span>❌ اتلغى{order.cancelledBy === "customer" ? " (انت لغيته)" : ""}</span>
+            {order.reason && <small>السبب: {order.reason}</small>}
+            {order.times.cancelled && <small>{when(order.times.cancelled)}</small>}
+          </li>
+        )}
+      </ol>
+      <div className="pr-ocard-actions">
+        {call && (
+          <a href={`tel:${call.tel}`} className="pr-chip pr-chip-call">
+            📞 كلمنا
+          </a>
+        )}
+        {wa && (
+          <a href={`https://wa.me/${wa.waNumber}?text=${encodeURIComponent(`استفسار عن طلب رقم ${order.code}`)}`} target="_blank" rel="noopener noreferrer" className="pr-chip pr-chip-wa">
+            واتساب
+          </a>
+        )}
+        {order.status === "new" && !asking && (
+          <button type="button" className="pr-chip pr-chip-cancel" onClick={() => setAsking(true)}>
+            ❌ إلغاء الطلب
+          </button>
         )}
       </div>
-    </div>
+      {asking && order.status === "new" && (
+        <div className="pr-confirm" role="alertdialog" aria-label="تأكيد الإلغاء" data-busy={busy ? "1" : "0"}>
+          <p>متأكد إنك عايز تلغي الطلب <b className="font-numbers" dir="ltr">{order.code}</b>؟</p>
+          <div>
+            <button type="button" className="pr-chip pr-chip-cancel" onClick={cancel} disabled={busy}>
+              {busy ? "…" : "أيوه، الغي"}
+            </button>
+            <button type="button" className="pr-chip" onClick={() => setAsking(false)} disabled={busy}>
+              لا، سيبه
+            </button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <p className="pr-err pr-err-box" role="alert">
+          {error}
+        </p>
+      )}
+    </article>
   );
 }
