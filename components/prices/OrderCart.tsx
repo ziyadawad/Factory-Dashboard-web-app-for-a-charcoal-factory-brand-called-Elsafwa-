@@ -10,9 +10,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { cleanCode, cleanPhone, digitsOnly, ORDER_LIMITS, PHONE_RE } from "@/lib/order-rules";
 import type { OrderStatus, PublicOrder } from "@/lib/order-requests";
+import AreaPicker, { NOT_LISTED } from "./AreaPicker";
 
 type Product = { id: string; name: string; price: number };
-type AreaGroup = { line: string; areas: string[] };
+type AreaGroup = { name: string; areas: string[] };
 type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void; open: (tab?: Tab) => void };
 type Tab = "order" | "track";
 export type Contact = { display: string; tel: string; waNumber: string; call: boolean; whatsapp: boolean };
@@ -21,7 +22,6 @@ const CartContext = createContext<Cart | null>(null);
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const clamp = (n: number) => Math.min(ORDER_LIMITS.qty, Math.max(0, Math.trunc(n) || 0));
 const SAVED_KEY = "elsafwa:order-contact";
-const OTHER = "__other__";
 const MINE_KEY = "elsafwa:my-orders"; // [{ code, phone }] الأحدث الأول - newest first
 const MINE_MAX = 20;
 type Mine = { code: string; phone: string };
@@ -151,7 +151,7 @@ export default function OrderCart({ products, areas, contacts, children }: { pro
 }
 
 type Line = { id: string; name: string; qty: number; price: number; total: number };
-type Fields = "name" | "phone" | "address" | "area" | "other";
+type Fields = "name" | "phone" | "address" | "gov" | "area" | "other";
 
 function newKey(): string {
   try {
@@ -219,7 +219,9 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [gov, setGov] = useState("");
   const [area, setArea] = useState("");
+  const [notListed, setNotListed] = useState(false); // "مش لاقي منطقتي": بيكتبها بإيده - "can't find my area": typed by hand
   const [other, setOther] = useState("");
   const [notes, setNotes] = useState("");
   const [trap, setTrap] = useState("");
@@ -245,19 +247,20 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
     e.preventDefault();
     if (busyRef.current || !lines.length) return;
     const tel = cleanPhone(phone);
-    const place = (area === OTHER ? other : area).trim();
+    const place = (notListed ? other : area).trim();
     const bad: Partial<Record<Fields, string>> = {};
     if (name.trim().length < 2) bad.name = "اكتب اسمك";
     if (!PHONE_RE.test(tel)) bad.phone = "رقم الموبايل لازم 11 رقم ويبدأ بـ 01";
+    if (!gov) bad.gov = "اختار المحافظة";
+    else if (!area && !notListed) bad.area = `اختار المنطقة من القايمة، أو "${NOT_LISTED}"`;
+    else if (notListed && place.length < 2) bad.other = "اكتب منطقتك";
     if (address.trim().length < 3) bad.address = "اكتب العنوان";
-    if (!area) bad.area = "اختار المنطقة";
-    else if (area === OTHER && place.length < 2) bad.other = "اكتب اسم المنطقة";
     setErrors(bad);
     setMessage("");
     const firstBad = Object.keys(bad)[0];
     if (firstBad) return document.getElementById(`order-${firstBad}`)?.focus();
 
-    const order = { name: name.trim(), phone: tel, address: address.trim(), area: place, notes: notes.trim(), items: lines.map(({ id, qty }) => ({ id, qty })), shownTotal: total };
+    const order = { name: name.trim(), phone: tel, address: address.trim(), governorate: gov, area: place, areaOther: notListed, notes: notes.trim(), items: lines.map(({ id, qty }) => ({ id, qty })), shownTotal: total };
     const content = JSON.stringify(order);
     if (attempt.current.content !== content) attempt.current = { content, key: newKey() };
     busyRef.current = true;
@@ -286,6 +289,7 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
     }
   };
 
+  const govAreas = useMemo(() => areas.find((g) => g.name === gov)?.areas ?? null, [areas, gov]);
   const invalid = (k: Fields) => ({ id: `order-${k}`, "aria-invalid": !!errors[k], "aria-describedby": errors[k] ? `order-${k}-err` : undefined });
   const error = (k: Fields) =>
     errors[k] && (
@@ -336,25 +340,48 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
               {error("phone")}
             </label>
             <label className="pr-field">
-              المنطقة *
-              <select {...invalid("area")} value={area} onChange={(e) => setArea(e.target.value)}>
-                <option value="">اختار المنطقة</option>
+              المحافظة *
+              <select
+                {...invalid("gov")}
+                value={gov}
+                onChange={(e) => {
+                  setGov(e.target.value);
+                  setErrors((x) => ({ ...x, gov: undefined, area: undefined, other: undefined })); // اختار خلاص: الأحمر يروح - chosen: the red goes
+                  setArea("");
+                  setNotListed(false);
+                  setOther("");
+                }}
+              >
+                <option value="">اختار المحافظة</option>
                 {areas.map((g) => (
-                  <optgroup key={g.line} label={g.line}>
-                    {g.areas.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
-                      </option>
-                    ))}
-                  </optgroup>
+                  <option key={g.name} value={g.name}>
+                    {g.name}
+                  </option>
                 ))}
-                <option value={OTHER}>منطقة أخرى</option>
               </select>
-              {error("area")}
+              {error("gov")}
             </label>
-            {area === OTHER && (
+            {/* مش <label> حوالين القايمة: الضغط على اختيار كان هيرجّع التركيز للخانة - not a wrapping <label>: a tap on an option would focus the box again */}
+            <div className="pr-field pr-field-area">
+              <label htmlFor="order-area">المنطقة *</label>
+              <AreaPicker
+                areas={govAreas}
+                value={area}
+                other={notListed}
+                invalid={invalid("area")}
+                onChange={(a, o, typed) => {
+                  setArea(a);
+                  setNotListed(o);
+                  if (a || o) setErrors((x) => ({ ...x, area: undefined, other: undefined }));
+                  if (o) setOther(typed);
+                }}
+              />
+              <span className="pr-muted">لو منطقتك مش موجودة اختار أقرب منطقة ليك</span>
+              {error("area")}
+            </div>
+            {notListed && (
               <label className="pr-field">
-                اسم المنطقة *
+                اكتب منطقتك *
                 <input {...invalid("other")} value={other} onChange={(e) => setOther(e.target.value)} maxLength={ORDER_LIMITS.area} />
                 {error("other")}
               </label>

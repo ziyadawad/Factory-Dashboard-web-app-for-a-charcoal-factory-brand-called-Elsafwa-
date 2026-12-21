@@ -1283,7 +1283,12 @@ export const dashboardConfig = {
       otherLine: "مناطق أخرى", // منطقة مش في customers.areaRoutes - an area not in customers.areaRoutes
       // مناطق في خريطة العملاء مش بتظهر في فورم الطلب (غلطات كتابة أو مكان مش معروف). الشوارع بتتشال لوحدها
       // Areas of the customers map left out of the order form (typos or unclear places). Streets are left out automatically
-      hiddenAreas: ["كقر الشوبك", "مسطر", "شبرة الخيمه", "الزقاززيق", "الامرية", "التفتيش", "العزبة", "العرب", "الصحافة", "الجبل", "العشرين", "صنيه 14", "كمال الشافعى", "مؤسسة الزكاة"] as string[],
+      hiddenAreas: ["كقر الشوبك", "مسطر", "شبرة الخيمه", "الزقاززيق", "الامرية", "التفتيش", "العزبة", "العرب", "الصحافة", "الجبل", "العشرين", "صنيه 14", "كمال الشافعى", "مؤسسة الزكاة",
+        "غير محدد", "المصنع", "حدائق", "المصرية"] as string[],
+      // محافظة من غير منطقة معروفة ← خط، بس لو خط واحد عنده النسبة دي من عملائها، وعندنا فيها العدد ده على الأقل (غير كده = مناطق أخرى)
+      // An unmapped area goes to a line by its governorate only when one line has this share of its customers, and we have at
+      // least this many there (otherwise = other areas)
+      governorateRule: { minShare: 0.8, minCustomers: 10 },
     },
   },
 

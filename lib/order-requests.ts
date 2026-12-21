@@ -4,10 +4,10 @@
 // ERPNext. The server checks every field and works out prices and the total itself. The phone number is never logged
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { routeForArea } from "./area-route";
 import { basketDatabaseUrl } from "./customer-store";
 import { hitLimit, peekLimit } from "./login-limit";
-import { lineOfRoute, orderCatalog, OTHER_LINE, type OrderProduct } from "./order-catalog";
+import { isOrderGovernorate, routeOrder, type Routed } from "./order-areas";
+import { orderCatalog, OTHER_LINE, type OrderProduct } from "./order-catalog";
 import { cleanCode, cleanPhone, CODE_ALPHABET, ORDER_LIMITS, PHONE_RE } from "./order-rules";
 
 const cfg = dashboardConfig.prices.orders;
@@ -24,8 +24,11 @@ export type OrderRequest = {
   name: string;
   phone: string;
   address: string;
+  governorate: string | null; // الطلبات القديمة من غير - old requests have none
   area: string;
   line: string; // "خط 1" … أو "مناطق أخرى" - or "other areas"
+  routed: Routed | null; // اتوجّه إزاي لما اتبعت: بالمنطقة / بالمحافظة / مناطق أخرى - how it was routed when sent
+  moved: { from: string; by: string; at: string } | null; // اتنقل لخط تاني بالإيد - moved to another line by hand
   notes: string;
   items: OrderItem[];
   total: number;
@@ -86,6 +89,13 @@ const SCHEMA = [
      ADD COLUMN IF NOT EXISTS shipped_at timestamptz,
      ADD COLUMN IF NOT EXISTS delivered_at timestamptz,
      ADD COLUMN IF NOT EXISTS cancelled_at timestamptz`,
+  // المحافظة والتوجيه، والنقل بالإيد (line_from = الخط الأصلي) - governorate and routing, and the manual move (line_from = the original line)
+  `ALTER TABLE order_requests
+     ADD COLUMN IF NOT EXISTS governorate text,
+     ADD COLUMN IF NOT EXISTS routed_by text,
+     ADD COLUMN IF NOT EXISTS line_from text,
+     ADD COLUMN IF NOT EXISTS moved_by text,
+     ADD COLUMN IF NOT EXISTS moved_at timestamptz`,
   // "اتنفذ" القديمة = اتأكد - the old "handled" = confirmed
   `UPDATE order_requests SET status = 'confirmed', confirmed_at = coalesce(confirmed_at, handled_at) WHERE status = 'handled'`,
   `UPDATE order_requests SET cancelled_at = handled_at, cancelled_by = 'dashboard' WHERE status = 'cancelled' AND cancelled_at IS NULL`,
@@ -127,7 +137,10 @@ const fromRow = (r: Record<string, unknown>): OrderRequest => ({
   phone: String(r.phone),
   address: String(r.address),
   area: String(r.area),
+  governorate: r.governorate ? String(r.governorate) : null,
   line: knownLine(r.line),
+  routed: r.routed_by === "area" || r.routed_by === "governorate" || r.routed_by === "other" ? r.routed_by : null,
+  moved: r.moved_at ? { from: knownLine(r.line_from), by: String(r.moved_by ?? ""), at: iso(r.moved_at)! } : null,
   notes: String(r.notes ?? ""),
   items: (typeof r.items === "string" ? JSON.parse(r.items) : r.items) as OrderItem[],
   total: Number(r.total),
@@ -197,7 +210,11 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
   const phone = cleanPhone(typeof body.phone === "string" ? body.phone : "");
   if (!PHONE_RE.test(phone)) throw new OrderError("رقم الموبايل غلط — لازم 11 رقم ويبدأ بـ 01");
   const address = field(body.address, "العنوان", 3, ORDER_LIMITS.address);
-  const area = field(body.area, "المنطقة", 2, ORDER_LIMITS.area);
+  // صفحة قديمة مفتوحة من قبل خانة المحافظة - a page opened before the governorate field existed
+  if (body.governorate === undefined) throw new OrderError("الصفحة اتحدّثت — اعملها تحديث واختار المحافظة والمنطقة");
+  const governorate = body.governorate;
+  if (!isOrderGovernorate(governorate)) throw new OrderError("اختار المحافظة من القايمة");
+  const areaText = field(body.area, "المنطقة", 2, ORDER_LIMITS.area);
   const notes = field(body.notes, "الملاحظات", 0, ORDER_LIMITS.notes);
   const wanted = readItems(body.items);
   const key = typeof body.key === "string" && /^[\w-]{16,64}$/.test(body.key) ? body.key : null;
@@ -214,6 +231,9 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
     if (!p) throw new OrderError("فيه صنف مبقاش متاح — حدّث الصفحة وجرب تاني");
     return { id, name: p.name, qty, price: p.price, total: round2(p.price * qty) };
   });
+  // الخط من السيرفر بس: أي خط جاي من المتصفح بيتساب - the line comes from the server only; one sent by the browser is ignored
+  const route = await routeOrder(governorate, areaText, body.areaOther === true);
+  if (!route) throw new OrderError('المنطقة مش في قايمة المحافظة دي — اختار من القايمة أو "مش لاقي منطقتي"');
   const total = round2(items.reduce((s, i) => s + i.total, 0));
   // السعر اتغير بعد ما الصفحة اتفتحت: العميل يشوف الجديد ويوافق الأول - a price changed since the page opened: the customer sees and accepts it first
   if (round2(Number(body.shownTotal)) !== total) {
@@ -228,16 +248,15 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
   if ((await hitLimit(`order:${ip}`, cfg.perHour, 60)) > cfg.perHour) {
     throw new OrderError("بعتّ طلبات كتير — استنى ساعة أو كلمنا على الأرقام اللي فوق", 429);
   }
-  const line = lineOfRoute(routeForArea(area, ""));
   // الرقم العشوائي اتكرر (نادر جدا): رقم تاني - the random number already exists (very rare): another one
   for (let tries = 0; ; tries++) {
     try {
       const [row] = await query(
-        `INSERT INTO order_requests (client_key, name, phone, address, area, line, notes, items, total, code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+        `INSERT INTO order_requests (client_key, name, phone, address, area, line, notes, items, total, code, governorate, routed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
          ON CONFLICT (client_key) DO UPDATE SET client_key = excluded.client_key
          RETURNING code, total`,
-        [key, name, phone, address, area, line, notes, JSON.stringify(items), total, randomCode()]
+        [key, name, phone, address, route.area, route.line, notes, JSON.stringify(items), total, randomCode(), governorate, route.routed]
       );
       return { code: String(row.code), total: Number(row.total) };
     } catch (error) {
@@ -293,6 +312,20 @@ export async function decideOrder(idRaw: unknown, action: OrderAction, by: strin
     [id, action, by, FROM[action], rep, reason]
   );
   if (!row) throw new OrderError("الطلب ده اتغيرت حالته قبل كده — حدّث القايمة", 409);
+  return fromRow(row);
+}
+
+// 🔀 نقل الطلب لخط تاني بالإيد (المفتوح بس). الحالة والمندوب زي ما هم - move an open request to another line; its status and rep stay
+export async function moveOrder(idRaw: unknown, lineRaw: unknown, by: string): Promise<OrderRequest> {
+  const id = Number(idRaw);
+  if (!Number.isSafeInteger(id) || id < 1) throw new OrderError("طلب غلط");
+  if (typeof lineRaw !== "string" || (lineRaw !== OTHER_LINE && !LINES.includes(lineRaw))) throw new OrderError("اختار الخط");
+  const [row] = await query(
+    `UPDATE order_requests SET line_from = coalesce(line_from, line), line = $2, moved_by = $3, moved_at = now()
+     WHERE id = $1 AND line <> $2 AND status IN ('new', 'confirmed', 'shipping') RETURNING *`,
+    [id, lineRaw, by]
+  );
+  if (!row) throw new OrderError("الطلب ده على الخط ده فعلا أو خلص — حدّث القايمة", 409);
   return fromRow(row);
 }
 

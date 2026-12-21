@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
-import { decideOrder, OrderError, orderList, orderSummary, type OrderAction } from "@/lib/order-requests";
+import { decideOrder, moveOrder, OrderError, orderList, orderSummary, type OrderAction } from "@/lib/order-requests";
 import { auditShareWrite, shareSource } from "@/lib/share-audit";
 import { DASHBOARD_ACTOR } from "@/lib/van-loads";
 
@@ -31,6 +31,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// POST { action: "move", id, line } ← نقل لخط تاني (الداشبورد الرئيسي بس) - move to another line (the main dashboard only)
 // POST { action: "confirmed" | "shipping" | "delivered" | "cancelled", id, rep?, reason? }. لينك المشاركة: كل حاجة ما عدا
 // الإلغاء - a share link may do everything but cancel
 const ACTIONS: OrderAction[] = ["confirmed", "shipping", "delivered", "cancelled"];
@@ -41,7 +42,11 @@ export async function POST(request: NextRequest) {
   if (unlogged) return unlogged;
   const share = shareSource(request);
   try {
-    const { action, id, rep, reason } = ((await request.json()) ?? {}) as Record<string, unknown>;
+    const { action, id, rep, reason, line } = ((await request.json()) ?? {}) as Record<string, unknown>;
+    if (action === "move") {
+      if (share) return NextResponse.json({ error: "النقل من الداشبورد الرئيسي بس" }, { status: 403, headers: NO_STORE });
+      return NextResponse.json({ ok: true, request: await moveOrder(id, line, DASHBOARD_ACTOR) }, { headers: NO_STORE });
+    }
     if (!ACTIONS.includes(action as OrderAction)) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     if (share && action === "cancelled") return NextResponse.json({ error: "الإلغاء من الداشبورد الرئيسي بس" }, { status: 403, headers: NO_STORE });
     return NextResponse.json({ ok: true, request: await decideOrder(id, action as OrderAction, share ?? DASHBOARD_ACTOR, { rep, reason }) }, { headers: NO_STORE });

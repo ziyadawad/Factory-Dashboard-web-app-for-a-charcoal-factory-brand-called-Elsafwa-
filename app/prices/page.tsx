@@ -7,7 +7,8 @@
 import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { cardId, erpId, orderAreas, orderProducts, sackId } from "@/lib/order-catalog";
+import { orderAreas } from "@/lib/order-areas";
+import { cardId, erpId, orderProducts, sackId } from "@/lib/order-catalog";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import OrderCart, { OrderEntry, QtyStepper } from "@/components/prices/OrderCart";
@@ -68,10 +69,10 @@ async function load(): Promise<PublicProduct[] | null> {
 }
 
 export default async function PricesPage() {
-  const products = await load();
+  const [products, areas] = await Promise.all([load(), orderAreas()]);
   return (
     <main className="pr-root" dir="rtl">
-      <OrderCart products={orderProducts(products ?? [])} areas={orderAreas()} contacts={CONTACTS}>
+      <OrderCart products={orderProducts(products ?? [])} areas={areas} contacts={CONTACTS}>
       {/* 📞 أرقامنا فوق وثابتة مع السكرول (call / whatsapp في config) - our numbers on top, staying put while scrolling */}
       {CONTACTS.length > 0 && (
         <nav className="pr-top" aria-label="للتواصل والطلبات">

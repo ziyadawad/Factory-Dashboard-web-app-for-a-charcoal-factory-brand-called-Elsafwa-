@@ -17,8 +17,15 @@ A customer picks quantities on `/prices` and sends a request; it appears on the 
 | الإعدادات - settings | `prices.orders` في `config/dashboard.config.ts` |
 
 - **السعر**: السيرفر بيحسب الأسعار والإجمالي من جديد. لو السعر اتغير والصفحة قديمة، العميل بيشوف الإجمالي الجديد ويبعت تاني.
-- **الخط**: من `customers.areaRoutes` (نفس خريطة العملاء). منطقة مش معروفة = "مناطق أخرى". الشوارع والأسامي اللي في
-  `prices.orders.hiddenAreas` مش بتظهر في القايمة، بس لسه بتتعرف لو العميل كتبها.
+- **المحافظة ← المنطقة**: القوايم في `lib/egypt-areas.ts` (27 محافظة)، ومناطق عملائنا في ERPNext بتتضاف لوحدها على محافظتها
+  (`lib/order-areas.ts`، محفوظة 6 ساعات). الكتابات المختلفة لنفس المنطقة في `AREA_ALIASES`. الشوارع والأسامي اللي في
+  `prices.orders.hiddenAreas` مش بتظهر. السيرفر بيقبل بس محافظة ومنطقة من القايمة، أو "مش لاقي منطقتي" + نص (60 حرف، من غير HTML).
+  Lists: `lib/egypt-areas.ts`, plus our customers' ERPNext areas (kept 6 hours). The server accepts only listed values or free text.
+- **التوجيه لخط** (`routed_by`): `area` = المنطقة في `customers.areaRoutes`؛ `governorate` = خط واحد عنده 80% أو أكتر من عملاء
+  المحافظة، ولينا فيها 10 عملاء على الأقل (`prices.orders.governorateRule`)؛ `other` = "مناطق أخرى".
+  Routing: the mapped area, else a governorate one line clearly serves (80%+, at least 10 customers), else other areas.
+- **نقل لخط تاني**: "🔀 نقل لخط" في الداشبورد الرئيسي (مش لينك المشاركة) للطلبات المفتوحة. الخط الأصلي في `line_from`، ومين وإمتى
+  في `moved_by` / `moved_at`. Manual move: the main dashboard only, open requests only; the original line is kept.
 - **الحد**: `perHour` (5) طلبات في الساعة من نفس الـ IP، في جدول `login_attempts` بمفتاح `order:<ip>`.
 - **رقم الطلب**: العميل بيشوف رقم عشوائي زي `SF-7K3Q9` (عمود `code`)، والرقم الداخلي `id` للداشبورد بس.
   The customer sees a random number like `SF-7K3Q9`; the internal `id` is for the dashboard only.

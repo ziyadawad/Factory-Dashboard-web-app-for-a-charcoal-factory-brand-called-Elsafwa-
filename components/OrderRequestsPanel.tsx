@@ -36,6 +36,8 @@ const STATUS: Record<OrderStatus, { label: string; cls: string }> = {
   cancelled: { label: "❌ اتلغى", cls: "border-statusRed/60 text-statusRed" },
 };
 const DONE: Record<OrderAction, string> = { confirmed: "اتأكد", shipping: "في الطريق", delivered: "اتسلّم", cancelled: "اتلغى" };
+// اتوجّه للخط ده إزاي - how it got to this line
+const ROUTED: Record<NonNullable<OrderRequest["routed"]>, string> = { area: "اتوجّه بالمنطقة", governorate: "اتوجّه بالمحافظة", other: "منطقة من غير خط" };
 const repName = (id: string | null) => REPS.find((r) => r.id === id)?.name ?? "";
 type Filter = (typeof FILTERS)[number]["id"];
 
@@ -62,8 +64,10 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
   const [cancelling, setCancelling] = useState<number | null>(null);
   const [shipping, setShipping] = useState<number | null>(null); // بيختار المندوب - picking the rep
   const [repPick, setRepPick] = useState("");
+  const [moving, setMoving] = useState<number | null>(null); // بيختار خط تاني - picking another line
+  const [linePick, setLinePick] = useState("");
   const [reason, setReason] = useState("");
-  const closeForms = () => (setCancelling(null), setShipping(null));
+  const closeForms = () => (setCancelling(null), setShipping(null), setMoving(null));
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const list = usePolling<{ requests: OrderRequest[]; more: boolean }>(`${ORDERS_URL}?status=${filter}`, ordersFetcher, ORDERS_REFRESH_MS, true);
   const shown = list.data?.requests.filter((r) => r.line === tab);
@@ -88,16 +92,17 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
   }, [onClose]);
 
   const decide = useCallback(
-    async (r: OrderRequest, action: OrderAction, extra: { rep?: string; reason?: string } = {}) => {
+    async (r: OrderRequest, action: OrderAction | "move", extra: { rep?: string; reason?: string; line?: string } = {}) => {
       setBusy(r.id);
       setMsg(null);
       try {
         const res = await fetch(ORDERS_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id: r.id, ...extra }) });
         const out = await res.json().catch(() => ({}));
-        setMsg(res.ok ? { text: `طلب ${r.code ?? `#${r.id}`}: ${DONE[action]}`, ok: true } : { text: String(out.error ?? `HTTP ${res.status}`), ok: false });
+        setMsg(res.ok ? { text: `طلب ${r.code ?? `#${r.id}`}: ${action === "move" ? `اتنقل لـ ${extra.line}` : DONE[action]}`, ok: true } : { text: String(out.error ?? `HTTP ${res.status}`), ok: false });
         if (res.ok) {
           setCancelling(null);
           setShipping(null);
+          setMoving(null);
           setReason("");
         }
       } catch {
@@ -193,8 +198,19 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                 </a>
               </div>
               <p className="text-[16px] text-gray-200 break-words">
-                <MapPin className="inline w-4 h-4 -mt-1 text-brandOrange" /> <b>{r.area}</b> — {r.address}
+                <MapPin className="inline w-4 h-4 -mt-1 text-brandOrange" /> {r.governorate && <b className="text-brandOrange">{r.governorate} · </b>}
+                <b>{r.area}</b> — {r.address}
               </p>
+              {(r.routed || r.moved) && (
+                <p className="-mt-2 text-[14px] text-gray-400">
+                  {r.routed && ROUTED[r.routed]}
+                  {r.moved && (
+                    <span className="text-sky-300">
+                      {r.routed && " · "}اتنقل من {r.moved.from} — {byText(r.moved.by)} <span className="font-numbers">{stamp(r.moved.at)}</span>
+                    </span>
+                  )}
+                </p>
+              )}
               <ul className="flex flex-wrap gap-2">
                 {r.items.map((i) => (
                   <li key={i.id} className="rounded-xl border border-cardBorder bg-card px-3 py-1 text-[16px] text-gray-200">
@@ -223,6 +239,27 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                       {busy === r.id ? "…" : "❌ تأكيد الإلغاء"}
                     </button>
                     <button type="button" disabled={busy !== null} onClick={() => setCancelling(null)} className={`${btn} border-cardBorder text-gray-300`}>
+                      رجوع
+                    </button>
+                  </>
+                ) : moving === r.id ? (
+                  <>
+                    <label className="flex items-center gap-2 text-[15px] font-bold text-gray-300">
+                      🔀 لـ
+                      <select value={linePick} onChange={(e) => setLinePick(e.target.value)} className="rounded-xl border border-cardBorder bg-card px-3 py-1.5 text-[15px] text-white">
+                        <option value="">اختار الخط</option>
+                        {TABS.filter((x) => x.line !== r.line).map((x) => (
+                          <option key={x.line} value={x.line}>
+                            {x.line}
+                            {x.rep && ` — ${toEnglishDigits(x.rep)}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" disabled={busy !== null || !linePick} onClick={() => decide(r, "move", { line: linePick })} className={`${btn} border-sky-400/70 bg-sky-400/10 text-sky-300`}>
+                      {busy === r.id ? "…" : "تأكيد النقل"}
+                    </button>
+                    <button type="button" disabled={busy !== null} onClick={() => setMoving(null)} className={`${btn} border-cardBorder text-gray-300`}>
                       رجوع
                     </button>
                   </>
@@ -259,7 +296,7 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                         onClick={() => {
                           // المندوب الافتراضي = مندوب خط الطلب - the default rep = the request's line rep
                           setRepPick(TABS.find((x) => x.line === r.line)?.repId || REPS[0]?.id || "");
-                          setCancelling(null);
+                          closeForms();
                           setShipping(r.id);
                         }}
                         className={`${btn} border-statusAmber/70 bg-statusAmber/10 text-statusAmber`}
@@ -273,7 +310,12 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                       </button>
                     )}
                     {canCancel && r.status !== "cancelled" && r.status !== "delivered" && (
-                      <button type="button" disabled={busy !== null} onClick={() => (setShipping(null), setReason(""), setCancelling(r.id))} className={`${btn} border-statusRed/60 text-statusRed`}>
+                      <button type="button" disabled={busy !== null} onClick={() => (closeForms(), setLinePick(""), setMoving(r.id))} className={`${btn} border-cardBorder text-gray-200`}>
+                        🔀 نقل لخط
+                      </button>
+                    )}
+                    {canCancel && r.status !== "cancelled" && r.status !== "delivered" && (
+                      <button type="button" disabled={busy !== null} onClick={() => (closeForms(), setReason(""), setCancelling(r.id))} className={`${btn} border-statusRed/60 text-statusRed`}>
                         ❌ إلغاء
                       </button>
                     )}

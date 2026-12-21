@@ -8,8 +8,10 @@ import { isGovernorate } from "./customer-insights";
 const cfg = dashboardConfig.customers;
 const AREA_ROUTES = new Map(Object.entries(cfg.areaRoutes).map(([k, v]) => [normalizeArabic(k), v]));
 const GOV_ROUTES = new Map(Object.entries(cfg.governorateRoutes).map(([k, v]) => [normalizeArabic(k).replace(/^ال/, ""), v]));
+// المنطقة لوحدها، من الخريطة بس (من غير قاعدة المحافظة) - the area alone, from the map only (no governorate rule)
+export const routeOfArea = (area: string): string => AREA_ROUTES.get(normalizeArabic(area)) ?? "";
 export function routeForArea(area: string, governorate: string): string {
-  const a = area && !isGovernorate(area) ? AREA_ROUTES.get(normalizeArabic(area)) : undefined;
+  const a = area && !isGovernorate(area) ? routeOfArea(area) : "";
   if (a) return a;
   const g = GOV_ROUTES.get(normalizeArabic(governorate || (isGovernorate(area) ? area : "")).replace(/^ال/, ""));
   return g ?? "";

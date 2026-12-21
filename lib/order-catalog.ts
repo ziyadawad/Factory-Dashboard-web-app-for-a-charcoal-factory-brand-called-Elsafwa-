@@ -3,7 +3,6 @@
 // What can be ordered from /prices, at the prices shown there: the config cards + what's left from the ERPNext price list +
 // the sacks. The page and the server both read this, so the server total has the same source. Read only
 import { dashboardConfig } from "@/config/dashboard.config";
-import { normalizeArabic } from "./arabic";
 import { publicPriceList, type PublicProduct } from "./rep-sales";
 
 export type OrderProduct = { id: string; name: string; price: number };
@@ -29,28 +28,7 @@ export async function orderCatalog(ids: string[]): Promise<Map<string, OrderProd
   return new Map(orderProducts(erp).map((p) => [p.id, p]));
 }
 
-// ===== الخطوط والمناطق - lines and areas =====
+// ===== الخطوط (المناطق في order-areas.ts) - lines (the areas are in order-areas.ts) =====
 const ROUTES = dashboardConfig.customers.routes;
 export const OTHER_LINE: string = orders.otherLine;
 export const lineOfRoute = (repId: string): string => ROUTES.find((r) => r.repId === repId)?.name ?? OTHER_LINE;
-
-// المناطق في الفورم بالخط: من خريطة العملاء من غير الشوارع والعلامات المميزة (العميل مش هيعرف "ش السوق" بتاع مين) ولا المكرر
-// The form's areas by line: from the customers map, without streets / landmarks (ambiguous for a customer) or duplicates
-const HIDDEN = new Set(orders.hiddenAreas.map(normalizeArabic));
-const STREET = /^(ش|شارع|طريق|بجوار|يجوار|كوبر[ىي]|موقف|مجمع|مسجد|مول|نفق)(?=[\s.\d])/;
-export function orderAreas(): { line: string; areas: string[] }[] {
-  const seen = new Set<string>();
-  const entries = Object.entries(dashboardConfig.customers.areaRoutes).filter(([name]) => {
-    const key = normalizeArabic(name);
-    if (seen.has(key) || HIDDEN.has(key) || STREET.test(name)) return false;
-    seen.add(key);
-    return true;
-  });
-  return ROUTES.map((r) => ({
-    line: r.name,
-    areas: entries
-      .filter(([, repId]) => repId === r.repId)
-      .map(([name]) => name)
-      .sort((a, b) => a.localeCompare(b, "ar")),
-  })).filter((g) => g.areas.length > 0);
-}
