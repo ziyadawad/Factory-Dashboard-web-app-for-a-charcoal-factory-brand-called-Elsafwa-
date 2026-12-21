@@ -17,7 +17,8 @@ const cairoTime = (iso: string) =>
   new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 // الشارة الحمرا "🗑️ X طلبات إلغاء" - the red badge
-export function CancelBadge({ count, onClick, size = 15 }: { count: number; onClick: () => void; size?: number }) {
+// short = الأيقونة والعدد بس لو المكان ضيق - short = icon + count only when space is tight
+export function CancelBadge({ count, onClick, size = 15, short }: { count: number; onClick: () => void; size?: number; short?: boolean }) {
   if (count <= 0) return null;
   return (
     <button
@@ -30,7 +31,7 @@ export function CancelBadge({ count, onClick, size = 15 }: { count: number; onCl
       style={{ fontSize: size }}
       title="طلبات إلغاء فواتير مستنية المراجعة"
     >
-      🗑️ <span className="font-numbers">{count}</span> {count === 1 ? "طلب إلغاء" : "طلبات إلغاء"}
+      🗑️ <span className="font-numbers">{count}</span> <span className={short ? "sr-only" : ""}>{count === 1 ? "طلب إلغاء" : "طلبات إلغاء"}</span>
     </button>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DATE_LOCALE, formatNumber } from "@/lib/format";
 import { ProductPackets } from "@/lib/types";
 
@@ -64,16 +64,51 @@ export function ProductChips({ products, fontSize, accent, center = false }: {
 }
 
 // الشريط اللي فوق الصفحة - the strip at the top of a page
-export function SummaryStrip({ height, children }: { height: number; children: ReactNode }) {
+export function SummaryStrip({ height, children, fitRef, gapClass = "gap-6" }: { height: number; children: ReactNode; fitRef?: (el: HTMLElement | null) => void; gapClass?: string }) {
   return (
     <div
-      className="shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center gap-6 overflow-hidden"
+      ref={fitRef}
+      className={`shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center ${gapClass} overflow-hidden`}
       style={{ height }}
     >
       {children}
     </div>
   );
 }
+
+// أكبر درجة مقاس بتكفي: بيبدأ من base وينزل درجة درجة لحد ما fits تقول تمام أو آخر درجة. بيتحسب من الأول لما المحتوى (sig) أو
+// مقاس العنصر يتغير، وقبل ما الشاشة تترسم فمفيش رعشة. العنصر لازم مقاسه ميعتمدش على الدرجة (صف في grid مثلا)
+// The biggest size step that fits: starts at base and steps down until fits() is happy or the last step. Worked out again
+// when the content (sig) or the element's size changes, before paint, so nothing flickers. The element's own size must
+// not depend on the step (e.g. a grid row)
+export function useFitLevel(levels: number, sig: string, fits: (el: HTMLElement) => boolean, base = 0): { ref: (el: HTMLElement | null) => void; level: number } {
+  const [el, ref] = useState<HTMLElement | null>(null);
+  const [box, setBox] = useState("");
+  const [found, setFound] = useState({ key: "", level: 0 });
+  const check = useRef(fits);
+  check.current = fits;
+  useEffect(() => {
+    if (!el) return;
+    let fonts = 0;
+    const measure = () => setBox(`${el.clientWidth}x${el.clientHeight}/${fonts}`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // الخط وصل بعد أول رسمة: الكلام عرضه اتغير - the web font arrived after the first paint: the text widths changed
+    document.fonts?.ready.then(() => {
+      fonts = 1;
+      if (el.isConnected) measure();
+    });
+    return () => observer.disconnect();
+  }, [el]);
+  const key = `${sig}|${box}|${base}`;
+  const level = found.key === key ? found.level : base;
+  useLayoutEffect(() => {
+    if (el && level < levels - 1 && !check.current(el)) setFound({ key, level: level + 1 });
+  }, [el, key, level, levels]);
+  return { ref, level };
+}
+export const noSideOverflow = (el: Element) => el.scrollWidth <= el.clientWidth + 1;
 
 // المقاسات الصغيرة لو صف الكروت أقصر من threshold (clientHeight مش بيتأثر بالـ scale)
 // Compact sizes when a card row is shorter than threshold (clientHeight ignores the scale() canvas)

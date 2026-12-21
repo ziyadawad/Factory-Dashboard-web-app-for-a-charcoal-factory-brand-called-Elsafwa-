@@ -10,8 +10,8 @@ import { OfflineBadge } from "./OfflineBadge";
 import RepDetailsPanel from "./RepDetailsPanel";
 import type { RepPanelPlace } from "@/lib/customer-link";
 import RepAvatar from "./RepAvatar";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { monthName, Num, Percent, ProductChips, SummaryStrip, useCompactRows } from "./SalesCommon";
+import { useCallback, useEffect, useState } from "react";
+import { monthName, Num, Percent, noSideOverflow, ProductChips, SummaryStrip, useCompactRows, useFitLevel } from "./SalesCommon";
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
 import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
@@ -26,9 +26,25 @@ const jsonFetcher = async (url: string) => {
   return res.json();
 };
 
-type Sizes = Omit<typeof dashboardConfig.sizes.salesPage, "compact">;
-// المقاسات الصغيرة (اللابتوب) كاملة - the full compact (laptop) sizes
-const COMPACT_SIZES: Sizes = (({ compact, ...normal }) => ({ ...normal, ...compact }))(dashboardConfig.sizes.salesPage);
+const { compact: COMPACT, tight: TIGHT, mini: MINI, ...NORMAL } = dashboardConfig.sizes.salesPage;
+type Sizes = typeof NORMAL;
+// درجات مقاس الكارت: 0 = التلفزيون، 1 = لابتوب، 2 و3 = لسه مش مكفي - the card's size steps: 0 TV, 1 laptop, 2 and 3 when that still doesn't fit
+const CARD_SIZES: Sizes[] = [NORMAL, { ...NORMAL, ...COMPACT }, { ...NORMAL, ...COMPACT, ...TIGHT }, { ...NORMAL, ...COMPACT, ...TIGHT, ...MINI }];
+// كل حاجة في الكارت واخدة مكانها (بالطول وبالعرض)؟ - does everything in the card have its room (height and width)?
+// على اللابتوب (أقل من SAME_SIZE_BELOW عرض) الـ 4 كروت بياخدوا نفس الدرجة، والتلفزيون كل كارت لوحده (رقم كبير ميصغرش عشان شارة في كارت تاني)
+// On laptops (narrower than SAME_SIZE_BELOW) all 4 cards share one step; on the TV each card is on its own (a badge on one card never shrinks another's big number)
+const SAME_SIZE_BELOW = 1600;
+const allCardsFit = (grid: HTMLElement) => window.innerWidth >= SAME_SIZE_BELOW || (Array.from(grid.children) as HTMLElement[]).every(cardFits);
+function cardFits(card: HTMLElement): boolean {
+  if (card.scrollHeight > card.clientHeight + 1) return false;
+  const middle = card.querySelector<HTMLElement>("[data-fit-middle]");
+  if (middle) {
+    const kids = Array.from(middle.children) as HTMLElement[];
+    const need = middle.dataset.fitMiddle === "column" ? kids.reduce((s, c) => s + c.offsetHeight + 8, 0) : Math.max(0, ...kids.map((c) => c.offsetHeight));
+    if (need > middle.clientHeight + 1 || !noSideOverflow(middle)) return false;
+  }
+  return Array.from(card.querySelectorAll("[data-fit-line], [data-fit-line] > *")).every(noSideOverflow);
+}
 
 // دايرة نسبة التارجت (نفس شكل دونت الحضور): برتقاني تحت التارجت، أخضر ولامع لو وصل، والنسبة الحقيقية في النص
 // Target ring (same style as the attendance donut): orange below target, glowing green at 100%+, the real % in the middle
@@ -76,9 +92,12 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
           className={`font-extrabold leading-tight ${reached ? "text-statusGreen" : "text-brandOrange"}`}
           style={{ fontSize: sizes.donutPercentFontSize }}
         />
-        <span className="text-gray-400 whitespace-nowrap leading-tight" style={{ fontSize: sizes.donutLabelFontSize }}>
-          من التارجت
-        </span>
+        {/* أصغر دايرة: النسبة بس - the smallest ring: the % only */}
+        {sizes.donutLabelFontSize > 0 && (
+          <span className="text-gray-400 whitespace-nowrap leading-tight" style={{ fontSize: sizes.donutLabelFontSize }}>
+            من التارجت
+          </span>
+        )}
       </div>
     </div>
   );
@@ -151,44 +170,15 @@ function VanLoadButton({ count, onClick, size }: { count: number; onClick: () =>
   );
 }
 
-function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; sizes: Sizes; compactSizes: Sizes; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
-  // الشارات نزلت سطر تاني والدايرة / خانة آخر يوم بيع مش واخدين مكانهم (لابتوب 900 / 950)؟ الكارت ده بياخد المقاسات
-  // الصغيرة (نفس مقاسات اللابتوب) عشان محدش يركب على الشارات. بيتقاس بالمقاسات العادية بس، وبيرجع عادي لو الكارت طوّل
-  // (أو الشارات اتغيرت) — فمفيش تذبذب
-  // Badges wrapped to a 2nd line and the ring / last-day box don't fit (900 / 950 laptops)? This card takes the compact
-  // sizes (the laptop ones) so nothing overlaps the badges. Measured at normal sizes only; back to normal when the card
-  // grows (or the badges change), so no flip-flop
-  const cardRef = useRef<HTMLDivElement>(null);
-  const middleRef = useRef<HTMLDivElement>(null);
-  const tightAt = useRef(0); // ارتفاع الكارت لما صغّرنا - the card height when it went compact
-  const [tight, setTight] = useState(false);
-  const alreadyCompact = baseSizes.donutSize === compactSizes.donutSize;
-  const badgeKey = `${cancelCount}|${transferCount}|${vanCount}|${reached}|${rep.isTop}|${(rep.monthDiscount ?? 0) > 0}|${offline}`;
-  useEffect(() => setTight(false), [badgeKey, alreadyCompact]);
-  useEffect(() => {
-    const card = cardRef.current;
-    if (!card || alreadyCompact) return;
-    const measure = () => {
-      if (tight) {
-        if (card.clientHeight > tightAt.current + 24) setTight(false);
-        return;
-      }
-      const middle = middleRef.current;
-      if (!middle) return;
-      const need = Math.max(0, ...Array.from(middle.children).map((c) => (c as HTMLElement).offsetHeight));
-      if (need > middle.clientHeight + 1) {
-        tightAt.current = card.clientHeight;
-        setTight(true);
-      }
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(card);
-    return () => observer.disconnect();
-  }, [tight, alreadyCompact, badgeKey]);
-  const sizes = tight ? compactSizes : baseSizes;
+  // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
+  // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}`;
+  const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
+  const sizes = CARD_SIZES[level];
+  const small = level >= 2;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
   const pill = "shrink-0 flex items-center gap-1.5 rounded-full border px-3 font-semibold leading-[1.75]";
@@ -205,7 +195,7 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
     >
       {/* الاسم والعربية والترتيب. لو الشارات مش واخدة في سطر بتنزل سطر تاني جوه الكارت (عمرها ما تطلع برّه)
           Name, van and rank. When the badges don't fit on one line they wrap to a second line inside the card (never outside) */}
-      <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+      <div data-fit-line className={`shrink-0 flex flex-wrap items-center min-w-0 ${small ? "gap-x-2 gap-y-1" : "gap-x-3 gap-y-2"}`}>
         {REP_META.has(rep.name) && (
           <RepAvatar id={REP_META.get(rep.name)!.id} name={rep.name} color={REP_META.get(rep.name)!.color} size={sizes.avatarSize} />
         )}
@@ -234,9 +224,9 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
         )}
         <div className="ms-auto flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
           {/* 🗑️ طلبات إلغاء مستنية (الضغط بيفتح اللستة مش التفاصيل) - pending cancel requests (opens the list, not the details) */}
-          <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} />
+          <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
-          <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} />
+          <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small} />
           {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
           {reached && (
             <span
@@ -252,7 +242,7 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
 
       {empty ? (
         // لسه مفيش بيع (الشهر الحالي) أو الشهر المختار فاضي - no sales yet (current month) or the picked month is empty
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-cardBorder">
+        <div data-fit-middle="column" className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-cardBorder">
           <p className="text-gray-300 font-bold leading-[1.75]" style={{ fontSize: sizes.lastDayNumberFontSize + 4 }}>
             {month === currentMonth() ? "لسه مفيش بيع الشهر ده" : `مفيش بيع في ${monthName(month)}`}
           </p>
@@ -264,9 +254,9 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
       ) : (
         <>
           {/* مبيعات الشهر ودايرة التارجت وآخر يوم بيع - month packets, target ring and the last selling day */}
-          <div ref={middleRef} className="flex-1 min-h-0 flex items-center gap-4">
-            <div className="flex-1 min-w-0">
-              <p className="text-gray-400 font-semibold leading-[1.5]" style={{ fontSize: sizes.labelFontSize }}>
+          <div data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${small ? "gap-3" : "gap-4"}`}>
+            <div data-fit-line className="flex-1 min-w-0">
+              <p className="text-gray-400 font-semibold leading-[1.5] whitespace-nowrap" style={{ fontSize: sizes.labelFontSize }}>
                 مبيعات الشهر
               </p>
               <p className="whitespace-nowrap" style={{ lineHeight: 1.1 }}>
@@ -283,7 +273,10 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
             <TargetRing percent={percent} reached={reached} sizes={sizes} />
             {/* آخر يوم بيع وتحته المديونية برّه - the last selling day, with the outstanding debt under it */}
             <div className="shrink-0 flex flex-col" style={{ gap: sizes.debtBoxGap }}>
-              <div className="shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 py-1" style={{ fontSize: sizes.infoFontSize }}>
+              <div
+                className={`shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 ${small ? "flex items-center justify-between gap-3" : "py-1"}`}
+                style={{ fontSize: sizes.infoFontSize }}
+              >
                 <p className="flex items-center gap-1.5 text-gray-400 font-semibold whitespace-nowrap leading-[1.6]">
                   <CalendarDays size={sizes.infoFontSize} />
                   آخر يوم بيع
@@ -300,7 +293,7 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
 
           {/* التارجت - target progress */}
           <div className="shrink-0 flex flex-col gap-1">
-            <div className="flex items-center gap-2 whitespace-nowrap leading-[1.5]" style={{ fontSize: sizes.infoFontSize }}>
+            <div data-fit-line className="flex items-center gap-2 whitespace-nowrap leading-[1.5]" style={{ fontSize: sizes.infoFontSize }}>
               <span className="text-gray-400">
                 التارجت <Num value={rep.target} className="text-gray-200 font-bold" /> باكت
               </span>
@@ -332,7 +325,7 @@ function RepCard({ rep, offline, sizes: baseSizes, compactSizes, month, pastMont
           </div>
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
-          <div className="shrink-0 flex flex-col gap-1.5">
+          <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
             <ProductChips products={rep.products} fontSize={sizes.chipFontSize} accent="text-brandYellow" />
             <ProductChips products={rep.cartons ?? []} fontSize={sizes.chipFontSize} accent="text-brandYellow" />
           </div>
@@ -351,8 +344,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   restore?: RepPanelPlace;
   onRestored?: () => void; // اللوحة اتقفلت = خلاص - the panel closed = done
 }) {
-  const { compact, ...normal } = dashboardConfig.sizes.salesPage;
-  const { ref, sizes } = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
+  const { ref, sizes } = useCompactRows<Sizes>(NORMAL, COMPACT, NORMAL.compactBelowCardHeight);
   // اللوحة بتتفتح بالضغط بس - the panel opens only on click
   const [openRep, setOpenRep] = useState<string | null>(restore?.rep ?? null);
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
@@ -390,6 +382,28 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     : null;
   const detailsRep = openRep ? data?.reps.find((r) => r.name === openRep) ?? (factoryRep?.name === openRep ? factoryRep : undefined) : undefined;
 
+  // الشريط اللي فوق: بيقصر درجة درجة لحد ما كله يبان (العرض بس) - the top strip shortens step by step until all of it shows
+  // 1 = كارت المصنع بالاسم والباكت، 2 = مسافات أقل، 3 = الشارات أيقونة وعدد، 4 = خط أصغر، 5 = من غير شريط النسبة (الرقم كفاية)
+  // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
+  const { ref: stripRef, level: strip } = useFitLevel(
+    7,
+    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}`,
+    noSideOverflow
+  );
+  const { ref: gridRef, level: cardsLevel } = useFitLevel(
+    CARD_SIZES.length,
+    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}`,
+    allCardsFit,
+    sizes === NORMAL ? 0 : 1
+  );
+  const setGrid = useCallback(
+    (el: HTMLDivElement | null) => {
+      ref(el);
+      gridRef(el);
+    },
+    [ref, gridRef]
+  );
+
   if (!data) {
     return (
       <div className="h-full bg-card border border-cardBorder rounded-2xl flex flex-col items-center justify-center gap-4">
@@ -402,29 +416,31 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const percent = data.totalTarget > 0 ? Math.round((data.totalPackets / data.totalTarget) * 100) : 0;
   // المديونية رصيد لحد النهارده دايماً - the debt is always a balance as of today
   const pastMonth = (month ?? data.month) !== currentMonth();
+  const stripText = strip >= 6 ? "text-[13px]" : strip >= 4 ? "text-[15px]" : "text-lg";
+  const stripNumber = sizes.summaryNumberFontSize * (strip >= 6 ? 0.65 : strip >= 4 ? 0.8 : 1);
 
   return (
     <div className={`h-full min-h-0 flex flex-col gap-4 transition-opacity duration-300 ${stale ? "opacity-50" : ""}`}>
-      <SummaryStrip height={sizes.summaryHeight}>
-        <div className="p-2 rounded-xl bg-brandOrange/15 text-brandOrange">
+      <SummaryStrip height={sizes.summaryHeight} fitRef={stripRef} gapClass={strip >= 5 ? "gap-3" : strip >= 2 ? "gap-4" : "gap-6"}>
+        <div className={`p-2 rounded-xl bg-brandOrange/15 text-brandOrange ${strip >= 6 ? "hidden" : ""}`}>
           <Truck size={26} />
         </div>
-        <p className="text-gray-300 font-semibold text-lg whitespace-nowrap">إجمالي مبيعات المناديب — شهر {monthName(data.month)}</p>
+        <p className={`text-gray-300 font-semibold whitespace-nowrap ${stripText}`}>إجمالي مبيعات المناديب — شهر {monthName(data.month)}</p>
         <p className="whitespace-nowrap" style={{ lineHeight: 1.1 }}>
-          <Num value={data.totalPackets} className="font-extrabold text-white" style={{ fontSize: sizes.summaryNumberFontSize }} />
-          <span className="text-gray-400 text-lg font-semibold"> من </span>
-          <Num value={data.totalTarget} className="font-bold text-gray-300" style={{ fontSize: sizes.summaryNumberFontSize * 0.75 }} />
-          <span className="text-gray-400 text-lg font-semibold"> باكت</span>
+          <Num value={data.totalPackets} className="font-extrabold text-white" style={{ fontSize: stripNumber }} />
+          <span className={`text-gray-400 font-semibold ${stripText}`}> من </span>
+          <Num value={data.totalTarget} className="font-bold text-gray-300" style={{ fontSize: stripNumber * 0.75 }} />
+          <span className={`text-gray-400 font-semibold ${stripText}`}> باكت</span>
         </p>
         {data.totalDebt !== null && (
-          <p className="whitespace-nowrap text-gray-300 font-semibold text-lg" style={{ lineHeight: 1.1 }}>
+          <p className={`whitespace-nowrap text-gray-300 font-semibold ${stripText}`} style={{ lineHeight: 1.1 }}>
             إجمالي المديونية:{" "}
-            <Num value={Math.round(data.totalDebt)} className="font-extrabold text-brandOrange" style={{ fontSize: sizes.summaryNumberFontSize * 0.75 }} />
+            <Num value={Math.round(data.totalDebt)} className="font-extrabold text-brandOrange" style={{ fontSize: stripNumber * 0.75 }} />
             <span className="text-gray-400"> ج.م</span>
             {pastMonth && <span className="text-gray-500 text-sm font-semibold"> (حتى الآن)</span>}
           </p>
         )}
-        <div className="flex-1 min-w-[120px] h-3 rounded-full bg-background border border-cardBorder overflow-hidden">
+        <div className={`flex-1 h-3 rounded-full ${strip >= 5 ? "hidden" : strip >= 2 ? "min-w-[60px]" : "min-w-[120px]"} bg-background border border-cardBorder overflow-hidden`}>
           <div
             className={`h-full rounded-full ${percent >= 100 ? "bg-statusGreen" : "bg-gradient-to-l from-brandYellow to-brandOrange"}`}
             style={{ width: `${Math.min(100, percent)}%` }}
@@ -433,34 +449,29 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         <Percent
           value={percent}
           className={`font-extrabold ${percent >= 100 ? "text-statusGreen" : "text-brandOrange"}`}
-          style={{ fontSize: sizes.summaryNumberFontSize * 0.8 }}
+          style={{ fontSize: stripNumber * 0.8 }}
         />
         {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
-        <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={17} />
-        <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={17} />
+        <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
+        <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
         {factory && (
           <button
             type="button"
             onClick={() => setOpenRep(factory.name)}
-            className="shrink-0 flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2 min-[1700px]:px-3 py-1.5 text-start hover:bg-cyan-400/20 transition-colors"
+            className="shrink-0 ms-auto flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2 min-[1700px]:px-3 py-1.5 text-start hover:bg-cyan-400/20 transition-colors"
             title={`🏭 المصنع = كل بيع مش من عربيات المناديب${factory.split ? ` — ${factorySplitText(factory.split)}` : ""} — كل بيع الشهر ${formatNumber(data.totalPackets + factory.packets)} باكت`}
           >
             <Factory size={22} className="shrink-0 text-cyan-300" />
-            {/* الشاشة الواسعة (1700+): العنوان + باكت + ج.م + فواتير، والأضيق: "المصنع" + الباكت بس (التفاصيل في اللوحة)
-                Wide (1700+): title + packets + EGP + invoices; narrower: "المصنع" + packets only (the rest in the panel) */}
+            {/* لو فيه مكان: العنوان + باكت + ج.م + فواتير، ولو ضيق: "المصنع" + الباكت بس (التفاصيل في اللوحة)
+                With room: title + packets + EGP + invoices; narrower: "المصنع" + packets only (the rest in the panel) */}
             <span className="flex flex-col leading-tight">
               <span className="text-[13px] font-bold text-cyan-200 whitespace-nowrap">
-                <span className="hidden min-[1700px]:inline">
-                  {factory.split
-                    ? `المصنع: ${factorySplitText(factory.split)}`
-                    : "مبيعات المصنع"}
-                </span>
-                <span className="min-[1700px]:hidden">{factory.name}</span>
+                {strip >= 1 ? factory.name : factory.split ? `المصنع: ${factorySplitText(factory.split)}` : "مبيعات المصنع"}
               </span>
               <span className="whitespace-nowrap text-[15px] font-semibold text-gray-300">
                 <Num value={factory.packets} className="font-extrabold text-white text-[18px]" /> باكت
-                <span className="hidden min-[1700px]:inline">
+                <span className={strip >= 1 ? "hidden" : ""}>
                   {" · "}
                   <Num value={Math.round(factory.amount)} className="font-extrabold text-white text-[18px]" /> ج.م ·{" "}
                   <Num value={factory.invoices} className="font-bold text-gray-200" /> فاتورة
@@ -473,14 +484,13 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       </SummaryStrip>
 
       {/* 4 كروت 2×2 - 4 equal cards */}
-      <div ref={ref} className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
+      <div ref={setGrid} className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
         {data.reps.map((rep) => (
           <RepCard
             key={rep.name}
             rep={rep}
-            compactSizes={COMPACT_SIZES}
             offline={data.offline}
-            sizes={sizes}
+            baseLevel={cardsLevel}
             month={month ?? data.month}
             pastMonth={pastMonth}
             onOpen={() => setOpenRep(rep.name)}

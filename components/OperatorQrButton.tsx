@@ -105,6 +105,7 @@ export default function OperatorQrButton({ open, setOpen, app = OPERATOR_APP, cl
         onClick={() => setOpen(true)}
         className={`${className} px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap`}
         title={app.url}
+        aria-label={app.buttonLabel}
       >
         {/* الاسم كامل / قصير / أيقونة بس حسب المكان (Header data-fit) - full / short / icon by space */}
         <span className="hdr-long">{app.buttonLabel}</span>

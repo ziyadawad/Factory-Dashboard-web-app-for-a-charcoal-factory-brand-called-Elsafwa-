@@ -2609,6 +2609,11 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .hdr-actions[data-fit="icon"] .hdr-long, .hdr-actions[data-fit="icon"] .hdr-short { display: none; }
 .hdr-actions[data-fit="icon"] .hdr-icon, .hdr-actions[data-fit="min"] .hdr-icon { display: inline; }
 .hdr-actions[data-fit="min"] .hdr-long, .hdr-actions[data-fit="min"] .hdr-short, .hdr-actions[data-fit="min"] .hdr-optional { display: none; }
+/* أضيق درجة: الساعة على قد كلامها (مكانها ثابت من الشمال) و"غير متصل" نقطة بس - tightest step: the clock box hugs its text (its left edge stays put), "offline" is just the dot */
+.hdr-actions[data-fit="min"] + .hdr-clock { width: auto; }
+.hdr-actions[data-fit="min"] { gap: 6px; }
+.hdr-actions[data-fit="min"] .hdr-offline { padding-inline: 7px; }
+.hdr-actions[data-fit="min"] .hdr-offline span { display: none; }
 
 /* صف "انت" في ترتيب المناديب (بروفايلي) بيدخل بحركة خفيفة - the "انت" row of the reps leaderboard slides in gently */
 @keyframes rank-in {

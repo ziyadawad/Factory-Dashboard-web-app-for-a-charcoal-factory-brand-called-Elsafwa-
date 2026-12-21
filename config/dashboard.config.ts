@@ -804,6 +804,8 @@ export const dashboardConfig = {
   // ============================================================
   suppliers: {
     cacheSeconds: 60,
+    // لو السيرفر مردش في المدة دي: رسالة خطأ وزرار "حاول تاني" بدل "جاري التحميل" - no answer in this long: an error with a retry button, not an endless loader
+    loadTimeoutSeconds: 25,
     company: "ALSafwa Coal",
     // حساب الموردين (الأرصدة من هنا بس). "2140 - دائنون أخرون" مش هنا - the payable account (balances only from here)
     payableAccounts: ["2110 - الموردين - AC"] as string[],
@@ -2054,6 +2056,18 @@ export const dashboardConfig = {
         cardGap: 6,
         debtNumberFontSize: 17,
         debtBoxGap: 4,
+      },
+      // لسه مش مكفي (شاشة أقصر، أو شارات كتير)؟ الكارت بينزل درجة كمان: tight وبعدين mini. "آخر يوم بيع" بيبقى سطر واحد
+      // Still not fitting (a shorter window, or many badges)? The card steps down again: tight, then mini. "آخر يوم بيع" becomes one line
+      tight: {
+        donutSize: 76, donutThickness: 9, donutPercentFontSize: 19, donutLabelFontSize: 9, nameFontSize: 20, avatarSize: 36, vanFontSize: 12,
+        monthNumberFontSize: 40, labelFontSize: 13, lastDayNumberFontSize: 18, infoFontSize: 13, progressHeight: 8, percentFontSize: 16,
+        chipFontSize: 13, cardGap: 5, debtNumberFontSize: 15, debtBoxGap: 4,
+      },
+      mini: {
+        donutSize: 50, donutThickness: 6, donutPercentFontSize: 13, donutLabelFontSize: 0, nameFontSize: 18, avatarSize: 32, vanFontSize: 12,
+        monthNumberFontSize: 30, labelFontSize: 12, lastDayNumberFontSize: 15, infoFontSize: 12, progressHeight: 6, percentFontSize: 14,
+        chipFontSize: 12, cardGap: 4, debtNumberFontSize: 13, debtBoxGap: 2,
       },
     },
 

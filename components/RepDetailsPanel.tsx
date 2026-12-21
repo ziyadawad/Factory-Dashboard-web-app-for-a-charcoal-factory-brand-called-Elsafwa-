@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { foldArabic } from "@/lib/arabic";
 import { useIdleClose } from "@/lib/useIdleClose";
 import type { RepPanelPlace } from "@/lib/customer-link";
 import useSWR from "swr";
@@ -1049,15 +1050,7 @@ function DayCustomers({ invoices, onOpenInvoice }: { invoices: RepInvoice[]; onO
 // ===== البحث عن عميل - the customer search =====
 
 // توحيد الكتابة العربي: أ/إ/آ = ا، ة = ه، ى = ي، من غير تشكيل ولا مسافات - Arabic-normalized text for matching
-function normalizeAr(text: string): string {
-  return toEnglishDigits(text)
-    .toLowerCase()
-    .replace(/[ً-ٰٟـ]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/\s+/g, "");
-}
+const normalizeAr = (text: string) => foldArabic(text).replace(/\s/g, "");
 
 type CustomerFilter = {
   days: RepDay[]; // الأيام اللي فيها فواتير العميل بس، وفيها فواتيره بس - only the customer's days, with only their invoices

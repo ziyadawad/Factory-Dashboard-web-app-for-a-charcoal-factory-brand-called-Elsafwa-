@@ -3,6 +3,8 @@ import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { supplierDetails } from "@/lib/suppliers";
 
 export const dynamic = "force-dynamic";
+// قراية كل فواتير الموردين ممكن تاخد وقت (3 محاولات × 8 ثواني) - reading every supplier invoice can take a while (3 tries x 8 s)
+export const maxDuration = 60;
 
 // لوحة مورد (للداشبورد بعد الدخول بس): ?name=اسم المورد - one supplier's panel (dashboard login only)
 export async function GET(request: NextRequest) {

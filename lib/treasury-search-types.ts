@@ -1,6 +1,8 @@
 // بحث الخزنة (لوحة رصيد الخزنة والمحافظ): الشكل المشترك بين السيرفر والمتصفح - من غير imports سيرفر
 // Treasury search (the treasury / wallet panels): the shape shared by the server and the browser - no server imports
 
+import { foldArabic } from "./arabic";
+
 export type SearchKind = "party" | "type" | "account" | "text";
 export type SearchScope = "this" | "all";
 
@@ -52,19 +54,8 @@ export interface SearchAnalysis {
 }
 
 // ===== توحيد النص العربي - Arabic normalization =====
-// أ/إ/آ→ا، ة→ه، ى→ي، من غير تشكيل ولا تطويل، والمسافات الزيادة بتتشال - hamza forms → ا, ة → ه, ى → ي, no diacritics,
-// no tatweel, extra spaces collapsed
-export function normalizeAr(text: string | null | undefined): string {
-  return String(text ?? "")
-    .replace(/[ً-ٰٟـ]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-}
+// نفس الدالة المشتركة في lib/arabic.ts: للفهرس وللكلام المكتوب - the one shared function in lib/arabic.ts, for the index and the typed text
+export const normalizeAr = foldArabic;
 
 // كلمات البحث: كل كلمة لازم تكون موجودة، و"ال" في أولها مش شرط ("المحروقات" = "محروقات")
 // Query words: every word must be present; a leading "ال" is optional ("المحروقات" = "محروقات")

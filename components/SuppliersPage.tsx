@@ -13,7 +13,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import { QtyByUnit, SupplierCard, SupplierCategory, SuppliersData } from "@/lib/types";
-import { OfflineBadge } from "./OfflineBadge";
+import { suppliersFetcher } from "@/lib/fetch-json";
+import LoadError from "./LoadError";
 
 const cats = dashboardConfig.suppliers.categories;
 // رسمة رول بلاستيك (فيلم تغليف بيتفك شوية) وجنبه كيس تعبئة مطبوع صغير - مسطحة زي باقي الرسومات، تيل / أزرق
@@ -47,16 +48,6 @@ export function CategoryIcon({ category, size = 22 }: { category: SupplierCatego
 // خالص = الرصيد أقل من settleThreshold في أي اتجاه (مش بيظهر خالص) - settled = |balance| under settleThreshold (never shown)
 const SETTLE = dashboardConfig.suppliers.settleThreshold;
 export const isSettled = (balance: number) => Math.abs(balance) < SETTLE;
-
-async function fetcher<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (res.status === 401) {
-    window.location.href = "/login";
-    throw new Error("login required");
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<T>;
-}
 
 const money = (n: number) => formatNumber(Math.round(Math.abs(n)));
 // "23/11" - a short date
@@ -187,11 +178,11 @@ function SupplierColumn({ category, list: all, onOpen }: { category: SupplierCat
 }
 
 export default function SuppliersPage({ active, onOpen }: { active: boolean; onOpen: (name: string) => void }) {
-  const { data, error } = usePolling<SuppliersData>("/api/suppliers", fetcher, dashboardConfig.suppliers.cacheSeconds * 1000, active, { keepPreviousData: true });
+  const { data, error, mutate } = usePolling<SuppliersData>("/api/suppliers", suppliersFetcher, dashboardConfig.suppliers.cacheSeconds * 1000, active, { keepPreviousData: true });
   if (!data) {
     return (
       <div className="h-full bg-card border border-cardBorder rounded-2xl flex items-center justify-center text-gray-400 text-[18px]">
-        {error ? <OfflineBadge /> : "جاري التحميل…"}
+        {error ? <LoadError title="مش قادرين نجيب بيانات الموردين" reason={error.message} onRetry={() => mutate()} /> : "جاري التحميل…"}
       </div>
     );
   }

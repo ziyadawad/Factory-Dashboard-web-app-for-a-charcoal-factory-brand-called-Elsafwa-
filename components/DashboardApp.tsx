@@ -29,6 +29,7 @@ import WhatsAppPage from "@/components/whatsapp/WhatsAppPage";
 import WaSpotlight from "@/components/whatsapp/WaSpotlight";
 import SuppliersPage from "@/components/SuppliersPage";
 import SupplierDetailsPanel from "@/components/SupplierDetailsPanel";
+import LoadError from "@/components/LoadError";
 import OperatorQrButton, { REP_APP } from "@/components/OperatorQrButton";
 import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
@@ -56,13 +57,23 @@ import { ShareScopeProvider } from "@/lib/share-context";
 import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
+// دقيقة من غير رد = خطأ (وبيعيد لوحده) بدل ما يفضل مستني - no answer in a minute = an error (it retries by itself), not an endless wait
 const fetcher = async (url: string) => {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  // AbortController مش AbortSignal.timeout: متصفح التلفزيون القديم معندوش التانية - AbortController, not AbortSignal.timeout: an older TV browser lacks the latter
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 60_000);
+  try {
+    const res = await fetch(url, { signal: stop.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const REFRESH_MS = dashboardConfig.erp.refreshSeconds * 1000;
+// صفحات بتجيب بياناتها لوحدها: بتظهر على طول من غير ما تستنى /api/dashboard - pages with their own data: shown at once, without waiting for /api/dashboard
+const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers"]);
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
 // حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
@@ -146,7 +157,10 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   // /api/dashboard بيغذي كل الصفحات ما عدا الإنتاج و IT، فبيقف وهما على الشاشة (أو والتاب مستخبي)
   // Polls every refreshSeconds without reloading (old data stays until new data arrives). It feeds every page except
   // production and IT, so it stops while those are on screen, and whenever the tab is hidden
-  const { data: serverData, error } = usePolling<DashboardData>("/api/dashboard", fetcher, REFRESH_MS, pageId !== "production" && pageId !== "whatsapp" && pageId !== "suppliers", {
+  // بس لحد ما أول رد يوصل بيفضل يسأل على أي صفحة (كان بيقف على الموردين والتحميل مبيخلصش)
+  // But until the first answer it keeps asking on any page (it used to stop on the suppliers page and the loader never ended)
+  const dashboardLoaded = useRef(false);
+  const { data: serverData, error, mutate: reloadDashboard } = usePolling<DashboardData>("/api/dashboard", fetcher, REFRESH_MS, !dashboardLoaded.current || !OWN_DATA_PAGES.has(pageId ?? ""), {
     // النت رجع = اسأل حالا - internet back = refetch right away
     revalidateOnReconnect: true,
     // يفضل يسأل وهو أوفلاين: الطلب بيفشل فتظهر "غير متصل" والأرقام القديمة فاضلة - keep polling offline so the badge shows
@@ -157,6 +171,8 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
       setTimeout(() => revalidate({ retryCount }), delay);
     },
   });
+
+  if (serverData) dashboardLoaded.current = true;
 
   // كل كارت بيحتفظ بآخر قيمة نجحت لوحده - every card keeps its own last good value
   const { view: data, cards } = useLastGood(serverData);
@@ -875,10 +891,11 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   const flashClass = (section: string) =>
     `min-h-0 ${flashSection === section ? "animate-flash" : ""}`;
 
-  const renderPage = (id: string, data: DashboardData | undefined) => {
+  const renderPage = (id: string, loaded: DashboardData | undefined) => {
     if (id === HOME_PAGE_ID) return <LauncherPage active={pageId === HOME_PAGE_ID} onOpen={openFromLauncher} />;
     // باقي الصفحات محتاجة بيانات الداشبورد - every other page needs the dashboard data
-    if (!data) return null;
+    if (!loaded && !OWN_DATA_PAGES.has(id)) return null;
+    const data = loaded as DashboardData; // صفحات OWN_DATA_PAGES مش بتستخدمه - the OWN_DATA_PAGES never read it
     switch (id) {
       case "main":
         // لينك الحضور: كروت الحضور بكل أزرارها (والتقارير)، من غير الخزنة و"اللي بيحصل دلوقتي" (دول برّه نطاقه)
@@ -1081,10 +1098,14 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
               <button
                 type="button"
                 onClick={openVanLoads}
-                className="relative px-3 py-1.5 rounded-xl border border-statusRed/80 bg-statusRed/15 text-white text-sm font-extrabold whitespace-nowrap shadow-[0_0_14px_rgba(239,68,68,0.5)] hover:bg-statusRed/25 transition-colors animate-pulse-dot"
+                className={`${pageId === "sales" ? "hdr-optional" : ""} relative px-3 py-1.5 rounded-xl border border-statusRed/80 bg-statusRed/15 text-white text-sm font-extrabold whitespace-nowrap shadow-[0_0_14px_rgba(239,68,68,0.5)] hover:bg-statusRed/25 transition-colors animate-pulse-dot`}
+                aria-label={`${vanTotal} ${vanTotal === 1 ? "طلب تحميل" : "طلبات تحميل"}`}
                 title="طلبات تحميل عربيات مستنية المراجعة"
               >
-                🚚 <span className="font-numbers">{vanTotal}</span> {vanTotal === 1 ? "طلب تحميل" : "طلبات تحميل"}
+                🚚 <span className="font-numbers">{vanTotal}</span>
+                {/* على صفحة المناديب الشارة على كارت كل مندوب كمان، فبتستخبى في أضيق درجة - on the reps page every card has its own badge, so this one may hide at the tightest step */}
+                <span className="hdr-long"> {vanTotal === 1 ? "طلب تحميل" : "طلبات تحميل"}</span>
+                <span className="hdr-short"> تحميل</span>
               </button>
             )}
             {/* المتصفح مانع الصوت: ضغطة واحدة بتفعله - the browser blocks sound: one click enables it */}
@@ -1128,6 +1149,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
                     prefetch
                     className="flex-1 px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
                     title="قاعدة بيانات العملاء بالمندوب والمنطقة"
+                    aria-label="العملاء"
                   >
                     <span className="hdr-long">👥 العملاء</span>
                     <span className="hdr-short">👥 العملاء</span>
@@ -1210,7 +1232,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         {ordersOpen && ordersOn && <OrderRequestsPanel summary={orders.data} canCancel={!share} onClose={closeOrders} onChanged={ordersChanged} />}
         {receiptQrOpen && <ReceiptQrModal onClose={() => setReceiptQrOpen(false)} />}
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
-        {data || pageId === HOME_PAGE_ID ? (
+        {data || pageId === HOME_PAGE_ID || OWN_DATA_PAGES.has(pageId ?? "") ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className="relative h-full">
             {PAGES.map((page, index) => {
@@ -1234,7 +1256,11 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
           </div>
         ) : (
           <div className="flex items-center justify-center h-full">
-            <p className="text-gray-400 text-xl">جاري تحميل البيانات...</p>
+            {error ? (
+              <LoadError title="مش قادرين نجيب بيانات الداشبورد" reason="السيرفر أو النت مش بيرد — بنحاول تاني لوحدنا كمان" onRetry={() => reloadDashboard()} />
+            ) : (
+              <p className="text-gray-400 text-xl">جاري تحميل البيانات...</p>
+            )}
           </div>
         )}
       </main>

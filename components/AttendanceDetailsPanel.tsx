@@ -386,6 +386,22 @@ function monthOvertimeWeeks(overtime: OvertimeSummary, month: string): OvertimeW
 // سطر "الإضافي الشهر ده" بيتفتح (▾) على الإضافي أسبوع بأسبوع - the "this month's overtime" line, expands week by week
 function OvertimeMonthLine({ overtime, month, paidToday }: { overtime: OvertimeSummary; month: string; paidToday: boolean }) {
   const [open, setOpen] = useState(false);
+  const weeks = monthOvertimeWeeks(overtime, month);
+  const total = (
+    <span className="font-bold text-sky-300">
+      {money(overtime.total)} ج.م
+      {overtime.hours > 0 && <span className="ms-2 text-[14px] font-normal text-gray-400">({money(overtime.hours)} س)</span>}
+    </span>
+  );
+  // مفيش إضافي في الشهر ده: سطر عادي مش زرار (كان بيتفتح على فاضي) - no overtime this month: a plain line, not a button (it opened onto nothing)
+  if (weeks.length === 0) {
+    return (
+      <p className="flex items-center justify-between gap-4">
+        <span className="text-gray-300">الإضافي الشهر ده</span>
+        {total}
+      </p>
+    );
+  }
   return (
     <div className="flex flex-col gap-1.5">
       <button
@@ -398,14 +414,11 @@ function OvertimeMonthLine({ overtime, month, paidToday }: { overtime: OvertimeS
           الإضافي الشهر ده
           <ChevronDown size={18} className={`text-sky-300 transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
-        <span className="font-bold text-sky-300">
-          {money(overtime.total)} ج.م
-          {overtime.hours > 0 && <span className="ms-2 text-[14px] font-normal text-gray-400">({money(overtime.hours)} س)</span>}
-        </span>
+        {total}
       </button>
       {open && (
         <div className="flex flex-col gap-1.5 pb-1">
-          {monthOvertimeWeeks(overtime, month).map((w) => (
+          {weeks.map((w) => (
             <OvertimeWeekRow key={w.start} week={w} paidToday={paidToday} />
           ))}
         </div>
@@ -1310,6 +1323,7 @@ function EmployeeView({
           <div className="self-start flex items-center gap-3">
             <button
               type="button"
+              aria-pressed={showSalary}
               onClick={onToggleSalary}
               className={`rounded-xl border px-4 py-1.5 font-bold text-[17px] ${
                 showSalary ? "border-amber-400/60 bg-amber-400/15 text-amber-300" : "border-cardBorder bg-background/70 text-gray-200 hover:border-gray-500"
@@ -1450,6 +1464,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                 {!person && (
                   <button
                     type="button"
+                    aria-pressed={showSalary}
                     onClick={toggleSalary}
                     className={`${pill} border ${
                       showSalary ? "border-amber-400/60 bg-amber-400/15 text-amber-300" : "border-cardBorder bg-background/70 text-gray-200 hover:border-gray-500"

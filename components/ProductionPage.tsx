@@ -356,30 +356,30 @@ function KilnTile({
   const state: KilnState = kiln.status === "working" ? "working" : kiln.status === "maintenance" ? "maintenance" : "stopped";
   const st = STATUS[state];
   const active = kiln.today.count > 0;
+  const Chip = onEditStatus ? "button" : "span";
   return (
-    <button
-      type="button"
+    // زرار "افتح" بيغطي الكارت كله وزرار الحالة أخوه فوقه: مفيش زرار جوه زرار (ممنوع في HTML وقارئ الشاشة بيتوه)
+    // The "open" button covers the whole tile and the status button is its sibling on top: no button inside a button
+    <div
       onClick={onOpen}
-      className={`kiln-tile relative min-h-0 min-w-0 rounded-xl border-2 ${st.border} bg-background/60 px-3 py-2 flex flex-col text-start hover:bg-white/5 overflow-hidden`}
+      className={`kiln-tile cursor-pointer relative min-h-0 min-w-0 rounded-xl border-2 ${st.border} bg-background/60 px-3 py-2 flex flex-col text-start hover:bg-white/5 overflow-hidden`}
     >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+        aria-label={`${toEnglishDigits(kiln.name)} — ${st.label} — تفاصيل الفرن`}
+        className="absolute inset-0 z-[1] rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70"
+      />
       {/* الحالة فوق الرسمة في الركن (عشان الرسمة تاخد الطول كله) - the status over the drawing's corner (so the drawing gets the full height) */}
-      <span
-        role={onEditStatus ? "button" : undefined}
-        tabIndex={onEditStatus ? 0 : undefined}
+      <Chip
+        type={onEditStatus ? "button" : undefined}
         title={onEditStatus ? "غيّر حالة الفرن" : undefined}
         onClick={
           onEditStatus
-            ? (e) => {
-                e.stopPropagation();
-                onEditStatus(e.currentTarget.getBoundingClientRect());
-              }
-            : undefined
-        }
-        onKeyDown={
-          onEditStatus
-            ? (e) => {
-                if (e.key !== "Enter" && e.key !== " ") return;
-                e.preventDefault();
+            ? (e: React.MouseEvent<HTMLElement>) => {
                 e.stopPropagation();
                 onEditStatus(e.currentTarget.getBoundingClientRect());
               }
@@ -395,9 +395,9 @@ function KilnTile({
         {onEditStatus && (
           <Pencil size={sizes.kilnChipFontSize * 0.85} className="hidden group-hover/chip:inline-block group-focus-visible/chip:inline-block" aria-hidden />
         )}
-      </span>
+      </Chip>
       {state === "maintenance" && (
-        <Wrench className="kiln-wrench absolute top-2 end-2.5 z-10 text-[#FFC400]" size={sizes.kilnChipFontSize * 1.6} />
+        <Wrench className="kiln-wrench pointer-events-none absolute top-2 end-2.5 z-10 text-[#FFC400]" size={sizes.kilnChipFontSize * 1.6} />
       )}
       {/* الرسمة - the drawing */}
       <div className={`flex-1 min-h-0 flex items-center justify-center pt-3 pb-1 ${state === "stopped" ? "opacity-50" : ""}`}>
@@ -418,7 +418,7 @@ function KilnTile({
           طن خشب
         </span>
         <span className={`shrink-0 ${active ? "text-gray-100 font-bold" : ""}`}>{num(formatNumber(kiln.today.batches))} طرحة</span>
-        <span className="ms-auto shrink-0" title="آخر طرحة دخلت">
+        <span className="ms-auto shrink-0 relative z-[2]" title="آخر طرحة دخلت">
           {kiln.last ? (
             <>
               <Clock size={sizes.kilnStatFontSize * 0.85} className="inline align-[-2px]" /> {num(formatTime12(kiln.last.time))}
@@ -429,7 +429,7 @@ function KilnTile({
           )}
         </span>
       </p>
-    </button>
+    </div>
   );
 }
 

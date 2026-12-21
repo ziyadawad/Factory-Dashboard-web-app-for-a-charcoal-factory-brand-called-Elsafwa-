@@ -427,7 +427,9 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
         </div>
 
         {/* الشكاير: رصيد المخزن الرئيسي لكل نوع (الضغط على نوع بيختاره) - sacks: the main balance per variant (click selects it) */}
-        {data?.split && (
+        {/* على "عمليات مكررة" (كل المخازن) اختيار النوع ملوش أي تأثير فبيستخبى، ونوع واحد بس = خانة مش زرار
+            On the duplicates tab (all stock) picking a variant changes nothing, so it hides; a single variant is a box, not a button */}
+        {data?.split && tab !== "duplicates" && (
           <div className={`shrink-0 flex items-stretch gap-2 px-5 py-2.5 border-b border-cardBorder ${loadingNew ? "opacity-50" : ""}`}>
             {(data.split.length > 1
               ? [
@@ -439,17 +441,24 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                 ]
               : data.split
             ).map((row) => {
-              const active = row.label === "" ? variant === null : variant === row.label;
+              const only = data.split!.length < 2;
+              const active = !only && (row.label === "" ? variant === null : variant === row.label);
+              const Cell = only ? "div" : "button";
               return (
-                <button
+                <Cell
                   key={row.label || "all"}
-                  type="button"
-                  onClick={() => {
-                    setVariant(row.label || null);
-                    setOpenId(null);
-                  }}
+                  {...(only
+                    ? {}
+                    : {
+                        type: "button" as const,
+                        "aria-pressed": active,
+                        onClick: () => {
+                          setVariant(row.label || null);
+                          setOpenId(null);
+                        },
+                      })}
                   className={`flex-1 min-w-0 rounded-xl border px-3 py-1.5 text-start ${
-                    active ? "border-brandOrange/70 bg-brandOrange/10" : "border-cardBorder bg-background/60 hover:border-gray-500"
+                    active ? "border-brandOrange/70 bg-brandOrange/10" : `border-cardBorder bg-background/60 ${only ? "" : "hover:border-gray-500"}`
                   }`}
                 >
                   <span className={`block font-bold ${active ? "text-brandOrange" : "text-white"}`}>
@@ -459,7 +468,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                   <span className="flex flex-wrap gap-x-1.5 text-gray-300">
                     <span className="whitespace-nowrap"><span className="text-gray-400">المخزن الرئيسي</span> <span className="font-extrabold text-white text-[1.1em]">{n(row.main)}</span></span>
                   </span>
-                </button>
+                </Cell>
               );
             })}
           </div>
@@ -468,16 +477,17 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
         {/* التابات، الأنواع، الشهور - tabs, variants, months */}
         <div className="shrink-0 flex items-center gap-2 px-5 py-2.5 border-b border-cardBorder">
           {TABS.map((t) => (t.id === "warehouses" && isRetail ? { ...t, label: "الأصناف" } : t)).map((t) => (
-            <button key={t.id} type="button" onClick={() => setTab(t.id)} className={chip(tab === t.id)}>
+            <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className={chip(tab === t.id)}>
               {t.label}
             </button>
           ))}
-          {target.variants.length > 1 && (
+          {target.variants.length > 1 && tab !== "duplicates" && (
             <div className="flex items-center gap-1.5 ms-3 ps-3 border-s border-cardBorder">
               {[null, ...target.variants].map((v) => (
                 <button
                   key={v ?? "all"}
                   type="button"
+                  aria-pressed={variant === v}
                   onClick={() => {
                     setVariant(v);
                     setOpenId(null);
@@ -496,6 +506,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={month === m}
                   onClick={() => {
                     setMonth(m);
                     setOpenId(null);

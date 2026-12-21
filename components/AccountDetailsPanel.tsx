@@ -504,6 +504,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                   <button
                     key={r.id}
                     type="button"
+                    aria-pressed={range === r.id && !showDups}
                     onClick={() => {
                       setRange(r.id);
                       setShowDups(false);
@@ -515,6 +516,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                 ))}
                 <button
                   type="button"
+                  aria-pressed={showDups}
                   onClick={() => setShowDups(true)}
                   className={`shrink-0 rounded-xl border px-4 py-1.5 font-semibold whitespace-nowrap ${
                     showDups ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-brandOrange/40 bg-background/70 text-brandOrange/90 hover:border-brandOrange"
@@ -531,6 +533,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={month === m}
                     onClick={() => {
                       setMonth(m);
                       setOpenId(null);
@@ -553,6 +556,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                 <button
                   key={x.id}
                   type="button"
+                  aria-pressed={filter === x.id}
                   onClick={() => setFilter(x.id)}
                   className={`shrink-0 rounded-xl border px-4 py-1.5 font-semibold whitespace-nowrap ${
                     filter === x.id ? x.on : "border-cardBorder bg-background/70 text-gray-300 hover:border-gray-500"

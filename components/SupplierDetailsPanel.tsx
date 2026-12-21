@@ -12,23 +12,14 @@ import { ExternalLink, X } from "lucide-react";
 import useSWR from "swr";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
+import { suppliersFetcher } from "@/lib/fetch-json";
+import LoadError from "./LoadError";
 import { useIdleClose } from "@/lib/useIdleClose";
 import { SupplierDetails, SupplyDoc } from "@/lib/types";
 import { monthName } from "./SalesCommon";
 import { balanceLabel, CategoryIcon } from "./SuppliersPage";
 
 const cats = dashboardConfig.suppliers.categories;
-
-async function fetcher<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (res.status === 401) {
-    window.location.href = "/login";
-    throw new Error("login required");
-  }
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-  return body;
-}
 
 const n = (text: string) => (
   <span dir="ltr" className="font-numbers tabular-nums">
@@ -81,7 +72,7 @@ export default function SupplierDetailsPanel({ name, onClose }: { name: string; 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const { data, error } = useSWR<SupplierDetails>(`/api/suppliers/details?name=${encodeURIComponent(name)}`, fetcher, {
+  const { data, error, mutate } = useSWR<SupplierDetails>(`/api/suppliers/details?name=${encodeURIComponent(name)}`, suppliersFetcher, {
     refreshInterval: dashboardConfig.suppliers.cacheSeconds * 1000,
     revalidateOnFocus: false,
   });
@@ -147,7 +138,7 @@ export default function SupplierDetailsPanel({ name, onClose }: { name: string; 
         </div>
 
         {!data ? (
-          <div className="flex-1 flex items-center justify-center text-gray-400 text-[18px]">{error ? `مش قادرين نجيب بيانات المورد (${error.message})` : "جاري التحميل…"}</div>
+          <div className="flex-1 flex items-center justify-center text-gray-400 text-[18px]">{error ? <LoadError title="مش قادرين نجيب بيانات المورد" reason={error.message} onRetry={() => mutate()} /> : "جاري التحميل…"}</div>
         ) : (
           <>
             {/* تابات الشهور - month tabs */}

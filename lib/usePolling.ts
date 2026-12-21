@@ -16,6 +16,15 @@ export function usePageVisible(): boolean {
   );
 }
 
+// كل اللي بيستخدموا نفس الطلب (الرئيسية وصفحة الموردين مثلا): SWR عنده طلب واحد للكل، وmutate() بيروح لأول واحد فيهم.
+// لو ده كان واقف (صفحته مش ظاهرة) الطلب مكانش بيتبعت والخطأ كان بيضيع، فالصفحة اللي ظاهرة كانت بتفضل "جاري التحميل".
+// دلوقتي الطلب واقف بس لو كلهم مش ظاهرين
+// Every hook on the same request (the launcher and the suppliers page, say): SWR keeps one request for all of them and
+// mutate() goes to the first one. When that one was paused (its page hidden) nothing was sent and errors were dropped,
+// so the page on screen stayed on its loader. A request is now paused only when none of its hooks is on screen
+const users = new Map<string, Set<{ readonly current: boolean }>>();
+const anyActive = (key: string | null) => !!key && Array.from(users.get(key) ?? []).some((r) => r.current);
+
 // طلب بيتكرر كل everyMs بس والتاب ظاهر والصفحة دي هي اللي على الشاشة (active). غير كده مفيش ولا طلب خالص.
 // أول ما الصفحة ترجع تظهر: لو آخر رد أقدم من everyMs بيسأل حالا، وبعدين كل everyMs. الداتا القديمة بتفضل ظاهرة.
 // Polls every everyMs only while the tab is visible AND this page is the one on screen (active); otherwise no request
@@ -33,6 +42,15 @@ export function usePolling<T>(
   const onRef = useRef(on);
   onRef.current = on;
   const lastAt = useRef(0);
+  useEffect(() => {
+    if (!key) return;
+    const set = users.get(key) ?? new Set();
+    users.set(key, set.add(onRef));
+    return () => {
+      set.delete(onRef);
+      if (!set.size && users.get(key) === set) users.delete(key);
+    };
+  }, [key]);
 
   const swr = useSWR<T>(key, fetcher, {
     dedupingInterval: 2000,
@@ -42,7 +60,7 @@ export function usePolling<T>(
     refreshWhenHidden: false,
     // الفوكس مش بيعمل طلب (الظهور بيتعمل تحت) - focus never refetches (visibility is handled below)
     revalidateOnFocus: false,
-    isPaused: () => !onRef.current,
+    isPaused: () => !onRef.current && !anyActive(key),
     onSuccess: (data, k, config) => {
       lastAt.current = Date.now();
       options.onSuccess?.(data, k, config);

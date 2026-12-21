@@ -8,6 +8,7 @@
 // the space evenly and a short last row is centered
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { suppliersFetcher } from "@/lib/fetch-json";
 import { usePolling } from "@/lib/usePolling";
 import { formatNumber } from "@/lib/format";
 import { formatTons, summarize } from "@/lib/production-stats";
@@ -83,7 +84,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
   // The same keys as the dashboard (/api/dashboard, /api/production): SWR shares the data, no extra requests
   const dash = usePolling<DashboardData>(needDashboard ? "/api/dashboard" : null, fetcher, REFRESH_MS, active, opts);
   const prod = usePolling<ProductionData>(needProduction ? "/api/production" : null, fetcher, REFRESH_MS, active, opts);
-  const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, fetcher, REFRESH_MS, active, opts);
+  const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, suppliersFetcher, REFRESH_MS, active, opts);
   const cust = usePolling<CustomersData>(needs.has("customers") ? "/api/customers" : null, fetcher, CUSTOMERS_REFRESH_MS, active, opts);
   const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
   // نفس مفتاح شاشة المدينين فبتفتح جاهزة - the debtors view's own key, so it opens ready

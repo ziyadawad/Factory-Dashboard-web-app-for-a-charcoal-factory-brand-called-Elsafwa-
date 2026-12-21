@@ -263,11 +263,11 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     <header ref={headerRef} className="relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
-        <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 py-1 pointer-events-none">
+        <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 max-[1399px]:px-4 max-[1399px]:gap-2 py-1 pointer-events-none">
           {PageIcon && <PageIcon className="text-brandOrange shrink-0" size={sizes.pageTitleIconSize} />}
           <div className="flex flex-col items-center">
             <span
-              className="font-extrabold whitespace-nowrap leading-tight bg-gradient-to-l from-brandYellow to-brandOrange bg-clip-text text-transparent"
+              className="font-extrabold whitespace-nowrap leading-tight max-[1399px]:!text-[24px] bg-gradient-to-l from-brandYellow to-brandOrange bg-clip-text text-transparent"
               style={{ fontSize: `${sizes.pageTitleFontSize}px` }}
             >
               {page.title}
@@ -337,7 +337,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         {/* أزرار الصفحة + "غير متصل": بين الساعة وحبة الصفحة - the page buttons + "offline": between the clock and the pill */}
         <div ref={actionsRef} data-fit={fit} className="hdr-actions flex items-center gap-3 max-[1599px]:gap-2">
           {!isConnected && (
-            <div className="flex items-center gap-2 bg-statusRed/10 px-3 py-1.5 rounded-xl border border-statusRed/50 whitespace-nowrap">
+            <div title="غير متصل" className="hdr-offline flex items-center gap-2 bg-statusRed/10 px-3 py-1.5 rounded-xl border border-statusRed/50 whitespace-nowrap">
               <div className="w-2.5 h-2.5 rounded-full bg-statusRed" />
               <span className="text-statusRed text-sm font-semibold">غير متصل</span>
             </div>

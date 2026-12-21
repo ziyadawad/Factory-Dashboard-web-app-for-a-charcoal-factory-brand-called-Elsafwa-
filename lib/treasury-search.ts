@@ -105,6 +105,7 @@ type Line = {
   hay: string; // النص المتوحد للبحث - the normalized search text
   partyN: string;
   typeN: string;
+  accountN: string;
 };
 type Agg = { label: string; note: string; count: number; total: number };
 type Index = {
@@ -293,10 +294,10 @@ async function buildIndex(from: string, to: string): Promise<Index> {
   const partyName = (type: string | null, party: string | null) => (type === "Employee" && party ? empName.get(party) ?? party : aliasText(clean(party)));
 
   const lines: Line[] = [];
-  const push = (v: Voucher, w: number, l: Omit<Line, "id" | "v" | "w" | "hay" | "partyN" | "typeN">, extra = "") => {
+  const push = (v: Voucher, w: number, l: Omit<Line, "id" | "v" | "w" | "hay" | "partyN" | "typeN" | "accountN">, extra = "") => {
     const id = `${v.type}|${v.no}|${lines.length}`;
     const hay = normalizeAr([l.desc, l.detail, l.type, l.vehicle, l.party, l.account, v.no, extra].join(" | "));
-    lines.push({ ...l, id, v, w, hay, partyN: normalizeAr(l.party), typeN: normalizeAr(l.type) });
+    lines.push({ ...l, id, v, w, hay, partyN: normalizeAr(l.party), typeN: normalizeAr(l.type), accountN: normalizeAr(l.account) });
   };
   const claimLinesFor = (v: Voucher, claim: string, share: number, extra: string) => {
     const ls = claimsOf.get(claim) ?? [];
@@ -461,7 +462,7 @@ async function buildIndex(from: string, to: string): Promise<Index> {
     const amount = l.w * Array.from(l.v.cash.values()).reduce((s, x) => s + x, 0);
     add(parties, l.partyN, l.party, PARTY_NOTE[l.partyKind], amount);
     add(types, l.typeN, l.type, "نوع مصروف", amount);
-    add(accounts, l.account, l.account, "حساب", amount);
+    add(accounts, l.accountN, l.account, "حساب", amount);
     if (l.desc.length >= 3 && l.desc.length <= 90) add(descs, normalizeAr(l.desc), l.desc, "بند", amount);
   }
   return { from, to, builtAt: Date.now(), lines, parties, types, accounts, descs };
@@ -522,7 +523,8 @@ export async function suggest(q: string): Promise<SearchSuggestions> {
   const pick = (m: Map<string, Agg>, kind: SearchKind, limit: number): SearchSuggestion[] =>
     Array.from(m.entries())
       .filter(([key]) => matchesTokens(key, tokens))
-      .sort((a, b) => b[1].count - a[1].count || b[1].total - a[1].total)
+      // آخر حاجة الاسم الموحد: نفس الترتيب دايما مهما اتكتب البحث - the folded name last: the same order however the search is spelled
+      .sort((a, b) => b[1].count - a[1].count || round(b[1].total) - round(a[1].total) || (a[0] < b[0] ? -1 : 1))
       .slice(0, limit)
       .map(([, a]) => ({ kind, value: a.label, label: a.label, note: a.note, count: a.count, total: round(a.total) }));
   // كل السطور اللي فيها الكلام ده في أي مكان - every line holding the words anywhere
@@ -533,8 +535,9 @@ export async function suggest(q: string): Promise<SearchSuggestions> {
     count += 1;
     total += Math.abs(l.w * Array.from(l.v.cash.values()).reduce((s, x) => s + x, 0));
   }
+  const typed = q.trim().replace(/\s+/g, " ");
   const free: SearchSuggestion[] = count
-    ? [{ kind: "text", value: q.trim(), label: `كل اللي فيه «${q.trim()}»`, note: "نص حر", count, total: round(total) }]
+    ? [{ kind: "text", value: typed, label: `كل اللي فيه «${typed}»`, note: "نص حر", count, total: round(total) }]
     : [];
   const descs = pick(index.descs, "text", 5).map((s) => ({ ...s, note: "بند" }));
   const groups = [
@@ -586,12 +589,12 @@ export async function analyze(params: {
   const index = from >= mainFrom ? await mainIndex() : await getIndex(from, to);
   const key = `${kind}|${normalizeAr(value)}|${from}|${to}|${scope}|${account}|${index.builtAt}`;
   const hit = analysisCache.get(key);
-  if (hit) return hit.data;
+  if (hit) return { ...hit.data, value, label: value };
 
   const valueN = normalizeAr(value);
   const tokens = queryTokens(value);
   const match = (l: Line) =>
-    kind === "party" ? l.partyN === valueN : kind === "type" ? l.typeN === valueN : kind === "account" ? l.account === value : matchesTokens(l.hay, tokens);
+    kind === "party" ? l.partyN === valueN : kind === "type" ? l.typeN === valueN : kind === "account" ? l.accountN === valueN : matchesTokens(l.hay, tokens);
   const cashOf = (v: Voucher) => (scope === "this" ? v.cash.get(account) ?? 0 : Array.from(v.cash.values()).reduce((s, x) => s + x, 0));
 
   const entries: SearchEntry[] = [];

@@ -27,7 +27,8 @@ export const pendingTransferTotal = (list: Pick<RepTransfer, "status" | "expecte
   Math.round((list ?? []).filter((t) => repId === undefined || t.repId === repId).reduce((s, t) => s + left(t), 0) * 100) / 100;
 
 // الشارة "💸 X تحويلات مستنية تأكيد" - the badge
-export function TransfersBadge({ count, onClick, size = 15 }: { count: number; onClick: () => void; size?: number }) {
+// short = الأيقونة والعدد بس لو المكان ضيق - short = icon + count only when space is tight
+export function TransfersBadge({ count, onClick, size = 15, short }: { count: number; onClick: () => void; size?: number; short?: boolean }) {
   if (count <= 0) return null;
   return (
     <button
@@ -40,7 +41,7 @@ export function TransfersBadge({ count, onClick, size = 15 }: { count: number; o
       style={{ fontSize: size }}
       title="تحويلات آجلة المندوب قال إنها وصلت — مستنية تأكيد"
     >
-      💸 <span className="font-numbers">{count}</span> {count === 1 ? "تحويل مستني تأكيد" : "تحويلات مستنية تأكيد"}
+      💸 <span className="font-numbers">{count}</span> <span className={short ? "sr-only" : ""}>{count === 1 ? "تحويل مستني تأكيد" : "تحويلات مستنية تأكيد"}</span>
     </button>
   );
 }
