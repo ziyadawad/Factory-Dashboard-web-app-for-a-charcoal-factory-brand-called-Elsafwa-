@@ -4,17 +4,21 @@
 // the sacks. The page and the server both read this, so the server total has the same source. Read only
 import { dashboardConfig } from "@/config/dashboard.config";
 import { publicPriceList, type PublicProduct } from "./rep-sales";
+import type { TierGroup } from "./price-tiers";
 
-export type OrderProduct = { id: string; name: string; price: number };
+export type OrderProduct = { id: string; name: string; price: number; group?: string }; // price = سعر أول شريحة أو السعر الثابت - the first tier's price, or the fixed one
 
 export const cardId = (itemCode: string) => `card:${itemCode}`;
 export const erpId = (itemCode: string) => `erp:${itemCode}`;
 export const sackId = (name: string) => `sack:${name}`;
 
-const { products, sacks, sections, orders } = dashboardConfig.prices;
+const { products, sacks, sections, orders, tierGroups } = dashboardConfig.prices;
+export const TIER_GROUPS: TierGroup[] = tierGroups.map(({ id, name, short, tiers }) => ({ id, name, short, tiers }));
+export const tierGroupOf = (itemCode: string) => tierGroups.find((g) => g.itemCodes.includes(itemCode));
+export const cardPrice = (p: (typeof products)[number]): number => tierGroupOf(p.itemCode)?.tiers[0].price ?? p.price ?? 0;
 const SHOWN = new Set(sections.flatMap((s) => s.itemCodes));
 const FIXED: OrderProduct[] = [
-  ...products.filter((p) => SHOWN.has(p.itemCode)).map((p) => ({ id: cardId(p.itemCode), name: p.name, price: p.price })),
+  ...products.filter((p) => SHOWN.has(p.itemCode)).map((p) => ({ id: cardId(p.itemCode), name: p.name, price: cardPrice(p), group: tierGroupOf(p.itemCode)?.id })),
   ...sacks.map((s) => ({ id: sackId(s.name), name: s.name, price: s.price })),
 ].filter((p) => p.price > 0); // من غير سعر = مش بيتطلب - no price = not orderable
 

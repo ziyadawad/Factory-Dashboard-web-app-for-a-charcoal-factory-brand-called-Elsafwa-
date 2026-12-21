@@ -7,7 +7,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { hitLimit, peekLimit } from "./login-limit";
 import { isOrderGovernorate, routeOrder, type Routed } from "./order-areas";
-import { orderCatalog, OTHER_LINE, type OrderProduct } from "./order-catalog";
+import { orderCatalog, OTHER_LINE, TIER_GROUPS, type OrderProduct } from "./order-catalog";
+import { priceCart, type PricedLine } from "./price-tiers";
 import { cleanCode, cleanPhone, CODE_ALPHABET, ORDER_LIMITS, PHONE_RE } from "./order-rules";
 
 const cfg = dashboardConfig.prices.orders;
@@ -16,7 +17,9 @@ const cfg = dashboardConfig.prices.orders;
 export type OrderStatus = "new" | "confirmed" | "shipping" | "delivered" | "cancelled";
 export const ORDER_STATUSES: OrderStatus[] = ["new", "confirmed", "shipping", "delivered", "cancelled"];
 export type OrderAction = Exclude<OrderStatus, "new">;
-export type OrderItem = { id: string; name: string; qty: number; price: number; total: number };
+// price = سعر الشريحة، base = قبل الخصم، tier = "26-50"، saved = التوفير في السطر. الطلبات القديمة من غير التلاتة دول
+// price = the tier's price, base = before the discount, tier = "26-50", saved = the line's savings. Old requests lack these three
+export type OrderItem = Pick<PricedLine, "id" | "name" | "qty" | "price" | "total"> & Partial<Pick<PricedLine, "base" | "tier" | "saved">>;
 export type OrderRequest = {
   id: number; // الداخلي - internal
   code: string | null; // اللي العميل شايفه (الطلبات القديمة من غير) - what the customer sees (old requests have none)
@@ -44,7 +47,7 @@ export type OrderRequest = {
 export type PublicOrder = {
   code: string;
   createdAt: string;
-  items: { name: string; qty: number; price: number; total: number }[];
+  items: Omit<OrderItem, "id" | "tier">[];
   total: number;
   status: OrderStatus;
   times: Partial<Record<OrderStatus, string>>;
@@ -159,7 +162,7 @@ const toPublic = (r: Record<string, unknown>): PublicOrder => {
   return {
     code: o.code ?? "",
     createdAt: o.createdAt,
-    items: o.items.map(({ name, qty, price, total }) => ({ name, qty, price, total })),
+    items: o.items.map(({ name, qty, price, total, base, saved }) => ({ name, qty, price, total, base, saved })),
     total: o.total,
     status: o.status,
     times: o.times,
@@ -226,18 +229,23 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
     console.error("[order-requests] prices failed:", error instanceof Error ? error.message : error);
     throw new OrderError("الأسعار مش متاحة دلوقتي — جرب تاني بعد شوية أو كلمنا", 502);
   }
-  const items = wanted.map(({ id, qty }): OrderItem => {
-    const p = catalog.get(id);
-    if (!p) throw new OrderError("فيه صنف مبقاش متاح — حدّث الصفحة وجرب تاني");
-    return { id, name: p.name, qty, price: p.price, total: round2(p.price * qty) };
+  const chosen = wanted.map(({ id, qty }) => {
+    const product = catalog.get(id);
+    if (!product) throw new OrderError("فيه صنف مبقاش متاح — حدّث الصفحة وجرب تاني");
+    return { product, qty };
   });
+  // الشرايح من config على السيرفر؛ أي سعر جاي من المتصفح بيتساب - the tiers come from config here; any price sent by the browser is ignored
+  const { lines: items, total } = priceCart(chosen, TIER_GROUPS);
   // الخط من السيرفر بس: أي خط جاي من المتصفح بيتساب - the line comes from the server only; one sent by the browser is ignored
   const route = await routeOrder(governorate, areaText, body.areaOther === true);
   if (!route) throw new OrderError('المنطقة مش في قايمة المحافظة دي — اختار من القايمة أو "مش لاقي منطقتي"');
-  const total = round2(items.reduce((s, i) => s + i.total, 0));
   // السعر اتغير بعد ما الصفحة اتفتحت: العميل يشوف الجديد ويوافق الأول - a price changed since the page opened: the customer sees and accepts it first
   if (round2(Number(body.shownTotal)) !== total) {
-    throw new OrderError("السعر اتحدّث — راجع الإجمالي الجديد وابعت تاني", 409, { prices: Object.fromEntries(items.map((i) => [i.id, i.price])) });
+    throw new OrderError("السعر اتحدّث — راجع الإجمالي الجديد وابعت تاني", 409, {
+      prices: Object.fromEntries(items.map((i) => [i.id, i.price])), // لصفحة قديمة مفتوحة من قبل الشرايح - for a page opened before the tiers existed
+      base: Object.fromEntries(items.map((i) => [i.id, i.base])),
+      groups: TIER_GROUPS,
+    });
   }
 
   // نفس الطلب اتبعت تاني (النت قطع) = نفس الرقم، ومش بيتعد في الحد - the same order re-sent (network drop) = the same number, not counted

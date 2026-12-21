@@ -8,10 +8,10 @@ import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { orderAreas } from "@/lib/order-areas";
-import { cardId, erpId, orderProducts, sackId } from "@/lib/order-catalog";
+import { cardId, cardPrice, erpId, orderProducts, sackId, TIER_GROUPS, tierGroupOf } from "@/lib/order-catalog";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
-import OrderCart, { OrderEntry, QtyStepper } from "@/components/prices/OrderCart";
+import OrderCart, { CardPrice, OrderEntry, PriceLadder, QtyStepper } from "@/components/prices/OrderCart";
 import SackArt from "@/components/prices/SackArt";
 import ProductPhoto from "@/components/prices/ProductPhoto";
 
@@ -72,7 +72,7 @@ export default async function PricesPage() {
   const [products, areas] = await Promise.all([load(), orderAreas()]);
   return (
     <main className="pr-root" dir="rtl">
-      <OrderCart products={orderProducts(products ?? [])} areas={areas} contacts={CONTACTS}>
+      <OrderCart products={orderProducts(products ?? [])} groups={TIER_GROUPS} areas={areas} contacts={CONTACTS}>
       {/* 📞 أرقامنا فوق وثابتة مع السكرول (call / whatsapp في config) - our numbers on top, staying put while scrolling */}
       {CONTACTS.length > 0 && (
         <nav className="pr-top" aria-label="للتواصل والطلبات">
@@ -128,6 +128,9 @@ export default async function PricesPage() {
               {sec.title}
               {sec.note && <span className="pr-section-note"> {sec.note}</span>}
             </h2>
+            {TIER_GROUPS.filter((g) => sec.itemCodes.some((c) => tierGroupOf(c)?.id === g.id)).map((g) => (
+              <PriceLadder key={g.id} id={g.id} />
+            ))}
             <section className="pr-grid">
               {cards.map((p, j) => {
                 const i = before + j;
@@ -157,10 +160,8 @@ export default async function PricesPage() {
                           p.bag && <b>🛍️ {p.bag}</b>
                         )}
                       </p>
-                      <b className="pr-price pr-price-big">
-                        <span className="font-numbers">{money(p.price)}</span> <small>ج.م</small>
-                      </b>
-                      {p.price > 0 && <QtyStepper id={cardId(p.itemCode)} name={p.name} />}
+                      <CardPrice price={cardPrice(p)} group={tierGroupOf(p.itemCode)?.id} />
+                      {cardPrice(p) > 0 && <QtyStepper id={cardId(p.itemCode)} name={p.name} />}
                     </div>
                   </article>
                 );

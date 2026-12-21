@@ -10,11 +10,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { cleanCode, cleanPhone, digitsOnly, ORDER_LIMITS, PHONE_RE } from "@/lib/order-rules";
 import type { OrderStatus, PublicOrder } from "@/lib/order-requests";
+import { bestPrice, packetsText, priceCart, tierRange, type GroupState, type Priceable, type PricedLine, type TierGroup } from "@/lib/price-tiers";
 import AreaPicker, { NOT_LISTED } from "./AreaPicker";
 
-type Product = { id: string; name: string; price: number };
 type AreaGroup = { name: string; areas: string[] };
-type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void; open: (tab?: Tab) => void };
+type Cart = { qty: Record<string, number>; set: (id: string, n: number) => void; open: (tab?: Tab) => void; states: GroupState[] };
 type Tab = "order" | "track";
 export type Contact = { display: string; tel: string; waNumber: string; call: boolean; whatsapp: boolean };
 
@@ -79,9 +79,110 @@ export function QtyStepper({ id, name }: { id: string; name: string }) {
   );
 }
 
-export default function OrderCart({ products, areas, contacts, children }: { products: Product[]; areas: AreaGroup[]; contacts: Contact[]; children: ReactNode }) {
+// 📉 "سلّم الأسعار" تحت عنوان المجموعة: اللي اتوصله مليان، والحالي منوّر. على الموبايل بيتسحب بالجنب ولوحده بيروح للحالي
+// The group's price ladder: reached steps are filled, the current one glows. On phones it scrolls sideways, moving to the current step by itself
+export function PriceLadder({ id }: { id: string }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const s = useContext(CartContext)?.states.find((x) => x.group.id === id);
+  const at = s && s.count > 0 ? s.at : -1;
+  const moved = useRef(false);
+  useEffect(() => {
+    const el = strip.current;
+    const step = el?.querySelectorAll("li")[Math.max(0, at)];
+    if (!el || !step || (at < 0 && !moved.current)) return;
+    moved.current = true;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ left: step.offsetLeft - (el.clientWidth - step.offsetWidth) / 2, behavior: calm ? "auto" : "smooth" });
+  }, [at]);
+  if (!s) return null;
+  const { name, tiers } = s.group;
+  return (
+    <div className="pr-ladder">
+      <p className="pr-ladder-title">
+        💰 سلّم الأسعار <span>{name} (شكّل المقاسات)</span>
+      </p>
+      <div ref={strip} className="pr-ladder-strip" role="group" aria-label={`سلّم أسعار ${name}`} tabIndex={0}>
+        <ol>
+          {tiers.map((t, i) => {
+            const last = i === tiers.length - 1;
+            return (
+              <li key={t.from} className={`${i <= at ? "pr-rung-on" : ""}${i === at ? " pr-rung-now" : ""}${last ? " pr-rung-best" : ""}`} aria-current={i === at ? "step" : undefined}>
+                <span className="pr-rung-range">
+                  <span className="font-numbers" dir="ltr">{tierRange(tiers, i)}</span> باكت
+                </span>
+                <b className="font-numbers">{money(t.price)}</b>
+                <small>{last ? "🔥 أحسن سعر" : i === at ? "✓ سعرك دلوقتي" : "ج.م للباكت"}</small>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+// سعر الكارت: سعر الشريحة الحالية وجنبه القديم مشطوب، وتحته "يوصل لـ" - the card's price: the current tier's, the old one struck, "down to" below
+export function CardPrice({ price, group }: { price: number; group?: string }) {
+  const s = useContext(CartContext)?.states.find((x) => x.group.id === group);
+  const base = s ? s.group.tiers[0].price : price;
+  const now = s ? s.group.tiers[s.at].price : price;
+  const best = s ? bestPrice(s.group) : price;
+  return (
+    <>
+      <div className="pr-price-row">
+        <b className="pr-price pr-price-big">
+          <span className="font-numbers">{money(now)}</span> <small>ج.م</small>
+        </b>
+        {now < base && <OldPrice value={base} />}
+      </div>
+      {s && best < base && <p className={`pr-best${now === best ? " pr-best-on" : ""}`}>{now === best ? "🔥 أحسن سعر" : `يوصل لـ ${money(best)} ج.م 🔥`}</p>}
+    </>
+  );
+}
+function OldPrice({ value }: { value: number }) {
+  return (
+    <del className="pr-old font-numbers">
+      <span className="pr-sr">بدل </span>
+      {money(value)}
+    </del>
+  );
+}
+function SavedRow({ saved }: { saved: number }) {
+  return saved > 0 ? (
+    <li className="pr-sum-saved">
+      <span>🎉 التوفير</span>
+      <b>
+        <span className="font-numbers">{money(saved)}</span> ج.م
+      </b>
+    </li>
+  ) : null;
+}
+
+// التشجيع فوق شريط السلة: سطر لكل مجموعة في السلة بأقرب شريحة جاية - the nudge above the cart bar: one line per group in the cart, with its next tier
+function Nudges({ states }: { states: GroupState[] }) {
+  return (
+    <div className="pr-nudges">
+      {states.map(({ group, next }) => (
+        <div key={group.id} className={next ? "" : "pr-nudge-top"}>
+          <p>
+            {states.length > 1 && <b>{group.short}: </b>}
+            {next ? `زوّد ${packetsText(next.need)} وكل باكت ينزل لـ ${money(next.price)} ✨` : "🔥 انت واخد أحسن سعر"}
+          </p>
+          <div className="pr-progress" aria-hidden>
+            <span style={{ transform: `scaleX(${next ? next.progress : 1})` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const SETTLE_MS = 450; // استنى العدد يثبت (كتابة 120 بتعدي على 1 و12) - wait for the count to settle (typing 120 passes through 1 and 12)
+const CHEER_MS = 1900;
+
+export default function OrderCart({ products, groups: pageGroups, areas, contacts, children }: { products: Priceable[]; groups: TierGroup[]; areas: AreaGroup[]; contacts: Contact[]; children: ReactNode }) {
   const [qty, setQty] = useState<Record<string, number>>({});
-  const [newPrices, setNewPrices] = useState<Record<string, number>>({}); // أسعار اتغيرت بعد فتح الصفحة - prices that changed since the page opened
+  const [fromServer, setFromServer] = useState<NewPrices>({}); // أسعار اتغيرت بعد فتح الصفحة - prices that changed since the page opened
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [fresh, setFresh] = useState<string | null>(null); // الطلب اللي لسه اتبعت - the order just sent
   const set = useCallback((id: string, n: number) => {
@@ -95,23 +196,45 @@ export default function OrderCart({ products, areas, contacts, children }: { pro
   const hasItems = Object.keys(qty).length > 0;
   // من غير أصناف ومعاه طلبات محفوظة = يفتح على "طلباتي" - no items but saved orders = opens on "my orders"
   const open = useCallback((tab?: Tab) => setSheet(tab ?? (hasItems || readMine().length === 0 ? "order" : "track")), [hasItems]);
-  const cart = useMemo(() => ({ qty, set, open }), [qty, set, open]);
-  const lines = products
-    .filter((p) => qty[p.id])
-    .map((p) => {
-      const price = newPrices[p.id] ?? p.price;
-      return { id: p.id, name: p.name, qty: qty[p.id], price, total: Math.round(price * qty[p.id] * 100) / 100 };
-    });
+  const groups = fromServer.groups ?? pageGroups;
+  const { lines, states, total, saved } = useMemo(
+    () => priceCart(products.filter((p) => qty[p.id]).map((p) => ({ product: { ...p, price: fromServer.base?.[p.id] ?? p.price }, qty: qty[p.id] })), groups),
+    [products, qty, fromServer, groups]
+  );
+  const cart = useMemo(() => ({ qty, set, open, states }), [qty, set, open, states]);
+  const inCart = states.filter((s) => s.count > 0);
+
+  // 🎉 شريحة جديدة: فرحة قصيرة، مرة واحدة لكل شريحة (الرجوع والزيادة تاني مش بيعيدها) - a new tier: a short cheer, once per tier (going back and forth doesn't repeat it)
+  const reached = useRef<Record<string, number>>({});
+  const [cheer, setCheer] = useState<{ saved: number; n: number } | null>(null);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      let up = false;
+      for (const s of states) {
+        if (s.count > 0 && s.at > (reached.current[s.group.id] ?? 0)) {
+          reached.current[s.group.id] = s.at;
+          up = true;
+        }
+      }
+      if (up && saved > 0) setCheer((c) => ({ saved, n: (c?.n ?? 0) + 1 }));
+    }, SETTLE_MS);
+    return () => window.clearTimeout(id);
+  }, [states, saved]);
+  useEffect(() => {
+    if (!cheer) return;
+    const id = window.setTimeout(() => setCheer(null), CHEER_MS);
+    return () => window.clearTimeout(id);
+  }, [cheer]);
   const count = lines.reduce((s, l) => s + l.qty, 0);
-  const total = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
 
   return (
     <CartContext.Provider value={cart}>
       {children}
       {count > 0 && (
         <>
-          <div className="pr-bar-space" aria-hidden />
+          <div className="pr-bar-space" style={{ height: 130 + 50 * inCart.length }} aria-hidden />
           <div className="pr-bar" role="region" aria-label="السلة">
+            {inCart.length > 0 && <Nudges states={inCart} />}
             <p className="pr-bar-text" aria-live="polite">
               <span>
                 🛒 <b className="font-numbers">{money(count)}</b> باكت
@@ -119,10 +242,20 @@ export default function OrderCart({ products, areas, contacts, children }: { pro
               <span>
                 الإجمالي <b className="font-numbers">{money(total)}</b> ج.م
               </span>
+              {saved > 0 && (
+                <span className="pr-saved">
+                  وفّرت <b className="font-numbers">{money(saved)}</b> ج.م
+                </span>
+              )}
             </p>
             <button type="button" className="pr-order-btn" onClick={() => open("order")}>
               🛒 اطلب
             </button>
+            {cheer && (
+              <p key={cheer.n} className="pr-cheer" role="status">
+                🎉 وفّرت <span className="font-numbers">{money(cheer.saved)}</span> ج.م
+              </p>
+            )}
           </div>
         </>
       )}
@@ -132,11 +265,13 @@ export default function OrderCart({ products, areas, contacts, children }: { pro
             <OrderForm
               lines={lines}
               total={total}
+              saved={saved}
               areas={areas}
-              onPrices={setNewPrices}
+              onPrices={setFromServer}
               onSent={(code, phone) => {
                 saveMine({ code, phone });
                 setQty({});
+                reached.current = {};
                 setFresh(code);
                 setSheet("track");
               }}
@@ -150,7 +285,7 @@ export default function OrderCart({ products, areas, contacts, children }: { pro
   );
 }
 
-type Line = { id: string; name: string; qty: number; price: number; total: number };
+type NewPrices = { base?: Record<string, number>; groups?: TierGroup[] };
 type Fields = "name" | "phone" | "address" | "gov" | "area" | "other";
 
 function newKey(): string {
@@ -215,7 +350,7 @@ function FullSheet({ tab, onTab, onClose, children }: { tab: Tab; onTab: (t: Tab
   );
 }
 
-function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; total: number; areas: AreaGroup[]; onPrices: (p: Record<string, number>) => void; onSent: (code: string, phone: string) => void }) {
+function OrderForm({ lines, total, saved, areas, onPrices, onSent }: { lines: PricedLine[]; total: number; saved: number; areas: AreaGroup[]; onPrices: (p: NewPrices) => void; onSent: (code: string, phone: string) => void }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
@@ -273,7 +408,7 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
       });
       const out = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (out.prices) onPrices(out.prices);
+        if (out.base) onPrices({ base: out.base, groups: out.groups });
         setMessage(String(out.error ?? "الطلب ما اتبعتش — جرب تاني"));
         return;
       }
@@ -317,11 +452,13 @@ function OrderForm({ lines, total, areas, onPrices, onSent }: { lines: Line[]; t
                     {l.name}{" "}
                     <small className="font-numbers" dir="ltr">
                       {money(l.qty)} × {money(l.price)}
-                    </small>
+                    </small>{" "}
+                    {l.saved > 0 && <OldPrice value={l.base} />}
                   </span>
                   <b className="font-numbers">{money(l.total)}</b>
                 </li>
               ))}
+              <SavedRow saved={saved} />
               <li className="pr-sum-total">
                 <span>الإجمالي</span>
                 <b>
@@ -552,11 +689,13 @@ function OrderCard({ mine, order, contacts, highlight, onChange }: { mine: Mine;
               {i.name}{" "}
               <small className="font-numbers" dir="ltr">
                 {money(i.qty)} × {money(i.price)}
-              </small>
+              </small>{" "}
+              {!!i.saved && !!i.base && <OldPrice value={i.base} />}
             </span>
             <b className="font-numbers">{money(i.total)}</b>
           </li>
         ))}
+        <SavedRow saved={order.items.reduce((s, i) => s + (i.saved ?? 0), 0)} />
         <li className="pr-sum-total">
           <span>الإجمالي</span>
           <b>

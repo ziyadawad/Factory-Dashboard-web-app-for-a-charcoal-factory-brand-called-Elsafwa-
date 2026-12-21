@@ -2367,7 +2367,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   font-family: "Cairo Variable", "Cairo", system-ui, sans-serif;
 }
 .pr-glow { position: absolute; border-radius: 9999px; filter: blur(70px); pointer-events: none; opacity: 0.55; }
-.pr-glow-a { width: 320px; height: 320px; top: -90px; left: 50%; transform: translateX(-50%); background: #ff7a00; opacity: 0.35; animation: pr-breathe 7s ease-in-out infinite; }
+.pr-glow-a { width: min(320px, 88vw); height: 320px; top: -90px; left: 50%; transform: translateX(-50%); background: #ff7a00; opacity: 0.35; animation: pr-breathe 7s ease-in-out infinite; }
 .pr-glow-b { width: 260px; height: 260px; bottom: 10%; right: -120px; background: #f97316; opacity: 0.18; }
 @keyframes pr-breathe { 50% { opacity: 0.5; transform: translateX(-50%) scale(1.12); } }
 .pr-head { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; margin: 4px auto 22px; }
@@ -2459,7 +2459,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   background: linear-gradient(135deg, #ffa64d, #ff8a1f); box-shadow: 0 8px 24px rgba(255, 122, 0, 0.35); }
 .pr-order-btn:disabled { opacity: 0.6; }
 .pr-bar-space { height: 92px; }
-.pr-bar { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 16px;
+.pr-bar { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px;
   padding: 10px 16px max(10px, env(safe-area-inset-bottom)); background: rgba(13, 17, 26, 0.96); border-top: 1px solid rgba(255, 138, 31, 0.5); box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
   animation: pr-in 0.25s ease-out both; }
 .pr-bar-text { flex: 1; max-width: 560px; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 16px; font-weight: 800; line-height: 1.6; color: #e5e7eb; }
@@ -2499,6 +2499,49 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .pr-sent { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0 10px; text-align: center; font-size: 19px; font-weight: 800; }
 .pr-sent b { font-size: 28px; color: #ff9d42; }
 @media (prefers-reduced-motion: reduce) { .pr-bar, .pr-sheet { animation: none; } }
+
+/* 📉 سلّم الأسعار والتوفير - the price ladder and savings */
+.pr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pr-ladder { position: relative; max-width: 980px; margin: 0 auto 14px; }
+.pr-ladder-title { white-space: nowrap; font-size: min(16px, 4.6vw); font-weight: 900; line-height: 1.7; color: #ffd7ad; }
+.pr-ladder-title span { font-size: 0.875em; font-weight: 700; color: #9ca3af; }
+/* الهامش السالب: الشريط بيوصل لحروف الشاشة على الموبايل - the negative margin lets the strip reach the screen edges on phones */
+.pr-ladder-strip { position: relative; margin: 0 -16px; padding: 8px 0; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 0 16px; scrollbar-width: none; border-radius: 18px; outline: none; }
+.pr-ladder-strip::-webkit-scrollbar { display: none; }
+.pr-ladder-strip:focus-visible { box-shadow: inset 0 0 0 2px #ff8a1f; }
+.pr-ladder ol { display: flex; gap: 8px; width: max-content; padding: 0 16px; }
+.pr-ladder li { flex: 0 0 98px; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 4px; border-radius: 16px; text-align: center;
+  background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.14); transition: background-color 0.3s, border-color 0.3s, box-shadow 0.3s, transform 0.3s; }
+.pr-rung-range { font-size: 14px; font-weight: 800; line-height: 1.5; color: #d1d5db; white-space: nowrap; }
+.pr-ladder li b { font-size: 24px; font-weight: 900; line-height: 1.25; color: #ff9d42; }
+.pr-ladder li small { font-size: 12px; font-weight: 800; line-height: 1.6; color: #a8b0bd; white-space: nowrap; }
+.pr-ladder li.pr-rung-best { flex-basis: 108px; border-color: rgba(250, 204, 21, 0.7); background: linear-gradient(160deg, rgba(250, 204, 21, 0.2), rgba(255, 122, 0, 0.16)); }
+.pr-ladder li.pr-rung-best b, .pr-ladder li.pr-rung-best small { color: #fde047; }
+.pr-ladder li.pr-rung-on { border-color: rgba(255, 138, 31, 0.75); background: rgba(255, 122, 0, 0.26); }
+.pr-ladder li.pr-rung-on small { color: #ffd7ad; }
+.pr-ladder li.pr-rung-now { border-color: #ffb366; background: linear-gradient(160deg, #ffa64d, #ff8a1f); box-shadow: 0 0 20px rgba(255, 138, 31, 0.6); transform: scale(1.04); }
+.pr-ladder li.pr-rung-now > *, .pr-ladder li.pr-rung-now b, .pr-ladder li.pr-rung-now small { color: #1a0d00; }
+@media (min-width: 700px) {
+  .pr-ladder-strip { margin: 0; overflow: visible; }
+  .pr-ladder ol { width: auto; padding: 0; }
+  .pr-ladder li, .pr-ladder li.pr-rung-best { flex: 1 1 0; }
+}
+.pr-price-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.pr-old { font-size: 17px; font-weight: 800; color: #9ca3af; text-decoration: line-through; text-decoration-color: #f87171; text-decoration-thickness: 2px; }
+.pr-sum .pr-old { font-size: 14px; }
+.pr-best { align-self: flex-start; padding: 1px 10px; border-radius: 9999px; font-size: 14px; font-weight: 800; line-height: 1.7; white-space: nowrap; color: #fde047; background: rgba(250, 204, 21, 0.12); border: 1px solid rgba(250, 204, 21, 0.4); }
+.pr-best-on { color: #1a0d00; background: linear-gradient(135deg, #fde047, #ff8a1f); border-color: transparent; }
+.pr-saved, .pr-saved b { color: #4ade80 !important; }
+.pr-sum .pr-sum-saved { color: #4ade80; font-weight: 900; }
+.pr-nudges { flex: 1 1 100%; max-width: 740px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pr-nudges p { font-size: clamp(14px, 4vw, 17px); font-weight: 800; line-height: 1.6; color: #ffd7ad; }
+.pr-nudge-top p { color: #fde047; }
+.pr-progress { height: 8px; border-radius: 9999px; overflow: hidden; background: rgba(255, 255, 255, 0.12); }
+.pr-progress span { display: block; height: 100%; border-radius: 9999px; transform-origin: right; background: linear-gradient(90deg, #fde047, #ff8a1f); transition: transform 0.35s ease-out; }
+.pr-cheer { position: absolute; bottom: calc(100% + 12px); inset-inline: 0; width: max-content; margin: 0 auto; padding: 8px 22px; border-radius: 9999px; font-size: 20px; font-weight: 900; line-height: 1.6; color: #052e16;
+  background: linear-gradient(135deg, #86efac, #4ade80); box-shadow: 0 8px 30px rgba(74, 222, 128, 0.45); pointer-events: none; animation: pr-cheer 1.9s ease-out both; }
+@keyframes pr-cheer { 0% { opacity: 0; transform: scale(0.6); } 14% { opacity: 1; transform: scale(1.12); } 26% { transform: scale(1); } 82% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .pr-cheer { animation: none; } .pr-progress span, .pr-ladder li { transition: none; } }
 
 /* 🛒 "اطلب / تابع طلبك": سطر لوحده تحت الأرقام على الموبايل، وجنبهم على الشاشة العريضة
    The entry chip: its own row under the numbers on phones, next to them on wide screens */

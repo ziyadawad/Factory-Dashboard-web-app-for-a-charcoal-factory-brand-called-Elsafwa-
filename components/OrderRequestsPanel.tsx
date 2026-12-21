@@ -215,6 +215,15 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                 {r.items.map((i) => (
                   <li key={i.id} className="rounded-xl border border-cardBorder bg-card px-3 py-1 text-[16px] text-gray-200">
                     {i.name} × <b className="font-numbers text-white">{n0(i.qty)}</b>
+                    <span className="ms-2 text-[15px] text-gray-400">
+                      بـ <b className="font-numbers text-brandOrange">{n0(i.price)}</b> ج.م
+                      {!!i.saved && !!i.base && <del className="ms-1.5 font-numbers text-gray-500">{n0(i.base)}</del>}
+                      {i.tier && (
+                        <>
+                          {" · "}شريحة <span className="font-numbers" dir="ltr">{i.tier}</span>
+                        </>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -224,6 +233,11 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                 <span className="text-[20px] font-extrabold text-brandOrange">
                   <span className="font-numbers">{n0(r.total)}</span> ج.م
                 </span>
+                {r.items.some((i) => i.saved) && (
+                  <span className="text-[15px] font-bold text-statusGreen">
+                    التوفير <span className="font-numbers">{n0(r.items.reduce((s, i) => s + (i.saved ?? 0), 0))}</span> ج.م
+                  </span>
+                )}
                 <span className="flex-1" />
                 {cancelling === r.id ? (
                   <>

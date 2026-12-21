@@ -1246,20 +1246,37 @@ export const dashboardConfig = {
     // in ERPNext breaks nothing), name = shown name, bags = bags per packet (the "📦 الباكت = …" chip), bag = the chip text
     // for a single bag only (bags = 0), price (EGP), image = the size's picture (key from data.stock.packaged). "3 كيلو" and the sacks unchanged
     products: [
-      { itemCode: "باكت ربع", name: "ربع", bags: 40, bag: "", price: 600, image: "ربع كيلو" },
-      { itemCode: "باكت صغير", name: "صغير", bags: 40, bag: "", price: 500, image: "ربع كيلو" },
-      { itemCode: "باكت نص", name: "نص", bags: 20, bag: "", price: 600, image: "نص كيلو" },
-      { itemCode: "باكت وسط", name: "وسط", bags: 20, bag: "", price: 500, image: "نص كيلو" },
-      { itemCode: "باكت 1 كيلو", name: "كيلو", bags: 10, bag: "", price: 600, image: "كيلو" },
-      { itemCode: "باكت كبير", name: "كبير", bags: 10, bag: "", price: 500, image: "كيلو" },
-      { itemCode: "باكت 2 كيلو", name: "2 كيلو", bags: 5, bag: "", price: 600, image: "2 كيلو" },
-      { itemCode: "باكت جامبو", name: "جامبو", bags: 5, bag: "", price: 500, image: "2 كيلو" },
+      { itemCode: "باكت ربع", name: "ربع", bags: 40, bag: "", image: "ربع كيلو" },
+      { itemCode: "باكت صغير", name: "صغير", bags: 40, bag: "", image: "ربع كيلو" },
+      { itemCode: "باكت نص", name: "نص", bags: 20, bag: "", image: "نص كيلو" },
+      { itemCode: "باكت وسط", name: "وسط", bags: 20, bag: "", image: "نص كيلو" },
+      { itemCode: "باكت 1 كيلو", name: "كيلو", bags: 10, bag: "", image: "كيلو" },
+      { itemCode: "باكت كبير", name: "كبير", bags: 10, bag: "", image: "كيلو" },
+      { itemCode: "باكت 2 كيلو", name: "2 كيلو", bags: 5, bag: "", image: "2 كيلو" },
+      { itemCode: "باكت جامبو", name: "جامبو", bags: 5, bag: "", image: "2 كيلو" },
       // كيس لوحده (مش باكت): bags = 0 فالشريحة بتكتب bag بدل "📦 الباكت = …" - a single bag: the chip shows `bag` instead
-      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 130, image: "3 كيلو" },
+      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", price: 140, image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
       // Compressed charcoal: chip = the whole chip text, photo = a direct public file (missing = the icon in its place)
       { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", price: 500, image: "", photo: "/products/compressed-carton.webp", icon: "🧱" },
-    ] as { itemCode: string; name: string; bags: number; bag: string; price: number; image: string; chip?: string; photo?: string; icon?: string }[],
+    ] as { itemCode: string; name: string; bags: number; bag: string; price?: number; image: string; chip?: string; photo?: string; icon?: string }[],
+    // 📉 سلّم الأسعار بالكمية: المصدر الوحيد لأسعار الباكتات على /prices (الصفحة وحساب الطلب على السيرفر). from = من كام باكت، price
+    // = سعر الباكت (ج.م). العدد = مجموع باكتات المجموعة كلها في السلة، وسعر الشريحة على كلهم. الأصناف اللي هنا مالهاش price فوق،
+    // واللي مش هنا (الكرتونة وكيس 3 كيلو والشكاير) سعرها ثابت. short = الاسم القصير في شريط السلة. أسعار تطبيق المناديب من ERPNext مش من هنا
+    // Quantity tiers: the only source of the packet prices on /prices (the page and the server's order total). from = starting
+    // at how many packets, price = per packet (EGP). The count is the whole group's packets in the cart, and the tier's price
+    // applies to all of them. Items listed here have no price above; the rest (the carton, the 3 kg bag, sacks) have one fixed
+    // price. short = the short name in the cart bar. The rep app's prices come from ERPNext, not from here
+    tierGroups: [
+      {
+        id: "basic", name: "الباكت الأساسي", short: "الأساسي", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"],
+        tiers: [{ from: 1, price: 530 }, { from: 6, price: 525 }, { from: 11, price: 520 }, { from: 26, price: 515 }, { from: 51, price: 510 }, { from: 101, price: 500 }],
+      },
+      {
+        id: "full", name: "الباكت الكامل", short: "الكامل", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو"],
+        tiers: [{ from: 1, price: 650 }, { from: 6, price: 645 }, { from: 11, price: 640 }, { from: 26, price: 635 }, { from: 51, price: 630 }, { from: 101, price: 625 }],
+      },
+    ] as { id: string; name: string; short: string; itemCodes: string[]; tiers: { from: number; price: number }[] }[],
     // أقسام /prices من فوق لتحت: title = العنوان (أيقونة + اسم)، itemCodes = المنتجات بالترتيب (من products فوق)،
     // withErp = يضيف في آخره اللي فاضل من قايمة أسعار ERPNext (كيس 3 كيلو). الشكاير قسم لوحدها تحت
     // The /prices sections top to bottom: title (icon + name), itemCodes = the products in order (from products above),
