@@ -612,6 +612,11 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
                   الإجمالي{" "}
                   <Num value={headPackets} className={`text-[28px] font-extrabold ${reached ? "text-statusGreen" : "text-white"}`} /> باكت
                 </p>
+                {!year && data?.factorySplit && (
+                  <p className="text-[15px] font-bold text-cyan-200">
+                    موزعين {formatNumber(data.factorySplit.distributors)} · عملاء المصنع {formatNumber(data.factorySplit.factory)} · أخرى {formatNumber(data.factorySplit.other)}
+                  </p>
+                )}
                 {/* مفيش تارجت (🏭 المصنع) = من غير سطر التارجت - no target (the factory) = no target line */}
                 {headTarget > 0 && (
                   <p className="text-lg text-gray-400">

@@ -476,6 +476,14 @@ export interface RepDebtSummary {
 }
 
 // صفحة مبيعات المناديب - reps sales page; offline = ERPNext failed and this is the last good data
+// 🏭 المصنع = كل بيع مش من عربيات المناديب، مقسوم: موزعين / عملاء المصنع (عمرهم ما اشتروا من عربية) / أخرى (عملاء المناديب)
+// The factory = every sale not from a rep's van, split into distributors / factory customers (never bought from a van) / other (the reps' customers)
+export interface FactorySplit {
+  distributors: number;
+  factory: number;
+  other: number;
+}
+
 export interface SalesReps {
   month: string; // "2026-11"
   reps: RepSales[];
@@ -484,7 +492,7 @@ export interface SalesReps {
   totalDebt: number | null; // إجمالي مديونية المناديب - all reps' outstanding debt
   // 🏭 مبيعات المصنع المباشرة (مخزن المصنع) — برّه أرقام المناديب والإجمالي فوق. null = ERPNext مردش
   // The factory's direct sales (its warehouse) — outside the reps' numbers and the total above. null = failed
-  factory?: { name: string; van: string; packets: number; amount: number; invoices: number } | null;
+  factory?: { name: string; van: string; packets: number; amount: number; invoices: number; split: FactorySplit | null } | null;
   offline: boolean;
 }
 
@@ -580,6 +588,7 @@ export interface RepDetails {
   // /prices items that aren't packet sizes (the compressed carton): their own count, plus the amount and number of the
   // invoices holding only them (not in packets, columns or total, so the dashboard's numbers are unchanged)
   extras?: { items: { code: string; label: string; qty: number }[]; amount: number; invoices: number };
+  factorySplit?: FactorySplit | null; // 🏭 المصنع بس - the factory only
 }
 
 // ملخص سنة المندوب: صف لكل شهر - a rep's year summary: one row per month

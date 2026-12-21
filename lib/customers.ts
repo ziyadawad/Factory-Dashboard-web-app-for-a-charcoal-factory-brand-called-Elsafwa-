@@ -5,12 +5,12 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { redis, redisSettings } from "./redis";
-import { loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
+import { factoryKindOf, loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
 import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
-import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, Totals } from "./customer-types";
+import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, MonthSales, Totals } from "./customer-types";
 import { aliasText } from "./rep-alias";
 
 const cfg = dashboardConfig.customers;
@@ -66,10 +66,11 @@ type Invoice = {
   packets: number;
   products: number[]; // باكتات كل منتج (sales.products) - packets per product
   van: string | null; // مخزن العربية - the van warehouse
+  bySource: Record<string, number>; // باكت كل مصدر: id المندوب، أو "" = المصنع - packets per source: rep id, "" = the factory
 };
 
 type Model = {
-  data: Omit<CustomersData, "notes" | "notesEnabled">;
+  data: Omit<CustomersData, "notes" | "notesEnabled" | "monthSales">;
   invoicesBy: Map<string, Invoice[]>; // الأقدم الأول - oldest first
   unlinked: Map<string, number>;
 };
@@ -192,6 +193,7 @@ async function loadRaw(): Promise<Raw> {
       packets: 0,
       products: sales.products.map(() => 0),
       van: null,
+      bySource: {},
     });
   }
   for (const l of lines) {
@@ -202,6 +204,8 @@ async function loadRaw(): Promise<Raw> {
     if (index === undefined) continue;
     const packets = packetsOf(l.item_code, num(l.qty));
     inv.packets += packets;
+    const source = (l.warehouse && vanToRep.get(l.warehouse)) || "";
+    inv.bySource[source] = (inv.bySource[source] ?? 0) + packets;
     inv.products[index] += packets;
   }
   const invoicesBy = new Map<string, Invoice[]>();
@@ -259,6 +263,10 @@ function buildModel(raw: Raw, month: string): Model {
   const areaSpellings = new Map<string, Map<string, number>>();
   const zero = (): Totals => ({ packets: 0, amount: 0, invoices: 0 });
 
+  // فاتورة بتاريخ لسه مجاش (غلطة كتابة) متتحسبش في الشهر، زي صفحة المناديب وملخص الشهر
+  // An invoice dated in the future (a typing mistake) is not counted in the month, like the reps page and the month summary
+  const inMonth = (date: string) => date.startsWith(month) && date <= today;
+
   const rows: CustomerRow[] = customers.map((c) => {
     // العنوان الأساسي، وإلا أحدث عنوان مربوط بالعميل - the primary address, else the newest one linked to the customer
     const a = (c.customer_primary_address && addrByName.get(c.customer_primary_address)) || addrByCustomer.get(c.name);
@@ -303,13 +311,13 @@ function buildModel(raw: Raw, month: string): Model {
       };
       add(all);
       if (inv.date >= threeFrom) add(three);
-      if (inv.date.startsWith(month)) add(month_);
+      if (inMonth(inv.date)) add(month_);
       if (inv.date.startsWith(prevMonth)) {
         add(lastMonth);
         if (inv.date <= prevSameDay) add(lastMonthToDate);
       }
       inv.products.forEach((p, i) => (productTotals[i] += p));
-      if (inv.date.startsWith(month)) inv.products.forEach((p, i) => (monthProducts[i] += p));
+      if (inMonth(inv.date)) inv.products.forEach((p, i) => (monthProducts[i] += p));
       if (!inv.isReturn) {
         firstDate ??= inv.date;
         lastDate = inv.date;
@@ -518,10 +526,41 @@ async function withPins(rows: CustomerRow[], invoicesBy: Map<string, Invoice[]>)
   });
 }
 
+// ===== بيع الشهر بالمصدر (المناديب / المصنع) - the month's sales by source (reps / factory) =====
+function monthSalesOf(rows: CustomerRow[], invoicesBy: Map<string, Invoice[]>, month: string, today: string): MonthSales {
+  const [y, m] = month.split("-").map(Number);
+  const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const rowOf = new Map(rows.map((r) => [r.id, r]));
+  const bySource: MonthSales["bySource"] = Object.fromEntries([...sales.reps.map((r) => r.id), "distributors", "factory", "other"].map((id) => [id, { packets: 0, customers: {} }]));
+  let lastTotal = 0;
+  for (const [id, invoices] of Array.from(invoicesBy.entries())) {
+    const row = rowOf.get(id); // مفيش = عميل متوقف (disabled) في ERPNext، وبيعه بيتحسب برضه - missing = disabled in ERPNext; its sales still count
+    const kind = factoryKindOf(!!row?.isDistributor, row ? row.repId !== null : invoices.some((i) => i.van && !i.isReturn));
+    for (const inv of invoices) {
+      if (inv.date.startsWith(lastMonth)) lastTotal += inv.packets;
+      if (!inv.date.startsWith(month) || inv.date > today) continue;
+      for (const [rep, packets] of Object.entries(inv.bySource)) {
+        const source = bySource[rep || kind];
+        source.packets += packets;
+        const c = (source.customers[id] ??= { packets: 0, amount: 0, invoices: 0 });
+        c.packets += packets;
+        c.amount = money(c.amount + inv.total);
+        if (!inv.isReturn) c.invoices += 1;
+      }
+    }
+  }
+  for (const s of Object.values(bySource)) s.packets = Math.round(s.packets);
+  const reps = sales.reps.reduce((t, r) => t + bySource[r.id].packets, 0);
+  const [distributors, factory, other] = [bySource.distributors.packets, bySource.factory.packets, bySource.other.packets];
+  const factoryTotal = distributors + factory + other;
+  return { total: reps + factoryTotal, lastTotal: Math.round(lastTotal), reps, factory: { total: factoryTotal, distributors, factory, other }, bySource };
+}
+
 // ===== اللي بيتبعت - what is served =====
 export async function customersData(selectedMonth?: string): Promise<CustomersData> {
   const [m, notes] = await Promise.all([model(selectedMonth), allNotes()]);
-  return { ...m.data, customers: await withPins(m.data.customers, m.invoicesBy), notes, notesEnabled: notesEnabled() };
+  const customers = await withPins(m.data.customers, m.invoicesBy);
+  return { ...m.data, customers, monthSales: monthSalesOf(customers, m.invoicesBy, m.data.month, m.data.today), notes, notesEnabled: notesEnabled() };
 }
 
 // تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)

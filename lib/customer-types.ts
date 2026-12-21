@@ -115,6 +115,17 @@ export type BasketData = {
   repRemoved?: { id: string; rep: string; reason: string; by: string; at: string }[];
 };
 
+// 📦 بيع الشهر بالمصدر (نفس تعريف lib/sales.ts): كل مندوب بعربيته، والمصنع = أي بيع تاني. كل العملاء، حتى اللي في السلة
+// The month's sales by source (the lib/sales.ts definition): each rep by his van; the factory = every other sale. Every customer, basket included
+export type SaleSource = string; // id المندوب، أو distributors / factory / other - a rep id, or distributors / factory / other
+export type MonthSales = {
+  total: number;
+  lastTotal: number; // الشهر اللي فات كله - all of last month
+  reps: number;
+  factory: { total: number; distributors: number; factory: number; other: number };
+  bySource: Record<SaleSource, { packets: number; customers: Record<string, Totals> }>;
+};
+
 export type CustomersData = {
   today: string;
   month: string;
@@ -128,6 +139,7 @@ export type CustomersData = {
   erpCustomerBase: string;
   territories: string[]; // المناطق (Territory) الموجودة في ERPNext - the existing ERPNext territories // رابط العميل في ERPNext من غير الكود (لزرار ✏️ تعديل) - the ERPNext customer link prefix
   customers: CustomerRow[];
+  monthSales: MonthSales;
   notes: Record<string, CustomerNote>;
   notesEnabled: boolean;
   updatedAt: string;

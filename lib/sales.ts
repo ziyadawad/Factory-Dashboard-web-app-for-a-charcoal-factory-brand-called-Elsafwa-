@@ -5,11 +5,14 @@ import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { isMonth, monthBoundsOf } from "./month";
 import { fullNames } from "./account-details";
 import { aliasText } from "./rep-alias";
+import { customerStore } from "./customer-store";
+import { MOVE_DIST, MOVE_FACTORY } from "./customer-types";
 import {
   DebtCustomer,
   DebtInvoice,
   DistributorSales,
   Distributors,
+  FactorySplit,
   ProductPackets,
   RepDay,
   RepDebt,
@@ -103,6 +106,71 @@ async function getList<T>(body: Record<string, unknown>): Promise<T[]> {
     ...body,
   });
   return message;
+}
+
+// ===== المناديب / المصنع: التعريف الواحد لكل الصفحات - reps / factory: the one definition every page uses =====
+// المناديب = كل بيع من مخازن العربيات الأربعة (مهما كان العميل)، والمصنع = أي بيع تاني. الإجمالي = الاتنين
+// Reps = every sale from the 4 van warehouses (whoever the customer is); the factory = every other sale. Total = both
+const VAN_WAREHOUSES = sales.reps.map((r) => r.warehouse);
+const isFactoryWarehouse = (warehouse: string) => warehouse === sales.factory.warehouse;
+const soldFrom = (warehouse: string): [string, string, string, string | string[]] =>
+  isFactoryWarehouse(warehouse) ? ["Sales Invoice Item", "warehouse", "not in", VAN_WAREHOUSES] : ["Sales Invoice Item", "warehouse", "=", warehouse];
+
+export type FactoryKind = keyof FactorySplit;
+export const factoryKindOf = (isDistributor: boolean, hasRep: boolean): FactoryKind => (isDistributor ? "distributors" : hasRep ? "other" : "factory");
+// نوع كل عميل اشترى من المصنع، بنفس قاعدة صفحة العملاء (repId / isDistributor) من غير تحميل كل الفواتير
+// Each factory buyer's kind, by the customers page's own rule (repId / isDistributor), without loading every invoice
+export async function factoryKinds(customers: { id: string; group: string | null }[]): Promise<Map<string, FactoryKind>> {
+  const cfg = dashboardConfig.customers;
+  const ids = Array.from(new Set(customers.map((c) => c.id)));
+  if (!ids.length) return new Map();
+  const [bought, pins] = await Promise.all([
+    getList<{ customer: string }>({
+      filters: [
+        ["docstatus", "=", 1],
+        ["is_return", "=", 0],
+        ["customer", "in", ids],
+        ["Sales Invoice Item", "warehouse", "in", VAN_WAREHOUSES],
+      ],
+      fields: ["customer"],
+      group_by: "customer",
+    }),
+    Promise.resolve(customerStore()?.pinsAt()).catch((error) => {
+      console.error("[sales] customer pins failed:", error instanceof Error ? error.message : error);
+      return undefined;
+    }),
+  ]);
+  const fromVan = new Set(bought.map((b) => b.customer));
+  const groups = new Map(customers.map((c) => [c.id, c.group?.trim() ?? ""]));
+  const repIds = new Set(sales.reps.map((r) => r.id));
+  return new Map(
+    ids.map((id): [string, FactoryKind] => {
+      const override = repIds.has(cfg.repOverrides[id]);
+      const pin = cfg.repOverrides[id] ? undefined : pins?.get(id)?.rep;
+      if (pin === MOVE_DIST) return [id, "distributors"];
+      if (pin === MOVE_FACTORY) return [id, "factory"];
+      if (pin && repIds.has(pin)) return [id, "other"];
+      return [id, factoryKindOf(cfg.distributors.includes(id) || cfg.distributorGroups.includes(groups.get(id) ?? ""), override || fromVan.has(id))];
+    })
+  );
+}
+async function factorySplitBetween(from: string, to: string): Promise<FactorySplit> {
+  const child = "`tabSales Invoice Item`";
+  const rows = await getList<{ customer: string; customer_group: string | null; item_code: string; qty: number | null }>({
+    filters: [
+      ["docstatus", "=", 1],
+      ["posting_date", ">=", from],
+      ["posting_date", "<=", to],
+      soldFrom(sales.factory.warehouse),
+      ["Sales Invoice Item", "item_code", "in", Array.from(productOfItem().keys())],
+    ],
+    fields: ["customer", "customer_group", `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`],
+    group_by: `customer, customer_group, ${child}.item_code`,
+  });
+  const kinds = await factoryKinds(rows.map((r) => ({ id: r.customer, group: r.customer_group })));
+  const out: FactorySplit = { distributors: 0, factory: 0, other: 0 };
+  for (const r of rows) out[kinds.get(r.customer) ?? "other"] += packetsOf(r.item_code, Number(r.qty ?? 0));
+  return { distributors: round(out.distributors), factory: round(out.factory), other: round(out.other) };
 }
 
 // ===== المناديب - reps =====
@@ -689,7 +757,7 @@ async function loadDetailRows(warehouse: string, from: string, to: string): Prom
       ["docstatus", "=", 1],
       ["posting_date", ">=", from],
       ["posting_date", "<=", to],
-      ["Sales Invoice Item", "warehouse", "=", warehouse],
+      soldFrom(warehouse),
     ],
     fields: [
       "name",
@@ -900,7 +968,7 @@ function repMonths(warehouse: string, today: string): Promise<string[]> {
         ["docstatus", "=", 1],
         ["posting_date", ">=", from],
         ["posting_date", "<=", today],
-        ["Sales Invoice Item", "warehouse", "=", warehouse],
+        soldFrom(warehouse),
         ["Sales Invoice Item", "item_code", "in", Array.from(productOfItem().keys())],
       ],
       fields: ["posting_date", `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`],
@@ -919,13 +987,13 @@ function repMonths(warehouse: string, today: string): Promise<string[]> {
   });
 }
 
-// + 🏭 المصنع (بيع مباشر من مخزن المصنع) عشان لوحة التفاصيل وبروفايل التطبيق — مش جوه sales.reps فمش بيدخل في أرقام المناديب
-// + the factory (direct sales from its warehouse) for the details panel and the app profile — never in the reps' numbers
+// + 🏭 المصنع (كل بيع مش من عربية مندوب) عشان لوحة التفاصيل وبروفايل التطبيق — مش جوه sales.reps فمش بيدخل في أرقام المناديب
+// + the factory (every sale not from a rep's van) for the details panel and the app profile — never in the reps' numbers
 const findRep = (warehouseOrName: string) =>
   [...sales.reps, sales.factory].find((r) => r.warehouse === warehouseOrName || r.name === warehouseOrName || r.van === warehouseOrName);
 
-// 🏭 مبيعات المصنع المباشرة في الشهر (كل فواتير البيع من مخزن المصنع، نفس حساب لوحة المندوب) - null = ERPNext مردش
-// The factory's direct sales this month (every sales invoice from its warehouse, the rep panel's math); null = failed
+// 🏭 مبيعات المصنع في الشهر (كل فاتورة مش من عربية مندوب، نفس حساب لوحة المندوب) - null = ERPNext مردش
+// The factory's sales this month (every invoice not from a rep's van, the rep panel's math); null = failed
 async function factorySales(month: string): Promise<SalesReps["factory"]> {
   try {
     const d = await repDetails(sales.factory.warehouse, month);
@@ -936,6 +1004,7 @@ async function factorySales(month: string): Promise<SalesReps["factory"]> {
       packets: d.total.packets,
       amount: money(d.total.amount + (d.extras?.amount ?? 0)),
       invoices: d.days.reduce((s, day) => s + day.invoices.filter((i) => !i.isReturn).length, 0) + (d.extras?.invoices ?? 0),
+      split: d.factorySplit ?? null,
     };
   } catch (error) {
     console.error("[erp] factory sales failed:", error instanceof Error ? error.message : error);
@@ -961,14 +1030,22 @@ export async function repDetails(warehouseOrName: string, month?: string | null)
   const to = selected === today.slice(0, 7) ? today : lastDay(selected);
   return detailCache(`${rep.warehouse}|${selected}|${today}`, async () => {
     // المديونية دايماً لحد النهارده (مش مرتبطة بالشهر) - debt is always as of today (not tied to the month)
-    const [rows, debts, months] = await Promise.all([
+    const factory = isFactoryWarehouse(rep.warehouse);
+    const [rows, debts, months, split] = await Promise.all([
       loadDetailRows(rep.warehouse, `${selected}-01`, to),
       repDebtsOrNull(today),
       repMonths(rep.warehouse, today).catch(() => [today.slice(0, 7)]),
+      factory
+        ? factorySplitBetween(`${selected}-01`, to).catch((error) => {
+            console.error("[erp] factory split failed:", error instanceof Error ? error.message : error);
+            return null;
+          })
+        : undefined,
     ]);
     // الأسامي الكاملة لمين سجّل الفواتير - full names of whoever entered the invoices
     const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
-    return detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months);
+    const details = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months);
+    return factory ? { ...details, factorySplit: split } : details;
   });
 }
 

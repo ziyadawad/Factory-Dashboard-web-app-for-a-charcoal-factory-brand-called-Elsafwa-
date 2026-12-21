@@ -11,7 +11,7 @@ import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { periods } from "./month-summary";
 import { doctypeInfo } from "./production";
-import { packetsOf, productOfItem } from "./sales";
+import { factoryKinds, packetsOf, productOfItem, type FactoryKind } from "./sales";
 import { charcoalLines, WOOD_ITEMS } from "./charcoal";
 import { loadStockBalances } from "./data-source";
 import { redis, redisSettings } from "./redis";
@@ -347,7 +347,7 @@ async function maintenanceGroup(p: Period): Promise<Partial<Record<BreakdownId, 
 // (their van's warehouse), else the distributor (the customer), else the warehouse sold from. The invoice value
 // (rounded_total) is shared over its items by each item's net amount
 const SALES = dashboardConfig.sales;
-const CUSTOMERS = dashboardConfig.customers;
+const SOURCE_LABEL: Record<FactoryKind, string> = { distributors: "المصنع · موزعين", factory: "المصنع · عملاء المصنع", other: "المصنع · أخرى" };
 const REP_BY_WH = new Map(SALES.reps.map((r) => [r.warehouse, r.name]));
 const NAME_BY_CODE = new Map(dashboardConfig.prices.products.map((p) => [p.itemCode, p.name]));
 async function salesGroup(p: Period): Promise<Partial<Record<BreakdownId, Draft>>> {
@@ -388,18 +388,20 @@ async function salesGroup(p: Period): Promise<Partial<Record<BreakdownId, Draft>
     ],
   });
   const products = productOfItem();
-  const distributors = new Set(CUSTOMERS.distributors);
-  const distributorGroups = new Set(CUSTOMERS.distributorGroups);
+  // المناديب = بيع العربيات، والمصنع = أي بيع تاني (نفس تعريف كل الصفحات) - reps = van sales, the factory = any other sale (one definition everywhere)
+  const kinds = await factoryKinds(rows.filter((r) => !REP_BY_WH.has(r.warehouse ?? "")).map((r) => ({ id: r.customer, group: r.customer_group })));
+  const sourceOf = (r: Row) => (r.warehouse && REP_BY_WH.has(r.warehouse) ? "المناديب" : SOURCE_LABEL[kinds.get(r.customer) ?? "other"]);
   const sellerOf = (r: Row) => {
     const rep = r.warehouse ? REP_BY_WH.get(r.warehouse) : undefined;
     if (rep) return `المندوب ${rep}`;
-    if (distributors.has(r.customer) || (r.customer_group && distributorGroups.has(r.customer_group.trim()))) return `الموزع ${clean(r.customer_name) || r.customer}`;
+    if (kinds.get(r.customer) === "distributors") return `الموزع ${clean(r.customer_name) || r.customer}`;
     return r.warehouse ? shortWarehouse(r.warehouse) : UNCLASSIFIED;
   };
   const productName = (r: Row) => NAME_BY_CODE.get(r.item_code) ?? (clean(r.item_name) || r.item_code);
 
   const pkProduct = new Parts();
   const pkSeller = new Parts();
+  const pkSource = new Parts();
   const vProduct = new Parts();
   const vSeller = new Parts();
   let packets = 0;
@@ -416,6 +418,7 @@ async function salesGroup(p: Period): Promise<Partial<Record<BreakdownId, Draft>
       packets += pk;
       pkProduct.add(productName(r), pk, entry);
       pkSeller.add(sellerOf(r), pk, entry);
+      pkSource.add(sourceOf(r), pk, entry);
     }
     const total = Number(head.rounded_total) || Number(head.grand_total) || 0;
     value += total;
@@ -436,6 +439,7 @@ async function salesGroup(p: Period): Promise<Partial<Record<BreakdownId, Draft>
       tabs: [
         { id: "product", title: "حسب الصنف", parts: pkProduct },
         { id: "seller", title: "حسب المندوب / الموزع", parts: pkSeller },
+        { id: "source", title: "مناديب / مصنع", parts: pkSource },
       ],
     },
     salesValue: {
@@ -748,7 +752,7 @@ type GroupValue = Partial<Record<BreakdownId, MonthBreakdown>>;
 type Entry = { at: number; value: GroupValue };
 const cache = new Map<string, Entry>();
 const inFlight = new Map<string, Promise<GroupValue>>();
-const redisKey = (k: string) => `month-breakdown:v1:${k}`;
+const redisKey = (k: string) => `month-breakdown:v2:${k}`;
 const REDIS_TTL_S = 24 * 3600;
 
 function inBackground(task: Promise<unknown>) {

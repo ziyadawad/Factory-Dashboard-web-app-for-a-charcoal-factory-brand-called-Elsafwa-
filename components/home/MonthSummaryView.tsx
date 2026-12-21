@@ -167,6 +167,11 @@ function Circle({ meta, data, loading, index, onOpen }: { meta: Meta; data: Summ
                     </>
                   )}
                 </span>
+                {data?.split && (
+                  <span className="mc-split">
+                    مناديب <b className="font-numbers">{fmt(data.split.reps)}</b> · مصنع <b className="font-numbers">{fmt(data.split.factory)}</b>
+                  </span>
+                )}
               </>
             )}
           </div>

@@ -3,7 +3,7 @@
 import { CalendarDays, Crown, Factory, Truck } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { RepDebtSummary, RepSales, SalesReps } from "@/lib/types";
-import { formatDayName, toEnglishDigits } from "@/lib/format";
+import { formatDayName, formatNumber, toEnglishDigits } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
 import RepDetailsPanel from "./RepDetailsPanel";
@@ -443,14 +443,18 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             type="button"
             onClick={() => setOpenRep(factory.name)}
             className="shrink-0 flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2 min-[1700px]:px-3 py-1.5 text-start hover:bg-cyan-400/20 transition-colors"
-            title="🏭 مبيعات المصنع المباشرة (مخزن المصنع) — مش داخلة في أرقام المناديب"
+            title={`🏭 المصنع = كل بيع مش من عربيات المناديب${factory.split ? ` — موزعين ${formatNumber(factory.split.distributors)} · عملاء المصنع ${formatNumber(factory.split.factory)} · أخرى ${formatNumber(factory.split.other)}` : ""} — كل بيع الشهر ${formatNumber(data.totalPackets + factory.packets)} باكت`}
           >
             <Factory size={22} className="shrink-0 text-cyan-300" />
             {/* الشاشة الواسعة (1700+): العنوان + باكت + ج.م + فواتير، والأضيق: "المصنع" + الباكت بس (التفاصيل في اللوحة)
                 Wide (1700+): title + packets + EGP + invoices; narrower: "المصنع" + packets only (the rest in the panel) */}
             <span className="flex flex-col leading-tight">
               <span className="text-[13px] font-bold text-cyan-200 whitespace-nowrap">
-                <span className="hidden min-[1700px]:inline">مبيعات المصنع المباشرة</span>
+                <span className="hidden min-[1700px]:inline">
+                  {factory.split
+                    ? `المصنع: موزعين ${formatNumber(factory.split.distributors)} · عملاء المصنع ${formatNumber(factory.split.factory)} · أخرى ${formatNumber(factory.split.other)}`
+                    : "مبيعات المصنع"}
+                </span>
                 <span className="min-[1700px]:hidden">{factory.name}</span>
               </span>
               <span className="whitespace-nowrap text-[15px] font-semibold text-gray-300">

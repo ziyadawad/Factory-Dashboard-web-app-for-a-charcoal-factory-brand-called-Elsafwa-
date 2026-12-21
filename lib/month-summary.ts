@@ -10,7 +10,7 @@ import { isMonth, lastDayOf, prevMonthOf } from "./month";
 import { getDashboardData } from "./data-source";
 import { doctypeInfo } from "./production";
 import { groupBatches, isRemovedBatchId, type BatchMember } from "./batches";
-import { allPacketsBetween, salesValueBetween } from "./sales";
+import { allPacketsBetween, repPacketsBetween, salesValueBetween } from "./sales";
 import { charcoalKgByDay, sumKg, WOOD_ITEMS } from "./charcoal";
 import { redis, redisSettings } from "./redis";
 import type { CircleId, MoneyAccountRow, MoneyBreakdown, MonthSummary, SummaryCircle } from "./month-summary-types";
@@ -55,8 +55,8 @@ const circle = (value: number, prev: number, decimals = 0, extra?: SummaryCircle
 // الباكت المبيوع = كل فواتير البيع (مناديب + موزعين + أي فاتورة تانية)، المرتجع بيتطرح
 // Packets sold = every sales invoice (reps + distributors + any other), returns subtracted
 async function packets(cur: Period, before: Period): Promise<SummaryCircle> {
-  const [now, prev] = await Promise.all([allPacketsBetween(cur.from, cur.to), allPacketsBetween(before.from, before.to)]);
-  return circle(now, prev);
+  const [now, prev, reps] = await Promise.all([allPacketsBetween(cur.from, cur.to), allPacketsBetween(before.from, before.to), repPacketsBetween(cur.from, cur.to)]);
+  return { ...circle(now, prev), split: { reps, factory: round(now - reps) } };
 }
 
 // قيمة المبيعات = كل فواتير البيع المعتمدة (المرتجع بالسالب) - sales value = every submitted sales invoice (returns negative)
@@ -294,7 +294,7 @@ async function build(month: string): Promise<MonthSummary> {
 type Entry = { at: number; value: MonthSummary };
 const cache = new Map<string, Entry>();
 const inFlight = new Map<string, Promise<MonthSummary>>();
-const redisKey = (month: string) => `month-summary:v4:${month}`;
+const redisKey = (month: string) => `month-summary:v5:${month}`;
 const REDIS_TTL_S = 7 * 24 * 3600;
 
 // شغل بعد الرد (Vercel waitUntil لو موجود) - work after the response (Vercel waitUntil when available)

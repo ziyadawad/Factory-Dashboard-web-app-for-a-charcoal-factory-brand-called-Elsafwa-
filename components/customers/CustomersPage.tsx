@@ -23,7 +23,7 @@ import {
   buildInsights, DISTRIBUTORS, isLost, isMisfit, moveRow, routeKeyOf, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
 } from "@/lib/customer-insights";
 import Header from "../Header";
-import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
+import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type MonthSales, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import GlobalSearch from "./GlobalSearch";
@@ -662,7 +662,8 @@ function Breadcrumb({ items }: { items: { label: string; onClick?: () => void }[
 // split = سطر صغير "مناديب X · موزعين Y" تحت كل رقم - a small "reps X · distributors Y" line under each number
 // onKpi = الضغط بيفتح تفصيل المؤشر بالخط (الصفحة الرئيسية)؛ من غيره الضغط بيفلتر القايمة (جوه الخط)
 // onKpi = a click opens the KPI broken down by route (the landing); without it a click filters the list (inside a route)
-function KpiRow({ rows, status, onStatus, split = false, onKpi, activeKpi }: {
+function KpiRow({ rows, status, onStatus, split = false, onKpi, activeKpi, sales }: {
+  sales?: MonthSales; // الصفحة الرئيسية: باكت الشهر من كل الفواتير (المناديب + المصنع) - the landing: packets from every invoice
   rows: CustomerRow[]; inactiveDays?: number; status: Status | null; onStatus: (s: Status | null) => void; split?: boolean; onKpi?: (k: KpiId) => void;
   activeKpi?: KpiId | null; // صفحة الخط: الكارت اللي قايمته مفتوحة - a route page: the card whose list is open
 }) {
@@ -686,9 +687,9 @@ function KpiRow({ rows, status, onStatus, split = false, onKpi, activeKpi }: {
       {/* باكت الشهر لكل العملاء (أو الخط)، ومقارنة بالشهر اللي فات كله - this month's packets (all or the route) vs all of last month */}
       <Kpi
         label="📦 باكت الشهر"
-        value={k.packets}
-        sub={`الشهر اللي فات ${formatNumber(k.lastPackets)}`}
-        note={note((x) => x.packets)}
+        value={sales?.total ?? k.packets}
+        sub={`الشهر اللي فات ${formatNumber(sales?.lastTotal ?? k.lastPackets)}`}
+        note={sales ? `مناديب ${formatNumber(sales.reps)} · مصنع ${formatNumber(sales.factory.total)}` : note((x) => x.packets)}
         color="text-brandYellow"
         rep={null}
         selected={activeKpi !== undefined ? activeKpi === "packets" : !onKpi && status === "month"}
@@ -926,7 +927,8 @@ const vanNumber = (van: string) => /\d+/.exec(van)?.[0] ?? "";
 // شاشة واسعة (4 في صف): العنوان فوق والمندوب تحته. أقل من 1600 (2×2): العنوان والمندوب في سطر واحد عشان الكارت يكفي
 // A route card: the route is the big title ("خط 1" in its color), the rep with photo and van under it; then a 3×2
 // stats grid, the areas line and "افتح الخط". Wide (4 in a row): title above the rep. Under 1600 (2×2): one row
-function RouteCard({ name, rep, rows, onOpen, presence, arrived = false, reviewPct }: {
+function RouteCard({ name, rep, rows, month, onOpen, presence, arrived = false, reviewPct }: {
+  month: number; // باكت عربية المندوب الشهر ده (زي صفحة المناديب) - his van's packets this month (as on the reps page)
   name: string; rep: CustomersRep; rows: CustomerRow[]; onOpen: () => void; presence?: RepPresence; arrived?: boolean;
   reviewPct?: number; // تقدم مراجعة الخط (customers.showReview) - the route's review progress
 }) {
@@ -934,7 +936,6 @@ function RouteCard({ name, rep, rows, onOpen, presence, arrived = false, reviewP
   // Punched today = the van drives with its lights on (a headlight flash first if it arrives while open), no text
   const driving = !!presence?.present && !arrived;
   const k = kpisOf(rows);
-  const month = rows.reduce((t, r) => t + r.month.packets, 0);
   const areas = useMemo(() => {
     const map = new Map<string, { label: string; count: number }>();
     for (const r of rows) {
@@ -2044,15 +2045,26 @@ export default function CustomersPage() {
     (id: string): CustomerRow[] => (id === "factory" ? factoryRows : id === "dist" ? distributors : id === "multi" ? multiRows : byRoute.get(id) ?? []),
     [factoryRows, multiRows, distributors, byRoute]
   );
+  // 📦 باكت الشهر: الصناديق بمصدر البيع (المناديب بعربياتهم، والمصنع متقسم)، وكل عميل باللي اشتراه من المصدر ده بس، حتى اللي في السلة
+  // This month's packets: boxes by where the sale came from; each customer with what they bought from that source only, basket included
+  const sourceRows = useCallback(
+    (id: string): CustomerRow[] =>
+      Object.entries(data?.monthSales.bySource[id]?.customers ?? {}).flatMap(([cid, month]) => {
+        const r = rawById.get(cid);
+        return r ? [{ ...r, month }] : [];
+      }),
+    [data, rawById]
+  );
   const kpiDetail = useMemo(() => {
     if (!nav.kpi || !nav.box || nav.kpi === "review" || nav.kpi === "basket") return [];
+    if (nav.kpi === "packets") return sourceRows(nav.box).filter(defs.packets.test);
     return boxRows(nav.box).filter(defs[nav.kpi].test);
-  }, [nav.kpi, nav.box, boxRows, defs]);
+  }, [nav.kpi, nav.box, boxRows, sourceRows, defs]);
   const kpiFiltered = useFiltered(kpiDetail, null, null, query, sort, inactiveDays);
   const boxLabel = (id: string) =>
-    id === "factory" ? FACTORY_LABEL : id === "dist" ? "🚛 الموزعين" : id === "multi" ? "🔀 أكتر من مندوب" : routeNames.get(id) ?? id;
+    id === "factory" ? FACTORY_LABEL : id === "dist" || id === "distributors" ? "🚛 الموزعين" : id === "other" ? "🏭 أخرى (عملاء خطوط من المصنع)" : id === "multi" ? "🔀 أكتر من مندوب" : routeNames.get(id) ?? id;
   const boxColor = (id: string) =>
-    id === "factory" ? "#9CA3AF" : id === "dist" ? dashboardConfig.customers.distributorColor : id === "multi" ? "#F59E0B" : reps.get(id)?.color ?? "#9CA3AF";
+    id === "factory" ? "#9CA3AF" : id === "other" ? "#F59E0B" : id === "dist" || id === "distributors" ? dashboardConfig.customers.distributorColor : id === "multi" ? "#F59E0B" : reps.get(id)?.color ?? "#9CA3AF";
   const boxHead = (id: string, small: boolean): ReactNode => {
     const rep = reps.get(id);
     if (rep && !small) {
@@ -2097,7 +2109,7 @@ export default function CustomersPage() {
     const factoryCard = {
       count: factoryList.length,
       bought: factoryList.filter((r) => r.activeMonth).length,
-      packets: factoryList.reduce((t, r) => t + r.month.packets, 0),
+      packets: data.monthSales.factory.factory,
     };
     body = (
       <>
@@ -2118,7 +2130,7 @@ export default function CustomersPage() {
           <p className="text-gray-500 text-[14px]">اختار خط عشان تشوف عملاؤه</p>
         </div>
         {/* المؤشرات = إجمالي كل العملاء، والضغط بيفتح كل العملاء بالفلتر - KPIs = totals; a click opens all customers filtered */}
-        <KpiRow rows={all} inactiveDays={inactiveDays} status={null} onStatus={() => {}} onKpi={(k) => go({ kpi: k })} split />
+        <KpiRow rows={all} inactiveDays={inactiveDays} status={null} onStatus={() => {}} onKpi={(k) => go({ kpi: k })} split sales={data.monthSales} />
         <div className="flex-1 min-h-0 flex gap-4">
           {/* الخطوط الأربعة: صف واحد على 1920 و2×2 تحت 1600، من غير سكرول. خط 1 على اليمين (ترتيب customers.routes)
               The 4 routes: one row at 1920 and 2×2 under 1600, no scrolling. خط 1 on the right (customers.routes order) */}
@@ -2133,6 +2145,7 @@ export default function CustomersPage() {
                     name={route.name}
                     rep={rep}
                     rows={byRoute.get(route.repId) ?? []}
+                    month={data.monthSales.bySource[route.repId]?.packets ?? 0}
                     onOpen={() => go({ route: route.repId })}
                     presence={presence[route.repId]}
                     arrived={arrived.has(route.repId)}
@@ -2165,7 +2178,7 @@ export default function CustomersPage() {
                   <span className="text-[16px] max-[1599px]:text-[13px] text-gray-300 font-bold">موزع</span>
                 </span>
                 <span className="flex flex-col items-start">
-                  <N value={distributors.reduce((t, r) => t + r.month.packets, 0)} className="text-[48px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />
+                  <N value={data.monthSales.factory.distributors} className="text-[48px] max-[1599px]:text-[28px] font-extrabold text-brandYellow" />
                   <span className="text-[16px] max-[1599px]:text-[13px] text-gray-300 font-bold whitespace-nowrap">باكت الشهر</span>
                 </span>
               </span>
@@ -2222,7 +2235,14 @@ export default function CustomersPage() {
     // The boxes: the 4 routes + the factory customers; small boxes for distributors and multi-rep customers (when non-empty)
     type Box = { id: string; value: number; secondary?: string; small?: boolean };
     let boxes: Box[] = [];
-    if (def) {
+    if (def && kpi === "packets") {
+      boxes = [...data.routes.map((r) => r.repId), "distributors", "factory", "other"].map((id) => ({
+        id,
+        value: data.monthSales.bySource[id]?.packets ?? 0,
+        secondary: `${fmtN(sourceRows(id).filter(def.test).length)} عميل`,
+        small: id === "distributors" || id === "factory" || id === "other",
+      }));
+    } else if (def) {
       boxes = [...data.routes.map((r) => r.repId), "factory", "dist", "multi"].map((id) => {
         const rows = boxRows(id);
         return { id, value: def.value(rows), secondary: def.secondary(rows), small: id === "dist" || id === "multi" };

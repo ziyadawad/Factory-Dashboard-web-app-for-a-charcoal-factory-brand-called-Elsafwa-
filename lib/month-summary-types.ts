@@ -19,6 +19,7 @@ export interface SummaryCircle {
   value: number | null; // الفترة دي - this period
   prev: number | null; // نفس الفترة الشهر اللي فات (الشهر الحالي = لحد نفس اليوم) - last month's matching period
   pct: number | null; // نسبة التغيير (null = مفيش أساس) - percent change (null = nothing to compare)
+  split?: { reps: number; factory: number }; // الباكت المبيوع: المناديب (عربياتهم) + المصنع (أي بيع تاني) - packets sold: reps (vans) + factory (any other sale)
   extra?: { label: string; value: number; unit?: string }; // سطر صغير جوه الدايرة (زي عدد الطرحات) - a small inner line
 }
 
