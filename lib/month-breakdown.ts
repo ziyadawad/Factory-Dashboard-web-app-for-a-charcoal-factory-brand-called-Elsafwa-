@@ -11,6 +11,7 @@ import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { periods } from "./month-summary";
 import { doctypeInfo } from "./production";
+import { FACTORY_SPLIT_LABEL } from "./factory-split";
 import { factoryKinds, packetsOf, productOfItem, type FactoryKind } from "./sales";
 import { charcoalLines, WOOD_ITEMS } from "./charcoal";
 import { loadStockBalances } from "./data-source";
@@ -347,7 +348,11 @@ async function maintenanceGroup(p: Period): Promise<Partial<Record<BreakdownId, 
 // (their van's warehouse), else the distributor (the customer), else the warehouse sold from. The invoice value
 // (rounded_total) is shared over its items by each item's net amount
 const SALES = dashboardConfig.sales;
-const SOURCE_LABEL: Record<FactoryKind, string> = { distributors: "المصنع · موزعين", factory: "المصنع · عملاء المصنع", other: "المصنع · أخرى" };
+const SOURCE_LABEL: Record<FactoryKind, string> = {
+  distributors: `المصنع · ${FACTORY_SPLIT_LABEL.distributors}`,
+  factory: `المصنع · ${FACTORY_SPLIT_LABEL.factory}`,
+  other: `المصنع · ${FACTORY_SPLIT_LABEL.other}`,
+};
 const REP_BY_WH = new Map(SALES.reps.map((r) => [r.warehouse, r.name]));
 const NAME_BY_CODE = new Map(dashboardConfig.prices.products.map((p) => [p.itemCode, p.name]));
 async function salesGroup(p: Period): Promise<Partial<Record<BreakdownId, Draft>>> {
@@ -752,7 +757,7 @@ type GroupValue = Partial<Record<BreakdownId, MonthBreakdown>>;
 type Entry = { at: number; value: GroupValue };
 const cache = new Map<string, Entry>();
 const inFlight = new Map<string, Promise<GroupValue>>();
-const redisKey = (k: string) => `month-breakdown:v2:${k}`;
+const redisKey = (k: string) => `month-breakdown:v3:${k}`;
 const REDIS_TTL_S = 24 * 3600;
 
 function inBackground(task: Promise<unknown>) {

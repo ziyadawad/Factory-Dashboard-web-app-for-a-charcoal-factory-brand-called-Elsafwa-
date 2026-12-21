@@ -10,6 +10,7 @@ import ActivityDetailsPanel from "./ActivityDetailsPanel";
 import { ReceiptSheet } from "./rep/Printing";
 import type { RepReceipt } from "@/lib/rep-types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
+import { factorySplitText } from "@/lib/factory-split";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
@@ -614,7 +615,7 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
                 </p>
                 {!year && data?.factorySplit && (
                   <p className="text-[15px] font-bold text-cyan-200">
-                    موزعين {formatNumber(data.factorySplit.distributors)} · عملاء المصنع {formatNumber(data.factorySplit.factory)} · أخرى {formatNumber(data.factorySplit.other)}
+                    {factorySplitText(data.factorySplit)}
                   </p>
                 )}
                 {/* مفيش تارجت (🏭 المصنع) = من غير سطر التارجت - no target (the factory) = no target line */}

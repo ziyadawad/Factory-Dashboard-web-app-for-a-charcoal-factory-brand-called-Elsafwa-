@@ -5,7 +5,8 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { redis, redisSettings } from "./redis";
-import { factoryKindOf, loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
+import { lastDayOf } from "./month";
+import { devCheckPackets, factoryKindOf, loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
@@ -560,7 +561,10 @@ function monthSalesOf(rows: CustomerRow[], invoicesBy: Map<string, Invoice[]>, m
 export async function customersData(selectedMonth?: string): Promise<CustomersData> {
   const [m, notes] = await Promise.all([model(selectedMonth), allNotes()]);
   const customers = await withPins(m.data.customers, m.invoicesBy);
-  return { ...m.data, customers, monthSales: monthSalesOf(customers, m.invoicesBy, m.data.month, m.data.today), notes, notesEnabled: notesEnabled() };
+  const monthSales = monthSalesOf(customers, m.invoicesBy, m.data.month, m.data.today);
+  const monthEnd = [lastDayOf(m.data.month), m.data.today].sort()[0];
+  void devCheckPackets("customers page", `${m.data.month}-01`, monthEnd, { reps: monthSales.reps, factory: monthSales.factory.total, split: monthSales.factory });
+  return { ...m.data, customers, monthSales, notes, notesEnabled: notesEnabled() };
 }
 
 // تحميل من الأول (بعد رفع ملفات ERPNext أو الرفع المباشر) - reload from scratch (after an ERPNext import / direct write)

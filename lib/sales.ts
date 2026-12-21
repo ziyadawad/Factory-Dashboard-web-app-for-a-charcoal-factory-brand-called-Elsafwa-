@@ -5,6 +5,7 @@ import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { isMonth, monthBoundsOf } from "./month";
 import { fullNames } from "./account-details";
 import { aliasText } from "./rep-alias";
+import { packetErrors } from "./factory-split";
 import { customerStore } from "./customer-store";
 import { MOVE_DIST, MOVE_FACTORY } from "./customer-types";
 import {
@@ -643,6 +644,7 @@ export const salesRepsSection = cachedSection("sales reps", async (today) => {
   ]);
   const result = repsFrom(rows, month, prevMonth, debts);
   result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
+  if (factory) void devCheckPackets("reps page", `${month}-01`, today, { reps: result.totalPackets, factory: factory.packets, split: factory.split });
   return { ...result, factory };
 });
 
@@ -670,6 +672,25 @@ export async function allPacketsBetween(from: string, to: string): Promise<numbe
     group_by: `${child}.item_code`,
   });
   return round(rows.reduce((n, r) => n + packetsOf(r.item_code, Number(r.qty ?? 0)), 0));
+}
+
+// 🧪 فحص وقت التطوير بس (مش بيشتغل على اللايف ومش بيظهر في أي شاشة): أرقام الصفحة ضد إجمالي متحسب لوحده من ERPNext
+// والنتيجة في الـ terminal. split / total الناقصين بيتجابوا هنا. فاتورة اتسجلت في نفس الثانية ممكن تطلع فرق مؤقت
+// Dev only (never on the live site, never on a screen): the page's numbers against a total asked for on its own from
+// ERPNext; the result goes to the terminal. A missing split is fetched here. An invoice saved in that very second can
+// show a passing difference
+export async function devCheckPackets(page: string, from: string, to: string, n: { reps: number; factory: number; split?: FactorySplit | null }): Promise<string[]> {
+  if (process.env.NODE_ENV === "production") return [];
+  try {
+    const [total, split] = await Promise.all([allPacketsBetween(from, to), n.split ?? factorySplitBetween(from, to)]);
+    const errors = packetErrors({ ...n, total, split });
+    if (errors.length) console.error(`[packets-check] ❌ ${page} ${from} → ${to}: ${errors.join(" | ")}`);
+    else console.log(`[packets-check] ✅ ${page} ${from} → ${to}: reps ${n.reps} + factory ${n.factory} (${split.distributors} + ${split.factory} + ${split.other}) = ${total}`);
+    return errors;
+  } catch (error) {
+    console.warn(`[packets-check] ${page}: not checked -`, error instanceof Error ? error.message : error);
+    return [];
+  }
 }
 
 // قيمة كل فواتير البيع المعتمدة في فترة (المرتجع بالسالب) - the value of every submitted sales invoice in a range (returns negative)
@@ -717,6 +738,7 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
       const result = { ...repsFrom(rows, safe, bounds.prevMonth, debts), factory };
       result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
       repsMonthGood.set(safe, { at: Date.now(), today, value: result });
+      if (factory) void devCheckPackets("reps page", bounds.monthStart, bounds.monthEnd, { reps: result.totalPackets, factory: factory.packets, split: factory.split });
       return { ...result, offline: false };
     })()
       .catch((error) => {

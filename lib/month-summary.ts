@@ -10,7 +10,7 @@ import { isMonth, lastDayOf, prevMonthOf } from "./month";
 import { getDashboardData } from "./data-source";
 import { doctypeInfo } from "./production";
 import { groupBatches, isRemovedBatchId, type BatchMember } from "./batches";
-import { allPacketsBetween, repPacketsBetween, salesValueBetween } from "./sales";
+import { allPacketsBetween, devCheckPackets, repPacketsBetween, salesValueBetween } from "./sales";
 import { charcoalKgByDay, sumKg, WOOD_ITEMS } from "./charcoal";
 import { redis, redisSettings } from "./redis";
 import type { CircleId, MoneyAccountRow, MoneyBreakdown, MonthSummary, SummaryCircle } from "./month-summary-types";
@@ -56,6 +56,7 @@ const circle = (value: number, prev: number, decimals = 0, extra?: SummaryCircle
 // Packets sold = every sales invoice (reps + distributors + any other), returns subtracted
 async function packets(cur: Period, before: Period): Promise<SummaryCircle> {
   const [now, prev, reps] = await Promise.all([allPacketsBetween(cur.from, cur.to), allPacketsBetween(before.from, before.to), repPacketsBetween(cur.from, cur.to)]);
+  void devCheckPackets("month summary", cur.from, cur.to, { reps, factory: round(now - reps) });
   return { ...circle(now, prev), split: { reps, factory: round(now - reps) } };
 }
 

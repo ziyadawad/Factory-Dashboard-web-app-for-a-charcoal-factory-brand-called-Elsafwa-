@@ -37,6 +37,7 @@ import AreasWheel, { areaSlices } from "./AreasWheel";
 import KpiList, { type ListSort } from "./KpiList";
 import CustomerEditForm, { changedFields, type EditValues } from "./CustomerEditForm";
 import { MoveButton, MoveCell, MovedBadge, ReviewView, reviewState, type Acks, RouteBasket, RouteReport, reviewerName, routeIssues, type DraftApi, type MoveApi, type SheetApi } from "./RouteTools";
+import { FACTORY_SPLIT_LABEL } from "@/lib/factory-split";
 import { BASKET_TABS, basketTabsOf, hasAddress, type BasketMark, type BasketTab } from "@/lib/customer-basket";
 
 const ambient = dashboardConfig.sizes.ambient;
@@ -601,6 +602,7 @@ function kpiDefs(): Record<Exclude<KpiId, "review" | "basket">, KpiDef> {
 const REVIEW_LABEL = "🛠️ مراجعة وتصحيح";
 const BASKET_LABEL = "🛠️ المراجعة";
 const FACTORY_LABEL = "🏭 عملاء المصنع";
+const OTHER_LABEL = `📦 ${FACTORY_SPLIT_LABEL.other}`; // عملاء خطوط اشتروا من المصنع مش من عربية - route customers who bought from the factory, not a van
 
 // صندوق في صف التفصيل: رأسه (الخط أو المصنع أو الموزعين)، الرقم، رقم صغير، وشريط نصيبه من الإجمالي
 // A breakdown box: its head (the route, the factory or the distributors), the number, a small number and a share bar
@@ -2062,9 +2064,9 @@ export default function CustomersPage() {
   }, [nav.kpi, nav.box, boxRows, sourceRows, defs]);
   const kpiFiltered = useFiltered(kpiDetail, null, null, query, sort, inactiveDays);
   const boxLabel = (id: string) =>
-    id === "factory" ? FACTORY_LABEL : id === "dist" || id === "distributors" ? "🚛 الموزعين" : id === "other" ? "🏭 أخرى (عملاء خطوط من المصنع)" : id === "multi" ? "🔀 أكتر من مندوب" : routeNames.get(id) ?? id;
+    id === "factory" ? FACTORY_LABEL : id === "dist" || id === "distributors" ? "🚛 الموزعين" : id === "other" ? OTHER_LABEL : id === "multi" ? "🔀 أكتر من مندوب" : routeNames.get(id) ?? id;
   const boxColor = (id: string) =>
-    id === "factory" ? "#9CA3AF" : id === "other" ? "#F59E0B" : id === "dist" || id === "distributors" ? dashboardConfig.customers.distributorColor : id === "multi" ? "#F59E0B" : reps.get(id)?.color ?? "#9CA3AF";
+    id === "factory" ? "#9CA3AF" : id === "other" ? "#A78BFA" : id === "dist" || id === "distributors" ? dashboardConfig.customers.distributorColor : id === "multi" ? "#F59E0B" : reps.get(id)?.color ?? "#9CA3AF";
   const boxHead = (id: string, small: boolean): ReactNode => {
     const rep = reps.get(id);
     if (rep && !small) {
@@ -2211,6 +2213,30 @@ export default function CustomersPage() {
                 </span>
               </span>
               <span className="shrink-0 text-[14px] max-[1599px]:text-[12px] font-bold text-amber-300">افتح ←</span>
+            </button>
+            {/* 📦 مبيعات مصنع أخرى: عملاء خطوط اشتروا من المصنع مش من عربية. الكروت التلاتة = رقم المصنع بالظبط
+                Other factory sales: route customers who bought from the factory, not a van. The three cards = the factory number exactly */}
+            <button
+              type="button"
+              onClick={() => go({ kpi: "packets", box: "other" })}
+              title="عملاء خطوط اشتروا من المصنع مش من عربية المندوب"
+              className="shrink-0 rounded-2xl border-2 border-violet-400/60 bg-violet-400/10 hover:bg-violet-400/20 px-4 py-3 max-[1599px]:px-3 max-[1599px]:py-1.5 flex flex-col gap-1 text-start transition-colors overflow-hidden"
+              style={{ boxShadow: "0 0 26px rgba(167,139,250,0.18)" }}
+            >
+              <span className="flex items-center gap-2">
+                <span className="flex-1 text-[20px] max-[1599px]:text-[15px] font-extrabold text-white whitespace-nowrap">{OTHER_LABEL}</span>
+                <span className="text-[14px] max-[1599px]:text-[12px] font-bold text-violet-300 whitespace-nowrap">افتح ←</span>
+              </span>
+              <span className="grid grid-cols-2 gap-2 leading-[1.15]">
+                <span className="whitespace-nowrap">
+                  <N value={sourceRows("other").filter(defs.packets.test).length} className="text-[28px] max-[1599px]:text-[20px] font-extrabold text-white" />{" "}
+                  <span className="text-[14px] max-[1599px]:text-[12px] text-gray-300 font-bold">عميل</span>
+                </span>
+                <span className="whitespace-nowrap">
+                  <N value={data.monthSales.factory.other} className="text-[28px] max-[1599px]:text-[20px] font-extrabold text-brandYellow" />{" "}
+                  <span className="text-[14px] max-[1599px]:text-[12px] text-gray-300 font-bold">باكت الشهر</span>
+                </span>
+              </span>
             </button>
           </div>
         </div>
