@@ -122,6 +122,8 @@ export default function RepApp() {
   // 👥 عملائي = صفحة جوه 👤 بروفايلي: null = مقفولة، "" = مفتوحة، اسم = مفتوحة متدوّر عليه (من أكبر المديونين)
   // My customers = a sub-page inside My profile: null = closed, "" = open, a name = open searched for him (top debtors)
   const [customerQuery, setCustomerQuery] = useState<string | null>(null);
+  // 💵 «تحصيل» من لوحة العميل: التاب بيفتح على العميل ده - «تحصيل» from the customer sheet: the tab opens on him
+  const [collectFor, setCollectFor] = useState<{ customer: RepCustomer; at: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err"; action?: { label: string; run: () => void } } | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -324,6 +326,35 @@ export default function RepApp() {
     setDraft(emptyDraft());
     setBalance(undefined);
   };
+  // 🧾 «فاتورة جديدة» من لوحة العميل: تاب الفاتورة بالعميل ده (الأصناف اللي اتختارت بتفضل) - a new invoice for him (the cart stays)
+  const invoiceFor = (c: RepCustomer) => {
+    if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
+    if (saving || printing) return;
+    if (saved) finishInvoice();
+    setDraft((d) => (saved || d.addTo ? { ...emptyDraft(), customer: c } : { ...d, customer: c }));
+    setSaveError(null);
+    setCustomerQuery(null);
+    setTab("new");
+  };
+  const collectFrom = (c: RepCustomer) => {
+    setCollectFor({ customer: c, at: Date.now() });
+    setCustomerQuery(null);
+    setTab("collect");
+  };
+  // ➕ «إضافة على الفاتورة» من فواتيري النهارده: فاتورة جديدة لنفس العميل مربوطة بالأصلية - a new invoice linked to the original
+  const addToInvoice = (inv: { name: string; customer?: string; customerName: string; total: number }) => {
+    if (!options) return;
+    if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
+    if (saving || printing) return;
+    const busy = !saved && (draft.customer || Object.values(draft.cart).some((q) => q > 0)) && draft.addTo?.name !== inv.name;
+    if (busy && !window.confirm("فيه فاتورة لسه مكملتهاش — تسيبها وتعمل الإضافة؟")) return;
+    const c = options.customers.find((x) => x.id === inv.customer) ?? (inv.customer ? { id: inv.customer, name: inv.customerName, phone: null } : null);
+    if (!c) return setToast({ text: "مش لاقي عميل الفاتورة دي — حدّث التطبيق وجرب تاني", tone: "err" });
+    if (saved) finishInvoice();
+    setDraft({ ...emptyDraft(), customer: c, addTo: { name: inv.name, total: inv.total } });
+    setSaveError(null);
+    setTab("new");
+  };
   // الطباعة بس (الفاتورة متسجلة خلاص، عمرها ما بتتحفظ تاني) - printing only (already saved, never saved again)
   const printSaved = async () => {
     if (!saved || printing) return;
@@ -371,6 +402,8 @@ export default function RepApp() {
       createdAt: edit?.createdAt ?? new Date(now).toISOString(),
       total: t.total,
       ...(edit ? { queued: true } : {}),
+      // ➕ إضافة على فاتورة متسجلة - an add-on to a saved invoice
+      ...(draft.addTo ? { addTo: draft.addTo.name } : {}),
     };
     setSaving(true);
     setSaveError(null);
@@ -392,6 +425,9 @@ export default function RepApp() {
     } catch (e) {
       if (e instanceof RepFetchError && e.status === 409 && typeof e.body.duplicate === "string") {
         setDuplicate({ message: e.message, uuid: request.uuid });
+      } else if (e instanceof RepFetchError && e.queueable && draft.addTo) {
+        // الإضافة بتتشيك على الفاتورة الأصلية دلوقتي (نفس اليوم) فمبتستناش في الطابور - an add-on is checked now (same day), never queued
+        setSaveError("الإضافة على الفاتورة محتاجة نت — جرب تاني لما النت يرجع");
       } else if (e instanceof RepFetchError && e.queueable && request.managerPin) {
         // موافقة المدير لازم تتشيك على السيرفر دلوقتي (رقمه مش بيتحفظ على الموبايل) - the manager PIN is never queued
         setSaveError("موافقة المدير على الخصم محتاجة نت — جرب تاني لما النت يرجع");
@@ -659,6 +695,7 @@ export default function RepApp() {
             setTab("new");
           }}
           onDelete={setDeleting}
+          onAddTo={addToInvoice}
         />
       )}
       {tab === "profile" && customerQuery !== null && options && (
@@ -666,7 +703,15 @@ export default function RepApp() {
           <button type="button" onClick={() => setCustomerQuery(null)} className="flex items-center gap-2 self-start rounded-full border border-white/10 bg-card/80 py-2 ps-3 pe-4 text-[16px] font-extrabold text-gray-100">
             <ArrowRight size={20} /> 👥 عملائي <span className="font-numbers text-gray-400">({options.customers.length})</span>
           </button>
-          <MyCustomers key={customerQuery} initialQuery={customerQuery} options={options} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} />
+          <MyCustomers
+            key={customerQuery}
+            initialQuery={customerQuery}
+            options={options}
+            setCustomers={setCustomers}
+            onToast={(text, tone = "ok", action) => setToast({ text, tone, action })}
+            onInvoice={invoiceFor}
+            onCollect={collectFrom}
+          />
         </div>
       )}
       {/* البروفايل بيفضل موجود (مستخبي) تحت صفحة عملائي عشان الرجوع ميحملش تاني - stays mounted (hidden) under the sub-page */}
@@ -684,6 +729,7 @@ export default function RepApp() {
           <Collect
             options={options}
             onBusy={setCollectBusy}
+            preset={collectFor}
             onSettings={() => setTab("settings")}
             onSaved={() => {
               setListVersion((v) => v + 1);

@@ -9,6 +9,8 @@ import { RefreshCw } from "lucide-react";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "@/lib/rep-types";
 import RepAvatar, { repInitials } from "../RepAvatar";
 import { cachedProfile, fetchProfile, money } from "./api";
+import CommissionTable from "../CommissionTable";
+import { commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const monthText = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -29,6 +31,54 @@ function Stat({ label, value, tone = "text-white", sub }: { label: string; value
 }
 
 // حلقة التارجت - the target ring
+// 💰 عمولتك: المبلغ والسعر، والتقدم للشريحة الجاية، والضغط = جدول الشرايح - the amount and rate, progress to the next tier
+function CommissionCard({ c }: { c: Commission }) {
+  const [open, setOpen] = useState(false);
+  const from = c.tiers[c.tier].from;
+  const pct = c.next ? Math.max(0, Math.min(100, ((c.packets - from) / (c.next.from - from)) * 100)) : 100;
+  return (
+    <div className={`${card} flex flex-col gap-3 border-brandYellow/30`}>
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex flex-col gap-3 text-start" aria-expanded={open}>
+        <span className="flex items-center gap-2">
+          <span className="flex-1 text-[18px] font-extrabold text-white">💰 عمولتك</span>
+          <span className="text-[13px] font-bold text-gray-400">{open ? "اقفل الشرايح ▲" : "الشرايح ▼"}</span>
+        </span>
+        <span className="flex items-end gap-3">
+          <span className="font-numbers text-[40px] font-black leading-none text-brandYellow">
+            {money(c.amount)} <span className="text-[0.4em] font-bold opacity-70">ج.م</span>
+          </span>
+          <span className="flex-1" />
+          {c.started && (
+            <span className="text-end">
+              <span className="block font-numbers text-[22px] font-extrabold text-white">{rateText(c.rate)}</span>
+              <span className="text-[12px] text-gray-400">ج.م للباكت</span>
+            </span>
+          )}
+        </span>
+        {c.started ? (
+          <>
+            <span className="h-3 w-full overflow-hidden rounded-full border border-cardBorder bg-background">
+              <span className="block h-full rounded-full bg-gradient-to-l from-brandYellow to-brandOrange transition-[width] duration-700" style={{ width: `${pct}%` }} />
+            </span>
+            <span className="text-[15px] font-bold text-gray-200">
+              {c.next ? (
+                <>
+                  باقي <span className="font-numbers text-brandOrange">{num(c.next.left)}</span> باكت وتوصل <span className="font-numbers text-white">{rateText(c.next.rate)}</span> ج.م للباكت
+                </>
+              ) : (
+                <span className="text-statusGreen">🔥 وصلت أعلى شريحة</span>
+              )}
+            </span>
+          </>
+        ) : (
+          <span className="rounded-lg bg-statusAmber/10 px-3 py-1.5 text-center text-[15px] font-bold text-statusAmber">العمولة تبدأ من {commissionStartText()}</span>
+        )}
+      </button>
+      {open && <CommissionTable c={c} />}
+    </div>
+  );
+}
+
 function Ring({ percent, color }: { percent: number; color: string }) {
   const r = 42;
   const c = 2 * Math.PI * r;
@@ -296,6 +346,9 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
           </>
         )}
       </div>
+
+      {/* 💰 عمولتك (مش للمصنع) - your commission (not for the factory) */}
+      {!factory && data.commission && <CommissionCard c={data.commission} />}
 
       {/* 👥 العملاء والمديونية - customers and debt (مش للمصنع - not for the factory) */}
       {!factory && (

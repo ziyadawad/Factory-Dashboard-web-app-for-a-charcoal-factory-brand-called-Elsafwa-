@@ -12,6 +12,7 @@ import { FACTORY, isFactory, type RepConfig } from "./rep-auth";
 import { payTargets, routeCustomers } from "./rep-sales";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "./rep-types";
 import { cartonLabels, regularLabels, repDetails } from "./sales";
+import { commissionOf } from "./commission";
 
 const sales = dashboardConfig.sales;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -111,6 +112,8 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     currentMonth: current,
     months: details?.months?.length ? Array.from(new Set([current, ...details.months])).sort().reverse() : [current],
     sales: salesPart,
+    // 💰 على نفس باكت الشهر (المرتجع مخصوم) - on the month's packets (returns subtracted)
+    commission: salesPart ? commissionOf(salesPart.packets, month) : null,
     customers: customersPart,
     debt,
     attendance,

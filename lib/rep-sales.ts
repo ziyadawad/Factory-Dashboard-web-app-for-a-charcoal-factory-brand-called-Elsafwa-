@@ -25,6 +25,7 @@ import {
   transferStoreAvailable, unlockTransfer, voidTransfers, type RepTransfer, type TransferMethod,
 } from "./rep-transfers";
 import { blobConfigured, blobToken } from "./wa-store";
+import { ADDON_TEXT, addonOriginalOf, recordAddon } from "./invoice-addons";
 import { put } from "@vercel/blob";
 import { exactGovernorate, withGovernorate } from "./governorates";
 import { invoicePriceDate, priceInvoice, priceVersionOn, versionPrice } from "./price-book";
@@ -820,6 +821,10 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const rules = discountRules(rep);
   if (discountValue > 0 && !rules.enabled) throw new RepError("الخصم مش مسموح ليك");
   if (discountMode === "percent" && discountValue >= 100) throw new RepError("نسبة الخصم لازم تبقى أقل من 100%");
+  // ➕ إضافة على فاتورة متسجلة: فاتورة جديدة بس، أصناف بس (من غير خصم) - an add-on: a new invoice, items only (no discount)
+  const addTo = typeof body.addTo === "string" && /^[A-Za-z0-9][A-Za-z0-9\-/.]{2,60}$/.test(body.addTo.trim()) ? body.addTo.trim() : null;
+  if (body.addTo && !addTo) throw new RepError("رقم الفاتورة الأصلية غلط");
+  if (addTo && discountValue > 0) throw new RepError("الإضافة على الفاتورة من غير خصم — الأصناف بس");
 
   // ⏳ تحويل آجل: مش دفعة في ERPNext، بيتسجل في قاعدة بياناتنا كتحويل مستني (لازم تكون شغالة قبل الفاتورة)
   // A later transfer: no ERPNext payment; tracked as a pending transfer in our database (must be reachable before the invoice)
@@ -837,6 +842,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const done = await invoiceByUuid(uuid);
   if (done) {
     let receipt = await invoiceReceipt(rep, done);
+    // الإضافة اتعملت بس السجل ما اتكتبش (الرد ضاع) - the add-on was made but its log row was lost
+    if (receipt.addTo) await logAddon(rep, done, receipt.addTo, customer).catch((e) => console.error(`[rep] add-on log for ${done} failed:`, e instanceof Error ? e.message : e));
     if (transferWanted > 0 && !(receipt.transfer && receipt.transfer > 0)) {
       await recordTransfer(done, receipt.customerName, receipt.remaining).catch((e) => console.error(`[rep] transfer for ${done} failed:`, e instanceof Error ? e.message : e));
       receipt = await invoiceReceipt(rep, done);
@@ -846,6 +853,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   // 🔒 عميل من خطه بس (لو القايمة اتحملت؛ لو التحميل فشل الفاتورة متتوقفش) - only a customer of his route (when the list loads)
   const route = await routeCustomers(rep).catch(() => null);
   if (route && route.ids.size > 0 && !route.ids.has(customer)) throw new RepError("العميل ده مش على خطك — اختار عميل من قايمتك", 403);
+  if (addTo) await checkAddonOriginal(rep, addTo, customer);
 
   const known = new Map(catalog().map((c) => [c.code, c]));
   for (const it of items) if (!known.has(it.code)) throw new RepError(`صنف مش في القايمة: ${it.code}`);
@@ -946,7 +954,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       item_code: it.code, qty: it.qty, rate: rateOf(it.code), price_list_rate: rateOf(it.code), warehouse: rep.warehouse,
       cost_center: app.costCenter, branch: app.branch,
     })),
-    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""}${priceDate !== erpToday() ? ` — بأسعار يوم ${priceDate} (اتعملت من غير نت)` : ""} ${REF(uuid)}`,
+    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${addTo ? ` — ${ADDON_TEXT} ${addTo}` : ""}${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""}${priceDate !== erpToday() ? ` — بأسعار يوم ${priceDate} (اتعملت من غير نت)` : ""} ${REF(uuid)}`,
     docstatus: 1,
   };
   // خصم إضافي على Grand Total: نسبة = additional_discount_percentage، مبلغ = discount_amount
@@ -1010,10 +1018,13 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   optionsSold(rep, items); // رصيد العربية في الكاش - the cached van stock
   forgetLists(rep);
+  // ➕ سجل «✏️ التعديلات» في الداشبورد (لو فشل الفاتورة متتأثرش، والإعادة بتكتبه) - the dashboard log (a failure never touches the invoice)
+  if (addTo) await logAddon(rep, name, addTo, customer, inv).catch((e) => console.error(`[rep] add-on log for ${name} failed:`, e instanceof Error ? e.message : e));
   return {
     existing: false,
     receipt: {
       name,
+      ...(addTo ? { addTo } : {}),
       temporary: false,
       date: String(inv.posting_date ?? erpToday()),
       time,
@@ -1125,7 +1136,46 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     companyName: app.companyName,
     thanks: app.thanks,
     cancelled: Number(inv.docstatus) === 2,
+    addTo: addonOriginalOf(inv.remarks),
   };
+}
+
+// ➕ الفاتورة الأصلية للإضافة: بتاعته (من عربيته)، متسجلة ومش ملغية، مش مرتجع، النهارده، نفس العميل، ومش هي نفسها إضافة
+// The add-on's original: his own (his van), submitted and not cancelled, not a return, today, the same customer, not itself an add-on
+async function checkAddonOriginal(rep: RepConfig, original: string, customer: string): Promise<void> {
+  let inv: Record<string, unknown>;
+  try {
+    inv = (await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name: original }, true)).message;
+  } catch (e) {
+    if (e instanceof ErpError && /DoesNotExist|not found|404/i.test(e.message)) throw new RepError("الفاتورة الأصلية مش موجودة", 404);
+    throw e;
+  }
+  const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
+  if (!lines.some((l) => l.warehouse === rep.warehouse)) throw new RepError("الإضافة على فواتيرك انت بس", 403);
+  if (Number(inv.docstatus) !== 1) throw new RepError("الفاتورة الأصلية ملغية أو مش متسجلة — مينفعش تضيف عليها");
+  if (Number(inv.is_return)) throw new RepError("مينفعش تضيف على مرتجع");
+  if (String(inv.posting_date) !== erpToday()) throw new RepError("الإضافة على فواتير النهارده بس");
+  if (addonOriginalOf(inv.remarks)) throw new RepError("دي فاتورة إضافة — اعمل الإضافة على الفاتورة الأصلية");
+  if (String(inv.customer) !== customer) throw new RepError("الإضافة لنفس عميل الفاتورة بس");
+}
+
+// ➕ صف الإضافة في Neon (الأصناف والباكت والمبلغ من ERPNext) - the add-on's Neon row (items, packets and amount from ERPNext)
+async function logAddon(rep: RepConfig, name: string, original: string, customer: string, doc?: Record<string, unknown>): Promise<void> {
+  const inv = doc ?? (await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name }, true)).message;
+  const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
+  const packetItems = productOfItem();
+  await recordAddon({
+    addon: name,
+    original,
+    repId: rep.id,
+    repName: rep.name,
+    van: rep.van,
+    customer,
+    customerName: aliasText(String(inv.customer_name ?? customer)),
+    items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty) })),
+    packets: lines.reduce((s, l) => s + (packetItems.has(String(l.item_code)) ? packetsOf(String(l.item_code), num(l.stock_qty ?? l.qty)) : 0), 0),
+    amount: money(num(inv.rounded_total) || num(inv.grand_total)),
+  });
 }
 
 // 🔎 فواتير المندوب القديمة: من / لحد (أقصى 92 يوم)، والبحث باسم العميل أو رقم الفاتورة (أقصى 60)
@@ -1192,10 +1242,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const child = "`tabSales Invoice Item`";
   const filters = [["posting_date", ">=", from], ["posting_date", "<=", to], ["docstatus", "in", [1, 2]], ["is_return", "=", 0], ["Sales Invoice Item", "warehouse", "=", rep.warehouse]];
   const [rows, lines] = await Promise.all([
-    listAs<{ name: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number }>({
+    listAs<{ name: string; customer: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number; remarks: string | null }>({
       doctype: "Sales Invoice",
       filters,
-      fields: ["name", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus"],
+      fields: ["name", "customer", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus", "remarks"],
       group_by: `${SI}.name`,
       order_by: `${SI}.posting_date desc, ${SI}.posting_time desc, ${SI}.creation desc`,
     }),
@@ -1246,6 +1296,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       date: String(r.posting_date),
       time: String(r.posting_time ?? "").slice(0, 5),
       customerName: aliasText(r.customer_name),
+      customer: r.customer,
       packets: Math.round(packets.get(r.name) ?? 0),
       total,
       paid: money(total - remaining),
@@ -1255,6 +1306,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       cancelRequested: false, // من قاعدة بياناتنا (withCancelStatus) - from our database (withCancelStatus)
       cancelStatus: null,
       editRequested: tags(r.name).some((t) => t.includes(EDIT_TAG)),
+      addOnOf: addonOriginalOf(r.remarks),
     };
   });
 }

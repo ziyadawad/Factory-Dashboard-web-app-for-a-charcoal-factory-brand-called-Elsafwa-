@@ -126,6 +126,8 @@ export interface RepInvoiceRequest {
   createdAt: string; // ISO، وقت ما اتعملت على الموبايل - when it was made on the phone
   total?: number; // الإجمالي اللي المندوب شافه: للمقارنة بس، السيرفر بيحسبه من الأول - the total the rep saw: only compared; the server works it out itself
   queued?: boolean; // من طابور الموبايل (اتعملت من غير نت) - from the phone's queue (made offline)
+  // ➕ إضافة على فاتورة متسجلة (فاتورة جديدة صغيرة مربوطة بيها، نفس اليوم ونفس العميل) - an add-on to a saved invoice
+  addTo?: string | null;
 }
 
 export interface RepReceiptItem {
@@ -168,6 +170,7 @@ export interface RepReceipt {
   // 💵 إيصال تحصيل (من غير أصناف): total = المبلغ، والرصيد قبل ← بعد - a collection receipt (no items): total = the amount
   kind?: "invoice" | "collection";
   note?: string | null; // ملاحظة التحصيل - the collection's note
+  addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
 }
 
 // 💵 تحصيل من الموبايل: مديونية عميل من خطه، من غير فاتورة - a collection from the phone: a route customer's debt, no sale
@@ -222,6 +225,8 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   payments: { text: string; amount: number }[];
   transfer?: number; // ⏳ تحويل آجل لسه موصلش (من الباقي) - a later transfer not yet confirmed (part of the remaining)
   editRequested: boolean;
+  customer?: string; // id العميل في ERPNext - the ERPNext customer id
+  addOnOf?: string | null; // ➕ إضافة على الفاتورة دي (بتظهر تحتها) - an add-on to this invoice (shown under it)
 }
 export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };
 
@@ -248,6 +253,8 @@ export interface RepProfileCalendarDay {
   fridayWork?: boolean;
 }
 export interface RepProfile {
+  // 💰 العمولة (المندوب نفسه بس، مش المصنع) - the commission (this rep only, never the factory)
+  commission?: import("./commission").Commission | null;
   rep: { id: string; name: string; van: string; route: string | null; color: string; factory?: boolean; subtitle?: string };
   // 🏭 المصنع: مبيعات النهارده (الشهر الحالي بس) - the factory: today's sales (current month only)
   today?: { packets: number; amount: number; invoices: number } | null;
@@ -300,4 +307,34 @@ export interface RepProfileLeader {
   repName: string;
   photo: string;
   isMe: boolean;
+}
+
+// 👥 عملائي بالتفاصيل (قراية بس) - my customers in detail (read only)
+export interface RepCustomerInfo extends RepCustomer {
+  governorate: string | null;
+  debt: number; // رصيد العميل (موجب = عليه) - the customer's balance (positive = owes)
+  lastDate: string | null; // آخر شرا - last purchase
+  daysSince: number | null;
+  monthPackets: number;
+  monthAmount: number;
+  activeMonth: boolean; // اشترى الشهر ده - bought this month
+  isNew: boolean; // جديد الشهر ده - new this month
+  activity: "active" | "notActive" | "stopped"; // نفس قاعدة صفحة العملاء - the customers page's rule
+}
+export interface RepCustomerList {
+  customers: RepCustomerInfo[];
+  activeDays: number;
+  stoppedDays: number;
+  month: string;
+  live: boolean; // المديونية من الحسابات دلوقتي (مش من الكاش) - the debt is the live ledger balance
+  loadedAt: string;
+}
+export interface RepCustomerSheet {
+  id: string;
+  balance: number;
+  months: { month: string; packets: number; amount: number }[]; // الشهر ده الأول + آخر 3 - this month first + the last 3
+  invoices: { name: string; date: string; packets: number; amount: number; paid: number; remaining: number; isReturn: boolean }[];
+  lastCollection: { date: string; amount: number; mode: string | null } | null | undefined; // undefined = مقدرناش نجيبه - couldn't load
+  created: string | null;
+  firstDate: string | null;
 }

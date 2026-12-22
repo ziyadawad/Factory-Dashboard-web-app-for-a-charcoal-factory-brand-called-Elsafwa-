@@ -1339,6 +1339,28 @@ export const dashboardConfig = {
     // المديونية برّه: الرقم بيبقى أحمر لو فيه فاتورة مفتوحة أقدم من كده (بالأيام) - debt turns red past this many days
     debtWarningDays: 30,
 
+    // 💰 العمولة: شهرية لكل مندوب (الـ 4 مناديب بس، مش المصنع) على إجمالي باكت الشهر (نفس رقم دايرة التارجت، والمرتجع
+    // بيتخصم). سعر الشريحة اللي وصلها بيتطبق على كل باكت الشهر: العمولة = باكت الشهر × السعر. بتبدأ من startMonth (القاهرة)،
+    // وقبلها 0. from = أول باكت في الشريحة، rate = ج.م للباكت
+    // Commission: monthly per rep (the 4 reps only, never the factory) on the month's total packets (the target ring's
+    // number; returns subtract). The reached tier's rate applies to every packet of the month: commission = packets × rate.
+    // Starts at startMonth (Cairo); 0 before. from = the tier's first packet, rate = EGP per packet
+    commission: {
+      startMonth: "2027-01", // من 1 يناير 2027 - from 1 January 2027
+      tiers: [
+        { from: 0, rate: 7.5 },
+        { from: 1000, rate: 8 },
+        { from: 1250, rate: 8.5 },
+        { from: 1500, rate: 9 },
+        { from: 1750, rate: 9.5 },
+        { from: 2000, rate: 10 },
+        { from: 2250, rate: 10.5 },
+        { from: 2500, rate: 11 },
+        { from: 2750, rate: 11.5 },
+        { from: 3000, rate: 12 },
+      ] as { from: number; rate: number }[],
+    },
+
     // المنتجات بالترتيب اللي بتظهر بيه: label = الاسم القصير على الشاشة، stockName = اسمه في erp.stock.packaged فوق
     // (أكواد الأصناف بتتاخد من هناك، فلو صنف جديد اتضاف للمخازن بيتحسب هنا لوحده)
     // Products in display order: label = short name on screen, stockName = its name in erp.stock.packaged (item codes come from there)

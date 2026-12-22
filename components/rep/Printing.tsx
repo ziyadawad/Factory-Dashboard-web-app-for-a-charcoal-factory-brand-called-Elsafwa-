@@ -143,6 +143,11 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
             <X size={24} />
           </button>
         </div>
+        {receipt.addTo && (
+          <p className="rounded-xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2 text-[15px] font-bold text-sky-300">
+            ➕ إضافة على فاتورة <span dir="ltr" className="font-numbers">{receipt.addTo}</span>
+          </p>
+        )}
         {receipt.temporary && (
           <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">
             مفيش نت دلوقتي — الفاتورة محفوظة على الموبايل وهتتبعت لوحدها أول ما النت يرجع

@@ -112,7 +112,13 @@ function Picker({ options, balances, onPick, onClose }: { options: RepOptions; b
   );
 }
 
-export default function Collect({ options, onSaved, onSettings, onBusy }: { options: RepOptions; onSaved: () => void; onSettings: () => void; onBusy?: (busy: boolean) => void }) {
+export default function Collect({ options, onSaved, onSettings, onBusy, preset }: {
+  options: RepOptions;
+  onSaved: () => void;
+  onSettings: () => void;
+  onBusy?: (busy: boolean) => void;
+  preset?: { customer: RepCustomer; at: number } | null; // 👥 من لوحة العميل: افتح على العميل ده - from the customer sheet: open on him
+}) {
   const [uuid, setUuid] = useState(newUuid);
   const [customer, setCustomer] = useState<RepCustomer | null>(null);
   const [balance, setBalance] = useState<number | null | undefined>(undefined); // undefined = بيتجاب - loading
@@ -216,6 +222,15 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
     setSaved(null);
     setPrintError(null);
   };
+  // 👥 «تحصيل» من لوحة العميل: تحصيل جديد على العميل ده (إلا لو فيه تحصيل بيتسجل / مش متأكدين منه دلوقتي)
+  // «تحصيل» from the customer sheet: a new collection on him (unless one is saving / unsure right now)
+  const presetAt = preset?.at ?? 0;
+  useEffect(() => {
+    if (!preset || savingRef.current || unsure) return;
+    reset();
+    setCustomer(preset.customer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetAt]);
   const save = async () => {
     if (!customer || savingRef.current || saved) return; // 🔒 ضغطة تانية وهو بيسجل = بتتجاهل - a second tap while saving is ignored
     savingRef.current = true;

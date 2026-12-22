@@ -709,6 +709,11 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   line();
   center(collection ? "إيصال رقم" : "فاتورة رقم", 18);
   center(r.name, 22, 800, true);
+  // ➕ فاتورة إضافة: مربوطة بالأصلية - an add-on invoice: linked to the original
+  if (r.addTo && !collection) {
+    center("إضافة على فاتورة", 19, 800);
+    center(r.addTo, 20, 800, true);
+  }
   row("التاريخ", `${r.date}  ${formatTime12(r.time, true)}`, 19);
   // 🏭 بيع مباشر من المصنع: "المصنع" مكان المندوب والعربية - factory direct sale: "المصنع" instead of the rep and van
   if (r.factory) row("البيع", "المصنع — بيع مباشر", 19, 400, 800);

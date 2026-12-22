@@ -40,6 +40,8 @@ export type Draft = {
   discountReason: string;
   discountNote: string;
   managerPin: string;
+  // ➕ إضافة على فاتورة متسجلة النهارده (فاتورة جديدة مربوطة بيها): العميل ثابت، ومفيش خصم - an add-on to a saved invoice
+  addTo?: { name: string; total: number } | null;
 };
 export const emptyDraft = (): Draft => ({
   customer: null, cart: {}, pay: "cash", partMethod: "cash", target: null, payRef: "", partPaid: "", parts: [emptyPart()],
@@ -391,8 +393,22 @@ export default function InvoiceForm({
         ref={lockRef}
         className={`flex flex-col gap-4 ${saved ? "pointer-events-none opacity-60" : ""}`}
       >
+      {/* ➕ إضافة على فاتورة: العميل ثابت - an add-on: the customer is fixed */}
+      {draft.addTo && (
+        <div className="flex items-center gap-2 rounded-2xl border border-brandBlue/60 bg-brandBlue/10 px-4 py-2.5">
+          <p className="min-w-0 flex-1 text-[15px] font-extrabold text-sky-300">
+            ➕ إضافة على فاتورة <span dir="ltr" className="font-numbers">{draft.addTo.name}</span>
+            <span className="block text-[13px] font-bold text-gray-300">فاتورة جديدة صغيرة لنفس العميل — أصناف بس، وبتتسعّر بشريحتها هي</span>
+          </p>
+          {!saved && (
+            <button type="button" onClick={() => setDraft(emptyDraft())} className="shrink-0 rounded-xl border border-cardBorder px-3 py-2 text-[14px] font-bold text-gray-200">
+              إلغاء
+            </button>
+          )}
+        </div>
+      )}
       {/* العميل - the customer */}
-      <button type="button" data-need="customer" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
+      <button type="button" data-need="customer" onClick={() => !draft.addTo && setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
         <span className="text-[28px]">👤</span>
         <span className="flex-1 min-w-0">
           <span className="block text-[14px] text-gray-400">العميل</span>
@@ -617,8 +633,8 @@ export default function InvoiceForm({
         )}
       </div>
 
-      {/* 🏷️ خصم (مقفول لحد ما يتضغط) - the discount card (collapsed until tapped) */}
-      {rules.enabled && (
+      {/* 🏷️ خصم (مقفول لحد ما يتضغط) - the discount card (collapsed until tapped). مفيش خصم على الإضافة - none on an add-on */}
+      {rules.enabled && !draft.addTo && (
         <div data-need="discount" className={`${card} flex flex-col gap-3 ${overLimit ? "border-statusRed/60" : t.discount > 0 ? "border-brandOrange/60" : ""}`}>
           <button type="button" onClick={() => setDiscountOpen(!discountOpen)} className="flex items-center gap-2 text-start">
             <span className="flex-1 text-[17px] font-extrabold text-white">🏷️ خصم</span>

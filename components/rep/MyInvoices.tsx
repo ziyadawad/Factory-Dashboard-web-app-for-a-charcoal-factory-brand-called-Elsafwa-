@@ -116,7 +116,15 @@ const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; a
 
 // فاتورة متسجلة: الضغط بيفتح الأزرار (التفاصيل والطباعة / اطلب تعديل / طلب إلغاء). مفيش تعديل ولا إلغاء من التطبيق
 // A saved invoice: tapping opens its buttons (details + print / request an edit / request a cancel). Never edited here
-function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow; showDate?: boolean; onReprint: (r: RepReceipt) => void; onChanged: () => void }) {
+// onAddTo = «➕ إضافة على الفاتورة» (فواتير النهارده الأصلية بس) - the add-on button (today's originals only)
+function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
+  inv: RepInvoiceRow;
+  showDate?: boolean;
+  onReprint: (r: RepReceipt) => void;
+  onChanged: () => void;
+  onAddTo?: () => void;
+  nested?: boolean; // ➕ إضافة متعرضة تحت فاتورتها - an add-on shown under its invoice
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<null | "edit" | "cancel">(null);
@@ -143,16 +151,21 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
       onChanged();
     });
   return (
-    <div className={`rounded-2xl border border-cardBorder bg-card/80 ${inv.cancelled ? "opacity-55" : ""}`}>
+    <div className={`rounded-2xl border bg-card/80 ${nested ? "border-brandBlue/40" : "border-cardBorder"} ${inv.cancelled ? "opacity-55" : ""}`}>
       <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full flex-col gap-1.5 p-3 text-start">
         <span className="flex items-center gap-2">
           <span dir="ltr" className="font-numbers text-[14px] font-bold text-gray-400">
             {showDate ? `${inv.date.slice(5)} ` : ""}
             {inv.time}
           </span>
-          <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{inv.customerName}</span>
+          <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{nested ? "➕ إضافة" : inv.customerName}</span>
           <Status kind={inv.cancelled ? "cancelled" : "ok"} />
         </span>
+        {inv.addOnOf && !nested && (
+          <span className="text-[13px] font-bold text-sky-300">
+            ➕ إضافة على فاتورة <span dir="ltr" className="font-numbers">{inv.addOnOf}</span>
+          </span>
+        )}
         <span className="flex items-center gap-3 text-[14px]">
           <span className="text-brandOrange">
             <b className="font-numbers">{inv.packets}</b> باكت
@@ -228,6 +241,11 @@ function SavedRow({ inv, showDate, onReprint, onChanged }: { inv: RepInvoiceRow;
               >
                 طلب إلغاء
               </button>
+              {onAddTo && (
+                <button type="button" onClick={onAddTo} className="col-span-3 h-12 rounded-xl border border-brandBlue/60 bg-brandBlue/10 text-[16px] font-extrabold text-sky-300">
+                  ➕ إضافة على الفاتورة
+                </button>
+              )}
             </div>
           )}
           {error && <p className="text-center text-[14px] font-bold text-statusRed">{error}</p>}
@@ -352,6 +370,54 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
   );
 }
 
+// 📋 فواتير النهارده: كل إضافة تحت فاتورتها الأصلية وإجماليهم مع بعض - each add-on under its original, with their combined total
+function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
+  invoices: RepInvoiceRow[];
+  onReprint: (r: RepReceipt) => void;
+  onChanged: () => void;
+  onAddTo?: (inv: RepInvoiceRow) => void;
+}) {
+  const names = new Set(invoices.map((i) => i.name));
+  const addonsOf = new Map<string, RepInvoiceRow[]>();
+  for (const i of invoices) if (i.addOnOf && names.has(i.addOnOf)) addonsOf.set(i.addOnOf, [...(addonsOf.get(i.addOnOf) ?? []), i]);
+  const top = invoices.filter((i) => !(i.addOnOf && names.has(i.addOnOf)));
+  return (
+    <>
+      {top.map((inv) => {
+        const extra = (addonsOf.get(inv.name) ?? []).slice().sort((a, b) => a.time.localeCompare(b.time));
+        const canAdd = !!onAddTo && !inv.cancelled && !inv.addOnOf && inv.date === nowCairo() && inv.cancelStatus !== "approved";
+        const row = <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={onChanged} onAddTo={canAdd ? () => onAddTo!(inv) : undefined} />;
+        if (!extra.length) return row;
+        const live = [inv, ...extra].filter((i) => !i.cancelled);
+        const sum = (pick: (i: RepInvoiceRow) => number) => Math.round(live.reduce((s, i) => s + pick(i), 0) * 100) / 100;
+        return (
+          <div key={inv.name} className="flex flex-col gap-1.5 rounded-3xl border border-brandBlue/30 bg-brandBlue/[0.04] p-1.5">
+            {row}
+            <div className="flex flex-col gap-1.5 ps-4">
+              {extra.map((a) => (
+                <SavedRow key={a.name} inv={a} nested onReprint={onReprint} onChanged={onChanged} />
+              ))}
+            </div>
+            <p className="flex items-baseline gap-2 px-3 pb-1 text-[14px] text-gray-300">
+              <span className="font-bold">الإجمالي مع الإضافة</span>
+              <span className="text-brandOrange">
+                <b className="font-numbers">{sum((i) => i.packets)}</b> باكت
+              </span>
+              <span className="flex-1" />
+              <b className="font-numbers text-[19px] text-white">{money(sum((i) => i.total))}</b>
+            </p>
+            {sum((i) => i.remaining) > 0.009 && (
+              <p className="px-3 pb-1 text-end text-[13px] text-statusAmber">
+                باقي <span className="font-numbers">{money(sum((i) => i.remaining))}</span>
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // 📅 فواتير الشهر: إجماليات الشهر فوق، وكل يوم بعنوانه وإجماليه - this month: month totals on top, each day with its total
 function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: () => void; onReprint: (r: RepReceipt) => void }) {
   const month = nowCairo().slice(0, 7);
@@ -397,8 +463,9 @@ function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: ()
 }
 
 export default function MyInvoices({
-  options, queue, onReprint, onSend, onEdit, onDelete, refreshKey,
+  options, queue, onReprint, onSend, onEdit, onDelete, refreshKey, onAddTo,
 }: {
+  onAddTo?: (inv: RepInvoiceRow) => void; // ➕ إضافة على فاتورة من النهارده - an add-on to one of today's invoices
   options: RepOptions | null;
   queue: QueuedInvoice[];
   onReprint: (r: RepReceipt) => void;
@@ -450,9 +517,7 @@ export default function MyInvoices({
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
       {/* Checks today's queue only: an unsent invoice from an earlier day must not hide the message */}
       {data?.invoices.length === 0 && todayQueue.length === 0 && <p className="py-8 text-center text-gray-400">لسه مفيش فواتير النهارده</p>}
-      {data?.invoices.map((inv) => (
-        <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} />
-      ))}
+      {data && <TodayRows invoices={data.invoices} onReprint={onReprint} onChanged={load} onAddTo={onAddTo} />}
       <button type="button" onClick={() => setView("month")} className="h-14 rounded-2xl border border-brandOrange/60 bg-brandOrange/10 text-[18px] font-extrabold text-brandOrange">
         📅 فواتير الشهر
       </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, Crown, Factory, Truck } from "lucide-react";
+import { CalendarDays, Crown, Factory, Truck, X } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { RepDebtSummary, RepSales, SalesReps } from "@/lib/types";
 import { formatDayName, formatNumber, toEnglishDigits } from "@/lib/format";
@@ -20,6 +20,9 @@ import { useOnGoHome } from "@/lib/go-home";
 import { useVanLoadOpenRequest, useVanLoadPending } from "@/lib/van-load-alerts";
 import VanLoadPanel from "./VanLoadPanel";
 import CollectionsPanel, { type CollectionsData } from "./CollectionsPanel";
+import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
+import CommissionTable from "./CommissionTable";
+import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const jsonFetcher = async (url: string) => {
   const res = await fetch(url);
@@ -204,7 +207,49 @@ function VanLoadButton({ count, onClick, size }: { count: number; onClick: () =>
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+// 💰 العمولة: المبلغ + سعر الشريحة + "باقي X باكت وتوصل <السعر الجاي>". الضغط = جدول الشرايح
+// The commission: amount + the tier rate + "X packets left to <next rate>". A click = the tiers table
+function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      data-fit-line
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+      className="shrink-0 flex items-center gap-2 rounded-xl border border-brandYellow/40 bg-brandYellow/[0.06] px-3 whitespace-nowrap leading-[1.6] text-start hover:border-brandYellow/70 hover:bg-brandYellow/10 transition-colors"
+      style={{ fontSize: sizes.infoFontSize }}
+      title="💰 العمولة — اضغط لجدول الشرايح"
+    >
+      <span className="text-gray-400 font-semibold">💰 العمولة:</span>
+      <span style={{ lineHeight: 1.3 }}>
+        <Num value={Math.round(c.amount)} className="font-extrabold text-brandYellow" style={{ fontSize: sizes.debtNumberFontSize }} />{" "}
+        <span className="text-gray-400">ج.م</span>
+      </span>
+      {c.started ? (
+        <>
+          <span className="text-gray-300 font-semibold">
+            · <span className="font-numbers font-bold text-white">{rateText(c.rate)}</span> ج/باكت
+          </span>
+          <span className="ms-auto ps-1 text-gray-400 truncate">
+            {c.next ? (
+              <>
+                باقي <Num value={c.next.left} className="text-brandOrange font-bold" /> باكت وتوصل <span className="font-numbers font-bold text-gray-200">{rateText(c.next.rate)}</span>
+              </>
+            ) : (
+              <span className="text-statusGreen font-bold">🔥 أعلى شريحة</span>
+            )}
+          </span>
+        </>
+      ) : (
+        <span className="ms-auto ps-1 text-statusAmber font-semibold">تبدأ من {commissionStartText()}</span>
+      )}
+    </button>
+  );
+}
+
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
@@ -216,6 +261,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
   const pill = "shrink-0 flex items-center gap-1.5 rounded-full border px-3 font-semibold leading-[1.75]";
+  const commission = commissionOf(rep.monthPackets, month);
 
   return (
     // الضغط على الكارت (أو الاسم أو العربية) يفتح التفاصيل - clicking the card (name / van included) opens the details
@@ -285,6 +331,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             الشهر اللي فات: <Num value={rep.lastMonthPackets} className="text-gray-300 font-bold" /> باكت
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
+          <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
         </div>
       ) : (
         <>
@@ -359,6 +406,8 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             </div>
           </div>
 
+          <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
           <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
             <ProductChips products={rep.products} fontSize={sizes.chipFontSize} accent="text-brandYellow" />
@@ -391,6 +440,9 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const [transfersFor, setTransfersFor] = useState<string | null | undefined>(undefined);
   // 🚚 لوحة تحميل العربية (الداشبورد ولينك المبيعات، زي بعض بالظبط) - the van-load sheet (dashboard and the sales link, identical)
   const [vanFor, setVanFor] = useState<string | null>(null);
+  // ✏️ التعديلات (الإضافات على الفواتير) و💰 جدول عمولة مندوب - add-ons to invoices and a rep's commission table
+  const [addonsOpen, setAddonsOpen] = useState(false);
+  const [commissionFor, setCommissionFor] = useState<string | null>(null);
   const vanPending = useVanLoadPending(true);
   useVanLoadOpenRequest(setVanFor, true);
   useOnGoHome(() => {
@@ -401,7 +453,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setCancelsFor(undefined);
     setTransfersFor(undefined);
     setVanFor(null);
+    setAddonsOpen(false);
+    setCommissionFor(null);
   });
+  const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
   const collections = usePolling<CollectionsData>("/api/sales/collections?range=today", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
@@ -410,8 +465,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
-    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null),
-    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, onDetailsChange]
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, onDetailsChange]
   );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
@@ -433,7 +488,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
   const { ref: stripRef, level: strip } = useFitLevel(
     7,
-    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}`,
+    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}`,
     noSideOverflow
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
@@ -500,6 +555,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
+        {addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
         {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
         {factory && (
           <button
@@ -550,6 +606,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             onTransfers={() => setTransfersFor(REP_META.get(rep.name)?.id ?? null)}
             vanCount={vanPending.data?.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
             onVan={REP_META.get(rep.name)?.id ? () => setVanFor(REP_META.get(rep.name)!.id) : undefined}
+            onCommission={() => setCommissionFor(rep.name)}
           />
         ))}
       </div>
@@ -565,6 +622,11 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         />
       )}
       {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
+      {addonsOpen && <AddonsPanel data={addons.data} onClose={() => setAddonsOpen(false)} onChanged={() => addons.mutate()} />}
+      {commissionFor && (() => {
+        const r = data.reps.find((x) => x.name === commissionFor);
+        return r ? <CommissionSheet rep={r} month={month ?? data.month} onClose={() => setCommissionFor(null)} /> : null;
+      })()}
       {vanFor && <VanLoadPanel repId={vanFor} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
       {cancelsFor !== undefined && (
         <CancelRequestsPanel
@@ -584,6 +646,50 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           onChanged={() => transfers.mutate()}
         />
       )}
+    </div>
+  );
+}
+
+// 💰 جدول شرايح العمولة لمندوب (الشهر المختار)، والشريحة الحالية متعلّم عليها - a rep's commission tiers (the picked month)
+function CommissionSheet({ rep, month, onClose }: { rep: RepSales; month: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const c = commissionOf(rep.monthPackets, month);
+  return (
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="العمولة">
+      <div className="relative w-full max-w-[560px] max-h-full overflow-y-auto flex flex-col gap-4 rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3">
+          <h2 className="text-[22px] font-extrabold text-white">💰 العمولة — {toEnglishDigits(rep.name)}</h2>
+          <span className="text-[15px] text-gray-400">شهر {monthName(month)}</span>
+          <span className="flex-1" />
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-xl border border-cardBorder bg-background/60 py-2">
+            <p className="text-[13px] text-gray-400">باكت الشهر</p>
+            <Num value={Math.round(c.packets)} className="text-[24px] font-extrabold text-white" />
+          </div>
+          <div className="rounded-xl border border-cardBorder bg-background/60 py-2">
+            <p className="text-[13px] text-gray-400">ج.م للباكت</p>
+            <p className="font-numbers text-[24px] font-extrabold text-brandOrange">{c.started ? rateText(c.rate) : "—"}</p>
+          </div>
+          <div className="rounded-xl border border-brandYellow/40 bg-brandYellow/[0.06] py-2">
+            <p className="text-[13px] text-gray-400">العمولة</p>
+            <Num value={Math.round(c.amount)} className="text-[24px] font-extrabold text-brandYellow" />
+          </div>
+        </div>
+        {c.started && c.next && (
+          <p className="text-center text-[16px] text-gray-300">
+            باقي <Num value={c.next.left} className="font-extrabold text-brandOrange" /> باكت ويوصل <b className="font-numbers text-white">{rateText(c.next.rate)}</b> ج.م للباكت
+          </p>
+        )}
+        <CommissionTable c={c} big />
+      </div>
     </div>
   );
 }
