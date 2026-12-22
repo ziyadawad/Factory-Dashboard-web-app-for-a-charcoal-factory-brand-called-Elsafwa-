@@ -1,14 +1,14 @@
 // 💵 "تحصيل" (فلوس من عميل على مديونيته من غير فاتورة بيع): سجل كل تحصيل في Neon (المندوب، العميل، المبلغ، الطريقة، اسم
 // الـ Payment Entry، رقم الإيصال، الوقت). المفتاح uuid من الموبايل: الإعادة عمرها ما بتعمل تحصيلين. كل جزء من الدفع ليه حالته:
-// posted = Payment Entry اتعملت، transfer = تحويل مستني تأكيد الإدارة (صف في rep_transfers نوعه collection)، failed = متسجلش
+// posted = Payment Entry اتعملت، failed = متسجلش، pending = ERPNext مردش (الإعادة بتدوّر بالـ marker الأول). التحصيل دايما فلوس دخلت
 // "تحصيل" (money from a customer against his debt, no sale): every collection logged in Neon (rep, customer, amount,
 // method, the Payment Entry name, receipt number, time). Keyed by the phone's uuid: a retry never makes two. Each payment
-// part has its own state: posted = a Payment Entry was made, transfer = awaiting the office's confirmation (a
-// rep_transfers row of kind collection), failed = not recorded
+// part has its own state: posted = a Payment Entry was made, failed = not recorded, pending = ERPNext didn't answer (a
+// retry looks the marker up first). A collection is always money received
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { basketDatabaseUrl } from "./customer-store";
 
-export type CollectionMethod = "cash" | "vodafone" | "instapay" | "transfer";
+export type CollectionMethod = "cash" | "vodafone" | "instapay";
 export interface CollectionPart {
   method: CollectionMethod;
   target: string | null; // المحفظة / الحساب (id زي فورم الفاتورة) - the wallet / account id
@@ -17,9 +17,8 @@ export interface CollectionPart {
   mode: string | null; // Mode of Payment
   amount: number;
   ref: string;
-  state: "pending" | "posted" | "transfer" | "failed";
+  state: "pending" | "posted" | "failed";
   pe: string | null; // اسم الـ Payment Entry - the Payment Entry name
-  transferId: number | null;
   error: string | null;
 }
 export type CollectionStatus = "posting" | "posted" | "partial" | "failed";
@@ -159,42 +158,17 @@ export async function finishCollection(id: number, status: CollectionStatus, par
   return rows[0] ? toCollection(rows[0]) : null;
 }
 
-// تحصيلات فترة (repId = مندوب واحد، null = الكل)، الأحدث الأول، ومعاها حالة التحويل من rep_transfers
-// The collections of a period (repId = one rep, null = all), newest first, with the transfer's state from rep_transfers
-export type CollectionTransferState = { id: number; status: string; expected: number; received: number; payments: { name: string; amount: number }[]; rejectReason: string | null };
-export async function listCollections(repId: string | null, fromDay: string, toDay: string): Promise<(RepCollection & { transfers: CollectionTransferState[] })[] | null> {
+// تحصيلات فترة (repId = مندوب واحد، null = الكل)، الأحدث الأول - the collections of a period (repId = one rep, null = all)
+export async function listCollections(repId: string | null, fromDay: string, toDay: string): Promise<RepCollection[] | null> {
   const sql = await db();
   if (!sql) return null;
   const rows = (await sql.query(
-    `SELECT c.*, COALESCE((
-        SELECT jsonb_agg(jsonb_build_object('id', t.id, 'status', t.status, 'expected', t.expected, 'received', t.received, 'payments', t.payments, 'rejectReason', t.reject_reason))
-        FROM rep_transfers t WHERE t.invoice = 'COL-' || lpad(c.id::text, 5, '0')
-      ), '[]'::jsonb) AS transfer_rows
-     FROM rep_collections c
-     WHERE ($1::text IS NULL OR c.rep_id = $1)
-       AND (c.created_at AT TIME ZONE 'Africa/Cairo')::date BETWEEN $2::date AND $3::date
-     ORDER BY c.created_at DESC
+    `SELECT * FROM rep_collections
+     WHERE ($1::text IS NULL OR rep_id = $1)
+       AND (created_at AT TIME ZONE 'Africa/Cairo')::date BETWEEN $2::date AND $3::date
+     ORDER BY created_at DESC
      LIMIT 500`,
     [repId, fromDay, toDay]
-  ).catch(async (error) => {
-    // rep_transfers لسه متعملش (أول مرة): من غير التحويلات - rep_transfers not created yet (first run): without transfers
-    if (!/rep_transfers/.test(String(error))) throw error;
-    return sql.query(
-      `SELECT c.*, '[]'::jsonb AS transfer_rows FROM rep_collections c
-       WHERE ($1::text IS NULL OR c.rep_id = $1) AND (c.created_at AT TIME ZONE 'Africa/Cairo')::date BETWEEN $2::date AND $3::date
-       ORDER BY c.created_at DESC LIMIT 500`,
-      [repId, fromDay, toDay]
-    );
-  })) as Record<string, unknown>[];
-  return rows.map((r) => ({
-    ...toCollection(r),
-    transfers: (Array.isArray(r.transfer_rows) ? (r.transfer_rows as Record<string, unknown>[]) : []).map((t) => ({
-      id: Number(t.id),
-      status: String(t.status),
-      expected: r2(Number(t.expected ?? 0)),
-      received: r2(Number(t.received ?? 0)),
-      payments: Array.isArray(t.payments) ? (t.payments as { name: string; amount: number }[]) : [],
-      rejectReason: t.rejectReason ? String(t.rejectReason) : null,
-    })),
-  }));
+  )) as Record<string, unknown>[];
+  return rows.map(toCollection);
 }

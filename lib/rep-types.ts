@@ -175,7 +175,7 @@ export interface RepCollectionRequest {
   uuid: string; // مفتاح الموبايل: الإعادة عمرها ما بتعمل تحصيلين - the phone's key: a retry never makes two
   customer: string;
   amount: number; // اللي المندوب شافه (للمقارنة مع مجموع الأجزاء) - what the rep saw (checked against the parts)
-  payments: RepPayPart[]; // نقدي / فودافون كاش / انستاباي / ⏳ تحويل (مستني تأكيد الإدارة) - transfer = awaiting the office
+  payments: RepPayPart[]; // نقدي / فودافون كاش / انستاباي (فلوس دخلت بس) - cash / Vodafone Cash / InstaPay (money received only)
   note?: string | null;
 }
 
@@ -189,12 +189,11 @@ export interface RepCollectionRow {
   repName: string;
   customer: string;
   customerName: string;
-  amount: number; // اللي اتسجل (posted + تحويل مستني) - what was recorded (posted + a pending transfer)
-  posted: number; // اللي عليه Payment Entry - what has a Payment Entry
-  pending: number; // ⏳ تحويل مستني تأكيد - a transfer awaiting confirmation
+  amount: number; // اللي اتسجل (عليه Payment Entry) - what was recorded (has a Payment Entry)
+  posted: number;
   failed: number; // متسجلش - not recorded
-  parts: { method: string; label: string; amount: number; state: "posted" | "transfer" | "failed" | "pending"; pe: string | null; peUrl?: string | null; transferStatus?: string | null }[];
-  status: "posted" | "pending" | "partial" | "failed" | "posting";
+  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null }[];
+  status: "posted" | "partial" | "failed" | "posting";
   note: string;
 }
 

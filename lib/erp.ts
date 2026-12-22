@@ -305,7 +305,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
 // A new allowed write type: a NEW Payment Entry only (docstatus 1, no amend, no name), Receive from a Customer, amount > 0,
 // allocated to Sales Invoices only, never more than the amount. It never cancels / edits / deletes anything
 const collectionChecked = new Set<string>(); // من erpCollectionPayment بس - through erpCollectionPayment only
-const COLLECTION_MARKER = /\[rep-(collection|transfer):[^\]]+\]/;
+const COLLECTION_MARKER = /\[rep-collection:[^\]]+\]/;
 const collectionMarkerOf = (body: Record<string, unknown>) => COLLECTION_MARKER.exec(String(body.remarks ?? ""))?.[0] ?? "";
 function collectionProblem(body: Record<string, unknown>): string | null {
   if (body.amended_from || body.name) return "amend / اسم ممنوع";

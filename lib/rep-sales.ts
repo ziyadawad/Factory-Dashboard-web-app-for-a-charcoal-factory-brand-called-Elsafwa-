@@ -9,7 +9,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import {
   collectionByUuid, collectionStoreAvailable, finishCollection, getCollection, listCollections, lockCollection, saveCollectionParts,
-  type CollectionMethod, type CollectionPart, type CollectionTransferState, type RepCollection,
+  type CollectionMethod, type CollectionPart, type RepCollection,
 } from "./rep-collections";
 import { redis, redisSettings } from "./redis";
 import { FACTORY, isFactory, managerPinOk, managerPinSet, RepConfig, repById } from "./rep-auth";
@@ -21,7 +21,7 @@ import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-syn
 import { normalizeArabic } from "./arabic";
 import { packetsOf, productOfItem } from "./sales";
 import {
-  addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft, openCollectionTransfers,
+  addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
   transferStoreAvailable, unlockTransfer, voidTransfers, type RepTransfer, type TransferMethod,
 } from "./rep-transfers";
 import { blobConfigured, blobToken } from "./wa-store";
@@ -1383,9 +1383,8 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
 export const INVOICE_CANCELLED = "الفاتورة اتلغت في ERPNext";
 export const INVOICE_DELETED = "الفاتورة اتمسحت من ERPNext";
 const invoiceOk = new Map<string, number>(); // فاتورة سليمة ← إمتى اتشافت - a valid invoice → when it was checked
-export async function voidCancelledTransfers<T extends Pick<RepTransfer, "id" | "invoice" | "status"> & { kind?: RepTransfer["kind"] }>(list: T[]): Promise<Set<number>> {
-  // 💵 تحويل تحصيل ملوش فاتورة (invoice = رقم الإيصال): مبيتقفلش هنا - a collection transfer has no invoice: never closed here
-  const open = list.filter((t) => (t.status === "pending" || t.status === "submitted_by_rep") && t.kind !== "collection");
+export async function voidCancelledTransfers<T extends Pick<RepTransfer, "id" | "invoice" | "status">>(list: T[]): Promise<Set<number>> {
+  const open = list.filter((t) => t.status === "pending" || t.status === "submitted_by_rep");
   const now = Date.now();
   const toCheck = Array.from(new Set(open.map((t) => t.invoice).filter((inv) => now - (invoiceOk.get(inv) ?? 0) > 60_000)));
   const voided = new Set<number>();
@@ -1524,28 +1523,13 @@ export async function approveTransfer(id: number, amountRaw: unknown): Promise<R
       const targets = await payTargets(rep);
       const target = sub.method === "instapay" ? targets.instapay[0] : targets.vodafone.find((w) => w.id === sub.target);
       if (!target || target.problem) throw new RepError(`مينفعش تستلم على "${sub.targetLabel}": ${target?.problem ?? "المحفظة مش موجودة"}`);
-      if (t.kind === "collection") {
-        // 💵 تحويل تحصيل: Payment Entry على أقدم فواتير العميل (FIFO)، والمديونية بتتشاف تاني دلوقتي (مفيش دفعة مقدمة)
-        // A collection transfer: a Payment Entry over the customer's oldest invoices (FIFO); the debt is re-checked now (no advance)
-        if (!t.party) throw new RepError("التحصيل ده ملوش عميل — راجعه");
-        const balance = await customerBalance(t.party);
-        if (amount > balance + 0.01) throw new RepError(`المبلغ أكبر من مديونية العميل دلوقتي (${balance.toLocaleString("en-US")} ج.م) — سجّله بإيدك في ERPNext لو صح`, 409);
-        peName = await collectionPayment(auth, {
-          customer: t.party,
-          amount,
-          target,
-          ref: sub.ref,
-          remarks: `تحصيل - ${rep.name} - ${t.invoice} — تحويل ${sub.targetLabel} — ${sub.ref}${sub.time ? ` — ${sub.time}` : ""} ${marker}`,
-        });
-      } else {
-        peName = await paymentForInvoice(auth, {
-          invoice: t.invoice,
-          amount,
-          target,
-          ref: sub.ref,
-          remarks: `تحويل آجل — ${rep.name} — ${t.invoice} — ${sub.targetLabel} — ${sub.ref}${sub.time ? ` — ${sub.time}` : ""} ${marker}`,
-        });
-      }
+      peName = await paymentForInvoice(auth, {
+        invoice: t.invoice,
+        amount,
+        target,
+        ref: sub.ref,
+        remarks: `تحويل آجل — ${rep.name} — ${t.invoice} — ${sub.targetLabel} — ${sub.ref}${sub.time ? ` — ${sub.time}` : ""} ${marker}`,
+      });
     }
   } catch (error) {
     await unlockTransfer(t.id).catch(() => {});
@@ -1576,8 +1560,8 @@ export async function declineTransfer(id: number, reasonRaw: unknown): Promise<R
 
 // ===== 💵 تحصيل (فلوس على المديونية من غير بيع) - collections (money against the debt, no sale) =====
 // السيرفر بيقرر كل حاجة: العميل من خطه، المبلغ ≤ المديونية دلوقتي (من GL، ناقص تحويلات تحصيل لسه متأكدتش)، والحساب من
-// نفس تعيين الفاتورة (payTargets). نقدي / فودافون كاش / انستاباي = Payment Entry جديدة (Receive) على أقدم فواتير العميل
-// الأول (FIFO)؛ ⏳ تحويل = صف في rep_transfers (نوعه collection) والإدارة بتأكد من نفس لوحة التحويلات. مفيش إلغاء / تعديل / مسح
+// نفس تعيين الفاتورة (payTargets). التحصيل دايما فلوس دخلت: نقدي / فودافون كاش / انستاباي (أو تقسيم منهم) = Payment Entry
+// جديدة (Receive) على أقدم فواتير العميل الأول (FIFO). مفيش تحويل مستني ولا آجل، ومفيش إلغاء / تعديل / مسح
 // The server decides everything: a customer of his route, the amount ≤ the debt now (from the GL, minus collection
 // transfers not yet confirmed), and the account from the invoice's own mapping (payTargets). Cash / Vodafone Cash / InstaPay
 // = a NEW Payment Entry (Receive) over the customer's oldest invoices first (FIFO); ⏳ transfer = a rep_transfers row (kind
@@ -1671,7 +1655,8 @@ export async function routeBalances(rep: RepConfig): Promise<Record<string, numb
   return out;
 }
 
-const COLLECTION_METHODS: CollectionMethod[] = ["cash", "vodafone", "instapay", "transfer"];
+// فلوس دخلت بس (مفيش ⏳ تحويل مستني ولا آجل) - money received only (no pending transfer, no credit)
+const COLLECTION_METHODS: CollectionMethod[] = ["cash", "vodafone", "instapay"];
 const cairoParts = (iso: string) => {
   const d = new Date(iso);
   return {
@@ -1680,13 +1665,13 @@ const cairoParts = (iso: string) => {
   };
 };
 const walletNumbers = (target: string | null) => dashboardConfig.wallets.accounts.find((a) => a.accountNumber === target)?.vodafoneNumbers ?? [];
-const partText = (p: CollectionPart) => [p.method === "transfer" ? `⏳ تحويل — ${p.targetLabel}` : p.targetLabel, p.ref && `رقم ${p.ref}`].filter(Boolean).join(" · ");
+const partText = (p: CollectionPart) => [p.targetLabel, p.ref && `رقم ${p.ref}`].filter(Boolean).join(" · ");
 
 // إيصال التحصيل (من سجل Neon، من غير ما نسأل ERPNext) - the collection receipt (from the Neon log, no ERPNext call)
 export function collectionReceipt(c: RepCollection, copy = false): RepReceipt {
   const rep = repById(c.repId);
   const { date, time } = cairoParts(c.createdAt);
-  const done = c.parts.filter((p) => p.state === "posted" || p.state === "transfer");
+  const done = c.parts.filter((p) => p.state === "posted");
   const paid = money(done.reduce((s, p) => s + p.amount, 0));
   const failed = c.parts.filter((p) => p.state === "failed" || p.state === "pending");
   return {
@@ -1709,7 +1694,6 @@ export function collectionReceipt(c: RepCollection, copy = false): RepReceipt {
     paymentMethod: done.map(partText).join(" + ") || null,
     paymentNumbers: done.flatMap((p) => (p.method === "vodafone" ? walletNumbers(p.target) : [])),
     payments: c.parts.map((p) => ({ text: partText(p), amount: p.amount, numbers: p.method === "vodafone" ? walletNumbers(p.target) : [], ...(p.state === "failed" || p.state === "pending" ? { failed: true } : {}) })),
-    transfer: money(c.parts.filter((p) => p.state === "transfer").reduce((s, p) => s + p.amount, 0)),
     previousBalance: c.balanceBefore,
     newBalance: c.balanceAfter,
     companyName: app.companyName,
@@ -1752,33 +1736,21 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
       .slice(0, 4)
       .map((p) => ({ method: p?.method as CollectionMethod, target: typeof p?.target === "string" ? p.target : null, amount: amountOf(p?.amount), ref: cleanRef(p?.ref) }))
       .filter((p) => p.amount > 0);
-    if (wanted.some((p) => !COLLECTION_METHODS.includes(p.method))) throw new RepError("طريقة الدفع دي مش للتحصيل — اختار نقدي / فودافون كاش / انستاباي / تحويل");
-    if (wanted.filter((p) => p.method === "transfer").length > 1) throw new RepError("تحويل واحد بس في التحصيل");
+    if (wanted.some((p) => !COLLECTION_METHODS.includes(p.method))) throw new RepError("طريقة الدفع دي مش للتحصيل — اختار نقدي / فودافون كاش / انستاباي");
     const total = money(wanted.reduce((s, p) => s + p.amount, 0));
     if (!(total > 0)) throw new RepError("اكتب مبلغ التحصيل");
     if (typeof body.amount === "number" && Math.abs(body.amount - total) > 0.01) throw new RepError("مجموع الأجزاء مش زي مبلغ التحصيل — راجع المبالغ");
-    const targets = await payTargets(rep);
     parts = [];
     for (const w of wanted) {
-      if (w.method === "transfer") {
-        // ⏳ التحويل: المحفظة / حساب انستاباي اللي وصلها + رقم العملية (الإدارة بتأكد) - the wallet / account + the reference
-        const insta = targets.instapay[0];
-        const t = insta && w.target === insta.id ? insta : targets.vodafone.find((x) => x.id === w.target);
-        if (!t) throw new RepError("التحويل: اختار المحفظة أو انستاباي اللي التحويل وصلها");
-        if (t.problem) throw new RepError(`مينفعش تستلم على "${t.label}": ${t.problem}`);
-        if (!w.ref) throw new RepError("التحويل: اكتب رقم / اسم اللي حوّل أو رقم العملية");
-        parts.push({ method: "transfer", target: t.id, targetLabel: `${t === insta ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${t.label}`, account: t.account, mode: t.mode, amount: w.amount, ref: w.ref, state: "pending", pe: null, transferId: null, error: null });
-      } else {
-        const { method, target } = await chosenTarget(rep, w.method, w.target);
-        parts.push({ method, target: method === "cash" ? null : target.id, targetLabel: method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]} — ${target.label}`, account: target.account, mode: target.mode, amount: w.amount, ref: w.ref, state: "pending", pe: null, transferId: null, error: null });
-      }
+      const { method, target } = await chosenTarget(rep, w.method, w.target);
+      parts.push({ method, target: method === "cash" ? null : target.id, targetLabel: method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]} — ${target.label}`, account: target.account, mode: target.mode, amount: w.amount, ref: w.ref, state: "pending", pe: null, error: null });
     }
     note = clean(body.note, 200);
   }
 
-  // 💳 المديونية دلوقتي (السيرفر، مش الموبايل) ناقص تحويلات تحصيل لسه متأكدتش - the debt now, minus unconfirmed collection transfers
-  const [balance, openTransfers] = await Promise.all([customerBalance(customer), openCollectionTransfers(customer)]);
-  const available = money(balance - openTransfers);
+  // 💳 المديونية دلوقتي (السيرفر، مش الموبايل) - the debt now (the server, not the phone)
+  const balance = await customerBalance(customer);
+  const available = money(balance);
   const toDo = money(parts.filter((p) => p.state === "pending" || p.state === "failed").reduce((s, p) => s + p.amount, 0));
   if (!(available > 0)) throw new RepError("العميل ده ملوش مديونية دلوقتي", 400, { balance: available });
   if (toDo > available + 0.01) throw new RepError(`المبلغ أكبر من المديونية (${available.toLocaleString("en-US")} ج.م)`, 400, { balance: available });
@@ -1792,34 +1764,23 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
   }
   parts = lock.parts;
   const auth = salesErpAuth();
-  const { time } = cairoParts(new Date().toISOString());
   let down = false;
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
-    if (part.state === "posted" || part.state === "transfer") continue;
+    if (part.state === "posted") continue;
     try {
-      if (part.method === "transfer") {
-        const t = await addTransfer({ invoice: lock.receiptNo, repId: rep.id, repName: rep.name, van: rep.van, customer: picked.name, expected: part.amount, expectedMethod: part.targetLabel, notes: note, kind: "collection", party: customer });
-        if (!t) throw new RepError("التحويل ما اتسجلش (قاعدة البيانات)");
-        if (t.status === "pending" && !t.submission) {
-          const insta = (await payTargets(rep)).instapay[0];
-          await submitTransfer(t.id, rep.id, { amount: part.amount, method: insta && part.target === insta.id ? "instapay" : "vodafone", target: part.target ?? "", targetLabel: part.targetLabel, ref: part.ref, time, photo: null, at: new Date().toISOString() });
-        }
-        parts[i] = { ...part, state: "transfer", transferId: t.id, error: null };
-      } else {
-        const marker = `[rep-collection:${uuid}:${i + 1}]`;
-        const target: RepPayTarget = { id: part.target ?? "rep", label: part.targetLabel, mode: part.mode, account: part.account, problem: null };
-        const pe =
-          (await peByMarker(marker)) ??
-          (await collectionPayment(auth, {
-            customer,
-            amount: part.amount,
-            target,
-            ref: part.ref,
-            remarks: `تحصيل - ${rep.name} - ${lock.receiptNo} — ${part.targetLabel}${parts.length > 1 ? ` (جزء ${i + 1} من ${parts.length})` : ""}${note ? ` — ${note}` : ""} ${marker}`,
-          }));
-        parts[i] = { ...part, state: "posted", pe, error: null };
-      }
+      const marker = `[rep-collection:${uuid}:${i + 1}]`;
+      const target: RepPayTarget = { id: part.target ?? "rep", label: part.targetLabel, mode: part.mode, account: part.account, problem: null };
+      const pe =
+        (await peByMarker(marker)) ??
+        (await collectionPayment(auth, {
+          customer,
+          amount: part.amount,
+          target,
+          ref: part.ref,
+          remarks: `تحصيل - ${rep.name} - ${lock.receiptNo} — ${part.targetLabel}${parts.length > 1 ? ` (جزء ${i + 1} من ${parts.length})` : ""}${note ? ` — ${note}` : ""} ${marker}`,
+        }));
+      parts[i] = { ...part, state: "posted", pe, error: null };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       console.error(`[rep] collection ${lock.receiptNo} part ${i + 1} failed:`, msg);
@@ -1831,7 +1792,7 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     }
     await saveCollectionParts(lock.id, parts).catch(() => {});
   }
-  const ok = parts.filter((p) => p.state === "posted" || p.state === "transfer");
+  const ok = parts.filter((p) => p.state === "posted");
   const status = ok.length === parts.length ? "posted" : ok.length === 0 ? "failed" : "partial";
   const before = lock.balanceBefore ?? balance;
   const after = money(before - ok.reduce((s, p) => s + p.amount, 0));
@@ -1844,27 +1805,15 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
 }
 
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
-function collectionRow(c: RepCollection & { transfers?: CollectionTransferState[] }, peUrl?: (name: string) => string | null): RepCollectionRow {
+function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null): RepCollectionRow {
   const { date, time } = cairoParts(c.createdAt);
-  const tr = new Map((c.transfers ?? []).map((t) => [t.id, t]));
-  const parts = c.parts.flatMap((p) => {
-    const t = p.transferId ? tr.get(p.transferId) : undefined;
-    // تحويل اتأكد = Payment Entry (أو أكتر) - a confirmed transfer = its Payment Entries
-    if (p.state === "transfer" && t && t.payments.length) {
-      const rows = t.payments.map((x) => ({ method: p.method, label: `تحويل — ${p.targetLabel.replace(/^.*? — /, "")}`, amount: money(num(x.amount)), state: "posted" as const, pe: x.name, peUrl: peUrl?.(x.name) ?? null, transferStatus: t.status }));
-      const left = money(Math.max(0, t.expected - t.received));
-      return left > 0 && t.status !== "approved" ? [...rows, { method: p.method, label: partText(p), amount: left, state: "transfer" as const, pe: null, peUrl: null, transferStatus: t.status }] : rows;
-    }
-    return [{ method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, transferStatus: t?.status ?? null }];
-  });
-  const sum = (state: string) => money(parts.filter((p) => p.state === state).reduce((s, p) => s + p.amount, 0));
-  const posted = sum("posted");
-  const pending = sum("transfer");
-  const failed = money(sum("failed") + sum("pending"));
+  const parts = c.parts.map((p) => ({ method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null }));
+  const posted = money(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0));
+  const failed = money(parts.filter((p) => p.state !== "posted").reduce((s, p) => s + p.amount, 0));
   return {
     id: c.id, receiptNo: c.receiptNo, date, time, repId: c.repId, repName: c.repName, customer: c.customer, customerName: c.customerName,
-    amount: money(posted + pending), posted, pending, failed, parts,
-    status: c.status === "posting" ? "posting" : posted + pending <= 0 ? "failed" : failed > 0 ? "partial" : pending > 0 ? "pending" : "posted",
+    amount: posted, posted, failed, parts,
+    status: c.status === "posting" ? "posting" : posted <= 0 ? "failed" : failed > 0 ? "partial" : "posted",
     note: c.note,
   };
 }
@@ -1880,8 +1829,6 @@ export function collectionRange(raw: unknown): { from: string; to: string; range
 const totalsOfCollections = (rows: RepCollectionRow[]) => ({
   count: rows.filter((r) => r.amount > 0).length,
   amount: money(rows.reduce((s, r) => s + r.amount, 0)),
-  posted: money(rows.reduce((s, r) => s + r.posted, 0)),
-  pending: money(rows.reduce((s, r) => s + r.pending, 0)),
 });
 
 // المندوب: تحصيلاته النهارده - the rep's collections today

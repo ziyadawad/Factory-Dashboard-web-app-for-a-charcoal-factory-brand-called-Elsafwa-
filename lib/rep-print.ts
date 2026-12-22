@@ -751,7 +751,6 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
       for (const piece of bits(r.paymentMethod)) para(piece, 17);
       for (const num of r.paymentNumbers ?? []) textRow([{ text: num, px: 18, weight: 700, x: W - M, align: "right", ltr: true }]);
     }
-    if ((r.transfer ?? 0) > 0) para(`منه تحويل ${nf(r.transfer ?? 0)} ج.م مستني تأكيد الإدارة`, 17, 700);
     if (r.note) para(`ملاحظة: ${r.note}`, 17);
     if (r.previousBalance !== null || r.newBalance !== null) {
       line(1);

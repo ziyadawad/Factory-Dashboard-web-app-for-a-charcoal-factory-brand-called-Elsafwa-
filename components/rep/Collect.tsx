@@ -2,11 +2,11 @@
 
 // 💵 "تحصيل": فلوس من عميل على مديونيته من غير بيع. العميل من خطه بس (اللي عليهم فلوس الأول بمديونيتهم، ومفيش عميل جديد)،
 // المديونية الحالية من ERPNext، المبلغ (كيبورد + "كل المديونية" / "النص") ومش أكتر من المديونية، طريقة الدفع (فلوس دخلت بس:
-// نقدي / فودافون كاش / انستاباي، أو ⏳ تحويل الإدارة بتأكده، أو تقسيم)، ملاحظة، وبعدين «💾 حفظ التحصيل» لوحده ← طباعة / من غير
+// نقدي / فودافون كاش / انستاباي أو تقسيم منهم — مفيش تحويل مستني ولا آجل)، ملاحظة، وبعدين «💾 حفظ التحصيل» لوحده ← طباعة / من غير
 // ورق. نفس الـ uuid لحد ما يخلص: الضغط مرتين أو الإعادة عمرها ما بتسجل مرتين (والسيرفر بيشيك كل حاجة تاني)
 // "تحصيل": money from a customer against his debt, no sale. Route customers only (debtors first with their debt, no new
 // customer), the live ERPNext debt, the amount (keypad + "all" / "half") never above the debt, the method (money received
-// only: cash / Vodafone Cash / InstaPay, or a ⏳ transfer the office confirms, or a split), a note, then «💾 حفظ التحصيل»
+// only: cash / Vodafone Cash / InstaPay or a split of them — no pending transfer, no credit), a note, then «💾 حفظ التحصيل»
 // alone → print / paperless. One uuid until done: a double tap or a retry never records twice (the server re-checks all)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, X } from "lucide-react";
@@ -17,10 +17,10 @@ import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } 
 import { money, repFetch, RepFetchError } from "./api";
 import PrinterBar from "./PrinterBar";
 
-type Method = "cash" | "vodafone" | "instapay" | "transfer";
+type Method = "cash" | "vodafone" | "instapay";
 type Mode = Method | "part";
 type Part = { method: Method; target: string | null; amount: string; ref: string };
-const LABEL: Record<Method, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي", transfer: "⏳ تحويل" };
+const LABEL: Record<Method, string> = { cash: "💵 نقدي", vodafone: "📱 فودافون كاش", instapay: "🏦 انستاباي" };
 const emptyPart = (method: Method = "cash"): Part => ({ method, target: null, amount: "", ref: "" });
 const r2 = (n: number) => Math.round(n * 100) / 100;
 // أرقام عربي ← إنجليزي، ونقطة عشرية واحدة - Arabic digits → Latin, one decimal point
@@ -166,9 +166,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
   };
   const total = amountOf(amount);
   const insta = options.payTargets.instapay[0] ?? null;
-  // ⏳ التحويل بيوصل على محفظة فودافون كاش أو حساب انستاباي - a transfer arrives on a Vodafone wallet or the InstaPay account
-  const transferTargets: RepPayTarget[] = [...options.payTargets.vodafone, ...(insta ? [insta] : [])];
-  const targetsOf = (m: Method): RepPayTarget[] => (m === "cash" ? [options.payTargets.cash] : m === "vodafone" ? options.payTargets.vodafone : m === "instapay" ? (insta ? [insta] : []) : transferTargets);
+  const targetsOf = (m: Method): RepPayTarget[] => (m === "cash" ? [options.payTargets.cash] : m === "vodafone" ? options.payTargets.vodafone : insta ? [insta] : []);
   const targetFor = (m: Method, picked: string | null) => (m === "cash" ? null : m === "instapay" ? insta?.id ?? null : picked);
   const payParts = (mode === "part" ? parts : [{ method: mode, target, amount, ref }]).map((p) => ({
     method: p.method,
@@ -180,10 +178,8 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
   const problemOf = (p: (typeof payParts)[number]): string | null => {
     if (p.method === "cash") return options.payTargets.cash.problem ? `خزنة الكاش: ${options.payTargets.cash.problem}` : null;
     const t = targetsOf(p.method).find((x) => x.id === p.target);
-    if (!t) return p.method === "instapay" ? "حساب انستاباي مش متظبط — كلم الإدارة" : p.method === "transfer" ? "التحويل: اختار المحفظة / انستاباي اللي وصلها" : "اختار محفظة فودافون كاش";
-    if (t.problem) return t.problem;
-    if (p.method === "transfer" && !p.ref) return "التحويل: اكتب رقم / اسم اللي حوّل أو رقم العملية";
-    return null;
+    if (!t) return p.method === "instapay" ? "حساب انستاباي مش متظبط — كلم الإدارة" : "اختار محفظة فودافون كاش";
+    return t.problem;
   };
   const blocked = (): string | null => {
     if (!customer) return "اختار العميل الأول";
@@ -192,7 +188,6 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
     if (typeof balance === "number" && total > balance + 0.009) return "المبلغ أكبر من المديونية";
     if (typeof balance === "number" && balance <= 0) return "العميل ده ملوش مديونية";
     if (mode === "part" && Math.abs(partsSum - total) > 0.009) return `مجموع الأجزاء ${money(partsSum)} — لازم يبقى ${money(total)}`;
-    if (payParts.filter((p) => p.method === "transfer").length > 1) return "تحويل واحد بس في التحصيل";
     for (const p of payParts.filter((x) => x.amount > 0)) {
       const why = problemOf(p);
       if (why) return why;
@@ -303,7 +298,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
             onClick={() => onPick(w.id)}
             className={`min-h-12 rounded-xl border px-2 py-2 text-[15px] font-bold leading-tight disabled:opacity-40 ${value === w.id ? "border-statusGreen bg-statusGreen/15 text-statusGreen" : "border-cardBorder bg-background/60 text-gray-200"}`}
           >
-            {w === insta ? `🏦 انستاباي — ${w.label}` : w.label}
+            {w.label}
             {w.numbers?.length ? <span dir="ltr" className="mt-0.5 block font-numbers text-[12px] font-semibold text-gray-400">{w.numbers.join(" / ")}</span> : null}
             {w.problem && <span className="block text-[11px] font-normal text-statusRed">{w.problem}</span>}
           </button>
@@ -351,16 +346,16 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
         {/* طريقة الدفع: فلوس دخلت بس (مفيش آجل) - the method: money received only (no credit) */}
         <div className={`${card} flex flex-col gap-3`}>
           <p className="text-[17px] font-extrabold text-white">طريقة الدفع</p>
-          <div className="grid grid-cols-6 gap-2">
+          {/* 4 أزرار 2×2 (فلوس دخلت بس) - 4 buttons, 2×2 (money received only) */}
+          <div className="grid grid-cols-2 gap-2">
             {(
               [
-                ["cash", "💵 نقدي", "col-span-2"],
-                ["vodafone", "📱 فودافون كاش", "col-span-2"],
-                ["instapay", "🏦 انستاباي", "col-span-2"],
-                ["transfer", "⏳ تحويل (الإدارة تأكد)", "col-span-3"],
-                ["part", "✂️ تقسيم", "col-span-3"],
-              ] as [Mode, string, string][]
-            ).map(([id, label, span]) => (
+                ["cash", LABEL.cash],
+                ["vodafone", LABEL.vodafone],
+                ["instapay", LABEL.instapay],
+                ["part", "✂️ تقسيم"],
+              ] as [Mode, string][]
+            ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -376,7 +371,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
                     setPad(0);
                   }
                 }}
-                className={`${span} h-14 rounded-xl border px-1 text-[15px] font-extrabold leading-tight ${mode === id ? "border-statusGreen bg-statusGreen/15 text-statusGreen" : "border-cardBorder bg-background/60 text-gray-200"}`}
+                className={`h-14 rounded-xl border px-1 text-[16px] font-extrabold leading-tight ${mode === id ? "border-statusGreen bg-statusGreen/15 text-statusGreen" : "border-cardBorder bg-background/60 text-gray-200"}`}
               >
                 {label}
               </button>
@@ -384,15 +379,14 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
           </div>
           {mode !== "part" && mode !== "cash" && (
             <>
-              {mode !== "instapay" && <p className="text-[15px] font-bold text-gray-300">{mode === "transfer" ? "التحويل وصل على أنهي محفظة / حساب؟" : "أنهي محفظة؟"}</p>}
+              {mode === "vodafone" && <p className="text-[15px] font-bold text-gray-300">أنهي محفظة؟</p>}
               <Targets m={mode} value={target} onPick={(id) => (edited(), setTarget(id))} />
               <input
                 value={ref}
                 onChange={(e) => (edited(), setRef(e.target.value.slice(0, 40)))}
-                placeholder={mode === "transfer" ? "رقم / اسم اللي حوّل أو رقم العملية (لازم)" : "رقم العملية (اختياري)"}
+                placeholder="رقم العملية (اختياري)"
                 className="h-12 rounded-xl border border-cardBorder bg-background/60 px-4 text-[17px] text-white outline-none focus:border-brandOrange"
               />
-              {mode === "transfer" && <p className="text-[13px] font-bold text-sky-300">⏳ بيتسجل في «التحويلات» والإدارة بتأكد إنه وصل — المديونية بتقل في ERPNext بعد التأكيد</p>}
             </>
           )}
           {mode === "cash" && <Targets m="cash" value={null} onPick={() => {}} />}
@@ -401,14 +395,14 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
               {parts.map((p, i) => (
                 <div key={i} className="flex flex-col gap-2 rounded-xl border border-cardBorder bg-background/40 p-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-[14px] font-extrabold text-gray-400">جزء {i + 1}</span>
-                    <div className="grid flex-1 grid-cols-2 gap-1.5">
-                      {(["cash", "vodafone", "instapay", "transfer"] as Method[]).map((m) => (
+                    <span className="shrink-0 text-[14px] font-extrabold text-gray-400">جزء {i + 1}</span>
+                    <div className="grid flex-1 grid-cols-3 gap-1.5">
+                      {(["cash", "vodafone", "instapay"] as Method[]).map((m) => (
                         <button
                           key={m}
                           type="button"
                           onClick={() => setPart(i, { method: m, target: m === p.method ? p.target : null, ref: m === p.method ? p.ref : "" })}
-                          className={`h-10 rounded-lg border text-[14px] font-bold ${p.method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
+                          className={`h-11 rounded-lg border px-0.5 text-[13px] font-bold leading-tight ${p.method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
                         >
                           {LABEL[m]}
                         </button>
@@ -427,7 +421,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
                     <input
                       value={p.ref}
                       onChange={(e) => setPart(i, { ref: e.target.value.slice(0, 40) })}
-                      placeholder={p.method === "transfer" ? "رقم / اسم اللي حوّل (لازم)" : "رقم العملية (اختياري)"}
+                      placeholder="رقم العملية (اختياري)"
                       className="h-10 rounded-lg border border-cardBorder bg-background/60 px-3 text-[16px] text-white outline-none focus:border-brandOrange"
                     />
                   )}

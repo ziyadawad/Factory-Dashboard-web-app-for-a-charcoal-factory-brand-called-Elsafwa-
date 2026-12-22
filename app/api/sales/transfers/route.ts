@@ -31,8 +31,7 @@ export async function GET(request: NextRequest) {
         transfers: list.map((t) => ({
           ...t,
           submission: t.submission ? { ...t.submission, photo: t.submission.photo ? `/api/sales/transfers/photo?id=${t.id}` : null } : null,
-          // 💵 تحويل تحصيل: رقم الإيصال مش فاتورة - a collection transfer: the receipt number isn't an invoice
-          erpUrl: t.kind === "collection" ? null : erpUrl("Sales Invoice", t.invoice),
+          erpUrl: erpUrl("Sales Invoice", t.invoice),
           payments: t.payments.map((p) => ({ ...p, url: erpUrl("Payment Entry", p.name) })),
         })),
       },

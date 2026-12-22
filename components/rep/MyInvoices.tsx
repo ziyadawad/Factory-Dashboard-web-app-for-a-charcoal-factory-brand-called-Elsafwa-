@@ -314,11 +314,6 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
           </span>
         )}
       </div>
-      {data && data.totals.pending > 0 && (
-        <p className="rounded-lg bg-sky-400/10 px-3 py-1.5 text-[13px] font-bold text-sky-300">
-          ⏳ منها تحويل مستني تأكيد الإدارة <span className="font-numbers">{money(data.totals.pending)}</span>
-        </p>
-      )}
       {error && !data && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
       {data && list.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">لسه مفيش تحصيلات النهارده</p>}
       {list.map((c) => (
@@ -328,10 +323,10 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
             <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
             <span
               className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
-                c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "pending" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+                c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
               }`}
             >
-              {c.status === "posted" ? "✅ اتسجل" : c.status === "pending" ? "⏳ مستني تأكيد" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+              {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
             </span>
           </span>
           <span className="flex items-center gap-2">
@@ -343,7 +338,7 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
             {c.parts.map((p, i) => (
               <span
                 key={i}
-                className={`rounded-md px-1.5 py-0.5 text-[12px] font-bold ${p.state === "posted" ? "bg-statusGreen/10 text-statusGreen" : p.state === "transfer" ? "bg-sky-400/10 text-sky-300" : "bg-statusRed/10 text-statusRed"}`}
+                className={`rounded-md px-1.5 py-0.5 text-[12px] font-bold ${p.state === "posted" ? "bg-statusGreen/10 text-statusGreen" : "bg-statusRed/10 text-statusRed"}`}
               >
                 {p.label} <span className="font-numbers">{money(p.amount)}</span>
               </span>

@@ -1,7 +1,7 @@
 "use client";
 
 // 💵 تحصيلات مندوب (مبيعات المناديب ← المديونية ← 💵 التحصيلات): النهارده (الافتراضي) / امبارح / الشهر، الإجماليات فوق، وكل
-// تحصيل بوقته وعميله ومبلغه وطريقته ولينك الـ Payment Entry في ERPNext وحالته (اتسجل / ⏳ تحويل مستني التأكيد). قراية بس
+// تحصيل بوقته وعميله ومبلغه وطريقته ولينك الـ Payment Entry في ERPNext وحالته. قراية بس
 // A rep's collections (reps sales → debt → 💵 collections): today (default) / yesterday / this month, totals on top, and
 // each one with its time, customer, amount, method, the ERPNext Payment Entry link and its state. Read only
 import { useEffect, useState } from "react";
@@ -16,7 +16,7 @@ export type CollectionsData = {
   from: string;
   to: string;
   collections: RepCollectionRow[];
-  totals: { count: number; amount: number; posted: number; pending: number };
+  totals: { count: number; amount: number };
   byRep: Record<string, { count: number; amount: number }>;
 };
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -80,13 +80,11 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
           </button>
         </div>
         {/* الإجماليات - the totals */}
-        <div className="grid grid-cols-2 gap-2 px-4 pt-4 sm:grid-cols-4 sm:px-5">
+        <div className="grid grid-cols-2 gap-2 px-4 pt-4 sm:px-5">
           {(
             [
               ["عدد التحصيلات", shown ? String(shown.totals.count) : "—", "text-white"],
               ["الإجمالي", shown ? money(shown.totals.amount) : "—", "text-statusGreen"],
-              ["اتسجل في ERPNext", shown ? money(shown.totals.posted) : "—", "text-white"],
-              ["⏳ تحويل مستني التأكيد", shown ? money(shown.totals.pending) : "—", "text-sky-300"],
             ] as [string, string, string][]
           ).map(([label, value, cls]) => (
             <div key={label} className="rounded-xl border border-cardBorder bg-background/50 px-3 py-2">
@@ -95,7 +93,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
             </div>
           ))}
         </div>
-        <p className="px-4 pt-2 text-[13px] text-gray-500 sm:px-5">التحصيل مش مبيعات: فلوس على مديونية العميل، والدفعة في ERPNext بتتوزع على أقدم فواتيره. التحويل بيتأكد من «💸 تحويلات آجلة».</p>
+        <p className="px-4 pt-2 text-[13px] text-gray-500 sm:px-5">التحصيل مش مبيعات: فلوس على مديونية العميل، والدفعة في ERPNext بتتوزع على أقدم فواتيره.</p>
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
           {error && <p className="py-6 text-center text-lg text-statusRed">{error}</p>}
           {shown && !shown.available && <p className="py-6 text-center text-lg text-statusAmber">قاعدة البيانات مش متوصلة (DATABASE_URL)</p>}
@@ -127,7 +125,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                       <span className="flex flex-col gap-1">
                         {c.parts.map((p, i) => (
                           <span key={i} className="flex flex-wrap items-center gap-1.5">
-                            <span className={p.state === "posted" ? "text-gray-200" : p.state === "transfer" ? "text-sky-300" : "text-statusRed"}>{p.label}</span>
+                            <span className={p.state === "posted" ? "text-gray-200" : "text-statusRed"}>{p.label}</span>
                             <span className="font-numbers text-gray-400">{money(p.amount)}</span>
                             {p.pe &&
                               (p.peUrl ? (
@@ -144,10 +142,10 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                     <td className="rounded-e-xl px-2 py-2">
                       <span
                         className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[13px] font-extrabold ${
-                          c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "pending" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+                          c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
                         }`}
                       >
-                        {c.status === "posted" ? "✅ اتسجل" : c.status === "pending" ? "⏳ مستني تأكيد التحويل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+                        {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
                       </span>
                     </td>
                   </tr>
