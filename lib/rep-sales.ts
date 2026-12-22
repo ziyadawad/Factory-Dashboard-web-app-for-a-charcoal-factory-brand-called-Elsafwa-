@@ -12,7 +12,7 @@ import {
   type CollectionMethod, type CollectionPart, type RepCollection,
 } from "./rep-collections";
 import { redis, redisSettings } from "./redis";
-import { FACTORY, isFactory, managerPinOk, managerPinSet, RepConfig, repById } from "./rep-auth";
+import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
 import { isMisfit } from "./customer-insights";
@@ -794,20 +794,21 @@ function cleanItems(raw: unknown): { code: string; qty: number }[] {
   return Array.from(merged, ([code, qty]) => ({ code, qty }));
 }
 
-// حدود الخصم للمندوب (sales.repApp.discount، والمندوب ممكن يكون ليه حدود لوحده) - the rep's discount limits
+// الخصم للمندوب: من غير حد — أي مبلغ لحد إجمالي الفاتورة (الإجمالي عمره ما يبقى بالسالب). maxPercent / maxAmount
+// بيتبعتوا 100% وحد كبير عشان النسخ القديمة من التطبيق اللي لسه بتشيكهم متقفش
+// The rep's discount: no limit — any amount up to the invoice total (never below 0). maxPercent / maxAmount are sent as
+// 100% and a huge number so older copies of the app that still check them never block
 export function discountRules(rep: RepConfig) {
-  const base = app.discount;
-  const own = rep.discount ?? {};
   return {
-    enabled: own.enabled ?? base.enabled,
-    maxPercent: own.maxPercent ?? base.maxPercent,
-    maxAmount: own.maxAmount ?? base.maxAmount,
-    reasons: base.reasons,
-    managerApproval: managerPinSet(),
+    enabled: rep.discount?.enabled ?? app.discount.enabled,
+    maxPercent: 100,
+    maxAmount: 1_000_000_000,
+    reasons: app.discount.reasons,
+    managerApproval: false,
   };
 }
 
-export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip = "unknown"): Promise<{ receipt: RepReceipt; existing: boolean }> {
+export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Promise<{ receipt: RepReceipt; existing: boolean }> {
   const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
   if (!uuid) throw new RepError("uuid is required");
   const customer = typeof body.customer === "string" ? body.customer.trim() : "";
@@ -820,7 +821,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const paidWanted = money(Math.max(0, num(body.paid)));
   const rules = discountRules(rep);
   if (discountValue > 0 && !rules.enabled) throw new RepError("الخصم مش مسموح ليك");
-  if (discountMode === "percent" && discountValue >= 100) throw new RepError("نسبة الخصم لازم تبقى أقل من 100%");
+  if (discountMode === "percent" && discountValue > 100) throw new RepError("نسبة الخصم مينفعش تعدي 100%");
   // ➕ إضافة على فاتورة متسجلة: فاتورة جديدة بس، أصناف بس (من غير خصم) - an add-on: a new invoice, items only (no discount)
   const addTo = typeof body.addTo === "string" && /^[A-Za-z0-9][A-Za-z0-9\-/.]{2,60}$/.test(body.addTo.trim()) ? body.addTo.trim() : null;
   if (body.addTo && !addTo) throw new RepError("رقم الفاتورة الأصلية غلط");
@@ -879,8 +880,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   const subtotal = priced.total;
   // الخصم بالجنيه والنسبة (السيرفر بيحسبهم من الأسعار، مش من الموبايل) - the discount in EGP and % (from server prices)
   const discount = money(discountMode === "percent" ? (subtotal * discountValue) / 100 : discountValue);
-  const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
-  if (discount >= subtotal) throw new RepError("الخصم أكبر من الفاتورة");
+  // الحد الوحيد: الخصم ميعديش إجمالي الفاتورة (بعد أسعار الشرايح) - the only rule: never above the (tier-priced) total
+  if (discount > subtotal + 0.001) throw new RepError(`الخصم أكبر من إجمالي الفاتورة (${subtotal.toLocaleString("en-US")} ج.م)`);
   const total = money(subtotal - discount);
   // الإجمالي على الموبايل غير اللي السيرفر حسبه: الفاتورة متتعملش، والموبايل ياخد الأسعار الصح والمندوب يراجع ويحفظ تاني
   // The phone's total differs from the server's: no invoice; the phone gets the right prices and the rep checks and saves again
@@ -893,15 +894,6 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
       { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate }
     );
   }
-  let approved = false;
-  if (discount > 0 && (discount > rules.maxAmount + 0.001 || percent > rules.maxPercent + 0.001)) {
-    // أكبر من المسموح: لازم رقم المدير - above the limit: the manager PIN is required
-    const pin = typeof body.managerPin === "string" ? body.managerPin : "";
-    if (!pin) throw new RepError(`الخصم أكبر من المسموح (الحد ${rules.maxPercent}% أو ${rules.maxAmount} ج.م)`, 403, { overLimit: true });
-    const check = await managerPinOk(ip, rep.id, pin);
-    if (!check.ok) throw new RepError(check.message ?? "رقم المدير غلط", 403, { overLimit: true, managerPin: false });
-    approved = true;
-  }
   // 🧪 فاتورة تجربة (من الكونفج): متتبعتش أبدا، والموبايل بيمسحها من الطابور - a test invoice: never sent; the phone drops it
   const madeAt = Date.parse(typeof body.createdAt === "string" ? body.createdAt : "") || 0;
   const test = (app.blockedTestInvoices ?? []).find(
@@ -910,7 +902,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest, ip 
   if (test) throw new RepError("فاتورة تجربة — اتمسحت ومش هتتبعت", 410, { purge: true });
   const discountNote =
     discount > 0
-      ? ` — خصم ${discountMode === "percent" ? `${discountValue}%` : ""} ${discount} ج.م${discountReason ? ` — سبب الخصم: ${discountReason}` : ""}${approved ? " — بموافقة المدير" : ""}`.replace(/\s+/g, " ")
+      ? ` — خصم ${discountMode === "percent" ? `${discountValue}%` : ""} ${discount} ج.م${discountReason ? ` — سبب الخصم: ${discountReason}` : ""}`.replace(/\s+/g, " ")
       : "";
   // ===== الدفع: جزء واحد أو أكتر (كاش + فودافون كاش + انستاباي)، والباقي آجل =====
   // Payment: one part or more (cash + Vodafone Cash + InstaPay); the rest is credit. Older requests send paid / payMethod

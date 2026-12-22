@@ -1399,8 +1399,7 @@ export const dashboardConfig = {
     // cashAccount = حساب بعينه بدل حساب طريقة الدفع (فاضي = الحساب الافتراضي لطريقة الدفع في الشركة)
     // The "فواتير مصنع الصفوة" app (/rep) also uses: id = the rep's key in REP_PINS (Vercel), salesPerson = the ERPNext
     // Sales Person (empty = no Sales Team; the invoice still counts for him by the van warehouse, like the dashboard),
-    // discount = حدود خصم للمندوب ده بس (اختياري، بيغطي على sales.repApp.discount) مثلا discount: { maxPercent: 15 }
-    // discount = this rep's own discount limits (optional, overrides sales.repApp.discount), e.g. { maxPercent: 15 }
+    // discount = { enabled: false } يقفل الخصم للمندوب ده بس (اختياري). مفيش حد للمبلغ - turns discounts off for this rep only; there is no amount limit
     // modeOfPayment = the rep's cash box Mode of Payment for the paid part (empty =
     // repApp.modeOfPayment), cashAccount = a specific account instead (empty = the Mode of Payment's company account)
     reps: [
@@ -1527,17 +1526,12 @@ export const dashboardConfig = {
       cacheMinutes: 5, // العملاء والأسعار بيتجابوا مرة كل 5 دقايق بالكتير - customers and prices at most every 5 min
       thanks: "شكراً لتعاملكم",
       // ===== الخصم في تطبيق المناديب =====
-      // enabled = المندوب يقدر يعمل خصم، maxPercent = أكبر نسبة من الفاتورة، maxAmount = أكبر مبلغ بالجنيه (الاتنين لازم
-      // يتحققوا). أكبر من الحد = "الخصم أكبر من المسموح" والحفظ بيقف، إلا لو المدير كتب رقمه السري (MANAGER_PIN في
-      // Vercel). الخصم بيتسجل على الفاتورة في ERPNext كخصم إضافي على Grand Total، والسبب في remarks.
-      // لمندوب لوحده: discount جوه sales.reps (مثلا { maxPercent: 15 })
-      // Rep app discount: enabled, maxPercent of the invoice, maxAmount in EGP (both must hold). Above the limit =
-      // "الخصم أكبر من المسموح" and saving stops, unless the manager enters MANAGER_PIN (Vercel). Recorded in ERPNext as
-      // an additional discount on the Grand Total, the reason in remarks. Per rep: `discount` inside sales.reps
+      // enabled = المندوب يقدر يعمل خصم. مفيش حد للخصم: أي مبلغ أو نسبة لحد إجمالي الفاتورة بعد أسعار الشرايح (الإجمالي
+      // ميبقاش بالسالب). الخصم بيتسجل على الفاتورة في ERPNext كخصم إضافي على Grand Total، والسبب في remarks
+      // Rep app discount: enabled = the rep may discount. No limit: any amount or % up to the invoice total after the tier
+      // prices (never below 0). Recorded in ERPNext as an additional discount on the Grand Total, the reason in remarks
       discount: {
         enabled: true,
-        maxPercent: 10,
-        maxAmount: 500,
         reasons: ["عميل جديد", "كمية كبيرة", "عرض", "أخرى"], // أزرار سبب الخصم - the reason chips
       },
     },

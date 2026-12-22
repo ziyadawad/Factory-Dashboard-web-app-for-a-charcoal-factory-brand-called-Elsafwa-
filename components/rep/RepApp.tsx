@@ -397,7 +397,7 @@ export default function RepApp() {
       discountMode: draft.discountMode,
       discountValue: t.discountValue,
       discountReason: t.discount > 0 ? reasonOf(draft) || null : null,
-      managerPin: draft.managerPin || null,
+      managerPin: null, // الخصم من غير حد: مفيش موافقة مدير - no limit, no manager approval
       confirmDuplicate,
       createdAt: edit?.createdAt ?? new Date(now).toISOString(),
       total: t.total,

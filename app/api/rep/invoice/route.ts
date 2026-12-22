@@ -1,5 +1,4 @@
 import { NextRequest } from "next/server";
-import { clientIp } from "@/lib/login-limit";
 import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
@@ -30,7 +29,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as RepInvoiceRequest;
     // كل طلب لـ ERPNext مهلته 15 ثانية - every ERPNext request gets 15 s
-    return repJson(await withErpTimeout(15_000, () => createInvoice(rep, body, clientIp(request))));
+    return repJson(await withErpTimeout(15_000, () => createInvoice(rep, body)));
   } catch (e) {
     return repErrorResponse(e, "invoice");
   }

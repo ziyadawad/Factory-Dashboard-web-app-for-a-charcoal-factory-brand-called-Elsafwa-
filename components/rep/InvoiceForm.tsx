@@ -358,15 +358,17 @@ export default function InvoiceForm({
   const partReady = (p: { method: RepPartMethod; target: string | null }) =>
     p.method === "transfer" ? true : p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === targetOf(options, p.method, p.target) && !w.problem);
   const setPart = (i: number, patch: Partial<DraftPart>) => setDraft({ ...draft, parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
-  // حدود الخصم: أكبر من المسموح = لازم رقم المدير (والسيرفر بيتأكد منه) - discount limits: above = the manager PIN needed
+  // الخصم من غير حد: أي مبلغ لحد إجمالي الفاتورة بعد أسعار الشرايح (الإجمالي ميبقاش بالسالب)
+  // No discount limit: any amount up to the invoice total after the tier prices (the total never goes below 0)
   const rules = options.rep.discount;
-  const overLimit = t.discount > 0 && (t.discount > rules.maxAmount + 0.001 || t.percent > rules.maxPercent + 0.001);
-  const discountReady = !overLimit || (rules.managerApproval && draft.managerPin.length >= 4);
+  const typedDiscount = Math.max(0, Number(draft.discount) || 0);
+  const overLimit = draft.discountMode === "percent" ? typedDiscount > 100 : typedDiscount > t.subtotal + 0.001;
+  const discountReady = !overLimit;
   // ليه الحفظ مقفول (null = الفاتورة جاهزة). الطابعة ملهاش دعوة بالحفظ خالص - why saving is off (null = ready); the printer never matters here
   const blocked = (): string | null => {
     if (!draft.customer) return "اختار العميل الأول";
     if (!t.lines.length) return "اختار صنف واحد على الأقل";
-    if (!discountReady) return rules.managerApproval ? "الخصم أكبر من المسموح — اكتب رقم المدير السري" : "الخصم أكبر من المسموح — قلل الخصم";
+    if (!discountReady) return draft.discountMode === "percent" ? "الخصم مينفعش يعدي 100%" : "الخصم أكبر من إجمالي الفاتورة — قلله";
     if (t.over) return "المدفوع أكبر من الإجمالي — راجع المبالغ";
     if (draft.pay === "part" && t.paid <= 0) return "اكتب المبلغ المدفوع في التقسيم";
     const bad = t.parts.find((p) => !partReady(p));
@@ -672,7 +674,7 @@ export default function InvoiceForm({
                   inputMode="decimal"
                   placeholder="0"
                   dir="ltr"
-                  className="flex-1 bg-transparent font-numbers text-[24px] font-extrabold text-white outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-numbers text-[24px] font-extrabold text-white outline-none"
                 />
                 <span className="text-[18px] font-bold text-gray-400">{draft.discountMode === "percent" ? "%" : "ج.م"}</span>
               </label>
@@ -716,28 +718,11 @@ export default function InvoiceForm({
                 placeholder="تفاصيل السبب (اختياري)"
                 className="h-12 rounded-xl border border-cardBorder bg-background/60 px-4 text-[16px] text-white outline-none focus:border-brandOrange"
               />
-              <p className="text-[13px] text-gray-400">
-                المسموح: لحد <span className="font-numbers">{rules.maxPercent}%</span> ولحد <span className="font-numbers">{money(rules.maxAmount)}</span> ج.م
-              </p>
-              {/* أكبر من المسموح: الحفظ واقف إلا برقم المدير - above the limit: saving stops unless the manager PIN */}
+              {/* الحد الوحيد: الخصم ميعديش الإجمالي - the only rule: never above the total */}
               {overLimit && (
-                <div className="flex flex-col gap-2 rounded-xl border border-statusRed/60 bg-statusRed/10 p-3">
-                  <p className="text-[16px] font-extrabold text-statusRed">⚠ الخصم أكبر من المسموح</p>
-                  {rules.managerApproval ? (
-                    <input
-                      value={draft.managerPin}
-                      onChange={(e) => setDraft({ ...draft, managerPin: e.target.value.replace(/\D/g, "").slice(0, 8) })}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder="رقم المدير السري للموافقة"
-                      dir="ltr"
-                      className="h-12 rounded-xl border border-cardBorder bg-background/80 px-4 font-numbers text-[18px] text-white outline-none focus:border-statusRed"
-                    />
-                  ) : (
-                    <p className="text-[14px] text-gray-300">قلل الخصم عشان تقدر تحفظ</p>
-                  )}
-                </div>
+                <p className="rounded-xl border border-statusRed/60 bg-statusRed/10 p-3 text-[16px] font-extrabold text-statusRed">
+                  ⚠ {draft.discountMode === "percent" ? "الخصم مينفعش يعدي 100%" : <>الخصم أكبر من إجمالي الفاتورة (<span className="font-numbers">{money(t.subtotal)}</span> ج.م)</>}
+                </p>
               )}
             </>
           )}
