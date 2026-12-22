@@ -16,6 +16,7 @@ import { newUuid } from "@/lib/rep-queue";
 import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } from "@/lib/rep-print";
 import { money, repFetch, RepFetchError } from "./api";
 import PrinterBar from "./PrinterBar";
+import { showActions, showMissing } from "./scrollTo";
 
 type Method = "cash" | "vodafone" | "instapay";
 type Mode = Method | "part";
@@ -263,15 +264,25 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
   useEffect(() => {
     lockRef.current?.toggleAttribute("inert", locked);
   }, [locked]);
+  // زراير الحفظ / الطباعة في آخر الصفحة (مش مثبتة): بعد الحفظ بنروح لها - the save / print block at the page end (not pinned)
   const barRef = useRef<HTMLDivElement>(null);
-  const [barHeight, setBarHeight] = useState(150);
+  const savedName = saved?.name ?? null;
   useEffect(() => {
-    const el = barRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setBarHeight(el.offsetHeight + 12));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (savedName) showActions(barRef.current);
+  }, [savedName]);
+  // الحفظ مقفول: الضغط بيروح للخانة الناقصة وينورها - a blocked save: the tap goes to the missing field and lights it up
+  const needOf = (reason: string) =>
+    reason === "اختار العميل الأول" || reason === "العميل ده ملوش مديونية" || reason === "بيجيب المديونية…"
+      ? "customer"
+      : reason === "اكتب مبلغ التحصيل" || reason === "المبلغ أكبر من المديونية"
+        ? "amount"
+        : "pay";
+  const trySave = () => {
+    if (saving || saved) return;
+    if (unsure) return save(); // إعادة بنفس الـ uuid - a retry with the same uuid
+    if (why) return showMissing(lockRef.current?.querySelector(`[data-need="${needOf(why)}"]`));
+    save();
+  };
   const setPart = (i: number, patch: Partial<Part>) => {
     edited();
     setParts((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
@@ -310,7 +321,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
     <div className="flex flex-col gap-4">
       <div ref={lockRef} className={`flex flex-col gap-4 ${locked ? "pointer-events-none opacity-60" : ""}`}>
         {/* العميل + المديونية الحالية - the customer + the live debt */}
-        <button type="button" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
+        <button type="button" data-need="customer" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
           <span className="text-[28px]">👤</span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] text-gray-400">العميل</span>
@@ -330,7 +341,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
         )}
 
         {/* المبلغ - the amount */}
-        <div className={`${card} flex flex-col gap-3 ${over ? "border-statusRed/70" : ""}`}>
+        <div data-need="amount" className={`${card} flex flex-col gap-3 ${over ? "border-statusRed/70" : ""}`}>
           <AmountField label="مبلغ التحصيل" big value={amount} open={pad === "main"} onToggle={() => setPad(pad === "main" ? null : "main")} onChange={(v) => (edited(), setAmount(v))} />
           <div className="grid grid-cols-2 gap-2">
             <button type="button" disabled={!(typeof balance === "number" && balance > 0)} onClick={() => (edited(), setAmount(String(balance)))} className="h-12 rounded-xl border border-brandOrange/60 bg-brandOrange/10 text-[16px] font-extrabold text-brandOrange disabled:opacity-40">
@@ -344,7 +355,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
         </div>
 
         {/* طريقة الدفع: فلوس دخلت بس (مفيش آجل) - the method: money received only (no credit) */}
-        <div className={`${card} flex flex-col gap-3`}>
+        <div data-need="pay" className={`${card} flex flex-col gap-3`}>
           <p className="text-[17px] font-extrabold text-white">طريقة الدفع</p>
           {/* 4 أزرار 2×2 (فلوس دخلت بس) - 4 buttons, 2×2 (money received only) */}
           <div className="grid grid-cols-2 gap-2">
@@ -477,9 +488,9 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
         )}
       </div>
 
-      <div aria-hidden style={{ height: barHeight }} />
-      <div ref={barRef} style={{ bottom: "var(--rep-tabbar, 0px)" }} className="fixed inset-x-0 z-30 border-t border-white/10 bg-background/90 px-4 pt-3 pb-3 backdrop-blur-md md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto flex max-w-[560px] flex-col gap-2">
+      {/* الحفظ، وتحته طباعة / من غير ورق — في آخر الصفحة (مش مثبت تحت) - save, then print / no paper — at the page end (not pinned) */}
+      <div ref={barRef} style={{ scrollMarginBottom: "calc(var(--rep-tabbar, 0px) + 1rem)" }}>
+        <div className="flex flex-col gap-2">
           {saved && (
             <p role="status" className="text-center text-[16px] font-extrabold text-statusGreen">
               ✅ التحصيل اتسجل <span dir="ltr" className="inline-block font-numbers">{saved.name}</span>
@@ -506,9 +517,12 @@ export default function Collect({ options, onSaved, onSettings, onBusy }: { opti
           <PrinterBar busy={printing} onSettings={onSettings} />
           <button
             type="button"
-            disabled={!(canSave || (unsure && !saving))}
-            onClick={save}
-            className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-statusGreen to-emerald-600 text-[21px] font-extrabold text-black shadow-[0_8px_30px_rgba(34,197,94,0.3)] disabled:opacity-45"
+            // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
+            // Disabled only while saving / once saved; when something is missing it stays faded and a tap goes to that field
+            disabled={saving || !!saved}
+            aria-disabled={!(canSave || unsure)}
+            onClick={trySave}
+            className={`flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-statusGreen to-emerald-600 text-[21px] font-extrabold text-black shadow-[0_8px_30px_rgba(34,197,94,0.3)] disabled:opacity-45 ${canSave || unsure ? "" : "opacity-45"}`}
           >
             {saved ? (
               <>

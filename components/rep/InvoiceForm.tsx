@@ -15,6 +15,7 @@ import { OldPrice, TierStrip } from "../prices/TierStrip";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 import PrinterBar from "./PrinterBar";
+import { showActions, showMissing } from "./scrollTo";
 
 export type Cart = Record<string, number>; // item code → qty
 // الدفع: نقدي / فودافون كاش / انستاباي / ⏳ تحويل آجل (كله) / آجل / تقسيم (كذا جزء من دول، والباقي آجل)
@@ -339,16 +340,12 @@ export default function InvoiceForm({
   }));
 
   const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
-  // طول شريط الحفظ (بيكبر مع سطر الغلط) - the save bar's height (grows with an error line)
+  // زراير الحفظ / الطباعة في آخر الصفحة (مش مثبتة): بعد الحفظ بنروح لها - the save / print block at the page end (not pinned)
   const barRef = useRef<HTMLDivElement>(null);
-  const [barHeight, setBarHeight] = useState(96);
+  const savedName = saved?.name ?? null;
   useEffect(() => {
-    const el = barRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setBarHeight(el.offsetHeight + 12));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (savedName) showActions(barRef.current);
+  }, [savedName]);
   // inert = ولا لمس ولا كيبورد على فاتورة اتحفظت - inert = no touch or keyboard on a saved invoice
   const lockRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -378,13 +375,24 @@ export default function InvoiceForm({
   };
   const saveBlock = blocked();
   const canSave = !saveBlock && !saving && !saved;
+  // الحفظ مقفول: الضغط بيروح للخانة الناقصة وينورها - a blocked save: the tap goes to the missing field and lights it up
+  const needOf = (why: string) =>
+    why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
+  const trySave = () => {
+    if (saving || saved) return;
+    if (saveBlock) return showMissing(lockRef.current?.querySelector(`[data-need="${needOf(saveBlock)}"]`));
+    onSave();
+  };
 
   return (
     <div className="flex flex-col gap-4">
       {/* بعد الحفظ: الفاتورة للعرض بس - after saving the invoice is read-only */}
-      <div ref={lockRef} className={`flex flex-col gap-4 ${saved ? "pointer-events-none opacity-60" : ""}`}>
+      <div
+        ref={lockRef}
+        className={`flex flex-col gap-4 ${saved ? "pointer-events-none opacity-60" : ""}`}
+      >
       {/* العميل - the customer */}
-      <button type="button" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
+      <button type="button" data-need="customer" onClick={() => setPicking(true)} className={`${card} flex items-center gap-3 text-start active:bg-white/5`}>
         <span className="text-[28px]">👤</span>
         <span className="flex-1 min-w-0">
           <span className="block text-[14px] text-gray-400">العميل</span>
@@ -405,7 +413,7 @@ export default function InvoiceForm({
       {sections
         .filter((sec) => sec.items.length > 0)
         .map((sec) => (
-          <section key={sec.title || "all"} className="flex flex-col gap-3">
+          <section key={sec.title || "all"} data-need={sec === sections.find((x) => x.items.length > 0) ? "items" : undefined} className="flex flex-col gap-3 rounded-2xl">
             {sec.title && (
               // اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - shrinks a bit on narrow phones only, to stay one line
               <h3 className={`pt-1 font-extrabold text-brandOrange ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
@@ -428,7 +436,7 @@ export default function InvoiceForm({
         ))}
 
       {/* الدفع - payment */}
-      <div className={`${card} flex flex-col gap-3`}>
+      <div data-need="pay" className={`${card} flex flex-col gap-3`}>
         <p className="text-[17px] font-extrabold text-white">الدفع</p>
         <div className="grid grid-cols-6 gap-2">
           {(
@@ -611,7 +619,7 @@ export default function InvoiceForm({
 
       {/* 🏷️ خصم (مقفول لحد ما يتضغط) - the discount card (collapsed until tapped) */}
       {rules.enabled && (
-        <div className={`${card} flex flex-col gap-3 ${overLimit ? "border-statusRed/60" : t.discount > 0 ? "border-brandOrange/60" : ""}`}>
+        <div data-need="discount" className={`${card} flex flex-col gap-3 ${overLimit ? "border-statusRed/60" : t.discount > 0 ? "border-brandOrange/60" : ""}`}>
           <button type="button" onClick={() => setDiscountOpen(!discountOpen)} className="flex items-center gap-2 text-start">
             <span className="flex-1 text-[17px] font-extrabold text-white">🏷️ خصم</span>
             {t.discount > 0 && (
@@ -784,16 +792,10 @@ export default function InvoiceForm({
 
       </div>
 
-      {/* مكان بطول شريط الحفظ بالظبط (بيتقاس) عشان ميغطيش آخر كارت - room exactly as tall as the save bar (measured) */}
-      <div aria-hidden style={{ height: barHeight }} />
-      {/* الحفظ، وتحته طباعة / من غير ورق بعد ما تتحفظ (ثابت فوق شريط التابات على الموبايل، وتحت خالص على الشاشات الواسعة) - save, then print / no paper once saved (fixed above
-          the phone tab bar; at the very bottom on wide screens) */}
-      <div
-        ref={barRef}
-        style={{ bottom: "var(--rep-tabbar, 0px)" }}
-        className="fixed inset-x-0 z-30 border-t border-white/10 bg-background/90 backdrop-blur-md px-4 pt-3 pb-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="mx-auto max-w-[560px] flex flex-col gap-2">
+      {/* الحفظ، وتحته طباعة / من غير ورق بعد ما تتحفظ — في آخر الصفحة (مش مثبت تحت) عشان الأصناف تاخد الشاشة كلها
+          Save, then print / no paper once saved — at the page end (not pinned) so the items get the whole screen */}
+      <div ref={barRef} style={{ scrollMarginBottom: "calc(var(--rep-tabbar, 0px) + 1rem)" }}>
+        <div className="flex flex-col gap-2">
           {saved && (
             <p role="status" className={`text-center text-[16px] font-extrabold ${saved.temporary ? "text-statusAmber" : "text-statusGreen"}`}>
               {saved.temporary ? "⏳ مفيش نت — الفاتورة اتحفظت على الموبايل وهتتبعت لوحدها" : "✅ الفاتورة اتحفظت"}{" "}
@@ -813,9 +815,12 @@ export default function InvoiceForm({
           <PrinterBar busy={printing} onSettings={onSettings} />
           <button
             type="button"
-            disabled={!canSave}
-            onClick={onSave}
-            className="h-14 w-full rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[21px] font-extrabold flex items-center justify-center gap-2 shadow-[0_8px_30px_rgba(255,122,0,0.35)] disabled:opacity-45"
+            // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
+            // Disabled only while saving / once saved; when something is missing it stays faded and a tap goes to that field
+            disabled={saving || !!saved}
+            aria-disabled={!canSave}
+            onClick={trySave}
+            className={`h-14 w-full rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[21px] font-extrabold flex items-center justify-center gap-2 shadow-[0_8px_30px_rgba(255,122,0,0.35)] disabled:opacity-45 ${canSave ? "" : "opacity-45"}`}
           >
             {saved ? <><Check size={24} /> اتحفظت · {money(saved.total)}</> : saving ? "بيسجل…" : `💾 حفظ الفاتورة · ${money(t.total)}`}
           </button>

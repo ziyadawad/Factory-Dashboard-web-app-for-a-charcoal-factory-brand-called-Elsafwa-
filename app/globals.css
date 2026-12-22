@@ -1075,15 +1075,27 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @keyframes rep-ready {
   50% { box-shadow: 0 0 22px 4px rgba(255, 255, 255, 0.35); }
 }
+/* الحفظ مقفول: الخانة الناقصة بتنور برتقالي مرتين - a blocked save: the missing field glows orange twice */
+.rep-need {
+  animation: rep-need 800ms ease-out 2;
+}
+@keyframes rep-need {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 122, 0, 0); }
+  40% { box-shadow: 0 0 0 3px rgba(255, 122, 0, 0.95), 0 0 24px 6px rgba(255, 122, 0, 0.45); }
+}
 .rep-tab-line {
   box-shadow: 0 0 12px 2px rgba(255, 122, 0, 0.7);
 }
 @media (prefers-reduced-motion: reduce) {
   .rep-glow-top,
   .rep-ready,
+  .rep-need,
   .rep-printer-off,
   .rep-tab-in {
     animation: none;
+  }
+  .rep-need {
+    outline: 3px solid rgba(255, 122, 0, 0.95);
   }
 }
 
