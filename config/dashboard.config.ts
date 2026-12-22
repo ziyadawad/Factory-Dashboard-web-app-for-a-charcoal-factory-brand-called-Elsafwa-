@@ -1273,17 +1273,21 @@ export const dashboardConfig = {
     // tierGroups: from = starting at how many packets, price = per packet (EGP). The count is the whole group's packets in the
     // cart / invoice, and the tier's price applies to all of them. short = the short name. fixed = items with one price and no
     // tiers (item code → price). An item not listed here keeps its ERPNext price
+    // ⚡ 2026-12-22: السلّم اتغير في نفس يوم السريان (7 شرايح) فالنسخة اتعدلت مكانها عشان يبقى فوري — الفواتير المتسجلة وطلبات
+    // الأوردر اللي اتبعتت محتفظة بأسعارها - the ladder changed on its own effective day (7 tiers), so this version was edited in
+    // place to apply at once; saved invoices and sent order requests keep their stored prices
     versions: [
       {
         effectiveFrom: "2026-12-22",
         tierGroups: [
           {
             id: "basic", name: "الباكت الأساسي", short: "الأساسي", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"],
-            tiers: [{ from: 1, price: 530 }, { from: 6, price: 525 }, { from: 11, price: 520 }, { from: 26, price: 515 }, { from: 51, price: 510 }, { from: 101, price: 500 }],
+            // 1-9 | 10-14 | 15-24 | 25-49 | 50-99 | 100-149 | 150+
+            tiers: [{ from: 1, price: 530 }, { from: 10, price: 525 }, { from: 15, price: 520 }, { from: 25, price: 515 }, { from: 50, price: 510 }, { from: 100, price: 505 }, { from: 150, price: 495 }],
           },
           {
             id: "full", name: "الباكت الكامل", short: "الكامل", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو"],
-            tiers: [{ from: 1, price: 650 }, { from: 6, price: 645 }, { from: 11, price: 640 }, { from: 26, price: 635 }, { from: 51, price: 630 }, { from: 101, price: 625 }],
+            tiers: [{ from: 1, price: 630 }, { from: 10, price: 625 }, { from: 15, price: 620 }, { from: 25, price: 615 }, { from: 50, price: 610 }, { from: 100, price: 605 }, { from: 150, price: 600 }],
           },
         ],
         fixed: { "كيس 3 كيلو جازورينا": 140, "كارتونة فحم مضغوط": 500 },

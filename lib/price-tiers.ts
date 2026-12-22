@@ -11,8 +11,8 @@ export type GroupState = { group: TierGroup; count: number; at: number; next: { 
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-// "1-5" … "+100"
-export const tierRange = (tiers: Tier[], i: number) => (tiers[i + 1] ? `${tiers[i].from}-${tiers[i + 1].from - 1}` : `+${tiers[i].from - 1}`);
+// "1-9" … "150+" (آخر شريحة = من كام وطالع - the last tier = from N up)
+export const tierRange = (tiers: Tier[], i: number) => (tiers[i + 1] ? `${tiers[i].from}-${tiers[i + 1].from - 1}` : `${tiers[i].from}+`);
 export const bestPrice = (g: TierGroup) => g.tiers[g.tiers.length - 1].price;
 
 export function groupState(group: TierGroup, count: number): GroupState {
