@@ -701,11 +701,13 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
     y += size + Math.round(8 * u);
   }
   center(r.companyName, 26, 800);
+  const collection = r.kind === "collection";
+  if (collection) center("إيصال تحصيل", 26, 800);
   if (r.temporary) band("فاتورة مؤقتة — لسه ما اتسجلتش", 20);
   if (r.cancelled) center("— ملغية —", 24, 800);
   if (r.copy) band("— نسخة —", 22);
   line();
-  center("فاتورة رقم", 18);
+  center(collection ? "إيصال رقم" : "فاتورة رقم", 18);
   center(r.name, 22, 800, true);
   row("التاريخ", `${r.date}  ${formatTime12(r.time, true)}`, 19);
   // 🏭 بيع مباشر من المصنع: "المصنع" مكان المندوب والعربية - factory direct sale: "المصنع" instead of the rep and van
@@ -733,6 +735,30 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   }
   line();
 
+  // 💵 إيصال تحصيل: المبلغ والطريقة والمديونية قبل ← بعد (من غير أصناف) - a collection: amount, method, debt before → after
+  if (collection) {
+    row("مبلغ التحصيل", `${nf(r.total)} ج.م`, 24, 800);
+    const bits = (text: string) => text.split(" · ").map((p) => p.trim().replace(/^رقم\s+/, "رقم: ")).filter(Boolean);
+    const parts = r.payments ?? [];
+    if (parts.length > 1) {
+      for (const p of parts) {
+        const [first, ...rest] = bits(`${p.text}${p.failed ? " (متسجلش)" : ""}`);
+        row(`• ${first ?? ""}`, nf(p.amount), 17);
+        for (const piece of rest) para(piece, 17);
+        for (const num of p.numbers ?? []) textRow([{ text: num, px: 17, weight: 700, x: W - M, align: "right", ltr: true }]);
+      }
+    } else if (r.paymentMethod) {
+      for (const piece of bits(r.paymentMethod)) para(piece, 17);
+      for (const num of r.paymentNumbers ?? []) textRow([{ text: num, px: 18, weight: 700, x: W - M, align: "right", ltr: true }]);
+    }
+    if ((r.transfer ?? 0) > 0) para(`منه تحويل ${nf(r.transfer ?? 0)} ج.م مستني تأكيد الإدارة`, 17, 700);
+    if (r.note) para(`ملاحظة: ${r.note}`, 17);
+    if (r.previousBalance !== null || r.newBalance !== null) {
+      line(1);
+      if (r.previousBalance !== null) row("المديونية قبل", nf(r.previousBalance), 19);
+      if (r.newBalance !== null) row("المديونية بعد", nf(r.newBalance), 21, 800);
+    }
+  } else {
   // جدول الأصناف - the items table
   const xName = W - M;
   const xQty = Math.round(W * 0.46);
@@ -798,6 +824,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
     line(1);
     if (r.previousBalance !== null) row("رصيد العميل قبل", nf(r.previousBalance), 19);
     if (r.newBalance !== null) row(r.balanceNote ?? "رصيد العميل بعد", nf(r.newBalance), 20, 800);
+  }
   }
   line();
   // QR ← صفحة منتجاتنا وأسعارنا: حوالي 25 مم (8 نقط للمللي = 200 نقطة) في النص، تصحيح M وهامش أبيض 3 خانات فوق وتحت

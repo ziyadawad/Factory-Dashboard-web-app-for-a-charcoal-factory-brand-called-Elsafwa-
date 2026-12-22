@@ -95,6 +95,12 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
   return (
     <li className={`rounded-2xl border p-4 flex flex-col gap-3 ${waiting ? "border-sky-400/50 bg-sky-400/[0.05]" : "border-cardBorder bg-background/40"} ${t.status === "approved" ? "opacity-70" : ""} ${isVoid ? "opacity-60 grayscale" : ""}`}>
       <div className="flex items-center gap-3 flex-wrap">
+        {/* 💵 تحويل على تحصيل (من غير فاتورة): «✅ وصل» = Payment Entry على أقدم فواتير العميل - a collection transfer (no invoice) */}
+        {t.kind === "collection" && (
+          <span className="rounded-full border border-statusGreen/60 bg-statusGreen/10 px-2.5 py-0.5 text-[14px] font-extrabold text-statusGreen" title="تحصيل من غير فاتورة: «✅ وصل» بيعمل Payment Entry على أقدم فواتير العميل">
+            💵 تحصيل
+          </span>
+        )}
         <span dir="ltr" className="font-numbers text-[17px] font-extrabold text-brandOrange">
           {t.invoice}
         </span>
@@ -259,7 +265,7 @@ export default function TransfersPanel({ data, repId, repName, onClose, onChange
           </button>
         </div>
         <p className="px-5 pt-3 text-[14px] text-gray-400">
-          «✅ وصل» بيعمل Payment Entry جديدة على الفاتورة في ERPNext بالمبلغ اللي اتأكد (مرة واحدة بس). لحد كده الفاتورة باقي عليها زي الآجل.
+          «✅ وصل» بيعمل Payment Entry جديدة على الفاتورة في ERPNext بالمبلغ اللي اتأكد (مرة واحدة بس). لحد كده الفاتورة باقي عليها زي الآجل. «💵 تحصيل» = تحويل على مديونية العميل من غير فاتورة: الدفعة بتتوزع على أقدم فواتيره.
         </p>
         <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
           {data && !data.available && <p className="text-center text-statusAmber text-lg py-6">قاعدة البيانات مش متوصلة (DATABASE_URL)</p>}

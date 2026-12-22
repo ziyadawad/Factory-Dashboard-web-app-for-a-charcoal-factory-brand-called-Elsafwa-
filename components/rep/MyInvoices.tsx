@@ -8,7 +8,7 @@
 // One request per screen, and the last copy is kept on the phone so it shows at once
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import type { RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
+import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import type { QueuedInvoice } from "@/lib/rep-queue";
 import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
@@ -281,6 +281,82 @@ function PendingRow({
   );
 }
 
+// 💵 التحصيلات النهارده (لوحدها، برّه إجماليات الفواتير): الوقت والعميل والمبلغ والطريقة والحالة، والضغط = الإيصال + طباعة تاني
+// Today's collections (apart from the invoice totals): time, customer, amount, method and state; a tap = the receipt + reprint
+type CollectionsToday = { available: boolean; collections: RepCollectionRow[]; totals: { count: number; amount: number; posted: number; pending: number } };
+function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; refreshKey: number; onReprint: (r: RepReceipt) => void }) {
+  const { data, error, load } = useSaved<CollectionsToday>(`${LIST_KEY}${repId}:collections:${nowCairo()}`, "/api/rep/collection");
+  useEffect(() => {
+    if (refreshKey > 0) load();
+  }, [refreshKey, load]);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  const open = async (id: number) => {
+    setBusy(id);
+    setRowError(null);
+    try {
+      onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/collection?id=${id}`)).receipt);
+    } catch (e) {
+      setRowError(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (data && !data.available) return null;
+  const list = data?.collections ?? [];
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-baseline gap-2 pt-2">
+        <p className="flex-1 text-[18px] font-extrabold text-white">💵 التحصيلات</p>
+        {data && (
+          <span className="text-[14px] text-gray-400">
+            <b className="font-numbers text-white">{data.totals.count}</b> · <b className="font-numbers text-[17px] text-statusGreen">{money(data.totals.amount)}</b> ج.م
+          </span>
+        )}
+      </div>
+      {data && data.totals.pending > 0 && (
+        <p className="rounded-lg bg-sky-400/10 px-3 py-1.5 text-[13px] font-bold text-sky-300">
+          ⏳ منها تحويل مستني تأكيد الإدارة <span className="font-numbers">{money(data.totals.pending)}</span>
+        </p>
+      )}
+      {error && !data && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
+      {data && list.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">لسه مفيش تحصيلات النهارده</p>}
+      {list.map((c) => (
+        <button key={c.id} type="button" disabled={busy !== null} onClick={() => open(c.id)} className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start disabled:opacity-60">
+          <span className="flex items-center gap-2">
+            <span dir="ltr" className="font-numbers text-[14px] font-bold text-gray-400">{c.time}</span>
+            <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
+                c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "pending" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+              }`}
+            >
+              {c.status === "posted" ? "✅ اتسجل" : c.status === "pending" ? "⏳ مستني تأكيد" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+            </span>
+          </span>
+          <span className="flex items-center gap-2">
+            <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{c.receiptNo}</span>
+            <span className="flex-1" />
+            <b className="font-numbers text-[19px] text-statusGreen">{money(c.amount > 0 ? c.amount : c.failed)}</b>
+          </span>
+          <span className="flex flex-wrap gap-1">
+            {c.parts.map((p, i) => (
+              <span
+                key={i}
+                className={`rounded-md px-1.5 py-0.5 text-[12px] font-bold ${p.state === "posted" ? "bg-statusGreen/10 text-statusGreen" : p.state === "transfer" ? "bg-sky-400/10 text-sky-300" : "bg-statusRed/10 text-statusRed"}`}
+              >
+                {p.label} <span className="font-numbers">{money(p.amount)}</span>
+              </span>
+            ))}
+          </span>
+          {busy === c.id && <span className="text-[13px] text-gray-400">بيجيب الإيصال…</span>}
+        </button>
+      ))}
+      {rowError && <p className="text-center text-[14px] font-bold text-statusRed">{rowError}</p>}
+    </section>
+  );
+}
+
 // 📅 فواتير الشهر: إجماليات الشهر فوق، وكل يوم بعنوانه وإجماليه - this month: month totals on top, each day with its total
 function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: () => void; onReprint: (r: RepReceipt) => void }) {
   const month = nowCairo().slice(0, 7);
@@ -385,6 +461,7 @@ export default function MyInvoices({
       <button type="button" onClick={() => setView("month")} className="h-14 rounded-2xl border border-brandOrange/60 bg-brandOrange/10 text-[18px] font-extrabold text-brandOrange">
         📅 فواتير الشهر
       </button>
+      <TodayCollections repId={repId} refreshKey={refreshKey} onReprint={onReprint} />
     </div>
   );
 }

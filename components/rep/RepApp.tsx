@@ -17,6 +17,7 @@ import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, w
 import MyProfile from "./MyProfile";
 import MyTransfers, { openCount } from "./MyTransfers";
 import MyLoads from "./MyLoads";
+import Collect from "./Collect";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
@@ -24,7 +25,7 @@ import { cairoDate, invoicePriceDate } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads";
+type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -169,7 +170,9 @@ export default function RepApp() {
       window.removeEventListener("focus", check);
     };
   }, []);
-  const busyWithInvoice = saving || !!saved || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
+  // 💵 تحصيل مفتوح / بيتسجل / مستني الطباعة: التحديث يستنى - a collection open / saving / awaiting print: the update waits
+  const [collectBusy, setCollectBusy] = useState(false);
+  const busyWithInvoice = collectBusy || saving || !!saved || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
   useEffect(() => {
     if (updateReady && !busyWithInvoice) window.location.reload();
   }, [updateReady, busyWithInvoice]);
@@ -469,6 +472,7 @@ export default function RepApp() {
     ["new", "🧾", "فاتورة جديدة"],
     ["today", "📋", "فواتيري النهارده"],
     ["loads", "🚚", "تحميل"],
+    ["collect", "💵", "تحصيل"],
   ];
   // 🏭 المصنع ملوش عربية: من غير تاب "تحميل" - the factory has no van: no "تحميل" tab
   const factory = !!options?.rep.factory;
@@ -553,7 +557,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className={`mx-auto grid h-[68px] max-w-[560px] px-2 ${factory ? "grid-cols-3" : "grid-cols-4"}`}>
+        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 ${factory ? "grid-cols-4" : "grid-cols-5"}`}>
           {shownTabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -673,6 +677,23 @@ export default function RepApp() {
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
       </div>
+      {/* 💵 تحصيل (من غير بيع): برّه التاب المتغير عشان التحصيل اللي مفتوح ميضيعش لما يروح تاب تاني (مستخبي بس)
+          A collection (no sale): outside the keyed tab so an open collection survives a tab switch (only hidden) */}
+      {options ? (
+        <div className={tab === "collect" ? "rep-tab-in" : "hidden"}>
+          <Collect
+            options={options}
+            onBusy={setCollectBusy}
+            onSettings={() => setTab("settings")}
+            onSaved={() => {
+              setListVersion((v) => v + 1);
+              loadTransfers();
+            }}
+          />
+        </div>
+      ) : (
+        tab === "collect" && <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب العملاء دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
+      )}
       {toast && (
         <div role="status" className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
           {toast.text}

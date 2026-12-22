@@ -93,7 +93,7 @@ function SubmitForm({ t, options, onDone, onClose }: { t: RepTransfer; options: 
           </button>
         </div>
         <p className="rounded-xl border border-cardBorder bg-card/80 px-3 py-2 text-[15px] text-gray-300">
-          <b className="text-white">{t.customer}</b> · <span dir="ltr" className="font-numbers">{t.invoice}</span>
+          <b className="text-white">{t.customer}</b> · {t.kind === "collection" && "💵 تحصيل "}<span dir="ltr" className="font-numbers">{t.invoice}</span>
           <span className="block">
             المستني: <b className="font-numbers text-sky-300">{money(left(t))}</b> ج.م
           </span>
@@ -244,6 +244,7 @@ export default function MyTransfers({ options, list, onReload, onSubmitted }: { 
           <span className="text-[13px] text-gray-400">ج.م</span>
         </span>
         <span className="flex items-center gap-2 text-[14px] text-gray-400">
+          {t.kind === "collection" && <span className="font-bold text-statusGreen">💵 تحصيل</span>}
           <span dir="ltr" className="font-numbers">{t.invoice}</span>
           <span className={late ? "font-bold text-statusRed" : ""}>· {ago(t.createdAt, now)}</span>
           {t.received > 0 && <span className="text-statusGreen">· ✅ اتأكد {money(t.received)}</span>}

@@ -1,0 +1,38 @@
+import { NextRequest } from "next/server";
+import { repAuth } from "@/lib/rep-auth";
+import { repErrorResponse, repJson } from "@/lib/rep-http";
+import { createCollection, repCollectionReceipt, repCollections } from "@/lib/rep-sales";
+import { withErpTimeout } from "@/lib/erp";
+import type { RepCollectionRequest } from "@/lib/rep-types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+// 💵 تحصيلات المندوب النهارده (GET)، أو إيصال واحد للطباعة تاني (?id=) - today's collections, or one receipt to reprint
+export async function GET(request: NextRequest) {
+  const { rep, error } = repAuth(request);
+  if (!rep) return error;
+  try {
+    const id = Number(request.nextUrl.searchParams.get("id"));
+    if (request.nextUrl.searchParams.has("id")) {
+      if (!Number.isInteger(id)) return repJson({ error: "id is required" }, 400);
+      return repJson({ receipt: await repCollectionReceipt(rep, id) });
+    }
+    return repJson(await repCollections(rep));
+  } catch (e) {
+    return repErrorResponse(e, "collections");
+  }
+}
+
+// 💵 تحصيل جديد: { uuid, customer, amount, payments, note? } — السيرفر بيشيك المديونية والحساب، ونفس الـ uuid = نفس التحصيل
+// A new collection: the server checks the debt and the account; the same uuid = the same collection
+export async function POST(request: NextRequest) {
+  const { rep, error } = repAuth(request);
+  if (!rep) return error;
+  try {
+    const body = (await request.json()) as Partial<RepCollectionRequest>;
+    return repJson(await withErpTimeout(15_000, () => createCollection(rep, body)));
+  } catch (e) {
+    return repErrorResponse(e, "collection");
+  }
+}

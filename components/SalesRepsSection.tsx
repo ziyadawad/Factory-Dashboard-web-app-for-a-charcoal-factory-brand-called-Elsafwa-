@@ -19,6 +19,7 @@ import TransfersPanel, { awaitingConfirm, pendingTransferTotal, TransfersBadge, 
 import { useOnGoHome } from "@/lib/go-home";
 import { useVanLoadOpenRequest, useVanLoadPending } from "@/lib/van-load-alerts";
 import VanLoadPanel from "./VanLoadPanel";
+import CollectionsPanel, { type CollectionsData } from "./CollectionsPanel";
 
 const jsonFetcher = async (url: string) => {
   const res = await fetch(url);
@@ -105,12 +106,25 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
 
 // المديونية برّه (نفس شكل خانة آخر يوم بيع): أخضر لو صفر، برتقاني لو فيه، أحمر لو فيه فاتورة أقدم من debtWarningDays
 // Outstanding debt (same style as the last selling day box): green at 0, orange above, red past debtWarningDays
-function DebtBox({ debt, sizes, asOfNow, transfer = 0 }: { debt: RepDebtSummary | null; sizes: Sizes; asOfNow?: boolean; transfer?: number }) {
+// 💵 الضغط على الخانة = لوحة المديونية (وفيها «💵 التحصيلات») - a click on the box = the debt sheet (with «💵 التحصيلات»)
+function DebtBox({ debt, sizes, asOfNow, transfer = 0, onOpen }: { debt: RepDebtSummary | null; sizes: Sizes; asOfNow?: boolean; transfer?: number; onOpen?: () => void }) {
   const color = !debt ? "text-gray-500" : debt.amount <= 0 ? "text-statusGreen" : debt.overdue ? "text-statusRed" : "text-brandOrange";
   return (
     // سطر واحد عشان الكارت ميطولش ويخبط في سطر التارجت - one line so the card row never grows into the target line
     <div
-      className="shrink-0 flex items-center gap-1.5 rounded-xl border border-cardBorder bg-background/70 px-3 whitespace-nowrap leading-[1.6]"
+      role={onOpen ? "button" : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={
+        onOpen
+          ? (e) => {
+              e.stopPropagation();
+              onOpen();
+            }
+          : undefined
+      }
+      onKeyDown={onOpen ? (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.stopPropagation(), onOpen()) : undefined}
+      title={onOpen ? "المديونية والتحصيلات" : undefined}
+      className={`shrink-0 flex items-center gap-1.5 rounded-xl border border-cardBorder bg-background/70 px-3 whitespace-nowrap leading-[1.6] ${onOpen ? "cursor-pointer transition-colors hover:border-brandOrange/60 hover:bg-brandOrange/10" : ""}`}
       style={{ fontSize: sizes.infoFontSize }}
     >
       <span className="text-gray-400 font-semibold">💰 مديونية برّه:</span>
@@ -135,6 +149,26 @@ function DebtBox({ debt, sizes, asOfNow, transfer = 0 }: { debt: RepDebtSummary 
         <span className="font-bold text-gray-500">—</span>
       )}
     </div>
+  );
+}
+
+// 💵 "تحصيلات النهارده: 3 · 4,500 ج.م" جنب زرار التحميل (مستخبي لو صفر) - today's collections next to the load button (hidden at 0)
+function CollectedToday({ count, amount, size, short, onClick }: { count: number; amount: number; size: number; short?: boolean; onClick: () => void }) {
+  if (count <= 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className="shrink-0 flex items-center gap-1 rounded-full border border-statusGreen/50 bg-statusGreen/10 px-3 font-bold leading-[1.75] whitespace-nowrap text-statusGreen hover:bg-statusGreen/20 transition-colors"
+      style={{ fontSize: size }}
+      title="تحصيلات النهارده (من غير بيع) — اضغط للتفاصيل"
+    >
+      💵 <span className={short ? "sr-only" : ""}>تحصيلات النهارده:</span> <Num value={count} className="font-extrabold" /> · <Num value={Math.round(amount)} className="font-extrabold" />
+      <span className={short ? "sr-only" : ""}> ج.م</span>
+    </button>
   );
 }
 
@@ -170,12 +204,12 @@ function VanLoadButton({ count, onClick, size }: { count: number; onClick: () =>
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
@@ -227,6 +261,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, cancelCoun
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
           <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small} />
+          {collected && onCollected && <CollectedToday count={collected.count} amount={collected.amount} size={sizes.vanFontSize} short={small} onClick={onCollected} />}
           {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
           {reached && (
             <span
@@ -249,7 +284,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, cancelCoun
           <p className="text-gray-500" style={{ fontSize: sizes.infoFontSize }}>
             الشهر اللي فات: <Num value={rep.lastMonthPackets} className="text-gray-300 font-bold" /> باكت
           </p>
-          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} />
+          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
         </div>
       ) : (
         <>
@@ -287,7 +322,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, cancelCoun
                   <span className="text-gray-400">باكت</span>
                 </p>
               </div>
-              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} />
+              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
             </div>
           </div>
 
@@ -347,6 +382,9 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const { ref, sizes } = useCompactRows<Sizes>(NORMAL, COMPACT, NORMAL.compactBelowCardHeight);
   // اللوحة بتتفتح بالضغط بس - the panel opens only on click
   const [openRep, setOpenRep] = useState<string | null>(restore?.rep ?? null);
+  // 💵 من خانة المديونية: اللوحة بتفتح على تاب المديونية - from the debt box: the panel opens on the debt tab
+  const [openTab, setOpenTab] = useState<"days" | "debt" | undefined>(undefined);
+  const [collectionsFor, setCollectionsFor] = useState<string | null>(null);
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
   // 💸 التحويلات الآجلة: نفس الفكرة - later transfers: same idea
@@ -357,22 +395,30 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   useVanLoadOpenRequest(setVanFor, true);
   useOnGoHome(() => {
     setOpenRep(null);
+    setOpenTab(undefined);
+    setCollectionsFor(null);
     onRestored?.();
     setCancelsFor(undefined);
     setTransfersFor(undefined);
     setVanFor(null);
   });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
+  const collections = usePolling<CollectionsData>("/api/sales/collections?range=today", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
-  useEffect(() => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null), [openRep, cancelsFor, transfersFor, vanFor, onDetailsChange]);
+  useEffect(
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, onDetailsChange]
+  );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
   const closeCancels = useCallback(() => setCancelsFor(undefined), []);
   const closeDetails = useCallback(() => {
     setOpenRep(null);
+    setOpenTab(undefined);
     onRestored?.();
   }, [onRestored]);
   // 🏭 المصنع: لوحة التفاصيل بنفس شكل المندوب (من غير تارجت ولا مديونية) - the factory: the same panel (no target / debt)
@@ -392,7 +438,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
     CARD_SIZES.length,
-    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}`,
+    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}`,
     allCardsFit,
     sizes === NORMAL ? 0 : 1
   );
@@ -493,7 +539,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             baseLevel={cardsLevel}
             month={month ?? data.month}
             pastMonth={pastMonth}
-            onOpen={() => setOpenRep(rep.name)}
+            onOpen={() => (setOpenTab(undefined), setOpenRep(rep.name))}
+            onDebt={() => (setOpenTab("debt"), setOpenRep(rep.name))}
+            collected={collections.data?.byRep[REP_META.get(rep.name)?.id ?? "—"]}
+            onCollected={REP_META.get(rep.name)?.id ? () => setCollectionsFor(REP_META.get(rep.name)!.id) : undefined}
             cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
             onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}
             transferCount={confirmOf(REP_META.get(rep.name)?.id ?? "—")}
@@ -505,7 +554,17 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         ))}
       </div>
 
-      {detailsRep && <RepDetailsPanel rep={detailsRep} onClose={closeDetails} restore={restore?.rep === detailsRep.name ? restore : undefined} />}
+      {detailsRep && (
+        <RepDetailsPanel
+          key={`${detailsRep.name}|${openTab ?? ""}`}
+          rep={detailsRep}
+          onClose={closeDetails}
+          restore={restore?.rep === detailsRep.name ? restore : undefined}
+          initialTab={openTab}
+          repId={REP_META.get(detailsRep.name)?.id}
+        />
+      )}
+      {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
       {vanFor && <VanLoadPanel repId={vanFor} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
       {cancelsFor !== undefined && (
         <CancelRequestsPanel

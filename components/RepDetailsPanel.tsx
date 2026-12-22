@@ -15,6 +15,7 @@ import { factorySplitText } from "@/lib/factory-split";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
+import CollectionsPanel from "./CollectionsPanel";
 
 // ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
 function useTransferLeft(): Map<string, number> {
@@ -297,7 +298,8 @@ function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emp
 // لوحة تفاصيل المندوب: جدول يوم بيوم، والضغط على اليوم يفتح فواتيره
 // The rep details panel: a day-by-day table; clicking a day shows its invoices
 // restore = راجعين من تفاصيل عميل: نفس الشهر والبحث والفاتورة - back from a customer's details: same month, search and invoice
-export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSales; onClose: () => void; restore?: RepPanelPlace }) {
+// initialTab = "debt" لما الضغط على خانة المديونية في الكارت، وrepId = 💵 التحصيلات - initialTab = "debt" from the card's debt box; repId = collections
+export default function RepDetailsPanel({ rep, onClose, restore, initialTab, repId }: { rep: RepSales; onClose: () => void; restore?: RepPanelPlace; initialTab?: "days" | "debt"; repId?: string }) {
   // الشهر المختار: "" = الشهر الحالي (الافتراضي)، "YYYY-MM" = شهر قديم، "year:YYYY" = ملخص السنة
   // The selected view: "" = the current month (default), "YYYY-MM" = a past month, "year:YYYY" = the year summary
   const [view, setView] = useState(restore?.view ?? "");
@@ -319,7 +321,8 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
   const months = current.data?.months ?? data?.months ?? year?.months ?? [];
   const shownMonth = view === "" ? currentMonth : yearView ? "" : view;
   const [openDay, setOpenDay] = useState<string | null>(restore?.openDay ?? null);
-  const [tab, setTab] = useState<"days" | "debt">(restore?.tab ?? "days");
+  const [tab, setTab] = useState<"days" | "debt">(restore?.tab ?? initialTab ?? "days");
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
   const pick = useCallback((next: string) => {
     setView(next);
     setOpenDay(null);
@@ -366,7 +369,8 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
   // الفاتورة المفتوحة (نفس لوحة تفاصيل "اللي بيحصل دلوقتي") - the open invoice (same panel as the activity feed)
   const [invoice, setInvoice] = useState<RepInvoice | null>(restore?.invoice ?? null);
   const invoiceOpen = useRef(false);
-  invoiceOpen.current = invoice !== null;
+  // 💵 لوحة التحصيلات مفتوحة = زي الفاتورة: Esc / الدقيقة بيقفلوها هي بس - the collections sheet open = like an invoice
+  invoiceOpen.current = invoice !== null || collectionsOpen;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
   // 🖨️ إعادة طباعة فاتورة المندوب (نفس فاتورة التطبيق، "نسخة") - reprint the rep's receipt (same as the app, "نسخة")
   const [copy, setCopy] = useState<RepReceipt | null>(null);
@@ -390,6 +394,7 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
   useIdleClose(() => {
     if (invoiceOpen.current) {
       setInvoice(null);
+      setCollectionsOpen(false);
       return false;
     }
     onClose();
@@ -671,7 +676,16 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
             // المديونية دايماً لحد النهارده مهما كان الشهر المختار - debt is always as of today, whatever month is picked
             shownDebt ? (
               <div className="h-full min-h-0 flex flex-col">
-                <p className="shrink-0 px-5 pt-2 text-[15px] text-sky-400">المديونية الحالية — مش مرتبطة بالشهر</p>
+                <div className="shrink-0 flex items-center gap-3 px-5 pt-2">
+                  <p className="text-[15px] text-sky-400">المديونية الحالية — مش مرتبطة بالشهر</p>
+                  <span className="flex-1" />
+                  {/* 💵 تحصيلات المندوب (من غير بيع) - the rep's collections (no sale) */}
+                  {repId && (
+                    <button type="button" onClick={() => setCollectionsOpen(true)} className="rounded-full border border-statusGreen/60 bg-statusGreen/10 px-4 py-1 text-[16px] font-extrabold text-statusGreen hover:bg-statusGreen/20">
+                      💵 التحصيلات
+                    </button>
+                  )}
+                </div>
                 <div className="flex-1 min-h-0">
                   <DebtTab
                     debt={shownDebt}
@@ -836,6 +850,11 @@ export default function RepDetailsPanel({ rep, onClose, restore }: { rep: RepSal
         {copy && (
           <div className="fixed inset-0 below-hdr z-[60]" onClick={(e) => e.stopPropagation()}>
             <ReceiptSheet receipt={copy} autoPrint={false} onClose={() => setCopy(null)} onSettings={() => setCopy(null)} />
+          </div>
+        )}
+        {collectionsOpen && repId && (
+          <div onClick={(e) => e.stopPropagation()}>
+            <CollectionsPanel repId={repId} repName={rep.name} onClose={() => setCollectionsOpen(false)} />
           </div>
         )}
       </div>

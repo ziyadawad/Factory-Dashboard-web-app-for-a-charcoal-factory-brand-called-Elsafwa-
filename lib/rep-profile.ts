@@ -190,7 +190,8 @@ async function collected(rep: RepConfig, month: string, asOf: string): Promise<R
   const cashAccount = targets.cash.account;
   const vodafone = new Set(targets.vodafone.map((t) => t.account).filter(Boolean));
   const instapay = new Set(targets.instapay.map((t) => t.account).filter(Boolean));
-  const or: unknown[] = [["remarks", "like", `%تطبيق المناديب — ${rep.name} —%`]];
+  // + 💵 التحصيلات من التطبيق ("تحصيل - <المندوب> - COL-…") - + the app's collections
+  const or: unknown[] = [["remarks", "like", `%تطبيق المناديب — ${rep.name} —%`], ["remarks", "like", `تحصيل - ${rep.name} - %`]];
   if (cashAccount) or.push(["paid_to", "=", cashAccount]);
   const { message: rows } = await erpPost<{ message: { name: string; paid_to: string; paid_amount: number }[] }>("/api/method/frappe.client.get_list", {
     doctype: "Payment Entry",

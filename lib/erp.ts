@@ -285,8 +285,62 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if (!salesUser) return;
   // يوزر المناديب: قايمة مسموحة بس - the reps' user: an allowlist only
   if (SALES_READ_METHODS.test(plain)) return;
+  // 💵 Payment Entry بيوزر المناديب: استلام من عميل بس (Receive). الدفعة اللي مش على فاتورة واحدة (تحصيل) بتعدّي من
+  // erpCollectionPayment بس (اللي بيتأكد منها الأول) - a reps'-user Payment Entry: Receive from a Customer only; one that
+  // isn't against exactly one invoice (a collection) goes through erpCollectionPayment only (which checks it first)
+  if (method === "POST" && res && !res[2] && res[1] === "Payment Entry") {
+    if (body.payment_type !== "Receive" || body.party_type !== "Customer") throw new ErpWriteBlocked("🔒 يوزر المناديب: Payment Entry استلام من عميل بس");
+    const refs = Array.isArray(body.references) ? body.references : [];
+    const remarks = String(body.remarks ?? "");
+    const collection = refs.length !== 1 || /\[rep-collection:/.test(remarks) || /^تحصيل - /.test(remarks);
+    if (collection && !(collectionChecked.has(collectionMarkerOf(body)) && collectionProblem(body) === null)) throw new ErpWriteBlocked("🔒 التحصيل بيتسجل من erpCollectionPayment بس");
+  }
   if (method === "POST" && res && !res[2] && SALES_INSERT_DOCTYPES.has(res[1]) && [undefined, 0, 1].includes(body.docstatus as number)) return;
   throw new ErpWriteBlocked(`🔒 يوزر المناديب مش مسموحله: ${method} ${plain}`);
+}
+
+// ===== 💵 تحصيل (Payment Entry جديد Receive من عميل، موزع على أقدم فواتيره) - a collection (a NEW Receive Payment Entry) =====
+// نوع كتابة جديد مسموح: Payment Entry جديدة بس (docstatus 1، مش amend، من غير اسم)، Receive من Customer، المبلغ > 0،
+// والتوزيع على فواتير بيع بس ومجموعه ≤ المبلغ. عمره ما بيلغي / يعدّل / يمسح حاجة
+// A new allowed write type: a NEW Payment Entry only (docstatus 1, no amend, no name), Receive from a Customer, amount > 0,
+// allocated to Sales Invoices only, never more than the amount. It never cancels / edits / deletes anything
+const collectionChecked = new Set<string>(); // من erpCollectionPayment بس - through erpCollectionPayment only
+const COLLECTION_MARKER = /\[rep-(collection|transfer):[^\]]+\]/;
+const collectionMarkerOf = (body: Record<string, unknown>) => COLLECTION_MARKER.exec(String(body.remarks ?? ""))?.[0] ?? "";
+function collectionProblem(body: Record<string, unknown>): string | null {
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.payment_type !== "Receive" || body.party_type !== "Customer" || !body.party) return "لازم Receive من عميل";
+  const paid = Number(body.paid_amount);
+  if (!(paid > 0) || !Number.isFinite(paid) || Math.abs(Number(body.received_amount) - paid) > 0.001) return "المبلغ غلط";
+  if (!body.paid_to || !body.paid_from) return "الحسابات ناقصة";
+  const refs = Array.isArray(body.references) ? (body.references as Record<string, unknown>[]) : [];
+  let sum = 0;
+  for (const r of refs) {
+    const a = Number(r.allocated_amount);
+    if (r.reference_doctype !== "Sales Invoice" || !r.reference_name || !(a > 0)) return "توزيع غلط";
+    sum += a;
+  }
+  if (sum > paid + 0.01) return "التوزيع أكبر من المبلغ";
+  return null;
+}
+// محاولة واحدة (الإعادة ممكن تعمل اتنين؛ اللي بينادي بيدوّر على الـ marker قبل أي إعادة) - one attempt (the caller
+// looks for the marker before any retry)
+export async function erpCollectionPayment(auth: string, doc: Record<string, unknown>): Promise<string> {
+  const problem = collectionProblem(doc);
+  const marker = collectionMarkerOf(doc);
+  if (problem || !marker) throw new ErpWriteBlocked(`🔒 التحصيل ده مش مسموح: ${problem ?? "من غير marker"}`);
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent("Payment Entry")}`;
+  collectionChecked.add(marker);
+  try {
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) }, auth);
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    collectionChecked.delete(marker);
+  }
 }
 
 // 👥 دمج عميل في عميل: ممنوع لو drop عليه أي حركة (فاتورة / دفعة / قيد / إذن / أمر بيع، حتى الملغية) - ERPNext بيعدّل مستنداته

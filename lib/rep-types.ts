@@ -165,6 +165,37 @@ export interface RepReceipt {
   cancelled?: boolean;
   copy?: boolean; // 🖨️ إعادة طباعة: "نسخة" على الفاتورة - a reprint: marked "نسخة"
   paymentError?: string | null; // الفاتورة اتسجلت والدفعة لأ - the invoice saved but the payment didn't
+  // 💵 إيصال تحصيل (من غير أصناف): total = المبلغ، والرصيد قبل ← بعد - a collection receipt (no items): total = the amount
+  kind?: "invoice" | "collection";
+  note?: string | null; // ملاحظة التحصيل - the collection's note
+}
+
+// 💵 تحصيل من الموبايل: مديونية عميل من خطه، من غير فاتورة - a collection from the phone: a route customer's debt, no sale
+export interface RepCollectionRequest {
+  uuid: string; // مفتاح الموبايل: الإعادة عمرها ما بتعمل تحصيلين - the phone's key: a retry never makes two
+  customer: string;
+  amount: number; // اللي المندوب شافه (للمقارنة مع مجموع الأجزاء) - what the rep saw (checked against the parts)
+  payments: RepPayPart[]; // نقدي / فودافون كاش / انستاباي / ⏳ تحويل (مستني تأكيد الإدارة) - transfer = awaiting the office
+  note?: string | null;
+}
+
+// 💵 تحصيل في "فواتيري النهارده" / لوحة الداشبورد - a collection in today's list / the dashboard sheet
+export interface RepCollectionRow {
+  id: number;
+  receiptNo: string;
+  date: string; // YYYY-MM-DD (القاهرة)
+  time: string; // HH:mm
+  repId: string;
+  repName: string;
+  customer: string;
+  customerName: string;
+  amount: number; // اللي اتسجل (posted + تحويل مستني) - what was recorded (posted + a pending transfer)
+  posted: number; // اللي عليه Payment Entry - what has a Payment Entry
+  pending: number; // ⏳ تحويل مستني تأكيد - a transfer awaiting confirmation
+  failed: number; // متسجلش - not recorded
+  parts: { method: string; label: string; amount: number; state: "posted" | "transfer" | "failed" | "pending"; pe: string | null; peUrl?: string | null; transferStatus?: string | null }[];
+  status: "posted" | "pending" | "partial" | "failed" | "posting";
+  note: string;
 }
 
 export interface RepTodayInvoice {

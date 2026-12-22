@@ -43,6 +43,10 @@ export interface RepTransfer {
   payments: { name: string; amount: number; at: string; ref: string }[]; // Payment Entries اللي اتعملت - created PEs
   voidReason: string | null; // "الفاتورة اتلغت" / "الفاتورة اتمسحت"
   updatedAt: string; // ISO
+  // 💵 collection = تحويل على تحصيل (من غير فاتورة): invoice = رقم الإيصال (COL-…) وparty = العميل في ERPNext
+  // collection = a transfer for a collection (no invoice): invoice = the receipt number (COL-…), party = the ERPNext customer
+  kind: "invoice" | "collection";
+  party: string | null;
 }
 
 const SCHEMA = [
@@ -66,6 +70,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS rep_transfers_rep ON rep_transfers (rep_id, status)`,
   `CREATE INDEX IF NOT EXISTS rep_transfers_status ON rep_transfers (status, updated_at DESC)`,
   `ALTER TABLE rep_transfers ADD COLUMN IF NOT EXISTS void_reason text`,
+  `ALTER TABLE rep_transfers ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'invoice'`,
+  `ALTER TABLE rep_transfers ADD COLUMN IF NOT EXISTS party text`,
   // سجل الحذف (مين، إمتى، الطلب كله زي ما كان) - the delete log (who, when, the whole request as it was)
   `CREATE TABLE IF NOT EXISTS rep_transfers_log (
      id bigserial PRIMARY KEY,
@@ -117,19 +123,23 @@ const toTransfer = (r: Record<string, unknown>): RepTransfer => ({
   payments: Array.isArray(r.payments) ? (r.payments as RepTransfer["payments"]) : [],
   voidReason: r.void_reason ? String(r.void_reason) : null,
   updatedAt: new Date(String(r.updated_at ?? r.created_at)).toISOString(),
+  kind: r.kind === "collection" ? "collection" : "invoice",
+  party: r.party ? String(r.party) : null,
 });
 // الباقي اللي لسه مستني (للمديونية والفاتورة) - what's still awaited (for the debt and the invoice)
 export const transferLeft = (t: Pick<RepTransfer, "expected" | "received" | "status">) =>
   t.status === "approved" || t.status === "rejected" || t.status === "void" ? 0 : r2(Math.max(0, t.expected - t.received));
 
 // تحويل جديد للفاتورة (لو موجود بيرجع زي ما هو: الإعادة مش بتكرر) - a new transfer (an existing one is returned as is)
-export async function addTransfer(t: { invoice: string; repId: string; repName: string; van: string; customer: string; expected: number; expectedMethod?: string | null; notes?: string }): Promise<RepTransfer | null> {
+export async function addTransfer(t: {
+  invoice: string; repId: string; repName: string; van: string; customer: string; expected: number; expectedMethod?: string | null; notes?: string; kind?: "invoice" | "collection"; party?: string | null;
+}): Promise<RepTransfer | null> {
   const sql = await db();
   if (!sql) return null;
   const rows = (await sql.query(
-    `INSERT INTO rep_transfers (invoice, rep_id, rep_name, van, customer, expected, expected_method, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (invoice) DO NOTHING RETURNING *`,
-    [t.invoice, t.repId, t.repName, t.van, t.customer, r2(t.expected), t.expectedMethod ?? null, t.notes ?? ""]
+    `INSERT INTO rep_transfers (invoice, rep_id, rep_name, van, customer, expected, expected_method, notes, kind, party)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (invoice) DO NOTHING RETURNING *`,
+    [t.invoice, t.repId, t.repName, t.van, t.customer, r2(t.expected), t.expectedMethod ?? null, t.notes ?? "", t.kind ?? "invoice", t.party ?? null]
   )) as Record<string, unknown>[];
   if (rows[0]) return toTransfer(rows[0]);
   return transferByInvoice(t.invoice);
@@ -172,6 +182,19 @@ export async function listTransfers(repId: string | null, days = 7): Promise<Rep
     [repId, days]
   )) as Record<string, unknown>[];
   return rows.map(toTransfer);
+}
+
+// 💵 تحويلات تحصيل لسه متأكدتش لعميل (بتتخصم من المديونية قبل تحصيل جديد، عشان ميتحصلش أكتر من اللي عليه)
+// A customer's collection transfers not yet confirmed (taken off his debt before a new collection, so no over-collecting)
+export async function openCollectionTransfers(party: string): Promise<number> {
+  const sql = await db();
+  if (!sql) return 0;
+  const rows = (await sql.query(
+    `SELECT COALESCE(sum(GREATEST(expected - received, 0)), 0) AS left FROM rep_transfers
+     WHERE kind = 'collection' AND party = $1 AND status IN ('pending', 'submitted_by_rep', 'approving')`,
+    [party]
+  )) as Record<string, unknown>[];
+  return r2(Number(rows[0]?.left ?? 0));
 }
 
 // المندوب بلّغ باللي وصل (من مستني بس) - the rep reports what arrived (only from pending)

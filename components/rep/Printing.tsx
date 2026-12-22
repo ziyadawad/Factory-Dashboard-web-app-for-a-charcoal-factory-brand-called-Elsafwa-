@@ -138,7 +138,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     <div className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur" role="dialog" aria-modal="true">
       <div className="mx-auto flex w-full max-w-[560px] flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-[22px] font-extrabold text-white">{receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
+          <h2 className="flex-1 text-[22px] font-extrabold text-white">{receipt.kind === "collection" ? (receipt.copy ? "🖨️ نسخة من إيصال التحصيل" : "✓ التحصيل اتسجل") : receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
           <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="إغلاق">
             <X size={24} />
           </button>
