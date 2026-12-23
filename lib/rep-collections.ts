@@ -7,6 +7,7 @@
 // retry looks the marker up first). A collection is always money received
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { basketDatabaseUrl } from "./customer-store";
+import { cairoBounds } from "./cairo-day";
 
 export type CollectionMethod = "cash" | "vodafone" | "instapay";
 export interface CollectionPart {
@@ -171,17 +172,20 @@ export async function finishCollection(id: number, status: CollectionStatus, par
   return rows[0] ? toCollection(rows[0]) : null;
 }
 
-// تحصيلات فترة (repId = مندوب واحد، null = الكل)، الأحدث الأول - the collections of a period (repId = one rep, null = all)
+// تحصيلات فترة (repId = مندوب واحد، null = الكل)، الأحدث الأول. الأيام = [00:00 القاهرة لـ from، 00:00 القاهرة بعد to)
+// بوقت التحصيل (lib/cairo-day) - a period's collections (repId = one rep, null = all), newest first. Days = [Cairo 00:00 of
+// from, Cairo 00:00 after to) by the collection's time (lib/cairo-day)
 export async function listCollections(repId: string | null, fromDay: string, toDay: string): Promise<RepCollection[] | null> {
   const sql = await db();
   if (!sql) return null;
+  const { start, end } = cairoBounds(fromDay, toDay);
   const rows = (await sql.query(
     `SELECT * FROM rep_collections
      WHERE ($1::text IS NULL OR rep_id = $1)
-       AND (created_at AT TIME ZONE 'Africa/Cairo')::date BETWEEN $2::date AND $3::date
+       AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
      ORDER BY created_at DESC
-     LIMIT 500`,
-    [repId, fromDay, toDay]
+     LIMIT 2000`,
+    [repId, start, end]
   )) as Record<string, unknown>[];
   return rows.map(toCollection);
 }

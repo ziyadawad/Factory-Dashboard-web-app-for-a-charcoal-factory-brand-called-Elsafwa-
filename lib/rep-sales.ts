@@ -4,6 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
+import { cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
 import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStatus } from "./cancel-requests";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -1761,13 +1762,7 @@ export async function routeBalances(rep: RepConfig): Promise<Record<string, numb
 
 // فلوس دخلت بس (مفيش ⏳ تحويل مستني ولا آجل) - money received only (no pending transfer, no credit)
 const COLLECTION_METHODS: CollectionMethod[] = ["cash", "vodafone", "instapay"];
-const cairoParts = (iso: string) => {
-  const d = new Date(iso);
-  return {
-    date: new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(d),
-    time: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d),
-  };
-};
+const cairoParts = (iso: string) => ({ date: cairoDateOf(iso), time: cairoTimeOf(iso) });
 const walletNumbers = (target: string | null) => dashboardConfig.wallets.accounts.find((a) => a.accountNumber === target)?.vodafoneNumbers ?? [];
 const partText = (p: CollectionPart) => [p.targetLabel, p.ref && `رقم ${p.ref}`].filter(Boolean).join(" · ");
 
@@ -2050,24 +2045,10 @@ async function rowsOf(cols: RepCollection[], peUrl?: (name: string) => string | 
   return cols.map((c) => collectionRow(c, peUrl, edits.get(c.receiptNo) ?? []));
 }
 
-const dayShift = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-// النهارده / امبارح / الشهر (لحد النهارده) - today / yesterday / this month (up to today)
-// + الأسبوع (آخر 7 أيام) / شهر معين (YYYY-MM) / يوم معين (YYYY-MM-DD) - + the week (last 7 days) / a given month / a given day
-export type CollectionRangeId = "today" | "yesterday" | "week" | "month" | "day";
-export function collectionRange(raw: unknown, monthRaw?: unknown, dayRaw?: unknown): { from: string; to: string; range: CollectionRangeId; month: string } {
-  const today = erpToday();
-  const month = typeof monthRaw === "string" && /^\d{4}-\d{2}$/.test(monthRaw) && monthRaw <= today.slice(0, 7) ? monthRaw : today.slice(0, 7);
-  const monthEnd = (m: string) => (m === today.slice(0, 7) ? today : dayShift(`${m === "9999-12" ? m : nextMonth(m)}-01`, -1));
-  if (raw === "day" && typeof dayRaw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dayRaw) && dayRaw <= today) return { from: dayRaw, to: dayRaw, range: "day", month: dayRaw.slice(0, 7) };
-  if (raw === "yesterday") return { from: dayShift(today, -1), to: dayShift(today, -1), range: "yesterday", month: today.slice(0, 7) };
-  if (raw === "week") return { from: dayShift(today, -6), to: today, range: "week", month: today.slice(0, 7) };
-  if (raw === "month") return { from: `${month}-01`, to: monthEnd(month), range: "month", month };
-  return { from: today, to: today, range: "today", month: today.slice(0, 7) };
-}
-const nextMonth = (m: string) => {
-  const [y, mo] = m.split("-").map(Number);
-  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
-};
+// النهارده / امبارح / الأسبوع / الشهر / شهر معين / يوم معين — كلها من lib/cairo-day (أيام القاهرة الكاملة)
+// today / yesterday / week / month / a given month / a given day — all from lib/cairo-day (full Cairo days)
+export type CollectionRangeId = DayRangeId;
+export const collectionRange = (raw: unknown, monthRaw?: unknown, dayRaw?: unknown) => dayRange(raw, { month: monthRaw, day: dayRaw, today: erpToday() });
 const totalsOfCollections = (rows: RepCollectionRow[]) => ({
   count: rows.filter((r) => r.amount > 0).length,
   amount: money(rows.reduce((s, r) => s + r.amount, 0)),

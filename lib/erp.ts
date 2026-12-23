@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { cairoToday } from "./cairo-day";
 import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
 // اتصال ERPNext - ERPNext connection
 // السيرفر بس: المفاتيح بتتقري من process.env (من غير NEXT_PUBLIC_) فعمرها ما بتوصل للمتصفح
@@ -728,7 +729,7 @@ export async function erpCall<T = unknown>(
 export function erpToday(): string {
   const override = process.env.ERP_TODAY;
   if (override && /^\d{4}-\d{2}-\d{2}$/.test(override)) return override;
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+  return cairoToday();
 }
 
 // رصيد حساب لحد تاريخ = مجموع المدين - مجموع الدائن من GL Entry (غير الملغي)

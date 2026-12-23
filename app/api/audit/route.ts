@@ -6,6 +6,7 @@ import { listOperations, logOperation, operationById, docsIn } from "@/lib/ops-l
 import { adminCancel, AdminError, cancelPreview, deleteAppRecord, deleteLogRow } from "@/lib/audit-admin";
 import { ErpWriteBlocked } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
+import { cairoToday } from "@/lib/cairo-day";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -17,7 +18,6 @@ function adminOnly(request: NextRequest): { error: NextResponse } | { admin: str
   return { admin: viewer.name };
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 
 // GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&actor=&action=&q= - الأحدث الأول - newest first
 export async function GET(request: NextRequest) {

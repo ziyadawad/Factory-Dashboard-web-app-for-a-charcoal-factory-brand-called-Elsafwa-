@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { usePolling } from "@/lib/usePolling";
 import { OP_LABELS } from "@/lib/ops-labels";
+import { addDays, cairoToday, dayRange } from "@/lib/cairo-day";
 import type { OpRow } from "@/lib/ops-log";
 import type { CancelPreview } from "@/lib/audit-admin";
 import InvoicePaymentsBox from "../InvoicePayments";
@@ -29,20 +30,11 @@ const post = async (body: Record<string, unknown>) => {
 };
 
 // ===== التواريخ بتوقيت القاهرة - Cairo dates =====
-const cairoDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(d);
-const shift = (day: string, days: number) => {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
 type Range = "today" | "yesterday" | "week" | "month" | "custom";
 function rangeOf(range: Range, custom: { from: string; to: string }) {
-  const today = cairoDay();
-  if (range === "yesterday") return { from: shift(today, -1), to: shift(today, -1) };
-  if (range === "week") return { from: shift(today, -6), to: today };
-  if (range === "month") return { from: `${today.slice(0, 8)}01`, to: today };
   if (range === "custom") return custom;
-  return { from: today, to: today };
+  const { from, to } = dayRange(range);
+  return { from, to };
 }
 // "03:13:50 م · 23/12" بتوقيت القاهرة - in Cairo time
 function time(iso: string): string {
@@ -69,7 +61,7 @@ function editHref(row: OpRow): string | null {
 
 export default function AuditLogPage({ active }: { active: boolean }) {
   const [range, setRange] = useState<Range>("today");
-  const [custom, setCustom] = useState(() => ({ from: shift(cairoDay(), -7), to: cairoDay() }));
+  const [custom, setCustom] = useState(() => ({ from: addDays(cairoToday(), -7), to: cairoToday() }));
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");
   const [q, setQ] = useState("");

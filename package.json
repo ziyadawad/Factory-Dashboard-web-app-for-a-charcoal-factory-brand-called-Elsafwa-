@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "check:days": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-day-ranges.ts",
     "audit:production": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/production-audit.ts",
     "audit:stock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/stock-reconciliation.ts",
     "audit:issues": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/issue-comparison.ts",

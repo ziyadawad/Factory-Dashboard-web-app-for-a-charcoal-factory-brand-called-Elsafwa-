@@ -8,6 +8,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpDocUrl, erpPost, erpToday } from "./erp";
 import { RepConfig } from "./rep-auth";
+import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
 import { accountBalances, splitNote, treasuryAccounts } from "./rep-treasury";
 
@@ -52,7 +53,6 @@ export interface RepLedger {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const shortAcc = (a: string) => a.replace(/^\d+\s*-\s*/, "").replace(/\s*-\s*[^-]+$/, "").trim();
 export const treasuryStart = () => (dashboardConfig.sales.repApp as { treasuryStart?: string }).treasuryStart ?? "2026-12-07";
 
@@ -84,9 +84,9 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
     limit_page_length: 1,
   });
   const lastSettlement = last ? { date: String(last.posting_date).slice(0, 10), amount: r2(num(last.paid_amount)), pe: last.name } : null;
-  const from =
-    range === "today" ? today : range === "yesterday" ? addDays(today, -1) : range === "week" ? addDays(today, -6) : range === "month" ? `${today.slice(0, 7)}-01` : lastSettlement?.date ?? start;
-  const to = range === "yesterday" ? addDays(today, -1) : today;
+  // أيام القاهرة من نفس الـ helper بتاع كل الفلاتر (lib/cairo-day) - Cairo days from the shared helper
+  const period = range === "settle" ? { from: lastSettlement?.date ?? start, to: today } : dayRange(range, { today });
+  const { from, to } = period;
 
   const [rows, openingRaw, preSystem, upToToday, all] = await Promise.all([
     list<Gl>({

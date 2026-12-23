@@ -6,6 +6,7 @@
 // My invoices: today (newest first) with time, customer, packets, total, payment split and status (✅ saved / ⏳ waiting
 // / ⚠ a problem); tapping one = its buttons: 📄 details (on screen only) / 🖨️ print (directly) / edit / cancel. Below: 📅 this month (grouped by day).
 // One request per screen, and the last copy is kept on the phone so it shows at once
+import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
@@ -126,7 +127,7 @@ function MyPayments({ name, onEdited, onAddItems, onEditable }: { name: string; 
 }
 
 export const LIST_KEY = "elsafwa:rep:list:";
-const nowCairo = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+const nowCairo = cairoToday;
 const DAY_NAMES = ["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
 const dayTitle = (date: string) => {
   const d = new Date(`${date}T12:00:00Z`);
@@ -529,20 +530,6 @@ function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollecti
 
 // 📜 تحصيلاتي (تاب التحصيل): شهر بشهر، متجمعة باليوم بإجمالي كل يوم - my collections, month by month, grouped by day
 const monthLabel = (m: string) => `${["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
-const lastMonths = (n: number) => {
-  const now = nowCairo().slice(0, 7);
-  const out: string[] = [];
-  let [y, m] = now.split("-").map(Number);
-  for (let i = 0; i < n; i++) {
-    out.push(`${y}-${String(m).padStart(2, "0")}`);
-    m -= 1;
-    if (m === 0) {
-      m = 12;
-      y -= 1;
-    }
-  }
-  return out;
-};
 export function CollectionHistory({ refreshKey, onDetails, onSettings }: { refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
   const [month, setMonth] = useState(() => nowCairo().slice(0, 7));
   const [data, setData] = useState<CollectionsToday | null>(null);

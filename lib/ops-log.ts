@@ -15,6 +15,7 @@ import { OPERATOR_COOKIE, operatorSessionValid } from "./operator-auth";
 import { erpDocUrl } from "./erp";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OP_LABELS } from "./ops-labels";
+import { cairoBounds } from "./cairo-day";
 export { OP_LABELS };
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device";
@@ -408,8 +409,10 @@ export async function listOperations(f: OpsQuery): Promise<{ rows: OpRow[]; acto
   const sql = await opsDb();
   if (!sql) return { rows: [], actors: [], actions: [] };
   // الأيام بتوقيت القاهرة - days in Cairo time
-  const params: unknown[] = [f.from, f.to];
-  const where = [`at >= ($1::date::timestamp AT TIME ZONE 'Africa/Cairo')`, `at < (($2::date + 1)::timestamp AT TIME ZONE 'Africa/Cairo')`];
+  // [from 00:00، to+1 00:00) بالقاهرة (lib/cairo-day) - [from 00:00, to+1 00:00) in Cairo (lib/cairo-day)
+  const { start, end } = cairoBounds(f.from, f.to);
+  const params: unknown[] = [start, end];
+  const where = [`at >= $1::timestamptz`, `at < $2::timestamptz`];
   if (f.actor) {
     params.push(f.actor);
     where.push(`actor = $${params.length}`);

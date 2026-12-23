@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatTime12, toEnglishDigits } from "@/lib/format";
+import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
@@ -42,19 +43,6 @@ const QUICK: [Range, string][] = [
 ];
 const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
-const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
-const lastMonths = (n: number) => {
-  let [y, m] = cairoToday().slice(0, 7).split("-").map(Number);
-  const out: string[] = [];
-  for (let i = 0; i < n; i++) {
-    out.push(`${y}-${String(m).padStart(2, "0")}`);
-    if (--m === 0) {
-      m = 12;
-      y -= 1;
-    }
-  }
-  return out;
-};
 const WALLETS = dashboardConfig.wallets.accounts.filter((a) => a.kind === "cash");
 const newKey = () => `col-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 // الطريقة للملخص: نقدي / كل محفظة لوحدها / انستاباي - the method for the summary: cash / each wallet / InstaPay
