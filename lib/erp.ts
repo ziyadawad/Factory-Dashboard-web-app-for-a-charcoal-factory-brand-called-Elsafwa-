@@ -170,6 +170,9 @@ function guardWrite(path: string, init: RequestInit) {
   // in one insert), through erpCreateVanTransfer only, between a rep's van and an allowed warehouse only
   const resource = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && resource && !resource[2] && resource[1] === "Stock Entry" && vanTransferChecked.has(vanMarkerOf(body)) && vanTransferProblem(body) === null) return;
+  // 💼 تحويل داخلي بين خزنة مندوب والخزينة الرئيسية (تصفير / تصحيح): Payment Entry جديد Internal Transfer بس، من
+  // erpInternalTransfer بس - a NEW Internal Transfer between a rep's cash box and the main treasury, through erpInternalTransfer only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Payment Entry" && internalChecked.has(String(body.reference_no ?? "")) && internalProblem(body) === null) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -248,6 +251,48 @@ export async function erpCreateVanTransfer(rules: VanTransferRules, doc: Record<
     vanTransferChecked.delete(marker);
   }
 }
+// ===== 💼 تحويل داخلي (خزنة مندوب ↔ الخزينة الرئيسية) - an Internal Transfer (a rep's cash box ↔ the main treasury) =====
+// نوع كتابة جديد مسموح: Payment Entry جديد بس (docstatus 1، مش amend، من غير اسم)، Internal Transfer من غير عميل، بين
+// حسابين نقدية من القايمة المسموحة بس (خزن المناديب + الخزينة الرئيسية)، المبلغ > 0، والمفتاح في reference_no (عشان الإعادة
+// تتشاف قبل ما تتكرر). عمره ما بيلغي / يعدّل / يمسح حاجة
+// A new allowed write type: a NEW Payment Entry only (docstatus 1, no amend, no name), an Internal Transfer with no party,
+// between two cash accounts from the allowed list only (the reps' boxes + the main treasury), amount > 0, the key in
+// reference_no (so a retry is found before it repeats). It never cancels / edits / deletes anything
+const internalChecked = new Set<string>(); // من erpInternalTransfer بس - through erpInternalTransfer only
+let internalAccounts: string[] = [];
+export const INTERNAL_KEY = /^(settle|fix)-[A-Za-z0-9-]{4,80}$/;
+function internalProblem(body: Record<string, unknown>): string | null {
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.payment_type !== "Internal Transfer" || body.party || body.party_type) return "لازم Internal Transfer من غير عميل";
+  if (!INTERNAL_KEY.test(String(body.reference_no ?? ""))) return "المفتاح غلط";
+  const from = String(body.paid_from ?? "");
+  const to = String(body.paid_to ?? "");
+  if (!internalAccounts.includes(from) || !internalAccounts.includes(to) || from === to) return "الحسابات مش مسموحة";
+  const paid = Number(body.paid_amount);
+  if (!(paid > 0) || !Number.isFinite(paid) || paid > 10_000_000 || Math.abs(Number(body.received_amount) - paid) > 0.001) return "المبلغ غلط";
+  if (Array.isArray(body.references) && body.references.length) return "مفيش توزيع على فواتير";
+  return null;
+}
+// محاولة واحدة بيوزر الداشبورد (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpInternalTransfer(accounts: string[], doc: Record<string, unknown>): Promise<string> {
+  internalAccounts = accounts;
+  const problem = internalProblem(doc);
+  const key = String(doc.reference_no ?? "");
+  if (problem) throw new ErpWriteBlocked(`🔒 التحويل ده مش مسموح: ${problem}`);
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent("Payment Entry")}`;
+  internalChecked.add(key);
+  try {
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    internalChecked.delete(key);
+  }
+}
+
 // الطلب ممكن يكون وصل ERPNext (مفيش رد / timeout / 5xx): لازم ندوّر قبل ما نعيد - the request may have reached ERPNext
 export const erpOutcomeUnknown = (error: unknown) => error instanceof RetryableError;
 

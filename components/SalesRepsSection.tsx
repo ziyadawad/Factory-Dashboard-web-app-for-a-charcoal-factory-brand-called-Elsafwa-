@@ -22,6 +22,7 @@ import VanLoadPanel from "./VanLoadPanel";
 import CollectionsPanel, { type CollectionsData } from "./CollectionsPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
+import { SettleSheet, SettlementsChip, SettlementsPanel, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const jsonFetcher = async (url: string) => {
@@ -249,12 +250,12 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; pending: boolean }; onSettle?: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}|${treasury?.balance ?? ""}|${treasury?.pending ?? ""}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
@@ -332,6 +333,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+          {treasury && <TreasuryBox balance={treasury.balance} pending={treasury.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} />}
         </div>
       ) : (
         <>
@@ -407,6 +409,8 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           </div>
 
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+          {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
+          {treasury && <TreasuryBox balance={treasury.balance} pending={treasury.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} />}
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
           <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
@@ -443,6 +447,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // ✏️ التعديلات (الإضافات على الفواتير) و💰 جدول عمولة مندوب - add-ons to invoices and a rep's commission table
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [commissionFor, setCommissionFor] = useState<string | null>(null);
+  // 💼 خزن المناديب: لستة طلبات التصفير، وتصفير مندوب من غير طلب - the settlement requests list, and settling a rep without a request
+  const [settlementsOpen, setSettlementsOpen] = useState(false);
+  const [settleFor, setSettleFor] = useState<string | null>(null);
+  const canSettle = useCanSettle();
   const vanPending = useVanLoadPending(true);
   useVanLoadOpenRequest(setVanFor, true);
   useOnGoHome(() => {
@@ -455,7 +463,14 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setVanFor(null);
     setAddonsOpen(false);
     setCommissionFor(null);
+    setSettlementsOpen(false);
+    setSettleFor(null);
   });
+  const treasuries = usePolling<TreasuriesData>("/api/sales/treasuries", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const treasuryOf = (repId: string | undefined) => {
+    const t = repId ? treasuries.data?.reps.find((r) => r.repId === repId) : undefined;
+    return t && (t.account || t.balance !== null) ? { balance: t.balance, pending: !!t.pending } : undefined;
+  };
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
@@ -465,8 +480,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
-    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null),
-    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, onDetailsChange]
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null || settlementsOpen || settleFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, settlementsOpen, settleFor, onDetailsChange]
   );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
@@ -488,7 +503,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
   const { ref: stripRef, level: strip } = useFitLevel(
     7,
-    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}`,
+    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}|${treasuries.data?.pending ?? ""}`,
     noSideOverflow
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
@@ -556,6 +571,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         {addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
+        {treasuries.data && <SettlementsChip count={treasuries.data.pending} onClick={() => setSettlementsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
         {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
         {factory && (
           <button
@@ -607,6 +623,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             vanCount={vanPending.data?.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
             onVan={REP_META.get(rep.name)?.id ? () => setVanFor(REP_META.get(rep.name)!.id) : undefined}
             onCommission={() => setCommissionFor(rep.name)}
+            treasury={treasuryOf(REP_META.get(rep.name)?.id)}
+            onSettle={canSettle && REP_META.get(rep.name)?.id ? () => setSettleFor(REP_META.get(rep.name)!.id) : undefined}
           />
         ))}
       </div>
@@ -622,6 +640,16 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         />
       )}
       {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
+      {settlementsOpen && <SettlementsPanel data={treasuries.data} onClose={() => setSettlementsOpen(false)} onChanged={() => treasuries.mutate()} />}
+      {settleFor && (
+        <SettleSheet
+          repId={settleFor}
+          repName={dashboardConfig.sales.reps.find((r) => r.id === settleFor)?.name ?? settleFor}
+          balance={treasuries.data?.reps.find((r) => r.repId === settleFor)?.balance ?? null}
+          onClose={() => setSettleFor(null)}
+          onDone={() => treasuries.mutate()}
+        />
+      )}
       {addonsOpen && <AddonsPanel data={addons.data} onClose={() => setAddonsOpen(false)} onChanged={() => addons.mutate()} />}
       {commissionFor && (() => {
         const r = data.reps.find((x) => x.name === commissionFor);

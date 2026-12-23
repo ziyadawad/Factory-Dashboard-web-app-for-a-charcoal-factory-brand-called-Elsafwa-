@@ -22,6 +22,7 @@ import { QrCode } from "lucide-react";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
 import AccountDetailsPanel from "@/components/AccountDetailsPanel";
+import { RepTreasuriesLive } from "@/components/RepTreasuries";
 import DistributorsSection from "@/components/DistributorsSection";
 import WalletsSection from "@/components/WalletsSection";
 import StockDetailsPanel, { StockPanelTarget } from "@/components/StockDetailsPanel";
@@ -1279,7 +1280,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
       {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
       {treasuryOpen && (
-        <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} />
+        <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} extra={<RepTreasuriesLive />} />
       )}
       {wallet && <AccountDetailsPanel accountNumber={wallet.accountNumber} title={wallet.title} mode="months" onClose={closeWallet} />}
       {charityTarget && <CharityDetailsPanel target={charityTarget} onClose={closeCharity} />}

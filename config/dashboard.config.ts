@@ -1405,8 +1405,10 @@ export const dashboardConfig = {
     reps: [
       { id: "ibrahim", name: "ابراهيم وصفى", employee: "إبراهيم محمد وصفى", van: "سوزوكي 4", warehouse: "مخزن سوزوكي 4 - AC", salesPerson: "إبراهيم وصفى", modeOfPayment: "خزنة ابراهيم وصفى", cashAccount: "" },
       { id: "karim", name: "كريم عوض", employee: "كريم مدحت عوض", van: "سوزوكي 2", warehouse: "مخزن سوزوكي 2 - AC", salesPerson: "", modeOfPayment: "خزنة كريم عوض", cashAccount: "" },
-      // مفيش "خزنة اسلام عوض" في ERPNext لسه: المدفوع بيروح لـ repApp.modeOfPayment - no cash box yet: uses repApp.modeOfPayment
-      { id: "islam", name: "اسلام عوض", employee: "اسلام محمد عوض", van: "سوزوكي 3", warehouse: "مخزن سوزوكي 3 - AC", salesPerson: "", modeOfPayment: "", cashAccount: "" },
+      // "خزنة اسلام عوض" في ERPNext حسابها "1118 - خزنة مصطفى الصافورى - AC" (خزنته، اتأكد 2026-12-23). قبل كده كان فاضي
+      // والنقدي بتاعه كان بيروح الخزينة الرئيسية بالغلط - its account is 1118 (his box, confirmed 2026-12-23); empty before,
+      // so his cash went to the main treasury by mistake
+      { id: "islam", name: "اسلام عوض", employee: "اسلام محمد عوض", van: "سوزوكي 3", warehouse: "مخزن سوزوكي 3 - AC", salesPerson: "", modeOfPayment: "خزنة اسلام عوض", cashAccount: "" },
       { id: "mostafa", name: "مصطفى اليمنى", employee: "مصطفى خالد اليمني", van: "سوزوكي 1", warehouse: "مخزن سوزوكي 1 - AC", salesPerson: "", modeOfPayment: "خزنة مصطفي اليمني", cashAccount: "" },
       // employee = كود الموظف في ERPNext (Employee ID) للحضور: العربية بتتحرك على صفحة العملاء والمناديب لما يبصم
     // employee = the ERPNext Employee ID for attendance: the van animates on the customers / reps pages once he punches

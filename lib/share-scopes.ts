@@ -54,6 +54,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/sales/reps",
       "/api/sales/rep",
       "/api/sales/day-report",
+      "/api/sales/treasuries", // 💼 خزن المناديب (الأرصدة بس، التصفير من الدخول الرئيسي بس) - balances only; settling is main-login only
       "/api/sales/receipt",
       "/api/sales/transfers",
       "/api/sales/collections", // 💵 التحصيلات (قراية بس: GET بس) - collections (read only: GET only)
@@ -79,7 +80,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: ["debtors"],
     treasury: true,
-    apis: ["/api/dashboard", "/api/account/details", "/api/account/search", "/api/charity/details", "/api/debtors", "/api/duplicates"],
+    apis: ["/api/dashboard", "/api/account/details", "/api/account/search", "/api/charity/details", "/api/debtors", "/api/duplicates", "/api/sales/treasuries"],
   },
 };
 

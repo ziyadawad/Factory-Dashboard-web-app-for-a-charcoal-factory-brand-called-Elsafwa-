@@ -332,9 +332,10 @@ export interface AccountDetailsPanelProps {
   title: string; // اسم الكارت - the card's name
   mode: "recent" | "months";
   onClose: () => void;
+  extra?: React.ReactNode; // قسم زيادة فوق الحركات (💼 خزن المناديب في الخزينة الرئيسية) - an extra section above the movements
 }
 
-export default function AccountDetailsPanel({ accountNumber, title, mode, onClose }: AccountDetailsPanelProps) {
+export default function AccountDetailsPanel({ accountNumber, title, mode, onClose, extra = null }: AccountDetailsPanelProps) {
   const months = mode === "months";
   const [month, setMonth] = useState(cairoMonth);
   const url = `/api/account/details?account=${encodeURIComponent(accountNumber)}${months ? `&month=${month}` : ""}`;
@@ -470,6 +471,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
 
         {!picked && (
           <>
+        {extra && <div className="shrink-0 px-5 pt-3">{extra}</div>}
         {/* آخر تسجيل وأزرار المدى (أو تابات الشهور) - the last entry and the range buttons (or month tabs) */}
         {data && (
           <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder">

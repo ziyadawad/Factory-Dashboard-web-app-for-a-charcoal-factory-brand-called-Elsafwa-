@@ -21,6 +21,7 @@ import Collect from "./Collect";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
+import { TreasuryCard, useRepTreasury } from "./MyTreasury";
 import { cairoDate, invoicePriceDate } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
 
@@ -182,6 +183,8 @@ export default function RepApp() {
   // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل 60 ثانية، لما يرجع قدام، وبعد كل فاتورة
   // Pending transfers (the tab badge): on open, every 60 s, when the app comes back to the foreground, after each invoice
   const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
+  // 💼 خزنتي (المناديب بس، مش المصنع): الرصيد في الهيدر والكارت في بروفايلي - my box (reps only): the header balance + the profile card
+  const treasury = useRepTreasury(!!options && !options.rep.factory);
   const loadTransfers = useCallback(async () => {
     try {
       setTransfers((await repFetch<{ transfers: RepTransfer[] }>("/api/rep/transfers")).transfers);
@@ -421,6 +424,7 @@ export default function RepApp() {
       if (!edit) takeStock(draft.cart);
       markSaved(request.uuid, r.receipt, options, priceDate);
       if ((r.receipt.transfer ?? 0) > 0) loadTransfers();
+      treasury.load();
       loadOptions();
     } catch (e) {
       if (e instanceof RepFetchError && e.status === 409 && typeof e.body.duplicate === "string") {
@@ -542,6 +546,12 @@ export default function RepApp() {
                 </span>
               )}
               <span className="truncate">{options ? (factory ? `🏭 ${options.rep.subtitle ?? options.rep.van}` : `🚚 ${options.rep.van}`) : "…"}</span>
+              {/* 💼 رصيد خزنته (الضغط على الاسم بيفتح بروفايلي وفيه الكارت) - his box balance (the name opens My profile with the card) */}
+              {!factory && treasury.data?.available && treasury.data.balance !== null && (
+                <span className="shrink-0 whitespace-nowrap rounded-md border border-statusGreen/50 bg-statusGreen/10 px-1 font-numbers text-[11px] font-black leading-[17px] text-statusGreen" aria-label="رصيد خزنتي">
+                  💼 {money(treasury.data.balance)}
+                </span>
+              )}
             </span>
           </span>
         </button>
@@ -717,7 +727,11 @@ export default function RepApp() {
       {/* البروفايل بيفضل موجود (مستخبي) تحت صفحة عملائي عشان الرجوع ميحملش تاني - stays mounted (hidden) under the sub-page */}
       {tab === "profile" && (
         <div className={customerQuery !== null ? "hidden" : ""}>
-          <MyProfile customersCount={options?.customers.length ?? null} onOpenCustomers={(name = "") => setCustomerQuery(name)} />
+          <MyProfile
+            customersCount={options?.customers.length ?? null}
+            onOpenCustomers={(name = "") => setCustomerQuery(name)}
+            treasury={factory ? null : <TreasuryCard data={treasury.data} error={treasury.error} onReload={treasury.load} />}
+          />
         </div>
       )}
       {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
@@ -734,6 +748,7 @@ export default function RepApp() {
             onSaved={() => {
               setListVersion((v) => v + 1);
               loadTransfers();
+              treasury.load();
             }}
           />
         </div>

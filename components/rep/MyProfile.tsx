@@ -175,7 +175,7 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
 
 // customersCount = عدد عملاء القايمة اللي على الموبايل (null = لسه)؛ onOpenCustomers(اسم) = يفتح 👥 عملائي (متدوّر لو فيه اسم)
 // customersCount = the phone's customer list size (null = not yet); onOpenCustomers(name) = opens My customers (searched)
-export default function MyProfile({ customersCount, onOpenCustomers }: { customersCount: number | null; onOpenCustomers: (name?: string) => void }) {
+export default function MyProfile({ customersCount, onOpenCustomers, treasury = null }: { customersCount: number | null; onOpenCustomers: (name?: string) => void; treasury?: React.ReactNode }) {
   const [month, setMonth] = useState<string | null>(null);
   // ⚡ آخر نسخة على الموبايل على طول، والجديدة بتيجي في الخلفية من غير ما الصفحة ترمش
   // The phone's last copy at once; the fresh one comes in the background without the page flickering
@@ -348,6 +348,9 @@ export default function MyProfile({ customersCount, onOpenCustomers }: { custome
       </div>
 
       {/* 💰 عمولتك (مش للمصنع) - your commission (not for the factory) */}
+      {/* 💼 خزنتي - my box */}
+      {!factory && treasury}
+
       {!factory && data.commission && <CommissionCard c={data.commission} />}
 
       {/* 👥 العملاء والمديونية - customers and debt (مش للمصنع - not for the factory) */}
