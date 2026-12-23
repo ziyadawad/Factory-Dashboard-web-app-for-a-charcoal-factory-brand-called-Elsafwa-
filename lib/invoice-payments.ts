@@ -14,7 +14,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
 import { FACTORY, isFactory, RepConfig } from "./rep-auth";
-import { METHOD_LABEL, paymentSetup, payTargets, RepError } from "./rep-sales";
+import { METHOD_LABEL, paymentSetup, payTargets, RepError, walletNumberOf } from "./rep-sales";
+import { walletOfHolding } from "./wallet-holding";
 import { postTransfer, treasuryAccounts } from "./rep-treasury";
 import { transferByInvoice, transferLeft } from "./rep-transfers";
 import { adjustments, applyToCredit, editsOfInvoices, publicEdit, remainingAfter, totalAfter, type EditRow, type InvoiceEdit } from "./invoice-edit-store";
@@ -232,10 +233,12 @@ async function labeler(): Promise<{ label: Labeler; boxes: Map<string, string>; 
   const [setup, { main, reps }] = await Promise.all([paymentSetup(), treasuryAccounts()]);
   const boxes = new Map(reps.filter((r) => r.account).map((r) => [r.account as string, `خزنة ${r.repName}`]));
   const label: Labeler = (account, mode) => {
-    const number = account ? Array.from(setup.accounts).find(([, name]) => name === account)?.[0] : undefined;
+    const number = walletNumberOf(setup, account);
     const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
-    if (w?.kind === "bank") return { kind: "instapay", method: METHOD_LABEL.instapay, target: w.label, numbers: [] };
-    if (w?.kind === "cash") return { kind: "vodafone", method: METHOD_LABEL.vodafone, target: w.label, numbers: w.vodafoneNumbers ?? [] };
+    // ⏳ في «تحت التأكيد» لسه (الإدارة ما أكدتش) - still in the holding account (not confirmed yet)
+    const wait = account && walletOfHolding(account) ? " ⏳ تحت التأكيد" : "";
+    if (w?.kind === "bank") return { kind: "instapay", method: METHOD_LABEL.instapay, target: `${w.label}${wait}`, numbers: [] };
+    if (w?.kind === "cash") return { kind: "vodafone", method: METHOD_LABEL.vodafone, target: `${w.label}${wait}`, numbers: w.vodafoneNumbers ?? [] };
     if (w) return { kind: "other", method: w.label, target: null, numbers: [] };
     if (account && boxes.has(account)) return { kind: "cash", method: METHOD_LABEL.cash, target: boxes.get(account)!, numbers: [] };
     if (account && account === main.account) return { kind: "cash", method: METHOD_LABEL.cash, target: "الخزينة الرئيسية", numbers: [] };
@@ -454,7 +457,6 @@ async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
       amount: row.amount,
       remarks: `تغيير طريقة دفع فاتورة ${row.invoice}: ${row.fromLabel} -> ${row.toLabel}${row.by ? ` (${row.by})` : ""}`,
       allowed,
-      factoryCash: row.toKind === "cash" && row.toAccount === (await treasuryAccounts()).main.account,
     });
     const rows = (await sql.query(`UPDATE ${CHANGES_TABLE} SET status = 'done', pe = $2, error = NULL, done_at = now(), locked_until = NULL WHERE id = $1 RETURNING *`, [row.id, pe])) as Record<string, unknown>[];
     return publicChange(toChange(rows[0]));
@@ -469,8 +471,11 @@ async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
 // الحسابات اللي التحويل مسموح بينها: الخزينة الرئيسية + خزن المناديب + محافظ فودافون كاش + انستاباي
 // The accounts a change may move between: the main treasury + the reps' boxes + Vodafone Cash wallets + InstaPay
 export async function allowedAccounts(): Promise<string[]> {
-  const [{ main, reps }, t] = await Promise.all([treasuryAccounts(), payTargets(FACTORY)]);
-  return Array.from(new Set([main.account, ...reps.map((r) => r.account), ...t.vodafone.map((w) => w.account), ...t.instapay.map((w) => w.account)].filter((a): a is string => !!a)));
+  // 🔒 من غير الخزينة الرئيسية: خزن المناديب + «تحت التأكيد» + المحافظ نفسها (فلوس قديمة دخلت المحفظة على طول)
+  // Without the main treasury: the reps' boxes + the holding accounts + the wallets themselves (older money went straight in)
+  const [{ reps }, t, setup] = await Promise.all([treasuryAccounts(), payTargets(FACTORY), paymentSetup()]);
+  const wallets = dashboardConfig.wallets.accounts.filter((a) => a.kind !== "fawry").map((a) => setup.accounts.get(a.accountNumber) ?? null);
+  return Array.from(new Set([...reps.map((r) => r.account), ...t.vodafone.map((w) => w.account), ...t.instapay.map((w) => w.account), ...wallets].filter((a): a is string => !!a)));
 }
 
 export type ChangeRequest = { invoice?: unknown; line?: unknown; amount?: unknown; to?: unknown; target?: unknown; source?: unknown; key?: unknown };

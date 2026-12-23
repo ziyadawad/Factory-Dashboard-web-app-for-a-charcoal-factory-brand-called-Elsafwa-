@@ -10,7 +10,7 @@
 // logged in invoice_edits (the «✏️ التعديلات» log, invoice = the receipt number). Cancelling: from the admin log only
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpEditJournal, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError, salesErpAuth } from "./erp";
-import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
+import { FACTORY, RepConfig, repById } from "./rep-auth";
 import {
   assertNotMainTreasury, collectionPayment, customerBalance, erpReasonAr, forgetRepLists, liveOne, openInvoicesOf, payTargets, peByMarker, receivableAccount, RepError,
 } from "./rep-sales";
@@ -288,7 +288,6 @@ async function post(row: EditRow, actor: ColActor): Promise<{ docs: { doctype: s
   if (plan.kind === "col_method") {
     const p = parts[plan.part!];
     const to = plan.target!;
-    const { main } = await treasuryAccounts();
     const pe = await postTransfer({
       key: `paychg-col-${id6(row.id)}`,
       from: p.account!,
@@ -297,7 +296,6 @@ async function post(row: EditRow, actor: ColActor): Promise<{ docs: { doctype: s
       amount: plan.amount,
       remarks: `تغيير طريقة دفع تحصيل ${c.receiptNo}: ${p.targetLabel} -> ${labelOf(to)} (${who})`,
       allowed: await allowedAccounts(),
-      factoryCash: isFactory(rep) && to.account === main.account,
     });
     if (!parts.some(done)) {
       p.amount = r2(p.amount - plan.amount);

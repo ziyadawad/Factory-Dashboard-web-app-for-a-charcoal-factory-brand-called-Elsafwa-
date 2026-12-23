@@ -226,6 +226,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return a === "preview" ? "other" : kind === "col_method" ? "collection_method" : kind === "col_amount" ? "collection_amount" : kind === "col_discount" ? "settlement_discount" : "other";
     case "/api/sales/treasuries/settle":
       return "settlement";
+    case "/api/wallets/receipts":
+      return "wallet_confirm";
     case "/api/sales/transfers":
       return method === "DELETE" ? "transfer_delete" : "transfer_decision";
     case "/api/sales/cancel-requests":

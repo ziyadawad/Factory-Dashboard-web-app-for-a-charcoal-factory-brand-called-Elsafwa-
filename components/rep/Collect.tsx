@@ -420,7 +420,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
               <input
                 value={ref}
                 onChange={(e) => (edited(), setRef(e.target.value.slice(0, 40)))}
-                placeholder="رقم العملية (اختياري)"
+                placeholder="📱 رقم المحوّل / العملية (اختياري)"
                 className="h-12 rounded-xl border border-cardBorder bg-background/60 px-4 text-[17px] text-white outline-none focus:border-brandOrange"
               />
             </>
@@ -462,7 +462,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
                     <input
                       value={p.ref}
                       onChange={(e) => setPart(i, { ref: e.target.value.slice(0, 40) })}
-                      placeholder="رقم العملية (اختياري)"
+                      placeholder="📱 رقم المحوّل / العملية (اختياري)"
                       className="h-10 rounded-lg border border-cardBorder bg-background/60 px-3 text-[16px] text-white outline-none focus:border-brandOrange"
                     />
                   )}

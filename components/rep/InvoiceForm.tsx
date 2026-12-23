@@ -545,7 +545,7 @@ export default function InvoiceForm({
                     <input
                       value={p.ref}
                       onChange={(e) => setPart(i, { ref: e.target.value.slice(0, 40) })}
-                      placeholder="رقم العملية (اختياري)"
+                      placeholder="📱 رقم المحوّل / العملية (اختياري)"
                       inputMode="numeric"
                       dir="ltr"
                       className="h-10 rounded-lg border border-cardBorder bg-background/60 px-3 text-[16px] font-numbers text-white outline-none focus:border-brandOrange"
@@ -620,7 +620,7 @@ export default function InvoiceForm({
             <input
               value={draft.payRef}
               onChange={(e) => setDraft({ ...draft, payRef: e.target.value.slice(0, 40) })}
-              placeholder="رقم العملية (اختياري)"
+              placeholder="📱 رقم المحوّل / العملية (اختياري)"
               inputMode="numeric"
               dir="ltr"
               className="h-12 rounded-xl border border-cardBorder bg-background/60 px-4 text-[17px] font-numbers text-white outline-none focus:border-brandOrange"

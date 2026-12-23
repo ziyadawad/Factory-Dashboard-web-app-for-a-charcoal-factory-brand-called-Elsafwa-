@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { SHARE_SCOPES, shareUrl, type ShareScope, type ShareScopeId } from "./share-scopes";
 import type { ScopeView } from "./access";
+import { dashboardConfig } from "@/config/dashboard.config";
 
 export type ShareView = ShareScope & { base: string };
 const ShareScopeContext = createContext<ShareView | null>(null);
@@ -75,6 +76,15 @@ export function useCanMoney(): boolean {
   const share = useContext(ShareScopeContext);
   const viewer = useContext(ViewerContext);
   return !share && viewer.all;
+}
+
+// 💰 ziyad / hamada (users.treasurers): التوريد للخزنة الرئيسية وتأكيد المحافظ. السيرفر بيفحص تاني
+// ziyad / hamada (users.treasurers): deposits into the main treasury and confirming wallet receipts. The server checks again
+export function useIsTreasurer(): boolean {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  const list = ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map((u) => u.toLowerCase());
+  return !share && !viewer.legacy && !!viewer.name && list.includes(viewer.name.toLowerCase());
 }
 
 export const useShareScope = () => useContext(ShareScopeContext);

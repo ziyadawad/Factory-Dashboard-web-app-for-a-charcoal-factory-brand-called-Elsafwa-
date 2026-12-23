@@ -6,6 +6,8 @@ import { formatDayName, formatNumber, toEnglishDigits } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
 import { Num, SummaryStrip, useCompactRows } from "./SalesCommon";
+import { usePendingWallets, WalletInboxSheet } from "./WalletInbox";
+import { useState } from "react";
 
 type Sizes = Omit<typeof dashboardConfig.sizes.wallets, "compact">;
 
@@ -100,7 +102,7 @@ function FlowRow({ label, value, kind, sizes }: { label: string; value: number; 
 }
 
 // كارت محفظة - one wallet card (container-type على الكارت نفسه عشان cqi = عرضه) - cqi = this card's width
-function WalletCardView({ card, sizes, onOpen }: { card: WalletCard; sizes: Sizes; onOpen?: () => void }) {
+function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: WalletCard; sizes: Sizes; onOpen?: () => void; pending?: number; onInbox?: () => void }) {
   const fawry = card.kind === "fawry";
   const bank = card.kind === "bank";
   const n = card.numbers;
@@ -140,9 +142,24 @@ function WalletCardView({ card, sizes, onOpen }: { card: WalletCard; sizes: Size
             </span>
           )}
         </div>
-        {card.offline && (
-          <div className="ms-auto">
-            <OfflineBadge />
+        {(card.offline || onInbox) && (
+          <div className="ms-auto shrink-0 flex items-center gap-2">
+            {card.offline && <OfflineBadge />}
+            {/* 📥 فلوس المناديب اللي مستنية تأكيد - reps' money waiting to be confirmed */}
+            {onInbox && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInbox();
+                }}
+                title="📥 دخول من المناديب (مستني تأكيد)"
+                className={`rounded-full border px-2 font-bold whitespace-nowrap leading-[1.7] ${pending ? "border-statusAmber/70 bg-statusAmber/15 text-statusAmber" : "border-cardBorder text-gray-400 hover:text-white"}`}
+                style={{ fontSize: `min(${sizes.flowLabelFontSize - 1}px, 4cqi)` }}
+              >
+                📥 دخول من المناديب ({formatNumber(pending ?? 0)})
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -216,9 +233,12 @@ function WalletCardView({ card, sizes, onOpen }: { card: WalletCard; sizes: Size
 }
 
 // onOpenWallet: الضغط على كارت مربوط يفتح تفاصيله - clicking a linked card opens its details
+const HOLDING = (dashboardConfig.sales.repApp as { walletHolding?: Record<string, string> }).walletHolding ?? {};
 export default function WalletsSection({ data, onOpenWallet }: { data: Wallets | null; onOpenWallet?: (card: WalletCard) => void }) {
   const { compact, ...normal } = dashboardConfig.sizes.wallets;
   const { ref, sizes } = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
+  const pending = usePendingWallets();
+  const [inbox, setInbox] = useState<{ wallet: string; label: string } | null>(null);
 
   if (!data) {
     return (
@@ -280,9 +300,12 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
             card={card}
             sizes={sizes}
             onOpen={card.linked && onOpenWallet ? () => onOpenWallet(card) : undefined}
+            pending={pending?.[card.accountNumber]?.count}
+            onInbox={HOLDING[card.accountNumber] ? () => setInbox({ wallet: card.accountNumber, label: card.name }) : undefined}
           />
         ))}
       </div>
+      {inbox && <WalletInboxSheet wallet={inbox.wallet} label={inbox.label} onClose={() => setInbox(null)} />}
     </div>
   );
 }

@@ -197,13 +197,14 @@ async function peByKey(key: string): Promise<string | null> {
 }
 // allowed = الحسابات المسموحة (افتراضي: الخزينة الرئيسية + خزن المناديب؛ تغيير طريقة الدفع بيزود المحافظ)
 // allowed = the permitted accounts (default: the main treasury + the reps' boxes; a payment-method change adds the wallets)
-export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[]; factoryCash?: boolean }): Promise<string> {
+export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[] }): Promise<string> {
   const found = await peByKey(p.key);
   if (found) return found;
   const { main, reps } = await treasuryAccounts();
-  // 🔒 الدخول للخزينة الرئيسية من الداشبورد = تصفير بس (والتصحيح بيطلع منها). نقدي المصنع بس هو اللي يدخلها من تغيير طريقة دفع
-  // Into the main treasury from the dashboard = settlements only (corrections go out of it); only factory cash may enter by a method change
-  if (p.to === main.account && !/^settle-/.test(p.key) && !p.factoryCash) throw new RepError("🔒 مينفعش تدخل فلوس الخزينة الرئيسية من هنا — التصفير بس");
+  // 🔒 الخزينة الرئيسية: الدخول ليها «⬆️ توريد» بس (من خزنة مندوب)، والخروج منها ممنوع على التطبيقات
+  // The main treasury: in = a deposit only (from a rep's box); out = never from the apps
+  if (p.from === main.account) throw new RepError("🔒 مفيش حاجة في التطبيقات بتطلع من الخزينة الرئيسية");
+  if (p.to === main.account && (!/^settle-/.test(p.key) || !reps.some((r) => r.account === p.from))) throw new RepError("🔒 الدخول للخزينة الرئيسية بـ «⬆️ توريد» من خزنة مندوب بس");
   const allowed = p.allowed ?? [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
   const today = erpToday();
   const currency = (await list<{ name: string; account_currency: string }>({ doctype: "Account", filters: [["name", "in", [p.from, p.to]]], fields: ["name", "account_currency"] })).reduce(
@@ -238,7 +239,7 @@ export async function postTransfer(p: { key: string; from: string; to: string; m
 // Run a locked (approving) row: the transfer, then approved. If ERPNext didn't answer: it stays approving and the next try looks the key up
 async function execute(row: Settlement, amount: number, by: string, remarks: string, mode: string): Promise<Settlement> {
   const sql = await db();
-  const key = row.kind === "fix" ? row.key : `settle-${String(row.id).padStart(6, "0")}`;
+  const key = `settle-${String(row.id).padStart(6, "0")}`;
   try {
     const pe = await postTransfer({ key, from: row.fromAccount, to: row.toAccount, mode, amount, remarks });
     const rows = (await sql.query(
@@ -441,7 +442,7 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
   };
 }
 
-const settleRemarks = (repName: string, by = "") => `تصفير خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}`;
+const settleRemarks = (repName: string, by = "", note = "") => `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
 export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown }, by: string): Promise<Settlement> {
@@ -471,32 +472,8 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by]
   )) as Record<string, unknown>[];
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
-  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by), rep.modeOfPayment || app.modeOfPayment);
+  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note), rep.modeOfPayment || app.modeOfPayment);
 }
 
-// 🛠️ تصحيح: نقدي اتسجل في الخزينة الرئيسية بالغلط → تحويل داخلي لخزنة المندوب (مرة واحدة لكل Payment Entry)
-// A correction: cash recorded in the main treasury by mistake → an Internal Transfer to the rep's box (once per Payment Entry)
-export async function correctMainTreasuryCash(p: { pe: string; repId: string; amount: number }, by: string): Promise<Settlement> {
-  if (!/^[A-Za-z0-9-]{4,60}$/.test(p.pe)) throw new RepError("اسم الـ Payment Entry غلط");
-  const rep = repById(p.repId);
-  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود");
-  const key = `fix-${p.pe}`;
-  const again = await byKey(key);
-  if (again?.status === "approved") return again;
-  const { main, reps } = await treasuryAccounts();
-  const mine = reps.find((r) => r.repId === rep.id)!;
-  if (!mine.account || !main.account) throw new RepError(mine.problem ?? "الخزينة الرئيسية مش متظبطة");
-  // الـ Payment Entry الأصلي لازم يكون فعلا في الخزينة الرئيسية وبنفس المبلغ - the original must really be in the main treasury, same amount
-  const [orig] = await list<{ name: string; paid_to: string; paid_amount: number; docstatus: number }>({ doctype: "Payment Entry", filters: [["name", "=", p.pe]], fields: ["name", "paid_to", "paid_amount", "docstatus"] });
-  if (!orig || Number(orig.docstatus) !== 1 || orig.paid_to !== main.account || Math.abs(num(orig.paid_amount) - p.amount) > 0.001) throw new RepError(`${p.pe} مش في الخزينة الرئيسية بالمبلغ ده`);
-  const sql = await db();
-  const rows = again
-    ? [again]
-    : ((await sql.query(
-        `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, note, created_by)
-         VALUES ($1, 'fix', 'approving', $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (key) DO NOTHING RETURNING *`,
-        [key, rep.id, rep.name, main.account, mine.account, p.amount, `تصحيح ${p.pe}`, by]
-      )) as Record<string, unknown>[]).map(toSettlement);
-  const row = rows[0] ?? (await byKey(key))!;
-  return execute(row, p.amount, by, `تصحيح: تحصيل نقدي ${p.pe} اتسجل في الخزينة الرئيسية بالغلط`, app.modeOfPayment);
-}
+// 🗑️ «تصحيح» النقدي اللي دخل الخزينة الرئيسية بالغلط (fix-…) اتشال: مفيش حاجة في التطبيقات بتطلع من الخزينة الرئيسية ولا بتدخلها
+// غير التوريد. The old «fix» flow (out of the main treasury) is gone: no app flow touches the main treasury except a deposit

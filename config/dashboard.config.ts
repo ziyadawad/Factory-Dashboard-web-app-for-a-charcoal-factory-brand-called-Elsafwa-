@@ -68,6 +68,9 @@ export const dashboardConfig = {
     // الباسورد القديم الواحد (DASHBOARD_PASSWORD) شغال لحد ما يتشال: صلاحيات كاملة (مش أدمن) ويتسجل "legacy"
     // The old single password (DASHBOARD_PASSWORD) keeps working until removed: full access (not admin), logged "legacy"
     legacyPassword: true,
+    // 💰 بس دول اللي يورّدوا للخزينة الرئيسية (⬆️ توريد من خزنة مندوب) ويأكدوا فودافون كاش / انستاباي المناديب (📥)
+    // Only these may move money into the main treasury (⬆️ توريد from a rep's box) and confirm reps' wallet receipts (📥)
+    treasurers: ["ziyad", "hamada"],
   },
 
   // ============================================================
@@ -1527,6 +1530,23 @@ export const dashboardConfig = {
       // طريقة الدفع للكاش لو المندوب ملوش خزنة ("Cash" متقفلة في ERPNext، فالخزينة = نفس حساب 1110)
       // The cash Mode of Payment for a rep without his own cash box ("Cash" is disabled in ERPNext; الخزينة = account 1110)
       modeOfPayment: "الخزينة",
+      // 🔒 الخزينة الرئيسية: مفيش أي حاجة في التطبيقات بتكتب عليها، غير «⬆️ توريد للخزنة الرئيسية» من خزنة مندوب (من
+      // users.treasurers بس). القفل في lib/erp.ts على كل الطلبات بأي يوزر
+      // The main treasury: no app flow writes to it, except «⬆️ توريد للخزنة الرئيسية» from a rep's box (users.treasurers
+      // only). Enforced in lib/erp.ts on every request, whatever the ERPNext user
+      mainTreasuryAccount: "1110 - الخزينة - AC",
+      // 📥 فودافون كاش / انستاباي اللي المناديب بيستلموه بيدخل «تحت التأكيد - <المحفظة>» الأول (نفس أب المحفظة في دليل الحسابات)،
+      // وبعد ما الإدارة تأكد (users.treasurers) بيتحول للمحفظة نفسها. رقم المحفظة ← حساب تحت التأكيد
+      // Vodafone Cash / InstaPay received by reps goes into «تحت التأكيد - <wallet>» first (same parent as the wallet), and
+      // moves to the wallet itself once confirmed (users.treasurers). Wallet account number → its holding account
+      walletHolding: {
+        "1111": "تحت التأكيد - كاش حمادة شاهين - AC",
+        "1112": "تحت التأكيد - كاش الحاج اشرف - AC",
+        "1113": "تحت التأكيد - كاش كريم عوض - AC",
+        "1119": "تحت التأكيد - كاش زياد عوض - AC",
+        "1120": "تحت التأكيد - كاش يوسف عاطف - AC",
+        "1206": "تحت التأكيد - الاهلي بلاتنيوم - AC",
+      } as Record<string, string>,
       // 💼 بداية النظام: أول يوم نقدي تطبيق المناديب دخل خزنة مندوب (ACC-PAY-2026-11813). اللي كان في الخزنة قبله =
       // "رصيد سابق قبل النظام" في كشف الخزنة
       // The system's start: the first day rep-app cash went into a rep's box (ACC-PAY-2026-11813). Whatever was in the box

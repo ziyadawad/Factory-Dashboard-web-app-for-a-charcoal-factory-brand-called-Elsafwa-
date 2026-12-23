@@ -1,6 +1,6 @@
 "use client";
 
-// 💼 خزن المناديب في الداشبورد: سطر الرصيد على كارت المندوب، «تصفير / استلام نقدية» (التصفير من هنا بس — مفيش طلبات من
+// 💼 خزن المناديب في الداشبورد: سطر الرصيد على كارت المندوب، «⬆️ توريد للخزنة الرئيسية» (ziyad / hamada بس — مفيش طلبات من
 // المندوب)، وقسم «خزن المناديب» في الخزينة الرئيسية. التصفير = Payment Entry واحد Internal Transfer من خزنة المندوب للخزينة
 // الرئيسية (السيرفر بيمنع التكرار). لينكات المشاركة: عرض بس
 // Reps' cash boxes on the dashboard: the balance line on a rep card, «تصفير / استلام نقدية» (settling happens only here —
@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
-import { useCanMoney } from "@/lib/share-context";
+import { useIsTreasurer } from "@/lib/share-context";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import { LedgerSheet, SettleSummary } from "./TreasuryLedger";
@@ -41,8 +41,8 @@ function useSettleLedger(repId: string) {
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
-// التصفير من الدخول الرئيسي بس (لينك المشاركة بيشوف بس) - settling from the main login only (a share link only views)
-export const useCanSettle = () => useCanMoney();
+// ⬆️ التوريد للخزنة الرئيسية: ziyad / hamada بس (والسيرفر بيفحص تاني) - deposits: ziyad / hamada only (the server checks again)
+export const useCanSettle = () => useIsTreasurer();
 
 async function settle(body: Record<string, unknown>): Promise<Settlement> {
   const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -52,7 +52,7 @@ async function settle(body: Record<string, unknown>): Promise<Settlement> {
 }
 
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
-export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void }) {
+export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails, onCash }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void }) {
   return (
     <div
       data-fit-line
@@ -80,6 +80,21 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
           📒 تفاصيل
         </button>
       )}
+      {/* 💰 المعاملات النقدية (يوم / شهر + المحافظ) - the cash panel (day / month + wallets) */}
+      {onCash && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCash();
+          }}
+          title="💰 المعاملات النقدية"
+          aria-label="المعاملات النقدية"
+          className={`${onSettle || onDetails ? "" : "ms-auto "}rounded-full border border-cardBorder px-1.5 text-gray-300 hover:text-white`}
+        >
+          💰
+        </button>
+      )}
       {onSettle && (
         <button
           type="button"
@@ -89,14 +104,14 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
           }}
           className="ms-auto rounded-full border border-statusGreen/50 px-2.5 font-bold text-statusGreen hover:bg-statusGreen/15"
         >
-          تصفير / استلام نقدية
+          ⬆️ توريد للخزنة الرئيسية
         </button>
       )}
     </div>
   );
 }
 
-// ===== تصفير / استلام نقدية (من الداشبورد بس) - a settlement (from the dashboard only) =====
+// ===== ⬆️ توريد للخزنة الرئيسية (ziyad / hamada بس) - a deposit into the main treasury (ziyad / hamada only) =====
 export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repId: string; repName: string; balance: number | null; onClose: () => void; onDone: () => void }) {
   const ledger = useSettleLedger(repId);
   const [details, setDetails] = useState(false);
@@ -125,10 +140,10 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
     }
   };
   return (
-    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="تصفير / استلام نقدية">
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="توريد للخزنة الرئيسية">
       <div className="w-full max-w-[560px] rounded-2xl border border-cardBorder bg-card p-5 flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3">
-          <h2 className="flex-1 text-[22px] font-extrabold text-white">💼 تصفير / استلام نقدية — {toEnglishDigits(repName)}</h2>
+          <h2 className="flex-1 text-[22px] font-extrabold text-white">⬆️ توريد للخزنة الرئيسية — {toEnglishDigits(repName)}</h2>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder bg-background/70 p-2 text-gray-300 hover:text-white">
             <X size={22} />
           </button>
@@ -152,7 +167,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <SettleSummary l={ledger} onDetails={() => setDetails(true)} />
             {details && <RepLedgerSheet repId={repId} repName={repName} range="settle" onClose={() => setDetails(false)} />}
             <label className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3 focus-within:border-brandOrange">
-              <span className="text-[16px] text-gray-400">المبلغ اللي استلمته</span>
+              <span className="text-[16px] text-gray-400">المبلغ</span>
               <input
                 autoFocus
                 value={amount}
@@ -169,7 +184,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <p className="text-[13px] text-gray-500">بيتعمل Payment Entry واحد (Internal Transfer) من خزنة المندوب للخزينة الرئيسية</p>
             {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
             <button type="button" disabled={busy || !(value > 0)} onClick={go} className="rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
-              {busy ? "بيتسجل…" : `✅ استلمت ${value > 0 ? money(value) : ""} ج.م`}
+              {busy ? "بيتسجل…" : `⬆️ ورّد ${value > 0 ? money(value) : ""} ج.م للخزنة الرئيسية`}
             </button>
           </>
         )}
@@ -182,33 +197,30 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
 export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | undefined; error?: unknown }) {
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
   return (
-    <div className="rounded-2xl border border-cardBorder bg-card p-4 flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h3 className="text-[22px] font-extrabold text-white">💼 خزن المناديب</h3>
-        <span className="text-[17px] text-gray-400">
-          نقدية مع المناديب: <b className="font-numbers text-[24px] text-statusGreen">{data ? money(data.totalWithReps) : "—"}</b> ج.م
+    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex items-baseline gap-2 whitespace-nowrap">
+        <h3 className="text-[18px] font-extrabold text-white">💼 خزن المناديب</h3>
+        <span className="text-[15px] text-gray-400">
+          <b className="font-numbers text-[19px] text-statusGreen">{data ? money(data.totalWithReps) : "—"}</b> ج.م
         </span>
       </div>
       {!data ? (
         <p className="text-gray-400">{error ? "مش متاح دلوقتي" : "جاري التحميل…"}</p>
       ) : (
-        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+        // سطر واحد رفيع: 4 شيبس (اسم + رصيد + تفاصيل)، عشان جدول الحركات ياخد أغلب الشاشة
+        // One slim row of 4 chips (name + balance + details), so the movements table gets most of the screen
+        <div className="flex flex-wrap items-center gap-2">
           {data.reps.map((r) => (
             <button
               key={r.repId}
               type="button"
               onClick={() => setOpen({ id: r.repId, name: r.repName })}
-              title="📒 تفاصيل الخزنة بالأيام"
-              className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-start hover:border-statusGreen/60"
+              title={`📒 تفاصيل الخزنة بالأيام — ${r.account ?? r.problem ?? ""}`}
+              className="flex items-center gap-2 rounded-full border border-cardBorder bg-background/60 px-3 py-0.5 whitespace-nowrap leading-[1.7] hover:border-statusGreen/60"
             >
-              <p className="flex items-center gap-2 text-[16px] font-bold text-gray-200">
-                {toEnglishDigits(r.repName)}
-              </p>
-              <p className="font-numbers text-[26px] font-extrabold text-statusGreen">{r.balance === null ? "—" : money(r.balance)}</p>
-              <p className="truncate text-[12px] text-gray-500" title={r.account ?? r.problem ?? ""}>
-                {r.account ?? r.problem}
-              </p>
-              <p className="text-[13px] font-bold text-statusGreen">📒 تفاصيل</p>
+              <span className="text-[15px] font-bold text-gray-200">{toEnglishDigits(r.repName)}</span>
+              <span className="font-numbers text-[18px] font-extrabold text-statusGreen">{r.balance === null ? "—" : money(r.balance)}</span>
+              <span className="text-[13px] font-bold text-statusGreen/80">📒 تفاصيل</span>
             </button>
           ))}
         </div>

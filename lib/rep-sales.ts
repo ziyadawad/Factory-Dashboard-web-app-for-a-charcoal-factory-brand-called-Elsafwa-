@@ -22,6 +22,7 @@ import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
 import { normalizeArabic } from "./arabic";
 import { packetsOf, productOfItem } from "./sales";
+import { holdingAccounts, holdingOf, mainTreasuryAccount, walletOfHolding } from "./wallet-holding";
 import {
   addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
   transferStoreAvailable, unlockTransfer, voidTransfers, type RepTransfer, type TransferMethod,
@@ -634,11 +635,15 @@ async function addressOf(customer: string): Promise<string | null> {
 // كل Mode of Payment شغال وحسابه الافتراضي في الشركة (كاش 10 دقايق) - every enabled Mode of Payment and its company
 // default account (10 min cache)
 type ModeRow = { name: string; default_account: string | null; company: string | null };
-const modesCache = cached<{ modes: ModeRow[]; accounts: Map<string, string> }>(10 * 60_000);
+const modesCache = cached<{ modes: ModeRow[]; accounts: Map<string, string>; holdings: Set<string> }>(10 * 60_000);
+// رقم المحفظة من حسابها، أو من حساب «تحت التأكيد» بتاعها - a wallet's number from its account, or from its holding account
+export const walletNumberOf = (setup: { accounts: Map<string, string> } | null, account: string | null | undefined): string | undefined =>
+  account ? (setup ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined) ?? walletOfHolding(account) ?? undefined : undefined;
+
 export async function paymentSetup() {
   return modesCache("all", async () => {
     const numbers = dashboardConfig.wallets.accounts.map((a) => a.accountNumber);
-    const [modes, accounts] = await Promise.all([
+    const [modes, accounts, holdings] = await Promise.all([
       list<ModeRow>({
         doctype: "Mode of Payment",
         fields: ["name", "`tabMode of Payment Account`.default_account as default_account", "`tabMode of Payment Account`.company as company"],
@@ -649,15 +654,19 @@ export async function paymentSetup() {
         fields: ["name", "account_number"],
         filters: [["company", "=", app.company], ["account_number", "in", numbers]],
       }),
+      // 📥 حسابات «تحت التأكيد» الموجودة فعلا - the holding accounts that really exist
+      holdingAccounts().length
+        ? list<{ name: string }>({ doctype: "Account", fields: ["name"], filters: [["company", "=", app.company], ["name", "in", holdingAccounts()], ["disabled", "=", 0]] })
+        : Promise.resolve([]),
     ]);
-    return { modes, accounts: new Map(accounts.map((a) => [String(a.account_number), a.name])) };
+    return { modes, accounts: new Map(accounts.map((a) => [String(a.account_number), a.name])), holdings: new Set(holdings.map((h) => h.name)) };
   });
 }
 
 // المحافظ والحسابات اللي المندوب يقدر يستلم عليها، وكل واحدة ليه لأ لو فيها مشكلة
 // The wallets / accounts a rep can be paid into, each with why not when something is missing
 export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
-  const { modes, accounts } = await paymentSetup();
+  const { modes, accounts, holdings } = await paymentSetup();
   const enabled = new Set(modes.map((m) => m.name));
   const accountOf = (mode: string) => modes.find((m) => m.name === mode && m.company === app.company)?.default_account ?? null;
   const modeFor = (account: string) => modes.find((m) => m.company === app.company && m.default_account === account)?.name ?? null;
@@ -665,35 +674,44 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
   const cashMode = rep.modeOfPayment || app.modeOfPayment;
   const cashAccount = rep.cashAccount || accountOf(cashMode);
   // 🔒 نقدي المندوب عمره ما يدخل الخزينة الرئيسية (المصنع بس بيستلم فيها) - a rep's cash never goes into the main treasury
-  const mainAccount = accountOf(app.modeOfPayment);
-  const intoMain = !isFactory(rep) && !!cashAccount && cashAccount === mainAccount;
+  // 🔒 ولا حتى المصنع: الخزينة الرئيسية مقفولة على التطبيقات (التوريد بس) - not even the factory: the main treasury is closed to the apps
+  const mainAccount = accountOf(app.modeOfPayment) ?? mainTreasuryAccount();
+  const intoMain = !!cashAccount && (cashAccount === mainAccount || cashAccount === mainTreasuryAccount());
   const cash: RepPayTarget = {
     id: "rep",
     label: cashMode,
     mode: enabled.has(cashMode) ? cashMode : null,
     account: cashAccount,
     problem: intoMain
-      ? MAIN_REFUSED
+      ? isFactory(rep)
+        ? FACTORY_CASH_REFUSED
+        : MAIN_REFUSED
       : !enabled.has(cashMode)
       ? `طريقة الدفع "${cashMode}" مش موجودة أو متقفلة في ERPNext`
       : !cashAccount
         ? `طريقة الدفع "${cashMode}" ملهاش Default Account لشركة ${app.company}`
         : null,
   };
+  // 📥 الفلوس بتدخل «تحت التأكيد - المحفظة» (مش المحفظة) لحد ما الإدارة تأكد - the money goes into the wallet's holding
+  // account (not the wallet) until the office confirms it
   const wallet = (a: (typeof dashboardConfig.wallets.accounts)[number]): RepPayTarget => {
-    const account = accounts.get(a.accountNumber) ?? null;
-    const mode = account ? modeFor(account) : null;
+    const walletAccount = accounts.get(a.accountNumber) ?? null;
+    const mode = walletAccount ? modeFor(walletAccount) : null;
+    const holding = holdingOf(a.accountNumber);
+    const account = holding && holdings.has(holding) ? holding : null;
     return {
       id: a.accountNumber,
       label: a.label,
       numbers: a.vodafoneNumbers ?? [],
       mode,
       account,
-      problem: !account
+      problem: !walletAccount
         ? `الحساب ${a.accountNumber} (${a.label}) مش موجود في ERPNext`
         : !mode
-          ? `مفيش Mode of Payment حسابه الافتراضي "${account}" لشركة ${app.company}`
-          : null,
+          ? `مفيش Mode of Payment حسابه الافتراضي "${walletAccount}" لشركة ${app.company}`
+          : !account
+            ? `حساب «تحت التأكيد» بتاع ${a.label} مش موجود في ERPNext`
+            : null,
     };
   };
   const all = dashboardConfig.wallets.accounts;
@@ -706,13 +724,14 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
 }
 
 export const MAIN_REFUSED = "🔒 خزنة المندوب مش متظبطة: النقدي كان هيدخل الخزينة الرئيسية — مينفعش. كلّم الإدارة";
+export const FACTORY_CASH_REFUSED = "🔒 النقدي مش بيتسجل من التطبيق على الخزينة الرئيسية — سجّله فودافون كاش / انستاباي / آجل، أو من ERPNext";
 // آخر حماية قبل أي Payment Entry: نقدي مندوب ← الخزينة الرئيسية = مرفوض (المصنع بس). المحافظ وانستاباي ليهم حساباتهم
 // The last check before any Payment Entry: a rep's money into the main treasury = refused (the factory only)
 export async function assertNotMainTreasury(rep: RepConfig, account: string | null | undefined): Promise<void> {
-  if (isFactory(rep) || !account) return;
+  if (!account) return;
   const { modes } = await paymentSetup();
   const main = modes.find((m) => m.name === app.modeOfPayment && m.company === app.company)?.default_account ?? null;
-  if (main && account === main) throw new RepError(MAIN_REFUSED, 400);
+  if ((main && account === main) || account === mainTreasuryAccount()) throw new RepError(isFactory(rep) ? FACTORY_CASH_REFUSED : MAIN_REFUSED, 400);
 }
 
 export const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
@@ -1097,7 +1116,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   // اسم المحفظة زي صفحة المحافظ لو الحساب واحد منها - the wallet label (as on the wallets page) when the account is one
   const setup = payments.length ? await paymentSetup().catch(() => null) : null;
   const labelOf = (account: string | null) => {
-    const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
+    const number = walletNumberOf(setup, account);
     const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
     return w ? `${w.kind === "bank" ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${w.label}` : null;
   };
@@ -1141,12 +1160,12 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     paymentMethod: paymentMethod || null,
     // أرقام فودافون كاش للمحافظ اللي اتدفع عليها - the Vodafone Cash numbers of the wallets paid into
     paymentNumbers: payments.flatMap((p) => {
-      const number = setup && p.paid_to ? Array.from(setup.accounts).find(([, n]) => n === p.paid_to)?.[0] : undefined;
+      const number = walletNumberOf(setup, p.paid_to);
       return dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [];
     }),
     // كل جزء لوحده (لو اتدفعت على أكتر من جزء) - every part on its own (when paid in several parts)
     payments: payments.map((p) => {
-      const number = setup && p.paid_to ? Array.from(setup.accounts).find(([, n]) => n === p.paid_to)?.[0] : undefined;
+      const number = walletNumberOf(setup, p.paid_to);
       return {
         text: viaTransfer(p.remarks) + [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "),
         amount: money(num(p.amount)),
@@ -1315,7 +1334,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const packetItems = productOfItem();
   for (const l of lines) if (packetItems.has(l.item_code)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
   const labelOf = (account: string | null, mode: string | null) => {
-    const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
+    const number = walletNumberOf(setup, account);
     const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
     return w ? `${w.kind === "bank" ? METHOD_LABEL.instapay : METHOD_LABEL.vodafone} — ${w.label}` : mode ? METHOD_LABEL.cash : "دفعة";
   };

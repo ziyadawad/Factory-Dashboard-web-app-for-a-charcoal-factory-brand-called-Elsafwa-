@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cairoToday } from "./cairo-day";
+import { mainTreasuryAccount } from "./wallet-holding";
 import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
 // اتصال ERPNext - ERPNext connection
 // السيرفر بس: المفاتيح بتتقري من process.env (من غير NEXT_PUBLIC_) فعمرها ما بتوصل للمتصفح
@@ -271,7 +272,9 @@ export async function erpCreateVanTransfer(rules: VanTransferRules, doc: Record<
 // reference_no (so a retry is found before it repeats). It never cancels / edits / deletes anything
 const internalChecked = new Set<string>(); // من erpInternalTransfer بس - through erpInternalTransfer only
 let internalAccounts: string[] = [];
-export const INTERNAL_KEY = /^(settle|fix|paychg)-[A-Za-z0-9-]{4,80}$/;
+// settle = ⬆️ توريد للخزنة الرئيسية، paychg = تغيير طريقة دفع، wconf = 📥 تأكيد فلوس محفظة (تحت التأكيد ← المحفظة)
+// settle = a deposit into the main treasury, paychg = a payment-method change, wconf = a wallet receipt confirmed (holding → wallet)
+export const INTERNAL_KEY = /^(settle|paychg|wconf)-[A-Za-z0-9-]{4,80}$/;
 function internalProblem(body: Record<string, unknown>): string | null {
   if (body.amended_from || body.name) return "amend / اسم ممنوع";
   if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
@@ -331,6 +334,17 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const doctype = String(body.doctype ?? res?.[1] ?? "");
   const isTxn = TRANSACTION_DOCTYPES.includes(doctype) || TRANSACTION_DOCTYPES.includes(res?.[1] ?? "");
   if (body.amended_from) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
+  // 🔒 الخزينة الرئيسية: مفيش أي مستند من التطبيقات يلمسها، غير «⬆️ توريد» (Internal Transfer من خزنة مندوب ليها، مفتاحه
+  // settle-…، من erpInternalTransfer بيوزر الداشبورد بس — والـ API بيسمح بيه لـ users.treasurers بس)
+  // The main treasury: no app document may touch it, except a deposit (an Internal Transfer from a rep's box into it, key
+  // settle-…, through erpInternalTransfer as the dashboard user only — and the API allows it to users.treasurers only)
+  if (method === "POST" && (doctype === "Payment Entry" || doctype === "Journal Entry" || res?.[1] === "Payment Entry" || res?.[1] === "Journal Entry")) {
+    const main = mainTreasuryAccount();
+    const lines = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]).map((a) => String(a.account ?? "")) : [];
+    const touches = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(main);
+    const deposit = !salesUser && body.payment_type === "Internal Transfer" && body.paid_to === main && body.paid_from !== main && /^settle-/.test(String(body.reference_no ?? "")) && internalChecked.has(String(body.reference_no ?? ""));
+    if (touches && !deposit) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
+  }
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
   if (method === "POST" && res?.[2] && isTxn) throw new ErpWriteBlocked(`🔒 ${doctype} موجود ممنوع يتلمس`);

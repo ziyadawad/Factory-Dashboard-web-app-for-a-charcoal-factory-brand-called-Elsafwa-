@@ -51,7 +51,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     views: [],
     treasury: false,
     sections: ["wallets"],
-    apis: ["/api/account/details?wallet"], // حسابات المحافظ بس - wallet accounts only
+    apis: ["/api/account/details?wallet", "/api/wallets/receipts"], // حسابات المحافظ بس + 📥 دخول من المناديب - wallet accounts only + rep receipts
   },
   debtors: { title: "المدينون المتنوعون", tiles: ["debtors"], pages: [], routes: [], views: ["debtors"], treasury: false, sections: [], apis: ["/api/debtors"] },
   charity: { title: "الصدقات", tiles: ["charity"], pages: ["charity"], routes: [], views: [], treasury: false, sections: ["charity"], apis: ["/api/charity/details"] },
@@ -81,6 +81,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       "/api/sales/day-report",
       "/api/sales/treasuries",
       "/api/sales/treasuries/ledger",
+      "/api/wallets/receipts",
       "/api/sales/receipt",
       "/api/sales/transfers/*",
       "/api/sales/collections",
@@ -129,7 +130,8 @@ const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete", "/api/sales/
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money
 export const MONEY_ACTIONS: { path: string; methods: string[]; label: string }[] = [
-  { path: "/api/sales/treasuries/settle", methods: ["POST"], label: "تصفير / استلام نقدية من خزنة مندوب" },
+  { path: "/api/sales/treasuries/settle", methods: ["POST"], label: "⬆️ توريد للخزنة الرئيسية من خزنة مندوب" },
+  { path: "/api/wallets/receipts", methods: ["POST"], label: "📥 تأكيد فلوس محفظة من المناديب" },
   { path: "/api/sales/invoice-payments", methods: ["POST"], label: "تغيير طريقة الدفع" },
   { path: "/api/sales/invoice-edits", methods: ["POST"], label: "تعديل فاتورة (خصم / مرتجع / آجل / دفعة)" },
   { path: "/api/sales/collection-edits", methods: ["POST"], label: "تعديل تحصيل (طريقة الدفع / المبلغ / خصم تسوية)" },

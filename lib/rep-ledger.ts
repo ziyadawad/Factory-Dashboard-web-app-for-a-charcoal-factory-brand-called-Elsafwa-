@@ -67,7 +67,8 @@ type Pe = { name: string; payment_type: string; reference_no: string | null; par
 
 export const LEDGER_RANGES: LedgerRange[] = ["today", "yesterday", "week", "month", "settle"];
 
-export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepLedger> {
+// custom: يوم معيّن أو شهر معيّن (💰 المعاملات النقدية) - a given day or month (the cash panel)
+export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { from: string; to: string } | null): Promise<RepLedger> {
   const range: LedgerRange = LEDGER_RANGES.includes(rangeRaw as LedgerRange) ? (rangeRaw as LedgerRange) : "today";
   const { main, reps } = await treasuryAccounts();
   const box = reps.find((r) => r.repId === rep.id);
@@ -86,7 +87,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
   });
   const lastSettlement = last ? { date: String(last.posting_date).slice(0, 10), amount: r2(num(last.paid_amount)), pe: last.name } : null;
   // أيام القاهرة من نفس الـ helper بتاع كل الفلاتر (lib/cairo-day) - Cairo days from the shared helper
-  const period = range === "settle" ? { from: lastSettlement?.date ?? start, to: today } : dayRange(range, { today });
+  const period = custom ? { from: custom.from, to: custom.to > today ? today : custom.to } : range === "settle" ? { from: lastSettlement?.date ?? start, to: today } : dayRange(range, { today });
   const { from, to } = period;
 
   // ✏️ تصحيحات الفواتير بتتحسب على يوم الفاتورة: بنجيب لحد النهارده عشان تصحيح اتسجل بعد الفترة على فاتورة جواها يبان

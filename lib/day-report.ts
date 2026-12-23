@@ -13,7 +13,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
 import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonLabels, repDetails } from "./sales";
-import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK } from "./rep-sales";
+import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK, walletNumberOf } from "./rep-sales";
 import { collectionStoreAvailable } from "./rep-collections";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { adjustments, applyToCredit, editsOfInvoices, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
@@ -50,7 +50,7 @@ type Pay = { kind: Kind; wallet: string | null; amount: number };
 type Setup = Awaited<ReturnType<typeof paymentSetup>> | null;
 // من حساب الـ Payment Entry (نفس قاعدة تطبيق المناديب) - from the PE's account (the rep app's rule)
 function methodOf(setup: Setup, account: string | null, mode: string | null): { kind: Kind; wallet: string | null } {
-  const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
+  const number = walletNumberOf(setup, account);
   const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
   if (w) return { kind: w.kind === "bank" ? "instapay" : "vodafone", wallet: w.label };
   return mode ? { kind: "cash", wallet: null } : { kind: "other", wallet: null };
