@@ -1,11 +1,10 @@
 "use client";
 
-// 💼 خزنتي (تطبيق المناديب): رصيد خزنته لايف من ERPNext، حركات النهارده (بيع نقدي / تحصيل نقدي / تصفير)، آخر تصفير،
-// و«📤 طلب تصفير الخزنة» (طلب مفتوح واحد بس، والمبلغ اللي سلّمه فعلا). مفيش كتابة في ERPNext من هنا: الإدارة بتأكد
-// My box (the reps' app): his box's live balance from ERPNext, today's movements (cash sales / cash collections /
-// settlements), the last settlement, and «📤 طلب تصفير الخزنة» (one open request, the amount he actually handed over).
-// No ERPNext write from here: the office confirms
-import { useCallback, useEffect, useRef, useState } from "react";
+// 💼 خزنتي (تطبيق المناديب) — عرض بس: رصيد خزنته لايف من ERPNext، حركات النهارده (بيع نقدي / تحصيل نقدي / تصفير)،
+// آخر تصفير، وتفاصيل الخزنة بالأيام. التصفير من الداشبورد بس (الإدارة)
+// My box (the reps' app) — information only: his box's live balance from ERPNext, today's movements (cash sales / cash
+// collections / settlements), the last settlement, and the ledger by day. Settling is done from the dashboard only
+import { useCallback, useEffect, useState } from "react";
 import type { RepTreasury } from "@/lib/rep-treasury";
 import { formatTime12 } from "@/lib/format";
 import { money, repFetch, RepFetchError } from "./api";
@@ -14,14 +13,6 @@ import type { RepLedger } from "@/lib/rep-ledger";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
 const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", change: "✏️ تغيير طريقة دفع", edit: "✏️ تعديل فاتورة (آجل)", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
-const STATUS: Record<string, [string, string]> = {
-  pending: ["⏳ مستني تأكيد", "text-statusAmber border-statusAmber/50 bg-statusAmber/10"],
-  approving: ["⏳ مستني تأكيد", "text-statusAmber border-statusAmber/50 bg-statusAmber/10"],
-  approved: ["✅ اتأكد", "text-statusGreen border-statusGreen/50 bg-statusGreen/10"],
-  rejected: ["❌ اترفض", "text-statusRed border-statusRed/50 bg-statusRed/10"],
-  failed: ["❌ اترفض", "text-statusRed border-statusRed/50 bg-statusRed/10"],
-};
-const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
 const dmy = (d: string) => d.split("-").reverse().join("-");
 
 // الرصيد للهيدر وللكارت (طلب واحد) - the balance for the header and the card (one request)
@@ -52,13 +43,6 @@ export function useRepTreasury(enabled: boolean) {
 }
 
 export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | null; error: string | null; onReload: () => void }) {
-  const [form, setForm] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [key, setKey] = useState(newKey);
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false); // ضغطتين ورا بعض = طلب واحد - two quick taps = one request
-  const [msg, setMsg] = useState<string | null>(null);
   const [movesOpen, setMovesOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false); // 📒 الكشف بالأيام - the ledger by day
 
@@ -77,30 +61,6 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
   if (!data.available) return <div className={`${card} text-[15px] text-statusAmber`}>💼 خزنتي — {data.problem ?? "مش متظبطة"}</div>;
 
   const balance = data.balance ?? 0;
-  const open = data.request && (data.request.status === "pending" || data.request.status === "approving") ? data.request : null;
-  const typed = Number(amount || balance);
-  const send = async () => {
-    if (lock.current) return;
-    if (!(typed > 0)) return setMsg("اكتب مبلغ أكبر من صفر");
-    lock.current = true;
-    setBusy(true);
-    setMsg(null);
-    try {
-      await repFetch("/api/rep/treasury", { json: { key, amount: typed, note }, timeoutMs: 20_000 });
-      setForm(false);
-      setAmount("");
-      setNote("");
-      setKey(newKey());
-      onReload();
-    } catch (e) {
-      setMsg(e instanceof RepFetchError && e.status > 0 ? e.message : "مفيش نت — جرب تاني (مش هيتبعت مرتين)");
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
-  const status = data.request ? STATUS[data.request.status] : null;
-
   return (
     <div className={`${card} flex flex-col gap-3 border-statusGreen/30`}>
       <div className="flex items-center gap-2">
@@ -165,46 +125,6 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
       </button>
       {ledgerOpen && (
         <LedgerSheet title="كشف خزنتي" onClose={() => setLedgerOpen(false)} load={(r) => repFetch<RepLedger>(`/api/rep/treasury/ledger?range=${r}`, { timeoutMs: 25_000 })} />
-      )}
-      {data.request && status && (
-        <div className={`rounded-xl border px-3 py-2 text-[14px] ${status[1]}`}>
-          <p className="font-extrabold">
-            طلب التصفير: {status[0]} · <span className="font-numbers">{money(data.request.amount ?? data.request.requested)}</span> ج.م
-          </p>
-          {data.request.rejectReason && <p className="text-gray-300">السبب: {data.request.rejectReason}</p>}
-        </div>
-      )}
-      {open ? null : !form ? (
-        <button type="button" onClick={() => (setForm(true), setMsg(null))} disabled={balance <= 0} className="h-12 rounded-xl bg-brandOrange text-[17px] font-extrabold text-white disabled:opacity-40">
-          📤 طلب تصفير الخزنة
-        </button>
-      ) : (
-        <div className="flex flex-col gap-2 rounded-xl border border-brandOrange/50 bg-brandOrange/5 p-3">
-          <p className="text-[14px] font-bold text-gray-300">المبلغ اللي سلّمته فعلا (الافتراضي = كل الرصيد)</p>
-          <label className="flex h-12 items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3 focus-within:border-brandOrange">
-            <input
-              value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^\d.]/g, "").slice(0, 9))}
-              inputMode="decimal"
-              placeholder={String(balance)}
-              dir="ltr"
-              aria-label="المبلغ"
-              className="min-w-0 flex-1 bg-transparent font-numbers text-[22px] font-extrabold text-white outline-none"
-            />
-            <span className="text-gray-400">ج.م</span>
-          </label>
-          {amount && Math.abs(typed - balance) > 0.009 && <p className="text-[13px] font-bold text-statusAmber">⚠ المبلغ مختلف عن الرصيد ({money(balance)})</p>}
-          <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} placeholder="ملاحظة (اختياري)" className="h-11 rounded-xl border border-cardBorder bg-background/60 px-3 text-[15px] text-white outline-none focus:border-brandOrange" />
-          {msg && <p className="text-[14px] font-bold text-statusRed">{msg}</p>}
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={send} disabled={busy} className="h-12 rounded-xl bg-brandOrange text-[16px] font-extrabold text-white disabled:opacity-50">
-              {busy ? "بيتبعت…" : `📤 ابعت ${money(typed)}`}
-            </button>
-            <button type="button" onClick={() => setForm(false)} disabled={busy} className="h-12 rounded-xl border border-cardBorder text-[16px] font-bold text-gray-300">
-              إلغاء
-            </button>
-          </div>
-        </div>
       )}
     </div>
   );

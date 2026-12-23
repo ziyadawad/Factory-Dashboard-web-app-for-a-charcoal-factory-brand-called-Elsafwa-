@@ -6,7 +6,7 @@ import { treasuryOverview } from "@/lib/rep-treasury";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-// 💼 خزن المناديب (قراية بس): الأرصدة لايف + طلبات التصفير. لينك "sales" / الخزنة يشوف بس - read only; share links view only
+// 💼 خزن المناديب (قراية بس): الأرصدة لايف + آخر عمليات التصفير. لينك "sales" / الخزنة يشوف بس - read only; share links view only
 export async function GET(request: NextRequest) {
   const denied = viewerAuthError(request);
   if (denied) return denied;

@@ -22,7 +22,7 @@ import VanLoadPanel from "./VanLoadPanel";
 import CollectionsPanel, { type CollectionsData } from "./CollectionsPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
-import { RepLedgerSheet, SettleSheet, SettlementsChip, SettlementsPanel, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
+import { RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const jsonFetcher = async (url: string) => {
@@ -250,12 +250,12 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; pending: boolean }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}|${treasury?.balance ?? ""}|${treasury?.pending ?? ""}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}|${treasury?.balance ?? ""}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
@@ -333,7 +333,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
-          {treasury && <TreasuryBox balance={treasury.balance} pending={treasury.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
+          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
         </div>
       ) : (
         <>
@@ -410,7 +410,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
 
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
           {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
-          {treasury && <TreasuryBox balance={treasury.balance} pending={treasury.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
+          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
           <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
@@ -448,7 +448,6 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [commissionFor, setCommissionFor] = useState<string | null>(null);
   // 💼 خزن المناديب: لستة طلبات التصفير، وتصفير مندوب من غير طلب - the settlement requests list, and settling a rep without a request
-  const [settlementsOpen, setSettlementsOpen] = useState(false);
   const [settleFor, setSettleFor] = useState<string | null>(null);
   const [ledgerFor, setLedgerFor] = useState<string | null>(null); // 📒 كشف خزنة مندوب - a rep's cash ledger
   const canSettle = useCanSettle();
@@ -464,14 +463,13 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setVanFor(null);
     setAddonsOpen(false);
     setCommissionFor(null);
-    setSettlementsOpen(false);
     setSettleFor(null);
     setLedgerFor(null);
   });
   const treasuries = usePolling<TreasuriesData>("/api/sales/treasuries", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const treasuryOf = (repId: string | undefined) => {
     const t = repId ? treasuries.data?.reps.find((r) => r.repId === repId) : undefined;
-    return t && (t.account || t.balance !== null) ? { balance: t.balance, pending: !!t.pending } : undefined;
+    return t && (t.account || t.balance !== null) ? { balance: t.balance } : undefined;
   };
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
@@ -482,8 +480,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
-    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null || settlementsOpen || settleFor !== null || ledgerFor !== null),
-    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, settlementsOpen, settleFor, ledgerFor, onDetailsChange]
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, settleFor, ledgerFor, onDetailsChange]
   );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
@@ -505,7 +503,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
   const { ref: stripRef, level: strip } = useFitLevel(
     7,
-    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}|${treasuries.data?.pending ?? ""}`,
+    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}`,
     noSideOverflow
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
@@ -573,7 +571,6 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         {addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
-        {treasuries.data && <SettlementsChip count={treasuries.data.pending} onClick={() => setSettlementsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
         {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
         {factory && (
           <button
@@ -644,7 +641,6 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       )}
       {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
       {ledgerFor && <RepLedgerSheet repId={ledgerFor} repName={dashboardConfig.sales.reps.find((r) => r.id === ledgerFor)?.name ?? ledgerFor} onClose={() => setLedgerFor(null)} />}
-      {settlementsOpen && <SettlementsPanel data={treasuries.data} onClose={() => setSettlementsOpen(false)} onChanged={() => treasuries.mutate()} />}
       {settleFor && (
         <SettleSheet
           repId={settleFor}
