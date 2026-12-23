@@ -16,6 +16,7 @@ import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
 import CollectionsPanel from "./CollectionsPanel";
+import { DayReportModal } from "./DayReport";
 
 // ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
 function useTransferLeft(): Map<string, number> {
@@ -323,6 +324,8 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [openDay, setOpenDay] = useState<string | null>(restore?.openDay ?? null);
   const [tab, setTab] = useState<"days" | "debt">(restore?.tab ?? initialTab ?? "days");
   const [collectionsOpen, setCollectionsOpen] = useState(false);
+  // 🖨️ تقرير اليوم المفتوح (YYYY-MM-DD) - the open daily report
+  const [reportDay, setReportDay] = useState<string | null>(null);
   const pick = useCallback((next: string) => {
     setView(next);
     setOpenDay(null);
@@ -370,7 +373,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [invoice, setInvoice] = useState<RepInvoice | null>(restore?.invoice ?? null);
   const invoiceOpen = useRef(false);
   // 💵 لوحة التحصيلات مفتوحة = زي الفاتورة: Esc / الدقيقة بيقفلوها هي بس - the collections sheet open = like an invoice
-  invoiceOpen.current = invoice !== null || collectionsOpen;
+  invoiceOpen.current = invoice !== null || collectionsOpen || reportDay !== null;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
   // 🖨️ إعادة طباعة فاتورة المندوب (نفس فاتورة التطبيق، "نسخة") - reprint the rep's receipt (same as the app, "نسخة")
   const [copy, setCopy] = useState<RepReceipt | null>(null);
@@ -668,6 +671,20 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
               )}
             </button>
           ))}
+          {/* 🖨️ تقرير أي يوم (حتى يوم مفيهوش بيع: تحصيلات / تحميل بس) - a report of any day (even one with no sales) */}
+          {!yearView && (
+            <button
+              type="button"
+              onClick={() => {
+                const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+                setReportDay(data?.days[0]?.date ?? (shownMonth && !today.startsWith(shownMonth) ? `${shownMonth}-01` : today));
+              }}
+              title="تقرير أي يوم — صورة أو PDF"
+              className="ms-auto mb-1 rounded-lg border border-cardBorder bg-background/70 px-3 text-[15px] font-bold leading-[1.9] text-gray-300 whitespace-nowrap hover:border-brandOrange/70 hover:text-brandOrange"
+            >
+              🖨️ تقرير يوم
+            </button>
+          )}
         </div>
 
         {/* الجدول (بيعمل scroll جوه اللوحة) - the table (scrolls inside the panel) */}
@@ -772,7 +789,23 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         <Cell value={day.amount} money discount={day.discount} />
                         <Cell value={day.customers} />
                         <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0">
-                          <DayEntered invoices={day.invoices} date={day.date} />
+                          <div className="flex items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <DayEntered invoices={day.invoices} date={day.date} />
+                            </div>
+                            {/* 🖨️ تقرير اليوم (صفحة واحدة PNG / PDF) - the daily report (one page, PNG / PDF) */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setReportDay(day.date);
+                              }}
+                              title="تقرير اليوم — صورة أو PDF"
+                              className="shrink-0 rounded-lg border border-cardBorder bg-background/70 px-2 text-[14px] font-bold leading-[1.9] text-gray-200 whitespace-nowrap hover:border-brandOrange/70 hover:text-brandOrange"
+                            >
+                              🖨️ تقرير اليوم
+                            </button>
+                          </div>
                         </td>
                       </tr>
                       {open && <DayCustomers invoices={day.invoices} onOpenInvoice={openInvoice} />}
@@ -851,6 +884,15 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
           <div className="fixed inset-0 below-hdr z-[60]" onClick={(e) => e.stopPropagation()}>
             <ReceiptSheet receipt={copy} autoPrint={false} onClose={() => setCopy(null)} onSettings={() => setCopy(null)} />
           </div>
+        )}
+        {reportDay && (
+          <DayReportModal
+            rep={rep.name}
+            date={reportDay}
+            minDate={`${Number((currentMonth || reportDay).slice(0, 4)) - 1}-01-01`}
+            maxDate={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })}
+            onClose={() => setReportDay(null)}
+          />
         )}
         {collectionsOpen && repId && (
           <div onClick={(e) => e.stopPropagation()}>

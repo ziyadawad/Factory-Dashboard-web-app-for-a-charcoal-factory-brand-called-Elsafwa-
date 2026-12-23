@@ -53,6 +53,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/dashboard",
       "/api/sales/reps",
       "/api/sales/rep",
+      "/api/sales/day-report",
       "/api/sales/receipt",
       "/api/sales/transfers",
       "/api/sales/collections", // 💵 التحصيلات (قراية بس: GET بس) - collections (read only: GET only)

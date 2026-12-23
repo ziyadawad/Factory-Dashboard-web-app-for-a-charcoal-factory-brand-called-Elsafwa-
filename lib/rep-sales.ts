@@ -633,7 +633,7 @@ async function addressOf(customer: string): Promise<string | null> {
 // default account (10 min cache)
 type ModeRow = { name: string; default_account: string | null; company: string | null };
 const modesCache = cached<{ modes: ModeRow[]; accounts: Map<string, string> }>(10 * 60_000);
-async function paymentSetup() {
+export async function paymentSetup() {
   return modesCache("all", async () => {
     const numbers = dashboardConfig.wallets.accounts.map((a) => a.accountNumber);
     const [modes, accounts] = await Promise.all([
@@ -698,9 +698,9 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
   return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay };
 }
 
-const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
+export const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
 // علامة Payment Entry اتعملت من تأكيد تحويل آجل (approveTransfer) - the marker of a PE made by confirming a later transfer
-const TRANSFER_MARK = /\[rep-transfer:\d+:\d+\]/;
+export const TRANSFER_MARK = /\[rep-transfer:\d+:\d+\]/;
 
 // المحفظة / الحساب اللي اتختار، ولو فيه مشكلة رسالة واضحة باسمه - the chosen target, or a clear error naming it
 async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unknown): Promise<{ method: RepPayMethod; target: RepPayTarget }> {
@@ -1849,7 +1849,7 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
 }
 
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
-function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null): RepCollectionRow {
+export function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null): RepCollectionRow {
   const { date, time } = cairoParts(c.createdAt);
   const parts = c.parts.map((p) => ({ method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null }));
   const posted = money(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0));

@@ -1011,7 +1011,7 @@ function repMonths(warehouse: string, today: string): Promise<string[]> {
 
 // + 🏭 المصنع (كل بيع مش من عربية مندوب) عشان لوحة التفاصيل وبروفايل التطبيق — مش جوه sales.reps فمش بيدخل في أرقام المناديب
 // + the factory (every sale not from a rep's van) for the details panel and the app profile — never in the reps' numbers
-const findRep = (warehouseOrName: string) =>
+export const findRep = (warehouseOrName: string) =>
   [...sales.reps, sales.factory].find((r) => r.warehouse === warehouseOrName || r.name === warehouseOrName || r.van === warehouseOrName);
 
 // 🏭 مبيعات المصنع في الشهر (كل فاتورة مش من عربية مندوب، نفس حساب لوحة المندوب) - null = ERPNext مردش
