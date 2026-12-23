@@ -108,6 +108,9 @@ const SCHEMA = [
      decided_at timestamptz)`,
   `CREATE INDEX IF NOT EXISTS rep_treasury_settlements_rep ON rep_treasury_settlements (rep_id, created_at DESC)`,
   // طلب مفتوح واحد بس لكل مندوب - one open request per rep only
+  // قفل 60 ثانية وقت التسجيل: طلبين في نفس اللحظة عمرهم ما يعملوا تحويلين - a 60 s lease while posting: two
+  // simultaneous requests never post twice
+  `ALTER TABLE rep_treasury_settlements ADD COLUMN IF NOT EXISTS locked_until timestamptz`,
   `CREATE UNIQUE INDEX IF NOT EXISTS rep_treasury_one_open ON rep_treasury_settlements (rep_id) WHERE kind = 'request' AND status IN ('pending', 'approving')`,
 ];
 let client: NeonQueryFunction<false, false> | null = null;
@@ -203,11 +206,13 @@ async function peByKey(key: string): Promise<string | null> {
   const rows = await list<{ name: string }>({ doctype: "Payment Entry", filters: [["reference_no", "=", key], ["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"]], fields: ["name"], limit_page_length: 1 });
   return rows[0]?.name ?? null;
 }
-async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string }): Promise<string> {
+// allowed = الحسابات المسموحة (افتراضي: الخزينة الرئيسية + خزن المناديب؛ تغيير طريقة الدفع بيزود المحافظ)
+// allowed = the permitted accounts (default: the main treasury + the reps' boxes; a payment-method change adds the wallets)
+export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[] }): Promise<string> {
   const found = await peByKey(p.key);
   if (found) return found;
   const { main, reps } = await treasuryAccounts();
-  const allowed = [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
+  const allowed = p.allowed ?? [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
   const today = erpToday();
   const currency = (await list<{ name: string; account_currency: string }>({ doctype: "Account", filters: [["name", "in", [p.from, p.to]]], fields: ["name", "account_currency"] })).reduce(
     (m, a) => m.set(a.name, a.account_currency),
@@ -245,7 +250,7 @@ async function execute(row: Settlement, amount: number, by: string, remarks: str
   try {
     const pe = await postTransfer({ key, from: row.fromAccount, to: row.toAccount, mode, amount, remarks });
     const rows = (await sql.query(
-      `UPDATE rep_treasury_settlements SET status = 'approved', amount = $2, pe = $3, decided_by = $4, decided_at = now(), error = NULL WHERE id = $1 RETURNING *`,
+      `UPDATE rep_treasury_settlements SET status = 'approved', amount = $2, pe = $3, decided_by = $4, decided_at = now(), error = NULL, locked_until = NULL WHERE id = $1 RETURNING *`,
       [row.id, amount, pe, by]
     )) as Record<string, unknown>[];
     return toSettlement(rows[0]);
@@ -253,7 +258,7 @@ async function execute(row: Settlement, amount: number, by: string, remarks: str
     const message = error instanceof Error ? error.message : String(error);
     const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
     // مفيش رد: يفضل مقفول (approving) عشان محدش يعمله تاني لحد ما يتشاف - no answer: stays locked until looked up
-    await sql.query(`UPDATE rep_treasury_settlements SET status = $2, error = $3 WHERE id = $1`, [row.id, unknown ? "approving" : row.kind === "request" ? "pending" : "failed", message.slice(0, 500)]);
+    await sql.query(`UPDATE rep_treasury_settlements SET status = $2, error = $3, locked_until = NULL WHERE id = $1`, [row.id, unknown ? "approving" : row.kind === "request" ? "pending" : "failed", message.slice(0, 500)]);
     throw new RepError(unknown ? "ERPNext مردش — اضغط تأكيد تاني (مش هيتعمل مرتين)" : `التحويل ما اتعملش: ${message}`, unknown ? 503 : 502);
   }
 }
@@ -264,7 +269,7 @@ const cairoDate = () => erpToday();
 export interface TreasuryMove {
   pe: string;
   time: string; // HH:mm
-  kind: "sale" | "collection" | "settlement" | "in" | "out";
+  kind: "sale" | "collection" | "settlement" | "change" | "in" | "out"; // change = ✏️ تغيير طريقة دفع من الإدارة - an admin payment-method change
   party: string;
   amount: number; // موجب = دخل الخزنة، سالب = خرج - positive = in, negative = out
 }
@@ -304,7 +309,8 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   const t = { ...empty };
   for (const p of ins) {
     const amount = r2(num(p.paid_amount));
-    const kind: TreasuryMove["kind"] = p.payment_type === "Receive" ? (/^COL-/.test(String(p.reference_no ?? "")) ? "collection" : "sale") : "in";
+    const kind: TreasuryMove["kind"] =
+      p.payment_type === "Receive" ? (/^COL-/.test(String(p.reference_no ?? "")) ? "collection" : "sale") : /^paychg-/.test(String(p.reference_no ?? "")) ? "change" : "in";
     moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? (p.payment_type === "Internal Transfer" ? p.paid_from : "")), amount });
     if (kind === "sale") t.sales += amount;
     else if (kind === "collection") t.collections += amount;
@@ -312,7 +318,8 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   }
   for (const p of outs) {
     const amount = r2(num(p.paid_amount));
-    const kind: TreasuryMove["kind"] = p.payment_type === "Internal Transfer" && p.paid_to === main.account ? "settlement" : "out";
+    const kind: TreasuryMove["kind"] =
+      p.payment_type === "Internal Transfer" && /^paychg-/.test(String(p.reference_no ?? "")) ? "change" : p.payment_type === "Internal Transfer" && p.paid_to === main.account ? "settlement" : "out";
     moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? p.paid_to ?? ""), amount: -amount });
     if (kind === "settlement") t.settlements += amount;
     else t.other -= amount;
@@ -400,11 +407,12 @@ export async function confirmSettlement(idRaw: unknown, by: string): Promise<Set
   const id = Number(idRaw);
   if (!Number.isInteger(id) || id <= 0) throw new RepError("الطلب مش موجود", 404);
   const sql = await db();
-  const locked = (await sql.query(`UPDATE rep_treasury_settlements SET status = 'approving', error = NULL WHERE id = $1 AND kind = 'request' AND status IN ('pending', 'approving') RETURNING *`, [id])) as Record<string, unknown>[];
+  const locked = (await sql.query(`UPDATE rep_treasury_settlements SET status = 'approving', error = NULL, locked_until = now() + interval '60 seconds' WHERE id = $1 AND kind = 'request' AND status IN ('pending', 'approving') AND (locked_until IS NULL OR locked_until < now()) RETURNING *`, [id])) as Record<string, unknown>[];
   if (!locked[0]) {
     const row = await byId(id);
     if (!row) throw new RepError("الطلب مش موجود", 404);
     if (row.status === "approved") return row; // الضغطة التانية - the second click
+    if (row.status === "approving") throw new RepError("بيتسجل دلوقتي — استنى ثواني وافتح الطلبات تاني", 409);
     throw new RepError(row.status === "rejected" ? "الطلب ده اترفض" : "الطلب ده اتقفل", 409);
   }
   const row = toSettlement(locked[0]);
@@ -436,8 +444,11 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
   const again = await byKey(key);
   if (again) {
     if (again.status === "approved" || again.status === "failed") return again;
-    // approving من محاولة مردتش: نكمّلها (بتدوّر بالمفتاح الأول) - approving from an unanswered try: finish it (looks the key up first)
-    return execute(again, again.requested, by, settleRemarks(again.repName), rep.modeOfPayment || app.modeOfPayment);
+    // approving من محاولة مردتش: نكمّلها (بتدوّر بالمفتاح الأول)، بس لو محدش شغال عليها دلوقتي
+    // approving from an unanswered try: finish it (looks the key up first), only when nobody is posting it right now
+    const claimed = (await sql.query(`UPDATE rep_treasury_settlements SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'approving' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`, [again.id])) as Record<string, unknown>[];
+    if (!claimed[0]) return (await byKey(key))!;
+    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName), rep.modeOfPayment || app.modeOfPayment);
   }
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
@@ -446,8 +457,8 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
   const balance = (await accountBalances([mine.account])).get(mine.account) ?? 0;
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
   const rows = (await sql.query(
-    `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by)
-     VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (key) DO NOTHING RETURNING *`,
+    `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by, locked_until)
+     VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '60 seconds') ON CONFLICT (key) DO NOTHING RETURNING *`,
     [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by]
   )) as Record<string, unknown>[];
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click

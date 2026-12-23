@@ -260,7 +260,7 @@ export async function erpCreateVanTransfer(rules: VanTransferRules, doc: Record<
 // reference_no (so a retry is found before it repeats). It never cancels / edits / deletes anything
 const internalChecked = new Set<string>(); // من erpInternalTransfer بس - through erpInternalTransfer only
 let internalAccounts: string[] = [];
-export const INTERNAL_KEY = /^(settle|fix)-[A-Za-z0-9-]{4,80}$/;
+export const INTERNAL_KEY = /^(settle|fix|paychg)-[A-Za-z0-9-]{4,80}$/;
 function internalProblem(body: Record<string, unknown>): string | null {
   if (body.amended_from || body.name) return "amend / اسم ممنوع";
   if (Number(body.docstatus) !== 1) return "لازم docstatus 1";

@@ -12,6 +12,7 @@ import { findRep, repDetails } from "./sales";
 import { catalog, collectionRow, METHOD_LABEL, paymentSetup, TRANSFER_MARK } from "./rep-sales";
 import { collectionStoreAvailable, listCollections } from "./rep-collections";
 import { transferLeft, transfersOfInvoices } from "./rep-transfers";
+import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { addonOriginalOf } from "./invoice-addons";
 import { customerRows } from "./customers";
 import type { DayReport, DayReportCollection, DayReportInvoice, DayReportMoney, DayReportStockMove } from "./day-report-types";
@@ -143,7 +144,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const PER = "`tabPayment Entry Reference`";
   const items = catalog();
   const nameOf = (code: string) => items.find((c) => c.code === code)?.name ?? code;
-  const [heads, pays, setup, transfers, cols, custs, moves, stock] = await Promise.all([
+  const [heads, pays, setup, transfers, cols, custs, moves, stock, changes] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
           doctype: "Sales Invoice",
@@ -152,10 +153,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         })
       : Promise.resolve([]),
     ids.length
-      ? list<{ ref: string; posting_date: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
+      ? list<{ name: string; ref: string; posting_date: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", ids]],
-          fields: [`${PER}.reference_name as ref`, "posting_date", "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         })
       : Promise.resolve([]),
@@ -175,7 +176,13 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       return null;
     }),
     factory ? Promise.resolve(null) : stockAt(rep.warehouse, date).catch(() => null),
+    // ✏️ تغييرات طريقة الدفع من الإدارة - the admin's payment-method changes
+    changesOfInvoices(ids).catch(() => {
+      notes.push("سجل تغيير طريقة الدفع مش متاح دلوقتي");
+      return new Map();
+    }),
   ]);
+  let changedAny = false;
   if (cols === null) notes.push("سجل التحصيلات مش متاح دلوقتي");
 
   const head = new Map(heads.map((h) => [h.name, h]));
@@ -191,10 +198,16 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   // كل فاتورة: المدفوع يوم الفاتورة بس (التحويل الآجل اللي اتأكد بعدين ليه سطر لوحده) - paid on the day only
   const invoices: DayReportInvoice[] = (day?.invoices ?? []).map((inv) => {
     const h = head.get(inv.id);
-    const mine = pays.filter((p) => p.ref === inv.id && String(p.posting_date).slice(0, 10) === date && !TRANSFER_MARK.test(p.remarks ?? ""));
+    const own = pays
+      .filter((p) => p.ref === inv.id && String(p.posting_date).slice(0, 10) === date && !TRANSFER_MARK.test(p.remarks ?? ""))
+      .map((p) => ({ id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, changed: false }));
+    // الطريقة الجديدة بعد تغيير الإدارة (الجزء اللي اتنقل بيتحسب على الحساب الجديد) - the new method after an admin change
+    const mine = applyChanges(own, changes.get(inv.id), (base) => ({ ...base, changed: true }));
+    const changed = mine.some((p) => p.changed);
+    if (changed) changedAny = true;
     const methods = new Map<string, number>();
     for (const p of mine) {
-      const m = methodOf(setup, p.paid_to, p.mode_of_payment);
+      const m = methodOf(setup, p.account, p.mode);
       const amount = money(num(p.amount));
       methods.set(m.key, money((methods.get(m.key) ?? 0) + amount));
       addMoney(m.key, m.kind, "sales", amount);
@@ -209,7 +222,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     const t = transfers.get(inv.id);
     const transfer = t && t.status !== "void" && t.status !== "rejected" ? { expected: money(t.expected), approved: money(t.received), pending: transferLeft(t) } : null;
     const names = Array.from(methods.keys());
-    const method = inv.isReturn ? "مرتجع" : [...names, ...(remaining > 0 ? [transfer && transfer.pending > 0 ? "⏳ تحويل آجل" : "آجل"] : [])].join(" + ") || "—";
+    const method = (inv.isReturn ? "مرتجع" : [...names, ...(remaining > 0 ? [transfer && transfer.pending > 0 ? "⏳ تحويل آجل" : "آجل"] : [])].join(" + ") || "—") + (changed ? " ✏️" : "");
     const columns = details.columns
       .map((label, i) => [label, inv.columns[i] ?? 0] as const)
       .filter(([, v]) => v)
@@ -287,6 +300,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         .map(({ name, qty }) => ({ name, qty }))
     : null;
   if (!factory && stock === null) notes.push("رصيد العربية آخر اليوم مش متاح دلوقتي");
+  if (changedAny) notes.push("✏️ = طريقة الدفع اتغيرت بواسطة الإدارة (الأرقام بالطريقة الجديدة)");
 
   return {
     rep: {

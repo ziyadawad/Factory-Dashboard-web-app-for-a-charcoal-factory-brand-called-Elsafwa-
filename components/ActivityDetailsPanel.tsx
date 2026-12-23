@@ -10,6 +10,7 @@ import { formatDateTime12, formatDayName, formatTime12, toEnglishDigits } from "
 import { useShareHref, useShareScope } from "@/lib/share-context";
 import { useIdleClose } from "@/lib/useIdleClose";
 import AdvanceDueBox from "./AdvanceDueBox";
+import InvoicePaymentsBox from "./InvoicePayments";
 
 // لوحة تفاصيل حدث من "اللي بيحصل دلوقتي" (نفس شكل باقي اللوحات): المستند كامل بيتجاب بس لما تتفتح
 // An activity event's details panel (same style as the other panels): the full document is fetched only when opened
@@ -175,6 +176,8 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
                   );
                 })}
               </div>
+              {/* 💳 طريقة الدفع (فاتورة بيع): تحت المدفوع / الباقي - how it was paid (sales invoice): under paid / remaining */}
+              {data.doctype === "Sales Invoice" && <InvoicePaymentsBox invoice={data.name} />}
               {data.tables.map((t) => (
                 <div key={t.title} className="rounded-xl border border-cardBorder overflow-hidden">
                   <h3 className="px-3 py-2 bg-background/70 font-bold text-white">{t.title}</h3>

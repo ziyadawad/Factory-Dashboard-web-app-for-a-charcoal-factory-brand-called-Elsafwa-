@@ -12,6 +12,29 @@ import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, 
 import type { QueuedInvoice } from "@/lib/rep-queue";
 import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
+import { PaymentLines } from "../InvoicePayments";
+import type { InvoicePayments } from "@/lib/invoice-payments";
+
+// 💳 طريقة الدفع (قراية بس) لما الفاتورة تتفتح - how it was paid (read only) when the invoice is opened
+function MyPayments({ name }: { name: string }) {
+  const [data, setData] = useState<InvoicePayments | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    repFetch<InvoicePayments>(`/api/rep/invoice-payments?name=${encodeURIComponent(name)}`)
+      .then((d) => live && setData(d))
+      .catch((e) => live && setError(e instanceof Error ? e.message : "مش متاح دلوقتي"));
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-[14px] font-bold text-gray-300">💳 طريقة الدفع</p>
+      {data ? <PaymentLines data={data} compact /> : <p className="text-[13px] text-gray-500">{error ?? "جاري التحميل…"}</p>}
+    </div>
+  );
+}
 
 export const LIST_KEY = "elsafwa:rep:list:";
 const nowCairo = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
@@ -195,6 +218,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
           <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
             {inv.name}
           </p>
+          <MyPayments name={inv.name} />
           {mode ? (
             <>
               <textarea

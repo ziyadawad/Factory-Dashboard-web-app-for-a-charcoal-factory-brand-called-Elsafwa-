@@ -11,7 +11,7 @@ import { formatTime12 } from "@/lib/format";
 import { money, repFetch, RepFetchError } from "./api";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
-const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
+const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", change: "✏️ تغيير طريقة دفع (الإدارة)", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
 const STATUS: Record<string, [string, string]> = {
   pending: ["⏳ مستني تأكيد", "text-statusAmber border-statusAmber/50 bg-statusAmber/10"],
   approving: ["⏳ مستني تأكيد", "text-statusAmber border-statusAmber/50 bg-statusAmber/10"],

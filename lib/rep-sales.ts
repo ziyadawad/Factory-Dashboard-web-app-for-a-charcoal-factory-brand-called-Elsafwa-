@@ -1250,12 +1250,12 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   ]);
   const names = rows.map((r) => r.name);
   const PER = "`tabPayment Entry Reference`";
-  const [pays, comments, setup] = names.length
+  const [pays, comments, setup, changes] = names.length
     ? await Promise.all([
-        listAs<{ ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
+        listAs<{ name: string; ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]],
-          fields: [`${PER}.reference_name as ref`, "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         }).catch(() => []),
         listAs<{ reference_name: string; content: string }>({
@@ -1264,8 +1264,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
           fields: ["reference_name", "content"],
         }).catch(() => []),
         paymentSetup().catch(() => null),
+        // ✏️ تغييرات طريقة الدفع من الإدارة - the admin's payment-method changes
+        import("./invoice-payments").then((m) => m.changesOfInvoices(names)).catch(() => null),
       ])
-    : [[], [], null];
+    : [[], [], null, null];
   const packets = new Map<string, number>();
   // الباكت من مقاسات الباكت بس (الفحم المضغوط مش باكت) - packets from the packet sizes only (compressed charcoal isn't)
   const packetItems = productOfItem();
@@ -1277,8 +1279,20 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   };
   const payOf = new Map<string, { text: string; amount: number }[]>();
   // تحويل آجل اتأكد: "تحويل — اتأكد" - a confirmed later transfer
+  const { applyChanges } = await import("./invoice-payments");
+  const byRef = new Map<string, { id: string; amount: number; account: string | null; mode: string | null; transfer: boolean; changed: boolean }[]>();
   for (const p of pays)
-    payOf.set(p.ref, [...(payOf.get(p.ref) ?? []), { text: TRANSFER_MARK.test(p.remarks ?? "") ? "تحويل — اتأكد" : labelOf(p.paid_to, p.mode_of_payment), amount: money(num(p.amount)) }]);
+    byRef.set(p.ref, [...(byRef.get(p.ref) ?? []), { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, transfer: TRANSFER_MARK.test(p.remarks ?? ""), changed: false }]);
+  // الطريقة الجديدة بعد تغيير الإدارة (✏️) - the new method after an admin change
+  byRef.forEach((lines, ref) =>
+    payOf.set(
+      ref,
+      applyChanges(lines, changes?.get(ref), (base) => ({ ...base, transfer: false, changed: true })).map((l) => ({
+        text: (l.transfer ? "تحويل — اتأكد" : labelOf(l.account, l.mode)) + (l.changed ? " ✏️" : ""),
+        amount: l.amount,
+      }))
+    )
+  );
   const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
   return rows.map((r) => {
     const total = money(num(r.rounded_total) || num(r.grand_total));

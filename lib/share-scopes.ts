@@ -70,6 +70,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/customers/link-sheet",
       "/api/customers/notes",
       "/api/activity/details", // فواتير البيع بس (QUERY_RULES) - sales invoices only
+      "/api/sales/invoice-payments", // 💳 طريقة الدفع (قراية بس؛ التغيير من الدخول الرئيسي بس) - read only; changing is main-login only
     ],
   },
   money: {
