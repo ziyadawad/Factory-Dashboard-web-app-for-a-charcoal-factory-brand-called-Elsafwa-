@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { clientIp } from "@/lib/login-limit";
 import { createOrderRequest, OrderError } from "@/lib/order-requests";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 // Neon بيتكلم بـ fetch: من غيرها Next بيكاش الرد ويرجّع حالة قديمة - Neon talks over fetch: without this Next caches it and returns stale state
@@ -13,7 +14,7 @@ const MAX_BODY = 20_000;
 // 🛒 طلب من صفحة الأسعار العامة (من غير دخول). كتابة بس: مفيش GET هنا. التتبع في ./track (موبايل + رقم الطلب)، والقراية للداشبورد في /api/sales/order-requests
 // An order request from the public prices page (no login). Write only: there is no GET here; reading is the dashboard's
 // /api/sales/order-requests
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   try {
     const text = await request.text();
     if (text.length > MAX_BODY) throw new OrderError("الطلب كبير قوي", 413);
@@ -28,3 +29,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "الطلب ما اتبعتش — جرب تاني أو كلمنا على الأرقام اللي فوق" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

@@ -1,3 +1,4 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -18,6 +19,7 @@ import {
 import { invalidateProduction } from "@/lib/production";
 import { invalidateActivity } from "@/lib/activity";
 import { KilnStatus } from "@/lib/types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -77,7 +79,7 @@ export async function GET(request: NextRequest) {
 
 // POST { pin? , kiln, status, note, by } - الرقم السري (لو الكوكي مش موجود) وبعدين التغيير
 // POST { pin?, kiln, status, note, by } - the PIN (when the cookie is missing), then the change
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const operator = isOperator(request);
   const denied = operator ? null : dashboardAuthError(request);
   if (denied) return denied;
@@ -128,7 +130,7 @@ export async function POST(request: NextRequest) {
       // من شاشة الأوبريتر: الاسم اللي اتكتب + "(أوبريتر)" - from the operator screen: the typed name + "(أوبريتر)"
       by: operator
         ? `${typeof body.by === "string" && body.by.trim() ? body.by.trim().slice(0, 45) + " " : ""}(أوبريتر)`
-        : typeof body.by === "string" ? body.by : "",
+        : actorName(request),
       ip,
     });
     invalidateProduction();
@@ -151,3 +153,6 @@ export async function POST(request: NextRequest) {
     return response({ error: "ERPNext مردش — جرّب تاني" }, 502);
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

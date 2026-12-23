@@ -467,7 +467,7 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
       from_warehouse: from,
       to_warehouse: to,
       docstatus: 1,
-      remarks: `${what} عربية ${rep.name} (${rep.van}) من لوحة المتابعة${load.origin === "rep" ? ` — طلب المندوب #${id}` : ""}${load.note ? ` — ${load.note}` : ""} ${marker}`,
+      remarks: `${what} عربية ${rep.name} (${rep.van}) من لوحة المتابعة (${actor})${load.origin === "rep" ? ` — طلب المندوب #${id}` : ""}${load.note ? ` — ${load.note}` : ""} ${marker}`,
       items: items.map((i) => ({ item_code: i.code, qty: i.qty, s_warehouse: from, t_warehouse: to, cost_center: app.costCenter, branch: app.branch })),
     };
     try {

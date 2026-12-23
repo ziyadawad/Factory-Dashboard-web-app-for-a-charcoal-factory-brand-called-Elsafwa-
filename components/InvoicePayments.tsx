@@ -13,7 +13,7 @@ import { ExternalLink } from "lucide-react";
 import type { InvoicePayments as Data, PayLine, PayTargetOption } from "@/lib/invoice-payments";
 import type { EditPlan } from "@/lib/invoice-edits";
 import type { EditTotals } from "@/lib/invoice-edit-store";
-import { useShareScope } from "@/lib/share-context";
+import { useCanMoney } from "@/lib/share-context";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
@@ -580,7 +580,7 @@ export function InvoiceEditPanel({ data, send, rep, compact, onChanged, onAddIte
 
 // ===== الصندوق في تفاصيل الفاتورة (الداشبورد) - the box in the invoice details (dashboard) =====
 export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
-  const share = useShareScope();
+  const canMoney = useCanMoney();
   const { data, error, mutate } = useSWR<Data>(`/api/sales/invoice-payments?name=${encodeURIComponent(invoice)}`, fetcher, { revalidateOnFocus: false });
   return (
     <div className="rounded-xl border border-cardBorder p-3 flex flex-col gap-2">
@@ -589,7 +589,7 @@ export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
         <p className="text-gray-500">{error ? `مش قادر أجيب طريقة الدفع — ${error.message}` : "جاري التحميل..."}</p>
       ) : (
         // لينك المشاركة: عرض بس - share links: view only
-        <InvoiceEditPanel data={data} send={share ? undefined : dashboardSender} onChanged={() => mutate()} />
+        <InvoiceEditPanel data={data} send={canMoney ? dashboardSender : undefined} onChanged={() => mutate()} />
       )}
     </div>
   );

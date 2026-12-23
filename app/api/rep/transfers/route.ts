@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repSubmitTransfer, repTransfers } from "@/lib/rep-sales";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {
@@ -29,3 +30,6 @@ export async function POST(request: NextRequest) {
     return repErrorResponse(e, "transfer submit");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

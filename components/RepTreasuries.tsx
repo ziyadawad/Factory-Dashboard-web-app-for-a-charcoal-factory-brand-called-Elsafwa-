@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
-import { useShareScope } from "@/lib/share-context";
+import { useCanMoney } from "@/lib/share-context";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import { LedgerSheet, SettleSummary } from "./TreasuryLedger";
@@ -42,7 +42,7 @@ export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
 // التصفير من الدخول الرئيسي بس (لينك المشاركة بيشوف بس) - settling from the main login only (a share link only views)
-export const useCanSettle = () => !useShareScope();
+export const useCanSettle = () => useCanMoney();
 
 async function settle(body: Record<string, unknown>): Promise<Settlement> {
   const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

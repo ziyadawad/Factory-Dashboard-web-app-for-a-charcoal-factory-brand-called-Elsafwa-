@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { clientIp } from "@/lib/login-limit";
 import { cancelByCustomer, OrderError } from "@/lib/order-requests";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 // Neon بيتكلم بـ fetch: من غيرها Next بيكاش الرد ويرجّع حالة قديمة - Neon talks over fetch: without this Next caches it and returns stale state
@@ -18,7 +19,7 @@ function fail(e: unknown) {
 }
 
 // ❌ العميل بيلغي طلبه (عام): POST { phone, order } — بس وهو لسه "اتبعت" - the customer cancels (public), only while "sent"
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   try {
     const text = await request.text();
     if (text.length > 2000) throw new OrderError("طلب غلط", 413);
@@ -28,3 +29,6 @@ export async function POST(request: NextRequest) {
     return fail(e);
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

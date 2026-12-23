@@ -1,9 +1,11 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { auditShareWrite, shareSource } from "@/lib/share-audit";
+import { auditShareWrite } from "@/lib/share-audit";
 import { erpDocUrl } from "@/lib/erp";
 import { listAddons, markAddonsSeen } from "@/lib/invoice-addons";
 import { listEdits, markEditsSeen } from "@/lib/invoice-edit-store";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +40,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST { ids: number[] } أو { all: true } = تم الاطلاع - marks seen
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const unlogged = await auditShareWrite(request);
@@ -49,7 +51,7 @@ export async function POST(request: NextRequest) {
     const ids = pick(body.ids);
     const editIds = pick(body.editIds);
     if (body.all !== true && ids.length === 0 && editIds.length === 0) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
-    const by = shareSource(request) ?? "الداشبورد";
+    const by = actorName(request);
     const all = body.all === true;
     const marked = (all || ids.length ? await markAddonsSeen(all ? null : ids, by) : 0) + (all || editIds.length ? await markEditsSeen(all ? null : editIds, by) : 0);
     return NextResponse.json({ ok: true, marked }, { headers: NO_STORE });
@@ -58,3 +60,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

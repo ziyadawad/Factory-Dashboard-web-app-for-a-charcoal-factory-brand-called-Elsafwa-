@@ -8,6 +8,7 @@ import { useShareHref } from "@/lib/share-context";
 import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
 import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
+import UserChip from "./UserChip";
 
 interface HeaderProps {
   // false بس لو جلب البيانات فشل - false only when the data fetch failed
@@ -329,6 +330,8 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             الصفوة
           </p>
         </div>
+        {/* 👤 المستخدم الداخل + خروج - the signed-in user + sign out */}
+        <span className="hdr-user"><UserChip /></span>
       </div>
 
       {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص

@@ -4,6 +4,7 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
 import { RepInvoiceRequest } from "@/lib/rep-types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
 }
 
 // حفظ واعتماد فاتورة بيع (+ الدفعة) - create and submit a Sales Invoice (+ the payment)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {
@@ -34,3 +35,6 @@ export async function POST(request: NextRequest) {
     return repErrorResponse(e, "invoice");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

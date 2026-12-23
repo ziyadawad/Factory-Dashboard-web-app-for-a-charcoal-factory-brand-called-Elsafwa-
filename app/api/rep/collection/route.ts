@@ -4,6 +4,7 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createCollection, repCollectionReceipt, repCollections } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
 import type { RepCollectionRequest } from "@/lib/rep-types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
 
 // 💵 تحصيل جديد: { uuid, customer, amount, payments, note? } — السيرفر بيشيك المديونية والحساب، ونفس الـ uuid = نفس التحصيل
 // A new collection: the server checks the debt and the account; the same uuid = the same collection
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {
@@ -36,3 +37,6 @@ export async function POST(request: NextRequest) {
     return repErrorResponse(e, "collection");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

@@ -36,6 +36,41 @@ const DEFAULT_TYPE_COLOR = "#9CA3AF"; // نوع مش معروف: نقطة رما
 
 export const dashboardConfig = {
   // ============================================================
+  // 👤 دخول الداشبورد: اسم مستخدم + باسورد لكل واحد (الباسوردات في متغير البيئة DASHBOARD_USERS على Vercel بس:
+  // JSON {"username":"password"}، عمرها ما بتتكتب هنا). هنا الصلاحيات بس (مش سر):
+  // - "ALL" = كل الشاشات وكل الأزرار (زي الدخول الرئيسي القديم)
+  // - قايمة شاشات = الشاشات دي بس، وجواها الحاجات العادية (مش أزرار الفلوس: التصفير، تغيير طريقة الدفع، تعديل الفاتورة،
+  //   مسح طلبات التحويل، تأكيد التحويل الآجل). الشاشات (ids كروت الرئيسية): main = الحضور، treasury = الخزنة الرئيسية،
+  //   wallets = انستا والمحافظ، debtors = المدينون المتنوعون، charity = الصدقات، suppliers = الموردين،
+  //   production = الإنتاج والأفران، stock = أرصدة المخازن، sales = مبيعات المناديب، customers = العملاء،
+  //   month = ملخص الشهر، whatsapp = واتساب
+  // - admin = الأدمن (واحد بس): كل حاجة + الصفحة 9 «🛡️ سجل العمليات» (والإلغاء في ERPNext من هناك بس)
+  // Dashboard logins: a username + password each (passwords only in the DASHBOARD_USERS env var on Vercel, JSON
+  // {"username":"password"}, never here). Only the permissions live here (not secret): "ALL" = every screen and button;
+  // a list = those screens only, with their normal actions but no money actions. admin = the one administrator: all +
+  // page 9 «🛡️ سجل العمليات» (the only place that may cancel in ERPNext)
+  // ============================================================
+  users: {
+    admin: "ziyad",
+    // صورة + لقب الأدمن في الهيدر (لو الصورة مش موجودة: أفاتار عادي) - the admin's photo + title in the header
+    adminProfile: { photo: "/admin/ziyad.jpg", title: "Administrator", name: "ENG: Ziyad Awad" },
+    access: {
+      ziyad: "ALL",
+      hamada: "ALL",
+      moaz: "ALL",
+      youssef: "ALL",
+      ashraf: "ALL",
+      enas: ["main"], // الحضور
+      fatma: ["customers", "sales", "stock", "wallets"], // العملاء، مبيعات المناديب، أرصدة المخازن، انستا والمحافظ
+      mai: ["customers", "sales", "stock", "wallets"], // العملاء، مبيعات المناديب، أرصدة المخازن، انستا والمحافظ
+      aya: ["wallets", "stock", "suppliers"], // انستا والمحافظ، أرصدة المخازن، الموردين
+    } as Record<string, "ALL" | string[]>,
+    // الباسورد القديم الواحد (DASHBOARD_PASSWORD) شغال لحد ما يتشال: صلاحيات كاملة (مش أدمن) ويتسجل "legacy"
+    // The old single password (DASHBOARD_PASSWORD) keeps working until removed: full access (not admin), logged "legacy"
+    legacyPassword: true,
+  },
+
+  // ============================================================
   // الحضور: كل قسم بأكواد البصمة (Attendance Device ID في ERPNext)
   // Attendance: each section by device code (ERPNext Employee "Attendance Device ID")
   // - اكتب الكود لوحده (193) أو من لحد كده [1001, 1014] (الاتنين داخلين)
@@ -1028,6 +1063,9 @@ export const dashboardConfig = {
       // الصفحة 8 (الأخيرة): واتساب (قراية بس) - في الأسهم والنقط بس، والتقليب التلقائي على التلفزيون بيعديها (inRotation: true = تدخل)
       // Page 7: WhatsApp (read-only) - arrows/dots only; the TV auto-rotation skips it (inRotation: true = include it)
       { id: "whatsapp", title: "واتساب", durationSeconds: 60, enabled: true, inRotation: false },
+      // الصفحة 9 (للأدمن بس): 🛡️ سجل العمليات - كل عملية من أي حد، وبرّه التقليب التلقائي. الباقيين 8 صفحات
+      // Page 9 (the admin only): the operations log - every action by anyone; outside auto-rotation. Everyone else: 8 pages
+      { id: "audit", title: "سجل العمليات", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true },
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],

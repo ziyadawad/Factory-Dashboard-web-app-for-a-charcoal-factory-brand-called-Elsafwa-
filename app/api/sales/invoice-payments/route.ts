@@ -1,9 +1,11 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf, viewerAuthError } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
 import { changePayment, invoicePayments, planChange } from "@/lib/invoice-payments";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -31,7 +33,7 @@ export async function GET(request: NextRequest) {
 // ✏️ تغيير طريقة الدفع (الدخول الرئيسي بس): { action: "preview" | "change", invoice, line, amount, to, target, source?, key }
 // preview = اللي هيتسجل بالظبط، change = Payment Entry واحد Internal Transfer (نفس الـ key = نفس التغيير)
 // Changing the method (main login only). preview = exactly what will be posted; change = ONE Internal Transfer (same key = same change)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   if (shareScopeOf(request)) return NextResponse.json({ error: "تغيير طريقة الدفع من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -45,8 +47,11 @@ export async function POST(request: NextRequest) {
       );
     }
     if (body.action !== "change") throw new RepError("طلب غلط");
-    return NextResponse.json(await withErpTimeout(25_000, () => changePayment(body, "الإدارة")), { headers: NO_STORE });
+    return NextResponse.json(await withErpTimeout(25_000, () => changePayment(body, actorName(request))), { headers: NO_STORE });
   } catch (e) {
     return fail(e, "change");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

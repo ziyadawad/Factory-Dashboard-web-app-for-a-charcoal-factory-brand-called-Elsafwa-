@@ -365,7 +365,7 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
   };
 }
 
-const settleRemarks = (repName: string) => `تصفير خزنة ${repName} - ${cairoDate()}`;
+const settleRemarks = (repName: string, by = "") => `تصفير خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
 export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown }, by: string): Promise<Settlement> {
@@ -381,7 +381,7 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     // approving from an unanswered try: finish it (looks the key up first), only when nobody is posting it right now
     const claimed = (await sql.query(`UPDATE rep_treasury_settlements SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'approving' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`, [again.id])) as Record<string, unknown>[];
     if (!claimed[0]) return (await byKey(key))!;
-    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName), rep.modeOfPayment || app.modeOfPayment);
+    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName, by), rep.modeOfPayment || app.modeOfPayment);
   }
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
@@ -395,7 +395,7 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by]
   )) as Record<string, unknown>[];
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
-  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name), rep.modeOfPayment || app.modeOfPayment);
+  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by), rep.modeOfPayment || app.modeOfPayment);
 }
 
 // 🛠️ تصحيح: نقدي اتسجل في الخزينة الرئيسية بالغلط → تحويل داخلي لخزنة المندوب (مرة واحدة لكل Payment Entry)

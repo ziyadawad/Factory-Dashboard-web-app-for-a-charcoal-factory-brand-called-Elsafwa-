@@ -3,6 +3,7 @@ import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { decideCancelRequest, getCancelRequest, listCancelRequests } from "@/lib/cancel-requests";
 import { erpDocUrl, erpGet } from "@/lib/erp";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST { id, action: "approve" | "reject" }
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -66,3 +67,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

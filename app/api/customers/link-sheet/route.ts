@@ -1,3 +1,4 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -9,6 +10,7 @@ import { isGovernorate } from "@/lib/customer-insights";
 import { syncCustomers } from "@/lib/customer-sync";
 import { logAction } from "@/lib/review-log";
 import type { DraftFields } from "@/lib/customer-types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,7 +20,7 @@ export const maxDuration = 60;
 // Body: { sheetKey: string, customerId: string, sheetData: { name, mobiles, area, address, governorate, rep } }
 // Returns: { success: boolean, drafts?: { id: string; fields: Record<string, string> }[], linkedCount?: number, sync?: SyncSummary, error?: string }
 // «هو ده» = قرارك: الخانات الفاضية عنده بتتملا من الشيت وبتتكتب في ERPNext على طول - your decision: empty fields are filled and written
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -42,7 +44,8 @@ export async function POST(request: NextRequest) {
     }
 
     // 1. احفظ الرابط في قاعدة البيانات - save the link in the database
-    const by = request.headers.get("x-reviewer") || "";
+    const signed = actorName(request);
+    const by = signed !== "legacy" && signed !== "dev" ? signed : request.headers.get("x-reviewer") || "";
     await store.linkSheetCustomer(sheetKey, customerId, by);
 
     // 2. احضر العميل من ERPNext - fetch the customer from ERPNext
@@ -151,7 +154,7 @@ export async function POST(request: NextRequest) {
 
 // إلغاء الرابط - DELETE /api/customers/link-sheet?sheetKey=xxx
 // Unlink a sheet customer
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -175,3 +178,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

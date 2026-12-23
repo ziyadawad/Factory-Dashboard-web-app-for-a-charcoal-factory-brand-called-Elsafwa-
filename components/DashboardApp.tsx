@@ -53,8 +53,9 @@ import DebtorsView from "@/components/home/DebtorsView";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
-import { sharePageAllowed, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
-import { ShareScopeProvider } from "@/lib/share-context";
+import { SHARE_SCOPES, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
+import { ShareScopeProvider, type AccessView, type ViewerInfo } from "@/lib/share-context";
+import AuditLogPage from "./audit/AuditLogPage";
 import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
@@ -74,7 +75,7 @@ const fetcher = async (url: string) => {
 
 const REFRESH_MS = dashboardConfig.erp.refreshSeconds * 1000;
 // صفحات بتجيب بياناتها لوحدها: بتظهر على طول من غير ما تستنى /api/dashboard - pages with their own data: shown at once, without waiting for /api/dashboard
-const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers"]);
+const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit"]);
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
 // حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
@@ -101,10 +102,12 @@ const ambient = dashboardConfig.sizes.ambient;
 // الصفحات الشغالة بس (enabled: false = متوقفة) - enabled pages only
 const ALL_PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
 
-// صفحات الشاشة دي: كلها لصاحب الداشبورد، ولينك المشاركة صفحات نطاقه بس (+ صفحة البداية)
-// This screen's pages: all of them for the owner; a share link gets its scope's pages only (+ the launcher)
-function pageSet(share: ShareScopeId | null) {
-  const PAGES = share ? ALL_PAGES.filter((page) => sharePageAllowed(share, page.id)) : ALL_PAGES;
+// صفحات الشاشة دي: كلها للـ ALL، ولينك المشاركة / المستخدم المحدود صفحاته بس (+ صفحة البداية). صفحة الأدمن (سجل
+// العمليات) للأدمن بس (والسيرفر بيرفضها لأي حد تاني)
+// This screen's pages: all of them for ALL; a share link / a restricted user gets its pages only (+ the launcher).
+// The admin page (the operations log) for the admin only (and the server refuses it for anyone else)
+function pageSet(access: AccessView | null, admin: boolean) {
+  const PAGES = ALL_PAGES.filter((page) => (page.adminOnly ? admin : page.id === HOME_PAGE_ID || !access || access.pages.includes(page.id)));
   // الصفحات المتعدّة (من غير الرئيسية): الحضور 1/8 ... - the numbered pages (launcher excluded): الحضور 1/8 ...
   const NUMBERED = PAGES.map((_, i) => i).filter((i) => PAGES[i].id !== HOME_PAGE_ID);
   const NUMBERED_PAGES = NUMBERED.map((i) => PAGES[i]);
@@ -138,17 +141,22 @@ function pageSet(share: ShareScopeId | null) {
   return { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl };
 }
 
-export default function Dashboard({ share: shareInfo = null }: { share?: { scope: ShareScopeId; base: string } | null }) {
+export default function Dashboard({ share: shareInfo = null, viewer = null }: { share?: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null }) {
   // لينك مشاركة: النطاق، وكل رابط داخلي بيفضل تحت /link/<اللينك> - a share link: its scope; internal links stay under /link/<link>
   const share = shareInfo?.scope ?? null;
   const shareBase = shareInfo?.base ?? null;
   const inShare = useCallback((path: string) => (shareBase ? shareUrl(shareBase, path) : path), [shareBase]);
   // لينك المشاركة زي الداشبورد بالظبط جوه نطاقه: تنبيهات الطرحة مع التشغيل، وطلبات التحميل مع المبيعات
   // A share link is identical to the dashboard inside its scope: kiln alerts with operations, van loads with sales
-  const kilnAlertsOn = !share || share === "operations";
-  const vanOn = !share || share === "sales";
-  const ordersOn = !share || share === "sales"; // 🛎️ طلبات العملاء - customer orders
-  const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(share), [share]);
+  // 👤 الشاشات المسموحة: لينك المشاركة، أو المستخدم لو مش ALL (null = كل حاجة) - allowed screens: the share link, or a non-ALL user
+  const access: AccessView | null = share ? SHARE_SCOPES[share] : (viewer?.scope ?? null);
+  const admin = !share && !!viewer?.admin;
+  const kilnAlertsOn = !access || access.pages.includes("production");
+  const vanOn = !access || access.pages.includes("sales");
+  const ordersOn = !access || access.pages.includes("sales"); // 🛎️ طلبات العملاء - customer orders
+  const customersOn = !access || access.routes.includes("/customers"); // 👥 العملاء - the customers page
+  const waAllowed = !access || access.pages.includes("whatsapp");
+  const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
   const [pageIndex, setPageIndex] = useState(0);
   const pageId = PAGES[pageIndex]?.id;
@@ -457,7 +465,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
   });
   const alertOn = alert.current !== null;
   // تنبيه الواتساب: بعد الطرحة (الطرحة ليها الأولوية)، وبيستنى لو لوحة أو شات مفتوح - the WhatsApp alert (kiln first)
-  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft, muted: waMuted || silentHere, disabled: !!share });
+  const waAlert = useWhatsAppAlerts({ blocked: paused, kilnBusy: alertOn || alert.pending > 0, playChime: chime.playSoft, muted: waMuted || silentHere, disabled: !waAllowed });
   const waOn = waAlert.active;
   // الضغط على الكارت بيفتح الشات بتاعه في صفحة الواتساب - clicking the card opens its chat on the WhatsApp page
   const [waOpenRequest, setWaOpenRequest] = useState<{ group: WaSpotGroup; nonce: number } | null>(null);
@@ -563,7 +571,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         }
         // لينك الفلوس: الخزنة بتتفتح لوحة فوق صفحة البداية (صفحة الحضور مش في نطاقه)
         // The money link: the treasury opens as a panel over the launcher (the attendance page is out of its scope)
-        if (share && url.searchParams.get("open") === "treasury") {
+        if (access && !access.pages.includes("main") && url.searchParams.get("open") === "treasury") {
           setTreasuryOpen(true);
           setLaunch(Date.now());
           return;
@@ -578,7 +586,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         setLaunch(Date.now());
       }, 170);
     },
-    [changePage, router, PAGES, share, inShare]
+    [changePage, router, PAGES, access, inShare]
   );
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
@@ -902,7 +910,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
         // لينك الحضور: كروت الحضور بكل أزرارها (والتقارير)، من غير الخزنة و"اللي بيحصل دلوقتي" (دول برّه نطاقه)
         // The attendance link: the attendance cards with all their buttons (reports included), without the treasury and the
         // live feed (those are outside its scope)
-        if (share)
+        if (access && !access.treasury)
           return (
             <div className="grid gap-4 h-full" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
@@ -1023,6 +1031,9 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
             onToggleMute={toggleWaMute}
           />
         );
+      case "audit":
+        // 🛡️ سجل العمليات: للأدمن بس (الصفحة مش في القايمة لغيره، والسيرفر بيرفض) - the operations log: admin only
+        return admin ? <AuditLogPage active={pageId === "audit"} /> : null;
       case "charity":
         return (
           <div className={`h-full ${flashClass("charity")}`}>
@@ -1145,6 +1156,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
                 </div>
                 <div className="flex items-stretch gap-1">
                   {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
+                  {customersOn && (
                   <Link
                     href={inShare(`/customers?month=${selectedMonth}`)}
                     prefetch
@@ -1156,6 +1168,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
                     <span className="hdr-short">👥 العملاء</span>
                     <span className="hdr-icon">👥</span>
                   </Link>
+                  )}
                   {/* 🛎️ طلبات العملاء من /prices: الشارة = الجديد بس - customer orders from /prices: the badge = new ones only */}
                   {ordersOn && (
                     <button type="button" onClick={() => setOrdersOpen(true)} className="relative flex-1 px-2 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap" title="طلبات العملاء من صفحة الأسعار" aria-label={newOrders > 0 ? `طلبات العملاء: ${newOrders} جديد` : "طلبات العملاء"}>
@@ -1268,7 +1281,7 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
 
       {/* رسالة واتساب جديدة: الكارت الكبير - a new WhatsApp message: the big card */}
       <WaSpotlight
-        spot={waSpotHidden || share ? null : waAlert.current}
+        spot={waSpotHidden || !waAllowed ? null : waAlert.current}
         pending={waAlert.pending}
         onDismiss={waAlert.dismiss}
         onOpen={openFromSpotlight}
@@ -1293,5 +1306,5 @@ export default function Dashboard({ share: shareInfo = null }: { share?: { scope
     </div>
   );
 
-  return <ShareScopeProvider share={shareInfo}>{fit.scale ? <div className="fixed inset-0 overflow-hidden bg-background">{dashboard}</div> : dashboard}</ShareScopeProvider>;
+  return <ShareScopeProvider share={shareInfo} viewer={viewer}>{fit.scale ? <div className="fixed inset-0 overflow-hidden bg-background">{dashboard}</div> : dashboard}</ShareScopeProvider>;
 }

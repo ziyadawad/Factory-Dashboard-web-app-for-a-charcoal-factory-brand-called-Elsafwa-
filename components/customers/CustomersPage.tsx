@@ -8,7 +8,8 @@
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
 import { forgetReturn, peekReturn } from "@/lib/customer-link";
-import { useShareHref } from "@/lib/share-context";
+import { useAccess, useShareHref } from "@/lib/share-context";
+import UserChip from "@/components/UserChip";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
 import Link from "next/link";
@@ -1195,6 +1196,7 @@ function CustomersSkeleton() {
 }
 
 export default function CustomersPage() {
+  const access = useAccess();
   const shareHref = useShareHref(); // لينك مشاركة: الروابط تحت /link/<اللينك> - a share link: links under /link/<link>
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
   // داتا كل شهر في كاش SWR بمفتاح الشهر؛ وقت تغيير الشهر الداتا اللي قبلها بتفضل ظاهرة بشيمر لحد ما الجديدة توصل
@@ -2102,6 +2104,8 @@ export default function CustomersPage() {
   );
 
   // 🔎 بحث في كل العملاء: في سطر عنوان كل صفحة جنب «رجوع» (مش في الهيدر) - search every customer: in each page's title row next to "back"
+  // «رجوع» لمبيعات المناديب لو مسموحة، وإلا صفحة البداية - "back" to reps sales when allowed, else the launcher
+  const salesOn = !access || access.pages.includes("sales");
   const missingName = nav.customer && !open ? linkName : "";
   const globalSearch = data ? <GlobalSearch key={missingName} initial={missingName} rows={rawAll} reps={reps} routeName={(id) => routeNames.get(id)} inReview={(id) => basketIds.has(id)} onPick={jumpToCustomer} /> : null;
   let body: React.ReactNode = null;
@@ -2118,7 +2122,7 @@ export default function CustomersPage() {
         <div className="shrink-0 flex items-center gap-3">
           {/* رجوع جوه الأبلكيشن (من غير تحميل الصفحة من الأول، وملء الشاشة بيفضل) - in-app back (no reload, fullscreen stays) */}
           <Link
-            href={shareHref("/?page=sales")}
+            href={shareHref(salesOn ? "/?page=sales" : "/?page=home")}
             prefetch
             className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-xl border border-cardBorder bg-card text-gray-300 hover:text-white hover:bg-cardBorder text-[14px] font-bold"
             title="رجوع لصفحة مبيعات المناديب"
@@ -2130,6 +2134,9 @@ export default function CustomersPage() {
             <Users className="text-brandOrange" size={24} /> العملاء
           </h1>
           <p className="text-gray-500 text-[14px]">اختار خط عشان تشوف عملاؤه</p>
+          <span className="ms-auto">
+            <UserChip />
+          </span>
         </div>
         {/* المؤشرات = إجمالي كل العملاء، والضغط بيفتح كل العملاء بالفلتر - KPIs = totals; a click opens all customers filtered */}
         <KpiRow rows={all} inactiveDays={inactiveDays} status={null} onStatus={() => {}} onKpi={(k) => go({ kpi: k })} split sales={data.monthSales} />

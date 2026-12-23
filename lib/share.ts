@@ -4,16 +4,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { DashboardData } from "./types";
-import { dashboardSessionValid } from "./session";
 import { scopeOfToken, SHARE_HEADER, SHARE_PATH, shareApiAllowed, ShareScopeId } from "./share-scopes";
+import { viewerAccessError } from "./viewer";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
-
-// دخول الداشبورد العادي (الباسورد) - the normal dashboard login (the password)
-export function ownerSession(value: string | undefined): boolean {
-  const password = process.env.DASHBOARD_PASSWORD;
-  return !!password && dashboardSessionValid(value, password);
-}
 
 // النطاق: الطلب جه من /link/<اللينك> (الـ middleware حطه في SHARE_HEADER) واللينك لسه سليم (بيتفحص تاني هنا). دخول
 // الداشبورد العادي ملوش أي دور هنا: على لينك المشاركة النطاق بس
@@ -51,11 +45,7 @@ export function viewerAuthError(request: NextRequest): NextResponse | null {
   const share = shareDecision(request);
   if (share === "allow") return null;
   if (share === "deny") return shareDenied();
-  const password = process.env.DASHBOARD_PASSWORD;
-  if (password && !ownerSession(request.cookies.get("dashboard-session")?.value)) {
-    return NextResponse.json({ error: "login required" }, { status: 401, headers: NO_STORE });
-  }
-  return null;
+  return viewerAccessError(request);
 }
 
 // ===== تصفية /api/dashboard - filtering /api/dashboard =====
@@ -80,7 +70,10 @@ const KEEP: Record<ShareScopeId, (keyof DashboardData)[]> = {
 const SECTIONS = ["attendance", "wallets", "sales", "distributors", "stock", "kilns", "treasury", "charity"] as const;
 
 export function filterDashboard(data: DashboardData, scope: ShareScopeId): DashboardData {
-  const keep = new Set(KEEP[scope]);
+  return filterSections(data, new Set(KEEP[scope]));
+}
+// 👤 نفس التصفية لمستخدم مش ALL (أجزاء شاشاته بس) - the same filter for a non-ALL user (its screens' sections only)
+export function filterSections(data: DashboardData, keep: Set<string>): DashboardData {
   const out = { ...data, erpErrors: [] } as DashboardData;
   const target = out as unknown as Record<string, unknown>;
   for (const key of SECTIONS) {

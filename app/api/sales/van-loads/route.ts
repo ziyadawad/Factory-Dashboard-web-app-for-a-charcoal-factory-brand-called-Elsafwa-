@@ -1,8 +1,10 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
-import { auditShareWrite, shareSource } from "@/lib/share-audit";
+import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { RepError } from "@/lib/rep-sales";
-import { approveLoad, DASHBOARD_ACTOR, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad } from "@/lib/van-loads";
+import { approveLoad, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad } from "@/lib/van-loads";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -31,7 +33,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST { action: "direct", rep, kind, source, items, note, key } | { action: "approve", id, items?, source? } | { action: "reject", id, reason? }
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -40,7 +42,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as Record<string, unknown>;
     // مين عمل كده في السجل: "share:<النطاق>" من لينك مشاركة، وإلا الإدارة - who did it in the log: the share scope or the office
-    const actor = shareSource(request) ?? DASHBOARD_ACTOR;
+    const actor = actorName(request);
     const load =
       body.action === "direct"
         ? await directLoad(body, actor)
@@ -56,3 +58,6 @@ export async function POST(request: NextRequest) {
     return fail(e, "write");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

@@ -3,6 +3,7 @@ import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createCustomer, customerBalance, editCustomer, removeCustomer, restoreCustomer } from "@/lib/rep-sales";
 import { RepNewCustomer } from "@/lib/rep-types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
 }
 
 // عميل جديد: { name, phone, area, address, type, gps } - a new customer
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return FACTORY_NO_EDIT();
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
 
 // ✏️ تعديل: { id, name?, phone?, area?, address? } بيتكتب في ERPNext. ↶ تراجع عن الشيل: { id, restore: true }
 // Edit: written to ERPNext. Undo a removal: { id, restore: true }
-export async function PATCH(request: NextRequest) {
+async function patchHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return FACTORY_NO_EDIT();
@@ -56,7 +57,7 @@ export async function PATCH(request: NextRequest) {
 
 // 🗑️ شيله من قايمتي: { id, reason? } — عندنا بس (ERPNext مش بيتغير)، وبيظهر في مراجعة الخط "🗑️ محذوف من المندوب"
 // Remove from my list: ours only (ERPNext untouched); shown in the route review "🗑️ محذوف من المندوب"
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return FACTORY_NO_EDIT();
@@ -70,3 +71,8 @@ export async function DELETE(request: NextRequest) {
     return repErrorResponse(e, "remove customer");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const PATCH = logged(patchHandler);
+export const DELETE = logged(deleteHandler);

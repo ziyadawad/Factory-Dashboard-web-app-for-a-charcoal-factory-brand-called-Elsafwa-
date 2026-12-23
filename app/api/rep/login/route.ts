@@ -4,11 +4,12 @@ import { SECRET_MISSING } from "@/lib/session";
 import { sessionSecret } from "@/lib/session-token";
 import { clearRepCookie, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
 import { repJson } from "@/lib/rep-http";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
 // دخول المندوب: { rep, pin } (الرقم بيتشيك هنا على السيرفر بس) - rep login (the PIN is checked here only)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   if (!repsConfigured()) return repJson({ error: "REP_PINS مش متظبط على السيرفر" }, 503);
   if (!sessionSecret()) return repJson({ error: SECRET_MISSING }, 503);
   let id = "";
@@ -33,8 +34,12 @@ export async function POST(request: NextRequest) {
 }
 
 // خروج - log out
-export async function DELETE() {
+async function deleteHandler() {
   const response = repJson({ ok: true });
   clearRepCookie(response);
   return response;
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

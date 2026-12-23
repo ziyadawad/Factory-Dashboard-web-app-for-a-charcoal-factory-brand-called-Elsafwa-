@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repCancelLoad, repCreateLoad, repEditLoad, repLoads, vanLoadNow } from "@/lib/van-loads";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
     return repErrorResponse(e, "loads");
   }
 }
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return NO_TRUCK();
@@ -33,7 +34,7 @@ export async function POST(request: NextRequest) {
     return repErrorResponse(e, "load request");
   }
 }
-export async function PUT(request: NextRequest) {
+async function putHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return NO_TRUCK();
@@ -43,7 +44,7 @@ export async function PUT(request: NextRequest) {
     return repErrorResponse(e, "load edit");
   }
 }
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return NO_TRUCK();
@@ -54,3 +55,8 @@ export async function DELETE(request: NextRequest) {
     return repErrorResponse(e, "load cancel");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const PUT = logged(putHandler);
+export const DELETE = logged(deleteHandler);

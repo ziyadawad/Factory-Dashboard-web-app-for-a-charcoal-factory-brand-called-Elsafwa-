@@ -3,6 +3,7 @@ import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repTreasury } from "@/lib/rep-treasury";
 import { withErpTimeout } from "@/lib/erp";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -19,8 +20,11 @@ export async function GET(request: NextRequest) {
 }
 
 // 📤 طلب التصفير اتشال: التصفير من الداشبورد بس (الدخول الرئيسي) - settlement requests are gone: settling is dashboard-only
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   return repJson({ error: "التصفير من الإدارة بس" }, 403);
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

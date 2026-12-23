@@ -7,7 +7,7 @@ import { ChevronLeft, ExternalLink, X } from "lucide-react";
 import { ActivityDetails, ActivityEvent } from "@/lib/types";
 import { customerHref, rememberReturn, type RepPanelPlace } from "@/lib/customer-link";
 import { formatDateTime12, formatDayName, formatTime12, toEnglishDigits } from "@/lib/format";
-import { useShareHref, useShareScope } from "@/lib/share-context";
+import { useAccess, useShareHref } from "@/lib/share-context";
 import { useIdleClose } from "@/lib/useIdleClose";
 import AdvanceDueBox from "./AdvanceDueBox";
 import InvoicePaymentsBox from "./InvoicePayments";
@@ -40,9 +40,9 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
   // 👤 العميل بيفتح تفاصيله في صفحة العملاء. لينك مشاركة: بس لو الصفحة دي في نطاقه، وإلا الاسم نص عادي
   // The customer opens his details on the customers page. Share link: only when that page is in its scope, else plain text
   const router = useRouter();
-  const share = useShareScope();
+  const access = useAccess();
   const shareHref = useShareHref();
-  const canOpenCustomer = !share || share.routes.includes("/customers");
+  const canOpenCustomer = !access || access.routes.includes("/customers");
   const customer = canOpenCustomer ? data?.fields.find((f) => f.customer) : undefined;
   const openCustomer = (id: string, name: string) => {
     rememberReturn({ customer: id, repPanel: repPanel?.() });

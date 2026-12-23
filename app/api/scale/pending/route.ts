@@ -3,6 +3,7 @@ import { NO_STORE } from "@/lib/api-auth";
 import { IT_SECRET_ENV_NAME, itAgentSecret, secretMatches } from "@/lib/it-store";
 import { operatorAuthError } from "@/lib/operator-auth";
 import { PendingError, addPending, listPending, parsePending, takePending } from "@/lib/scale-pending";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ function agentAuthError(request: NextRequest): NextResponse | null {
   return null;
 }
 
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = agentAuthError(request);
   if (denied) return denied;
   try {
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   const denied = operatorAuthError(request);
   if (denied) return denied;
   const id = request.nextUrl.searchParams.get("id") ?? "";
@@ -65,3 +66,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: "delete failed" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

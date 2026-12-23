@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { waErrorResponse } from "@/lib/wa-http";
 import { clientIp, outboxForGroup, queueMessage, sameOrigin, sessionOf } from "@/lib/wa-send";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -22,7 +23,7 @@ export async function GET(request: NextRequest) {
 
 // إرسال رسالة (بعد الدخول + الكتابة مفتوحة بالباسورد): { group, text, replyId? } ← الطابور
 // Send a message (login + composer unlocked by the password): { group, text, replyId? } → the outbox
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = salaryAuthError(request);
   if (denied) return denied;
   if (!sameOrigin(request)) return NextResponse.json({ error: "bad origin" }, { status: 403, headers: NO_STORE });
@@ -37,3 +38,6 @@ export async function POST(request: NextRequest) {
     return waErrorResponse(error, "send");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

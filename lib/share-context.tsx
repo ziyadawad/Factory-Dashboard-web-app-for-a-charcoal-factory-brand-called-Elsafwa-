@@ -7,6 +7,7 @@
 // every API request under /link/<link>
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { SHARE_SCOPES, shareUrl, type ShareScope, type ShareScopeId } from "./share-scopes";
+import type { ScopeView } from "./access";
 
 export type ShareView = ShareScope & { base: string };
 const ShareScopeContext = createContext<ShareView | null>(null);
@@ -34,12 +35,46 @@ function installShareFetch(base: string) {
   };
 }
 
-export function ShareScopeProvider({ share, children }: { share: { scope: ShareScopeId; base: string } | null; children: ReactNode }) {
+// 👤 المستخدم الداخل (من السيرفر): الاسم، الصلاحيات، والشاشات (scope = null = كل الشاشات)
+// The signed-in user (from the server): name, permissions and screens (scope null = every screen)
+export interface ViewerInfo {
+  name: string;
+  all: boolean;
+  admin: boolean;
+  legacy: boolean;
+  scope: ScopeView | null;
+  profile: { photo: string; title: string; name: string } | null;
+}
+const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null };
+const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
+
+export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {
   if (share) installShareFetch(share.base);
   const scope = share?.scope ?? null;
   const base = share?.base ?? null;
   const value = useMemo(() => (scope && base ? { ...SHARE_SCOPES[scope], base } : null), [scope, base]);
-  return <ShareScopeContext.Provider value={value}>{children}</ShareScopeContext.Provider>;
+  return (
+    <ShareScopeContext.Provider value={value}>
+      <ViewerContext.Provider value={viewer ?? OPEN_VIEWER}>{children}</ViewerContext.Provider>
+    </ShareScopeContext.Provider>
+  );
+}
+
+export const useViewer = () => useContext(ViewerContext);
+// الشاشات المسموحة للتنقل (لينك المشاركة، أو مستخدم مش ALL)؛ null = كل حاجة
+// The screens allowed for navigation (a share link, or a non-ALL user); null = everything
+export type AccessView = Pick<ShareScope, "tiles" | "pages" | "routes" | "views" | "treasury">;
+export function useAccess(): AccessView | null {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  return share ?? viewer.scope;
+}
+// 💰 عمليات الفلوس (تصفير، تغيير طريقة دفع، تعديل خصم / تصحيح فاتورة، تحويلات آجل): ALL بس، ومش من لينك مشاركة
+// Money actions (settlement, payment-method change, discount / invoice corrections, deferred transfers): ALL only, never a share link
+export function useCanMoney(): boolean {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  return !share && viewer.all;
 }
 
 export const useShareScope = () => useContext(ShareScopeContext);

@@ -4,11 +4,12 @@ import { clearOperatorCookie, operatorPin, pinMatches, setOperatorCookie } from 
 import { clientIp, LOCKED_MESSAGE, startAttempt } from "@/lib/login-limit";
 import { SECRET_MISSING } from "@/lib/session";
 import { sessionSecret } from "@/lib/session-token";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
 // دخول شاشة الأوبريتر بالرقم السري (بيتشيك هنا على السيرفر بس) - operator login with the PIN (checked here only)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   if (!operatorPin()) return NextResponse.json({ error: "OPERATOR_PIN مش متظبط على السيرفر" }, { status: 503, headers: NO_STORE });
   if (!sessionSecret()) return NextResponse.json({ error: SECRET_MISSING }, { status: 503, headers: NO_STORE });
   let pin = "";
@@ -27,8 +28,12 @@ export async function POST(request: NextRequest) {
 }
 
 // خروج - log out
-export async function DELETE() {
+async function deleteHandler() {
   const response = NextResponse.json({ ok: true }, { headers: NO_STORE });
   clearOperatorCookie(response);
   return response;
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

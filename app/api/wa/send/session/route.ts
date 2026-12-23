@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { waErrorResponse } from "@/lib/wa-http";
 import { checkPassword, clientIp, logRelock, newSessionCookie, sameOrigin, SEND_COOKIE, sessionOf } from "@/lib/wa-send";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -17,7 +18,7 @@ export async function GET(request: NextRequest) {
 }
 
 // فتح الكتابة بالباسورد (بيتفحص هنا على السيرفر بس) - unlock with the password (checked here on the server only)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = salaryAuthError(request);
   if (denied) return denied;
   if (!sameOrigin(request)) return NextResponse.json({ error: "bad origin" }, { status: 403, headers: NO_STORE });
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
 }
 
 // "قفل" - relock
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   const denied = salaryAuthError(request);
   if (denied) return denied;
   try {
@@ -54,3 +55,7 @@ export async function DELETE(request: NextRequest) {
   res.cookies.set(SEND_COOKIE, "", { ...cookieBase, maxAge: 0 });
   return res;
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

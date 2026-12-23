@@ -1,8 +1,9 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { decideOrder, moveOrder, OrderError, orderList, orderSummary, type OrderAction } from "@/lib/order-requests";
 import { auditShareWrite, shareSource } from "@/lib/share-audit";
-import { DASHBOARD_ACTOR } from "@/lib/van-loads";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 // Neon بيتكلم بـ fetch: من غيرها Next بيكاش الرد ويرجّع حالة قديمة - Neon talks over fetch: without this Next caches it and returns stale state
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 // POST { action: "confirmed" | "shipping" | "delivered" | "cancelled", id, rep?, reason? }. لينك المشاركة: كل حاجة ما عدا
 // الإلغاء - a share link may do everything but cancel
 const ACTIONS: OrderAction[] = ["confirmed", "shipping", "delivered", "cancelled"];
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = salaryAuthError(request); // بيانات عملاء: مقفول لو الباسورد مش متظبط - customer data: closed when no password is set
   if (denied) return denied;
   const unlogged = await auditShareWrite(request);
@@ -45,13 +46,16 @@ export async function POST(request: NextRequest) {
     const { action, id, rep, reason, line } = ((await request.json()) ?? {}) as Record<string, unknown>;
     if (action === "move") {
       if (share) return NextResponse.json({ error: "النقل من الداشبورد الرئيسي بس" }, { status: 403, headers: NO_STORE });
-      return NextResponse.json({ ok: true, request: await moveOrder(id, line, DASHBOARD_ACTOR) }, { headers: NO_STORE });
+      return NextResponse.json({ ok: true, request: await moveOrder(id, line, actorName(request)) }, { headers: NO_STORE });
     }
     if (!ACTIONS.includes(action as OrderAction)) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     if (share && action === "cancelled") return NextResponse.json({ error: "الإلغاء من الداشبورد الرئيسي بس" }, { status: 403, headers: NO_STORE });
-    return NextResponse.json({ ok: true, request: await decideOrder(id, action as OrderAction, share ?? DASHBOARD_ACTOR, { rep, reason }) }, { headers: NO_STORE });
+    return NextResponse.json({ ok: true, request: await decideOrder(id, action as OrderAction, actorName(request), { rep, reason }) }, { headers: NO_STORE });
   } catch (e) {
     if (e instanceof SyntaxError) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     return fail(e, "write");
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

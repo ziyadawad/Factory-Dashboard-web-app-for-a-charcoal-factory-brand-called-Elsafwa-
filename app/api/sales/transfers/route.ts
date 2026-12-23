@@ -1,3 +1,4 @@
+import { actorName } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -6,6 +7,7 @@ import { approveTransfer, checkedTransfers, declineTransfer, RepError } from "@/
 import { deleteTransfer } from "@/lib/rep-transfers";
 import { shareScopeOf } from "@/lib/share";
 import { clientIp } from "@/lib/login-limit";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +46,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST { id, action: "approve", amount? } | { id, action: "reject", reason }
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -69,7 +71,7 @@ export async function POST(request: NextRequest) {
 // عليه دفعة مبيتمسحش. بيتسجل في rep_transfers_log (مين، إمتى، الطلب كله)
 // Deletes the transfer request from Neon only (ERPNext untouched). The main login only: share links get 403. Approved /
 // partly paid ones are never deleted. Logged in rep_transfers_log (who, when, the whole request)
-export async function DELETE(request: NextRequest) {
+async function deleteHandler(request: NextRequest) {
   if (shareScopeOf(request)) return NextResponse.json({ error: "الحذف من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -77,7 +79,7 @@ export async function DELETE(request: NextRequest) {
     const body = (await request.json()) as { id?: unknown };
     const id = Number(body.id);
     if (!Number.isInteger(id)) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
-    const done = await deleteTransfer(id, `الإدارة (الدخول الرئيسي) — ${clientIp(request)}`);
+    const done = await deleteTransfer(id, `${actorName(request)} — ${clientIp(request)}`);
     if (done === "not-found") return NextResponse.json({ error: "الطلب ده مش موجود (يمكن اتمسح)" }, { status: 404, headers: NO_STORE });
     if (done === "locked") return NextResponse.json({ error: "مينفعش يتمسح: اتأكد / عليه دفعة أو بيتسجل دلوقتي" }, { status: 409, headers: NO_STORE });
     return NextResponse.json({ ok: true, deleted: { id: done.id, invoice: done.invoice } }, { headers: NO_STORE });
@@ -87,3 +89,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
+export const DELETE = logged(deleteHandler);

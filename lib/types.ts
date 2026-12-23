@@ -781,6 +781,7 @@ export interface ConfigPage {
   enabled?: boolean; // false = الصفحة متوقفة (مش في التقليب ولا الأسهم ولا العداد) - false = page hidden everywhere
   // false = الصفحة موجودة في الأسهم والنقط بس، والتقليب التلقائي بيعديها - false = reachable by arrows/dots only, skipped by auto-rotation
   inRotation?: boolean;
+  adminOnly?: boolean; // true = للأدمن بس (السيرفر بيمنع الباقيين) - the admin only (the server refuses everyone else)
 }
 
 // كارت في شاشة البداية /home (home.tiles في الكونفج) - a tile on the /home launcher (home.tiles in the config)

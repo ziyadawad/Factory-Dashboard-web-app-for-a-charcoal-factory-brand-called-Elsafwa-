@@ -154,7 +154,8 @@ const FORBIDDEN_FIELDS = new Set(["docstatus", "name", "amended_from", "is_cance
 const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley", "Customer"]);
 const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
-const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get)$/;
+// get_submitted_linked_docs: قراية بس (المستندات المعتمدة المربوطة، لمعاينة الإلغاء) - read only (linked submitted docs, for the cancel preview)
+const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get|frappe\.desk\.form\.linked_with\.get_submitted_linked_docs)$/;
 export class ErpWriteBlocked extends Error {}
 function guardWrite(path: string, init: RequestInit) {
   const method = (init.method ?? "GET").toUpperCase();
@@ -175,6 +176,9 @@ function guardWrite(path: string, init: RequestInit) {
   if (method === "POST" && resource && !resource[2] && resource[1] === "Payment Entry" && internalChecked.has(String(body.reference_no ?? "")) && internalProblem(body) === null) return;
   // ✏️ تعديل فاتورة (خصم / مدفوع ← آجل): Journal Entry جديد بس، من erpEditJournal بس - a NEW Journal Entry, through erpEditJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && jeChecked.has(String(body.cheque_no ?? "")) && editJeProblem(body) === null) return;
+  // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
+  // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
+  if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -197,6 +201,8 @@ function guardWrite(path: string, init: RequestInit) {
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
   throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله: ${method} ${plain}`);
 }
+// 🛡️ الإلغاء بيعدّي من erpAdminCancel بس - cancels go through erpAdminCancel only
+const cancelChecked = new Set<string>();
 // المسح بيعدّي من erpDelete بس (اللي بيتأكد إن العميل مفيش عليه حركات) - deletes go through erpDelete only (which checks first)
 const deleteChecked = new Set<string>();
 // الدمج بيعدّي من erpMergeCustomer بس - merges go through erpMergeCustomer only (which checks first)
@@ -325,6 +331,8 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
   if (method === "POST" && res?.[2] && isTxn) throw new ErpWriteBlocked(`🔒 ${doctype} موجود ممنوع يتلمس`);
+  // 🛡️ إلغاء الأدمن (erpAdminCancel) بيوزر الداشبورد بس - the admin cancel, as the dashboard user only
+  if (!salesUser && method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
   if (Number(body.docstatus) === 2) throw new ErpWriteBlocked("🔒 الإلغاء (docstatus 2) ممنوع");
   const pair = `${body.old_name}→${body.new_name}`;
   const rename = plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !salesUser && (mergeChecked.has(pair) || (!body.merge && renameChecked.has(pair)));
@@ -743,4 +751,24 @@ export async function erpBalanceOn(account: string, date: string): Promise<numbe
   const balance = (row?.debit ?? 0) - (row?.credit ?? 0);
   if (!Number.isFinite(balance)) throw new ErpError(`${account}: balance is not a number`);
   return Math.round(balance * 100) / 100;
+}
+
+// ===== 🛡️ إلغاء مستند معتمد (صفحة الأدمن بس: سجل العمليات) - cancelling a submitted document (the admin page only) =====
+// المكان الوحيد في أبلكيشناتنا اللي بيلغي في ERPNext. حركات بس (مش مسح ولا amend)، بيوزر الداشبورد، والمعاينة قبله
+// The only place in our apps that cancels in ERPNext. Transactions only (never delete or amend), as the dashboard user,
+// after the preview
+export async function erpAdminCancel(doctype: string, name: string): Promise<void> {
+  if (!TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 إلغاء ${doctype} مش مسموح`);
+  if (!/^[A-Za-z0-9-]{3,60}$/.test(name)) throw new ErpWriteBlocked("🔒 اسم مستند غلط");
+  const { baseUrl } = erpSettings();
+  const path = "/api/method/frappe.client.cancel";
+  const key = `${doctype}/${name}`;
+  cancelChecked.add(key);
+  try {
+    await erpAttempt(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) });
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    cancelChecked.delete(key);
+  }
 }

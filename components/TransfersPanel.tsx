@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
-import { useShareScope } from "@/lib/share-context";
+import { useCanMoney, useShareScope } from "@/lib/share-context";
 import type { RepTransfer } from "@/lib/rep-transfers";
 
 export type TransferRow = Omit<RepTransfer, "payments"> & { erpUrl: string | null; payments: (RepTransfer["payments"][number] & { url: string | null })[] };
@@ -48,7 +48,11 @@ export function TransfersBadge({ count, onClick, size = 15, short }: { count: nu
 
 function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPhoto: (url: string) => void }) {
   // الحذف للدخول الرئيسي بس (لينكات المشاركة لأ، والسيرفر بيرفضها 403) - delete on the main login only (share links: hidden + 403)
-  const canDelete = useShareScope() === null && deletable(t);
+  const canMoney = useCanMoney();
+  // ✅ وصل / ❌ موصلش: صلاحيات كاملة (ولينك المبيعات زي ما كان) - approve / reject: full access (and the sales link, as before)
+  const share = useShareScope();
+  const canDecide = canMoney || share !== null;
+  const canDelete = canMoney && deletable(t);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<"approve" | "reject" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +167,8 @@ function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPho
           ))}
         </div>
       )}
-      {waiting && (
+      {waiting && !canDecide && <p className="text-[14px] text-gray-400">🔒 التأكيد / الرفض لأصحاب الصلاحيات الكاملة بس</p>}
+      {waiting && canDecide && (
         <>
           <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
             <label className="flex h-12 items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3">

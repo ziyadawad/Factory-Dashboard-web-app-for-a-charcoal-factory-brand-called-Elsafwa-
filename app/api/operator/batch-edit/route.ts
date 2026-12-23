@@ -5,6 +5,7 @@ import { operatorAuthError } from "@/lib/operator-auth";
 import { OperatorError } from "@/lib/operator";
 import { batchEditHistory, saveBatchEdit } from "@/lib/batch-edit";
 import { OperatorBatchEditRequest } from "@/lib/types";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST تعديل طرحة (على نفس سجلات Kiln Exit في ERPNext) - edit a batch (on the same Kiln Exit records in ERPNext)
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = operatorAuthError(request);
   if (denied) return denied;
   let body: OperatorBatchEditRequest;
@@ -63,3 +64,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "الحفظ فشل — جرب تاني" }, { status: 500, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);

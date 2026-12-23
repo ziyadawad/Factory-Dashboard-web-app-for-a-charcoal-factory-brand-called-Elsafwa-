@@ -10,7 +10,8 @@ import {
   shareApiAllowed,
   sharePageAllowed,
 } from "./lib/share-scopes";
-import { DASHBOARD_COOKIE, dashboardTokenText, sameText, signSessionEdge } from "./lib/session-token";
+import { DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
+import { apiAllowed, firstScreenHref, ownAuthApi, pageAllowed, routeAllowed, treasuryAllowed, viewAllowed, viewerFromToken, type Viewer } from "./lib/access";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -41,25 +42,6 @@ function redirectTo(request: NextRequest, path: string): NextResponse {
 // صفحات / APIs بالشكل القديم للـ matcher (اللي كانت برّه الـ middleware بتفضل زي ما هي لأي حد مش زائر لينك)
 // The old matcher's shape: paths it skipped stay untouched for anyone who isn't a link visitor
 const PROTECTED_PAGE = /^\/(?!api|login|operator|rep|prices|products|brand|_next\/static|_next\/image|favicon.ico)/;
-// APIs الداشبورد اللي مكانش عليها فحص دخول: دلوقتي لازم دخول الداشبورد (أو لينك في نطاقه). هنا مش في الـ route بس عشان
-// الرد ممكن يبقى متكيّش في الـ CDN والـ middleware بيشتغل قبل الكاش
-// Dashboard APIs that had no login check: now they need the dashboard login (or a link in scope). Enforced here too, not
-// only in the route, because the response may be CDN-cached and the middleware runs before the cache
-const VIEWER_APIS = [
-  "/api/dashboard",
-  "/api/production",
-  "/api/activity",
-  "/api/account/details",
-  "/api/account/search",
-  "/api/attendance/details",
-  "/api/charity/details",
-  "/api/duplicates",
-  "/api/reps/attendance",
-  "/api/sales/rep",
-  "/api/sales/reps",
-  "/api/stock/details",
-];
-const isViewerApi = (path: string) => VIEWER_APIS.some((api) => path === api || path.startsWith(`${api}/`));
 function jsonError(status: number, error: string): NextResponse {
   return NextResponse.json({ error }, { status, headers: { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" } });
 }
@@ -134,43 +116,70 @@ function shareRequest(request: NextRequest): NextResponse {
   return home();
 }
 
-// The signed login cookie (never the password itself), checked with Web Crypto because the middleware runs on the Edge
-async function isOwner(request: NextRequest, password: string | undefined): Promise<boolean> {
-  const value = request.cookies.get(DASHBOARD_COOKIE)?.value;
-  if (!password || !value) return false;
-  const expected = await signSessionEdge(dashboardTokenText(password));
-  return !!expected && sameText(value, expected);
+// 👤 المستخدم من الكوكي الموقّع (عمره ما فيه الباسورد)، بـ Web Crypto عشان الـ middleware على الـ Edge. باسورد المستخدم
+// اتغير في Vercel = التوقيع مبقاش صح = خرج. null = مش داخل
+// The user from the signed cookie (never the password itself), with Web Crypto because the middleware runs on the
+// Edge. A user's password changed in Vercel = the signature no longer matches = signed out. null = not signed in
+const viewerOf = (request: NextRequest): Promise<Viewer | null> => viewerFromToken(request.cookies.get(DASHBOARD_COOKIE)?.value, signSessionEdge);
+
+// الـ APIs اللي الأوبريتر (شاشته بكوكي لوحده) بيقراها كمان: الـ route بيفحص الكوكي ده - APIs the operator screen reads too (the route checks its cookie)
+const OPERATOR_READ_APIS = new Set(["/api/kiln-status", "/api/scale/live"]);
+
+async function apiRequest(request: NextRequest, pathname: string): Promise<NextResponse> {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  // ليها دخول لوحدها (تطبيق المناديب، الأوبريتر، الموقع، الأجهزة، الدخول نفسه) - their own auth (rep app, operator, website, devices, the login itself)
+  if (ownAuthApi(path, request.method)) return pass(request);
+  const viewer = await viewerOf(request);
+  if (!viewer) {
+    if (OPERATOR_READ_APIS.has(path) && request.cookies.has("operator-session")) return pass(request);
+    // من غير أي دخول متظبط (تجربة محلية) viewerFromToken بيرجع مستخدم تجربة؛ هنا = الدخول متظبط ومفيش كوكي سليم
+    // With no login configured (local dev) viewerFromToken returns a dev user; here = login configured, no valid cookie
+    return jsonError(401, "login required");
+  }
+  if (!apiAllowed(viewer, path, request.method, request.nextUrl.searchParams)) return jsonError(403, "مالكش صلاحية على الصفحة دي");
+  // /api/dashboard لمستخدم مش ALL: مسار كاش لوحده بشاشاته (الـ route بيصفّي بالمستخدم) - its own cache key (the route filters by the user)
+  if (path === "/api/dashboard" && !viewer.all) {
+    const url = request.nextUrl.clone();
+    url.searchParams.delete("share");
+    url.searchParams.set("view", [...viewer.screens].sort().join("."));
+    const response = NextResponse.rewrite(url, { request: { headers: cleanHeaders(request) } });
+    return response;
+  }
+  return pass(request);
 }
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const password = process.env.DASHBOARD_PASSWORD;
   if (pathname.startsWith(SHARE_PATH)) return shareRequest(request);
   // اللينكات القديمة (/v/…) خلاص: "اللينك ده مش شغال" - the old links (/v/…) are gone: "اللينك ده مش شغال"
   if (pathname === LEGACY_SHARE_PATH.slice(0, -1) || pathname.startsWith(LEGACY_SHARE_PATH)) return invalidLink(request);
 
-  if (pathname.startsWith("/api/")) {
-    if (password && isViewerApi(pathname) && !(await isOwner(request, password))) return jsonError(401, "login required");
-    return pass(request);
-  }
+  if (pathname.startsWith("/api/")) return apiRequest(request, pathname);
   // ملفات public الثابتة (اللوجو، الأيقونات، الأصوات): صفحات لينكات المشاركة وصفحة الدخول محتاجينها من غير دخول
   // Static public files (logo, icons, sounds): share-link pages and the login page need them without a login
   if (pathname === "/share-invalid" || /\.[a-z0-9]+$/i.test(pathname)) return pass(request);
   // اللي كان برّه الـ matcher القديم بيفضل زي ما هو - whatever the old matcher skipped stays as it was
   if (!PROTECTED_PAGE.test(pathname)) return pass(request);
 
-  // If no password is set, allow access (development mode)
-  if (!password) {
+  const viewer = await viewerOf(request);
+  // مش داخل: صفحة الدخول (على الـ host اللي المتصفح فتحه، مش الداخلي) - not signed in: the login page (on the host the browser used)
+  if (!viewer) return redirectTo(request, "/login");
+
+  // 🔒 الصفحة / الشاشة / اللوحة مش من صلاحياته = أول شاشة مسموحاله - a page / screen / panel outside the permissions = the first allowed screen
+  const home = () => redirectTo(request, firstScreenHref(viewer));
+  const { searchParams } = request.nextUrl;
+  if (pathname === "/") {
+    const page = searchParams.get("page");
+    const view = searchParams.get("view");
+    const open = searchParams.get("open");
+    if (page && !pageAllowed(viewer, page)) return home();
+    if (view && !viewAllowed(viewer, view)) return home();
+    if (open === "treasury" && !treasuryAllowed(viewer)) return home();
+    if (open === "month-summary" && !viewAllowed(viewer, "month-summary")) return home();
     return pass(request);
   }
-
-  // Check if user is authenticated
-  if (await isOwner(request, password)) {
-    return pass(request);
-  }
-
-  // Redirect to login page if not authenticated (on the host the browser used, not the internal one)
-  return redirectTo(request, "/login");
+  if (!routeAllowed(viewer, pathname)) return home();
+  return pass(request);
 }
 
 export const config = {

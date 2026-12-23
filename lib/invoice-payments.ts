@@ -444,7 +444,7 @@ async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
       to: row.toAccount,
       mode: row.toMode ?? dashboardConfig.sales.repApp.modeOfPayment,
       amount: row.amount,
-      remarks: `تغيير طريقة دفع فاتورة ${row.invoice}: ${row.fromLabel} -> ${row.toLabel}`,
+      remarks: `تغيير طريقة دفع فاتورة ${row.invoice}: ${row.fromLabel} -> ${row.toLabel}${row.by ? ` (${row.by})` : ""}`,
       allowed,
       factoryCash: row.toKind === "cash" && row.toAccount === (await treasuryAccounts()).main.account,
     });

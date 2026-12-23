@@ -513,8 +513,38 @@ function DebtorsArt() {
 }
 
 // الرسمة حسب id الكارت (أو art في الكونفج) - the drawing for a tile id (or its config `art`)
+// 🛡️ سجل العمليات (الأدمن): ورقة سجل بسطور وفوقها درع - the operations log (admin): a log sheet with a shield over it
+function AuditArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-s`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FCD34D" />
+          <stop offset="1" stopColor="#D97706" />
+        </linearGradient>
+      </defs>
+      <Shadow cx={70} cy={102} rx={48} />
+      <rect x="22" y="10" width="70" height="88" rx="8" fill="#E2E8F0" />
+      <rect x="22" y="10" width="70" height="16" rx="8" fill="#64748B" />
+      {[36, 50, 64, 78].map((y, i) => (
+        <g key={y}>
+          <circle cx="33" cy={y} r="3.5" fill={i === 2 ? "#EF4444" : "#22C55E"} />
+          <rect x="41" y={y - 3} width={i % 2 ? 34 : 42} height="6" rx="3" fill="#94A3B8" />
+        </g>
+      ))}
+      <g transform="translate(76 40)">
+        <path d="M26 0 L50 9 V30 C50 46 39 56 26 62 C13 56 2 46 2 30 V9 Z" fill={`url(#${id}-s)`} stroke="#92400E" strokeWidth="2" />
+        <path d="M15 31 L23 39 L38 22" fill="none" stroke="#FFFFFF" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
+  );
+}
+
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
+    case "audit":
+      return <AuditArt />;
     case "attendance":
       return <AttendanceArt />;
     case "stock":

@@ -1,3 +1,6 @@
+import { actorName, viewerOf } from "@/lib/viewer";
+import { ALL_ONLY_BODY_ACTIONS } from "@/lib/access";
+import { shareScopeOf } from "@/lib/share";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -13,6 +16,7 @@ import { MOVE_DIST, MOVE_FACTORY, type SheetConflict, type SheetMissing, type Sy
 import { customerTransactions, erpDelete, erpMergeCustomer, erpPost, ErpError, ErpWriteBlocked } from "@/lib/erp";
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
+import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -103,7 +107,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
@@ -116,7 +120,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "bad request" }, { status: 400, headers: NO_STORE });
   }
   const action = clean(body.action, 20);
-  const by = clean(body.by, 60);
+  // اسم المستخدم الداخل (الدخول القديم "legacy" بيفضل بالاسم اللي اتكتب) - the signed-in username (legacy keeps the typed name)
+  const signed = actorName(request);
+  const by = signed !== "legacy" && signed !== "dev" ? signed : clean(body.by, 60);
+  // 🗑️ الحذف النهائي والدمج: لأصحاب الصلاحيات الكاملة بس - a permanent delete and a merge: full-access users only
+  const viewer = viewerOf(request);
+  if (ALL_ONLY_BODY_ACTIONS["/api/customers/basket"].includes(action) && (shareScopeOf(request) || !viewer?.all)) {
+    return NextResponse.json({ error: "الحذف والدمج لأصحاب الصلاحيات الكاملة بس" }, { status: 403, headers: NO_STORE });
+  }
 
   // اقفل في ERPNext: بعد تأكيد في الشاشة، Customer.disabled = 1 بيوزر المبيعات (محتاج Write على Customer)
   // Lock in ERPNext: after an on-screen confirm, Customer.disabled = 1 as the sales user (needs Write on Customer)
@@ -534,3 +545,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "database failed" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+export const POST = logged(postHandler);
