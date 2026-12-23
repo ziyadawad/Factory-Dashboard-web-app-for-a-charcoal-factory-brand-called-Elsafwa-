@@ -207,6 +207,10 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return "edit_request";
     case "/api/rep/collection":
       return "collection";
+    case "/api/rep/expense":
+      return "expense";
+    case "/api/sales/expense-edits":
+      return a === "preview" ? "other" : "expense_edit";
     case "/api/rep/loads":
       return "van_load";
     case "/api/rep/transfers":

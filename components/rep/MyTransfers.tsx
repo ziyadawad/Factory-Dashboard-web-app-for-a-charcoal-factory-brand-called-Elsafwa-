@@ -31,7 +31,7 @@ function ago(iso: string, now: number): string {
 const nowHHmm = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
 
 // الصورة بتصغر على الموبايل (أطول ضلع 1280، JPEG) قبل ما تتبعت - the photo is shrunk on the phone before sending
-async function shrinkPhoto(file: File): Promise<string> {
+export async function shrinkPhoto(file: File): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {

@@ -84,6 +84,8 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       "/api/sales/receipt",
       "/api/sales/transfers/*",
       "/api/sales/collections",
+      "/api/sales/expenses",
+      "/api/sales/expenses/*",
       "/api/sales/cancel-requests",
       "/api/sales/addons",
       "/api/sales/van-loads",
@@ -122,7 +124,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
 const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
 // صفحة الأدمن بس - the admin page only
-const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete"];
+const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete", "/api/sales/expense-edits"];
 
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money

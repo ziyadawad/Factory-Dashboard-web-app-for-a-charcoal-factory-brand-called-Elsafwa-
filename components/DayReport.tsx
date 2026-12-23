@@ -69,7 +69,27 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
     </div>
   );
   const boxes = [
-    box(r.rep.factory ? "💵 النقدي اللي دخل" : "💵 نقدي معاه", m.cash, C.amber, <div style={{ fontSize: f(10.5), color: C.muted }}>نقدي البيع + نقدي التحصيل</div>),
+    box(r.rep.factory ? "💵 النقدي اللي دخل" : "💵 نقدي معاه", m.cash, C.amber, <div style={{ fontSize: f(10.5), color: C.muted }}>{(m.expenses?.total ?? 0) > 0 ? "نقدي البيع + نقدي التحصيل − الصرف" : "نقدي البيع + نقدي التحصيل"}</div>),
+    // 💸 صرف بكل سبب - expenses with each reason
+    ...((m.expenses?.total ?? 0) > 0
+      ? [
+          box(
+            "💸 صرف",
+            m.expenses.total,
+            C.red,
+            <div style={{ fontSize: f(11), fontWeight: 700, lineHeight: 1.45, maxWidth: f(260) }}>
+              {m.expenses.items.map((e) => (
+                <div key={e.receiptNo} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
+                  <span style={{ whiteSpace: "normal" }}>
+                    {e.type} <span style={{ color: C.muted }}>— {e.reason}</span>
+                  </span>
+                  <b>{n(e.amount)}</b>
+                </div>
+              ))}
+            </div>
+          ),
+        ]
+      : []),
     box(
       "📱 فودافون كاش",
       m.vodafone.total,

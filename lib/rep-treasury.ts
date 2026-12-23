@@ -264,10 +264,17 @@ export const splitNote = (remarks: string) => {
 };
 
 // ===== المندوب: خزنتي - the rep: my box =====
+// 💸 قيد صرف من التطبيق (الملاحظة في ERPNext): النوع والسبب - an app expense JE (its remark): the type and reason
+export function expenseRemark(remarks: string | null | undefined): { type: string; reason: string; no: string } | null {
+  const text = (remarks ?? "").split("\n")[0];
+  if (/^تصحيح صرف - /.test(text)) return { type: "✏️ تصحيح صرف", reason: /(EXP-\d+)/.exec(text)?.[1] ?? "", no: /(EXP-\d+)/.exec(text)?.[1] ?? "" };
+  const m = /^صرف - .*? - (.+?) - (.*) - (EXP-\d+)\s*$/.exec(text);
+  return m ? { type: m[1], reason: m[2], no: m[3] } : null;
+}
 export interface TreasuryMove {
   pe: string;
   time: string; // HH:mm
-  kind: "sale" | "collection" | "settlement" | "change" | "edit" | "in" | "out"; // change = ✏️ تغيير طريقة دفع، edit = ✏️ تعديل فاتورة (مدفوع ← آجل)
+  kind: "sale" | "collection" | "settlement" | "change" | "edit" | "expense" | "in" | "out"; // expense = 💸 صرف، change = ✏️ تغيير طريقة دفع، edit = ✏️ تعديل فاتورة (مدفوع ← آجل)
   party: string;
   amount: number; // موجب = دخل الخزنة، سالب = خرج - positive = in, negative = out
   note?: string; // ✂️ "جزء 1 من 2" لتحصيل متقسم (النقدي بس في الخزنة) - a split collection's part (only the cash is in the box)
@@ -277,7 +284,7 @@ export interface RepTreasury {
   account: string | null;
   problem: string | null;
   balance: number | null;
-  today: { sales: number; collections: number; settlements: number; other: number; moves: TreasuryMove[] };
+  today: { sales: number; collections: number; settlements: number; expenses: number; other: number; moves: TreasuryMove[] };
   lastSettlement: { date: string; amount: number; pe: string } | null;
 }
 
@@ -285,7 +292,7 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   if (isFactory(rep)) throw new RepError("المصنع بيستلم في الخزينة الرئيسية على طول", 400);
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
-  const empty = { sales: 0, collections: 0, settlements: 0, other: 0, moves: [] as TreasuryMove[] };
+  const empty = { sales: 0, collections: 0, settlements: 0, expenses: 0, other: 0, moves: [] as TreasuryMove[] };
   if (!mine.account) return { available: false, account: null, problem: mine.problem, balance: null, today: empty, lastSettlement: null };
   const today = cairoDate();
   const account = mine.account;
@@ -331,6 +338,13 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   for (const j of jes) {
     const amount = r2(num(j.debit) - num(j.credit));
     const inv = /تعديل فاتورة (\S+)/.exec(j.remarks ?? "")?.[1];
+    // 💸 صرف / تصحيح صرف: «صرف - المندوب - النوع - السبب - EXP-…» - an expense (or its correction)
+    const exp = expenseRemark(j.remarks);
+    if (exp) {
+      moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: "expense", party: exp.type, amount, note: exp.reason });
+      t.expenses -= amount;
+      continue;
+    }
     moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: inv ? "edit" : amount > 0 ? "in" : "out", party: inv ?? "", amount });
     t.other += amount;
   }
@@ -340,7 +354,7 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     account,
     problem: null,
     balance: balances.get(account) ?? 0,
-    today: { sales: r2(t.sales), collections: r2(t.collections), settlements: r2(t.settlements), other: r2(t.other), moves },
+    today: { sales: r2(t.sales), collections: r2(t.collections), settlements: r2(t.settlements), expenses: r2(t.expenses), other: r2(t.other), moves },
     lastSettlement: last[0] ? { date: String(last[0].posting_date), amount: r2(num(last[0].paid_amount)), pe: last[0].name } : null,
   };
 }

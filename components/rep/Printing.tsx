@@ -81,7 +81,7 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
   return (
     <div className="flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 p-3">
       <p className="flex items-baseline justify-between gap-2">
-        <span className="min-w-0 truncate text-[19px] font-extrabold text-white">👤 {r.customerName}</span>
+        <span className="min-w-0 truncate text-[19px] font-extrabold text-white">{r.kind === "expense" ? `💸 ${r.expenseType ?? "صرف"}` : `👤 ${r.customerName}`}</span>
         <span dir="ltr" className="shrink-0 font-numbers text-[13px] text-gray-400">
           {r.date} {r.time}
         </span>
@@ -113,7 +113,7 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
       <div className="flex flex-col gap-1 border-t border-white/10 pt-2">
         {r.items.length > 0 && row("قبل الخصم", fmt(r.subtotal))}
         {r.discount > 0 && row(`الخصم${r.discountReason ? ` (${r.discountReason})` : ""}`, `− ${fmt(r.discount)}`, "text-statusAmber")}
-        {row(r.kind === "collection" ? "مبلغ التحصيل" : "الإجمالي", fmt(r.total), "text-white text-[19px]")}
+        {row(r.kind === "collection" ? "مبلغ التحصيل" : r.kind === "expense" ? "مبلغ الصرف (نقدي)" : "الإجمالي", fmt(r.total), "text-white text-[19px]")}
         {(r.payments ?? []).map((p, i) => (
           <p key={i} className={`flex justify-between gap-3 text-[15px] ${p.failed ? "text-statusRed" : "text-statusGreen"}`}>
             <span className="min-w-0">
@@ -126,10 +126,10 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
         ))}
         {(r.transfer ?? 0) > 0 && row("⏳ تحويل آجل", fmt(r.transfer ?? 0), "text-sky-300")}
         {(r.settlementDiscount ?? 0) > 0 && row("🏷️ خصم تسوية", `− ${fmt(r.settlementDiscount ?? 0)}`, "text-statusAmber")}
-        {r.kind !== "collection" && row("الباقي (آجل)", fmt(r.remaining), r.remaining > 0 ? "text-statusAmber" : "text-statusGreen")}
-        {r.previousBalance !== null && row(r.kind === "collection" ? "المديونية قبل" : "رصيد العميل قبل", fmt(r.previousBalance), "text-gray-200")}
-        {r.newBalance !== null && row(r.kind === "collection" ? "الباقي بعد" : r.balanceNote ?? "رصيد العميل بعد", fmt(r.newBalance), "text-white")}
-        {r.note && <p className="text-[14px] text-gray-300">📝 {r.note}</p>}
+        {r.kind !== "collection" && r.kind !== "expense" && row("الباقي (آجل)", fmt(r.remaining), r.remaining > 0 ? "text-statusAmber" : "text-statusGreen")}
+        {r.previousBalance !== null && row(r.kind === "collection" ? "المديونية قبل" : r.kind === "expense" ? "خزنتك قبل" : "رصيد العميل قبل", fmt(r.previousBalance), "text-gray-200")}
+        {r.newBalance !== null && row(r.kind === "collection" ? "الباقي بعد" : r.kind === "expense" ? "خزنتك بعد" : r.balanceNote ?? "رصيد العميل بعد", fmt(r.newBalance), "text-white")}
+        {r.note && <p className="text-[14px] text-gray-300">{r.kind === "expense" ? "📝 السبب: " : "📝 "}{r.note}</p>}
       </div>
     </div>
   );
@@ -252,13 +252,13 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
     <div className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur" role="dialog" aria-modal="true">
       <div className="mx-auto flex w-full max-w-[560px] flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-[22px] font-extrabold text-white">{details ? (receipt.kind === "collection" ? "📄 تفاصيل التحصيل" : "📄 تفاصيل الفاتورة") : receipt.kind === "collection" ? (receipt.copy ? "🖨️ نسخة من إيصال التحصيل" : "✓ التحصيل اتسجل") : receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
+          <h2 className="flex-1 text-[22px] font-extrabold text-white">{details ? (receipt.kind === "collection" ? "📄 تفاصيل التحصيل" : receipt.kind === "expense" ? "📄 تفاصيل الصرف" : "📄 تفاصيل الفاتورة") : receipt.kind === "expense" ? (receipt.copy ? "🖨️ نسخة من إيصال الصرف" : "✓ الصرف اتسجل") : receipt.kind === "collection" ? (receipt.copy ? "🖨️ نسخة من إيصال التحصيل" : "✓ التحصيل اتسجل") : receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
           <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="إغلاق">
             <X size={24} />
           </button>
         </div>
         {receipt.edited && (
-          <p className="rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 py-2 text-[15px] font-bold text-sky-300">✏️ معدّلة — الأرقام بعد التعديل (مرتجع / خصم / طريقة دفع)</p>
+          <p className="rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 py-2 text-[15px] font-bold text-sky-300">{receipt.kind === "expense" ? "✏️ اتصحح من الإدارة — الأرقام بعد التصحيح" : "✏️ معدّلة — الأرقام بعد التعديل (مرتجع / خصم / طريقة دفع)"}</p>
         )}
         {receipt.addTo && (
           <p className="rounded-xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2 text-[15px] font-bold text-sky-300">

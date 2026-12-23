@@ -10,10 +10,12 @@ import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import type { InvoiceAddon } from "@/lib/invoice-addons";
 import type { InvoiceEdit } from "@/lib/invoice-edit-store";
+import type { RepExpenseRow } from "@/lib/rep-expenses";
 
 export type AddonRow = InvoiceAddon & { addonUrl: string | null; originalUrl: string | null };
 export type EditLogRow = InvoiceEdit & { invoiceUrl: string | null };
-export type AddonsData = { available: boolean; unseen: number; addons: AddonRow[]; edits?: EditLogRow[] };
+export type ExpenseLogRow = RepExpenseRow & { seenAt: string | null };
+export type AddonsData = { available: boolean; unseen: number; addons: AddonRow[]; edits?: EditLogRow[]; expenses?: ExpenseLogRow[] };
 
 const money = (n: number) => Math.round(n).toLocaleString("en-US");
 const qty = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
@@ -46,7 +48,7 @@ export function AddonsChip({ count, onClick, size = 15, short }: { count: number
   );
 }
 
-async function markSeen(body: { ids: number[] } | { editIds: number[] } | { all: true }) {
+async function markSeen(body: { ids: number[] } | { editIds: number[] } | { expenseIds: number[] } | { all: true }) {
   const res = await fetch("/api/sales/addons", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
@@ -215,6 +217,85 @@ function EditRow({ e, onDone }: { e: EditLogRow; onDone: () => void }) {
   );
 }
 
+// 💸 صف صرف مندوب - a rep expense row
+function ExpenseRow({ e, onDone }: { e: ExpenseLogRow; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seen = !!e.seenAt;
+  const fixes = e.fixes.filter((f) => f.state === "posted" && !f.gone);
+  return (
+    <li className={`rounded-2xl border p-4 flex flex-col gap-2 ${seen ? "border-cardBorder bg-background/40 opacity-70" : "border-statusAmber/50 bg-statusAmber/[0.04]"}`}>
+      <div className="flex items-center gap-3 flex-wrap">
+        <span className="text-[19px] font-extrabold text-white">{toEnglishDigits(e.repName)}</span>
+        <span className="rounded-full border border-statusAmber/50 px-2 text-[13px] font-bold text-statusAmber">💸 صرف</span>
+        <span className="font-numbers text-[15px] text-gray-300">
+          {e.date.split("-").reverse().join("-")} · {e.time}
+        </span>
+        {e.status === "cancelled" && <span className="text-[14px] font-bold text-statusRed">🚫 اتلغى</span>}
+        <span className="flex-1" />
+        <b className={`font-numbers text-[20px] ${e.status === "cancelled" ? "text-gray-500 line-through" : "text-statusAmber"}`}>−{money(e.amount)} ج.م</b>
+      </div>
+      <p className="text-[17px] font-bold text-gray-100">
+        {e.typeLabel} <span className="text-gray-400">— {e.reason}</span>
+      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px]">
+        <span dir="ltr" className="font-numbers text-gray-300">{e.receiptNo}</span>
+        {e.je &&
+          (e.jeUrl ? (
+            <a href={e.jeUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="font-numbers font-bold text-brandOrange hover:underline">
+              Journal Entry: {e.je} ↗
+            </a>
+          ) : (
+            <span dir="ltr" className="font-numbers text-gray-300">Journal Entry: {e.je}</span>
+          ))}
+        {e.photo && (
+          <a href={`/api/sales/expenses/photo?id=${e.id}`} target="_blank" rel="noopener noreferrer" className="font-bold text-sky-300 hover:underline">
+            📷 صورة البون
+          </a>
+        )}
+        {e.before !== null && e.after !== null && (
+          <span className="font-numbers text-gray-400">
+            الخزنة {money(e.before)} ← <b className="text-white">{money(e.after)}</b>
+          </span>
+        )}
+      </div>
+      {fixes.map((f) => (
+        <p key={f.n} className="text-[14px] text-sky-200">
+          ✏️ {toEnglishDigits(f.by)}: {f.fromLabel} {money(f.fromAmount)} ← {f.toLabel} {money(f.toAmount)} {f.je && <span dir="ltr" className="font-numbers text-gray-400">({f.je})</span>}
+        </p>
+      ))}
+      <div className="flex items-center gap-3">
+        {seen ? (
+          <span className="text-[14px] text-gray-400">
+            ✓ اتشافت <span className="font-numbers">{cairoTime(e.seenAt!)}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await markSeen({ expenseIds: [e.id] });
+                onDone();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="h-11 rounded-xl border border-statusGreen/60 bg-statusGreen/10 px-5 text-[16px] font-extrabold text-statusGreen hover:bg-statusGreen/20 disabled:opacity-50"
+          >
+            {busy ? "…" : "✓ تم الاطلاع"}
+          </button>
+        )}
+        {error && <span className="text-[14px] font-bold text-statusRed">{error}</span>}
+      </div>
+    </li>
+  );
+}
+
 export default function AddonsPanel({ data, onClose, onChanged }: { data: AddonsData | undefined; onClose: () => void; onChanged: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -225,16 +306,18 @@ export default function AddonsPanel({ data, onClose, onChanged }: { data: Addons
   const [error, setError] = useState<string | null>(null);
   // فلتر بالمندوب - a per-rep filter
   const [rep, setRep] = useState<string | null>(null);
-  const reps = Array.from(new Set([...(data?.addons ?? []).map((a) => a.repName), ...(data?.edits ?? []).map((e) => e.repName)].filter(Boolean)));
-  type Item = { kind: "addon"; at: string; a: AddonRow } | { kind: "edit"; at: string; e: EditLogRow };
+  const reps = Array.from(new Set([...(data?.addons ?? []).map((a) => a.repName), ...(data?.edits ?? []).map((e) => e.repName), ...(data?.expenses ?? []).map((e) => e.repName)].filter(Boolean)));
+  type Item = { kind: "addon"; at: string; a: AddonRow } | { kind: "edit"; at: string; e: EditLogRow } | { kind: "expense"; at: string; x: ExpenseLogRow };
   const items: Item[] = [
     ...(data?.addons ?? []).filter((a) => !rep || a.repName === rep).map((a): Item => ({ kind: "addon", at: a.createdAt, a })),
     ...(data?.edits ?? []).filter((e) => !rep || e.repName === rep).map((e): Item => ({ kind: "edit", at: e.at, e })),
+    ...(data?.expenses ?? []).filter((x) => !rep || x.repName === rep).map((x): Item => ({ kind: "expense", at: `${x.date}T${x.time}`, x })),
   ].sort((x, y) => y.at.localeCompare(x.at));
-  const isSeen = (i: Item) => (i.kind === "addon" ? !!i.a.seenAt : !!i.e.seenAt);
+  const isSeen = (i: Item) => (i.kind === "addon" ? !!i.a.seenAt : i.kind === "edit" ? !!i.e.seenAt : !!i.x.seenAt);
   const unseen = items.filter((i) => !isSeen(i));
   const seen = items.filter(isSeen).slice(0, 40);
-  const render = (i: Item) => (i.kind === "addon" ? <Row key={`a${i.a.id}`} a={i.a} onDone={onChanged} /> : <EditRow key={`e${i.e.id}`} e={i.e} onDone={onChanged} />);
+  const render = (i: Item) =>
+    i.kind === "addon" ? <Row key={`a${i.a.id}`} a={i.a} onDone={onChanged} /> : i.kind === "edit" ? <EditRow key={`e${i.e.id}`} e={i.e} onDone={onChanged} /> : <ExpenseRow key={`x${i.x.id}`} e={i.x} onDone={onChanged} />;
   return (
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="التعديلات">
       <div className="relative w-full max-w-[1000px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -268,7 +351,7 @@ export default function AddonsPanel({ data, onClose, onChanged }: { data: Addons
           </button>
         </div>
         <p className="px-5 pt-3 text-[14px] text-gray-400">
-          كل تعديل = مستند تصحيح جنب الفاتورة (➕ فاتورة إضافة، ↩️ مرتجع، 🏷️ قيد خصم، 💳 تحويل داخلي، 📒 قيد آجل، 💵 دفعة) — الفاتورة نفسها مش بتتلغي. اتسجلت في ERPNext خلاص، مش محتاجة موافقة.
+          كل تعديل = مستند تصحيح جنب الفاتورة (➕ فاتورة إضافة، ↩️ مرتجع، 🏷️ قيد خصم، 💳 تحويل داخلي، 📒 قيد آجل، 💵 دفعة، 💸 صرف المناديب) — الفاتورة نفسها مش بتتلغي. اتسجلت في ERPNext خلاص، مش محتاجة موافقة.
         </p>
         {reps.length > 1 && (
           <div className="flex flex-wrap gap-2 px-5 pt-3">

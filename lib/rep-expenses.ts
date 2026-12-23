@@ -1,0 +1,604 @@
+// 💸 "صرف": مصروفات شغل المندوب (بنزين / غسيل / صيانة / ركنة ومواصلات / أخرى)، نقدي بس من خزنته. كل صرف في Neon (rep_expenses):
+// النوع، المبلغ، السبب (لازم)، صورة البون (اختياري، private في Vercel Blob)، الخزنة قبل ← بعد، والقيد. في ERPNext: قيد يومية جديد
+// معتمد (مدين حساب المصروف / دائن خزنة المندوب) من erpExpenseJournal بس، والمفتاح exp-000123 في cheque_no عشان الإعادة عمرها
+// ما تعمل قيدين. نفس الـ uuid من الموبايل = نفس الصرف. الإلغاء من سجل العمليات بس (الأدمن)، وتصحيح النوع / المبلغ من الداشبورد
+// للأدمن بس = قيد تصحيح جديد (exp-000123-1) — عمره ما بيلغي ولا يعدّل قيد موجود
+// Rep work expenses, cash only from his own box. Each one in Neon: type, amount, the (required) reason, an optional receipt
+// photo (private Blob), the box before → after, and the JE. In ERPNext: a NEW submitted Journal Entry (debit the expense
+// account / credit the rep's box) through erpExpenseJournal only, keyed exp-000123 in cheque_no so a retry never makes two.
+// The phone's uuid = the same expense. Cancelling: the admin log only; a type / amount correction: admin only, from the
+// dashboard = a NEW correcting JE (exp-000123-1) — never cancels or edits an existing one
+import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { put } from "@vercel/blob";
+import { dashboardConfig } from "@/config/dashboard.config";
+import { basketDatabaseUrl } from "./customer-store";
+import { cairoBounds, cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
+import { erpDocUrl, erpExpenseJournal, erpPost, erpToday } from "./erp";
+import { isFactory, repById, type RepConfig } from "./rep-auth";
+import { RepError } from "./rep-sales";
+import { accountBalances, treasuryAccounts } from "./rep-treasury";
+import { blobConfigured, blobToken } from "./wa-store";
+import type { RepReceipt } from "./rep-types";
+
+const app = dashboardConfig.sales.repApp;
+const cfg = app.expenses;
+export type ExpenseTypeId = string;
+export const EXPENSE_TYPES = cfg.types;
+export const expenseTypeOf = (id: string) => EXPENSE_TYPES.find((t) => t.id === id) ?? null;
+const expenseAccounts = () => Array.from(new Set(EXPENSE_TYPES.map((t) => t.account)));
+export const expensesEnabled = () => cfg.enabled === true;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[٫,]/g, ".");
+const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const id6 = (id: number) => String(id).padStart(6, "0");
+export const expenseNoOf = (id: number) => `EXP-${String(id).padStart(5, "0")}`;
+export const expenseKey = (id: number, fix?: number) => `exp-${id6(id)}${fix ? `-${fix}` : ""}`;
+
+// ✏️ تصحيح من الإدارة: نوع و/أو مبلغ، بقيد جديد - an admin correction: type and/or amount, by a new JE
+export interface ExpenseFix {
+  n: number;
+  at: string;
+  by: string;
+  fromType: string;
+  toType: string;
+  fromAmount: number;
+  toAmount: number;
+  je: string | null;
+  state: "posting" | "posted" | "failed";
+  error: string | null;
+  gone?: boolean; // القيد اتلغى في ERPNext (وقت القراية) - its JE was cancelled in ERPNext (on read)
+}
+export type ExpenseStatus = "posting" | "posted" | "failed" | "cancelled";
+export interface RepExpense {
+  id: number;
+  receiptNo: string;
+  uuid: string;
+  repId: string;
+  repName: string;
+  van: string;
+  origType: string; // النوع وقت الصرف - the type when it was made
+  origAmount: number;
+  type: string; // بعد التصحيحات - after the corrections
+  typeLabel: string;
+  amount: number;
+  reason: string;
+  photo: string | null; // pathname في Blob - the Blob pathname
+  treasury: string; // حساب خزنة المندوب - the rep's box account
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  status: ExpenseStatus;
+  je: string | null;
+  error: string | null;
+  fixes: ExpenseFix[];
+  seenAt: string | null; // ✏️ التعديلات: «تم الاطلاع» - seen in the add-ons log
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ===== Neon =====
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS rep_expenses (
+     id bigserial PRIMARY KEY,
+     uuid text NOT NULL UNIQUE,
+     rep_id text NOT NULL,
+     rep_name text NOT NULL DEFAULT '',
+     van text NOT NULL DEFAULT '',
+     type text NOT NULL,
+     amount numeric NOT NULL DEFAULT 0,
+     reason text NOT NULL DEFAULT '',
+     photo text,
+     treasury text NOT NULL DEFAULT '',
+     balance_before numeric,
+     balance_after numeric,
+     status text NOT NULL DEFAULT 'posting',
+     je text,
+     error text,
+     fixes jsonb NOT NULL DEFAULT '[]'::jsonb,
+     seen_at timestamptz,
+     seen_by text,
+     created_at timestamptz NOT NULL DEFAULT now(),
+     updated_at timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS rep_expenses_rep ON rep_expenses (rep_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS rep_expenses_created ON rep_expenses (created_at DESC)`,
+];
+// جدول تجربة (EXPENSES_TABLE) للتجربة المحلية بس - a test table name for local tests only
+const TABLE = /^[a-z_]{3,40}$/.test(process.env.EXPENSES_TABLE ?? "") ? process.env.EXPENSES_TABLE! : "rep_expenses";
+let client: NeonQueryFunction<false, false> | null = null;
+let ready: Promise<void> | null = null;
+async function db(): Promise<NeonQueryFunction<false, false>> {
+  const url = basketDatabaseUrl();
+  if (!url) throw new RepError("الصرف مش متاح دلوقتي (قاعدة البيانات مش متوصلة)", 503);
+  if (!client) client = neon(url);
+  if (!ready) {
+    const sql = client;
+    ready = (async () => {
+      for (const s of SCHEMA) await sql.query(s.replace(/rep_expenses/g, TABLE));
+    })().catch((e) => {
+      ready = null;
+      throw e;
+    });
+  }
+  await ready;
+  return client;
+}
+export const expenseStoreAvailable = () => basketDatabaseUrl() !== null;
+
+const STATUSES: ExpenseStatus[] = ["posting", "posted", "failed", "cancelled"];
+// النوع والمبلغ دلوقتي = الأصلي + التصحيحات اللي اتسجلت (ومش اتلغت) - the type and amount now = original + posted, not-gone fixes
+function current(origType: string, origAmount: number, fixes: ExpenseFix[]) {
+  let type = origType;
+  let amount = origAmount;
+  for (const f of fixes) {
+    if (f.state !== "posted" || f.gone) continue;
+    type = f.toType;
+    amount = f.toAmount;
+  }
+  return { type, amount };
+}
+function toExpense(r: Record<string, unknown>): RepExpense {
+  const fixes = Array.isArray(r.fixes) ? (r.fixes as ExpenseFix[]) : [];
+  const origType = String(r.type);
+  const origAmount = r2(num(r.amount));
+  const now = current(origType, origAmount, fixes);
+  return {
+    id: Number(r.id),
+    receiptNo: expenseNoOf(Number(r.id)),
+    uuid: String(r.uuid),
+    repId: String(r.rep_id),
+    repName: String(r.rep_name ?? ""),
+    van: String(r.van ?? ""),
+    origType,
+    origAmount,
+    type: now.type,
+    typeLabel: expenseTypeOf(now.type)?.label ?? now.type,
+    amount: now.amount,
+    reason: String(r.reason ?? ""),
+    photo: r.photo ? String(r.photo) : null,
+    treasury: String(r.treasury ?? ""),
+    balanceBefore: r.balance_before === null || r.balance_before === undefined ? null : r2(num(r.balance_before)),
+    balanceAfter: r.balance_after === null || r.balance_after === undefined ? null : r2(num(r.balance_after)),
+    status: (STATUSES.includes(r.status as ExpenseStatus) ? r.status : "failed") as ExpenseStatus,
+    je: r.je ? String(r.je) : null,
+    error: r.error ? String(r.error) : null,
+    fixes,
+    seenAt: r.seen_at ? new Date(String(r.seen_at)).toISOString() : null,
+    createdAt: new Date(String(r.created_at)).toISOString(),
+    updatedAt: new Date(String(r.updated_at)).toISOString(),
+  };
+}
+async function byUuid(uuid: string): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE uuid = $1`, [uuid])) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+export async function getExpense(id: number): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE id = $1`, [id])) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+// رجّع الصرف لـ posting (جديد، أو فشل، أو posting واقف أكتر من 90 ثانية). null = حد تاني شغال عليه دلوقتي
+// Lock the expense as posting (new, failed, or posting stuck > 90 s). null = someone else is on it right now
+async function lock(e: { uuid: string; repId: string; repName: string; van: string; type: string; amount: number; reason: string; photo: string | null; treasury: string; before: number }): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(
+    `INSERT INTO ${TABLE} (uuid, rep_id, rep_name, van, type, amount, reason, photo, treasury, balance_before, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posting')
+     ON CONFLICT (uuid) DO UPDATE SET status = 'posting', updated_at = now()
+       WHERE ${TABLE}.status = 'failed' OR (${TABLE}.status = 'posting' AND ${TABLE}.updated_at < now() - interval '90 seconds')
+     RETURNING *`,
+    [e.uuid, e.repId, e.repName, e.van, e.type, e.amount, e.reason, e.photo, e.treasury, e.before]
+  )) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+async function finish(id: number, status: ExpenseStatus, je: string | null, after: number | null, error: string | null): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(
+    `UPDATE ${TABLE} SET status = $2, je = COALESCE($3, je), balance_after = COALESCE($4, balance_after), error = $5, updated_at = now() WHERE id = $1 RETURNING *`,
+    [id, status, je, after, error]
+  )) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+async function saveFixes(id: number, fixes: ExpenseFix[]): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(`UPDATE ${TABLE} SET fixes = $2::jsonb, updated_at = now() WHERE id = $1 RETURNING *`, [id, JSON.stringify(fixes)])) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+async function markCancelled(id: number): Promise<boolean> {
+  const rows = (await (await db()).query(`UPDATE ${TABLE} SET status = 'cancelled', error = 'اتلغى في ERPNext', updated_at = now() WHERE id = $1 AND status <> 'cancelled' RETURNING id`, [id])) as unknown[];
+  return rows.length > 0;
+}
+// repId = null: كل المناديب - all reps
+async function listBetween(repId: string | null, from: string, to: string): Promise<RepExpense[]> {
+  const { start, end } = cairoBounds(from, to);
+  const rows = (await (await db()).query(
+    `SELECT * FROM ${TABLE} WHERE ($1::text IS NULL OR rep_id = $1) AND created_at >= $2::timestamptz AND created_at < $3::timestamptz ORDER BY created_at DESC LIMIT 2000`,
+    [repId, start, end]
+  )) as Record<string, unknown>[];
+  return rows.map(toExpense);
+}
+
+// ===== 🔎 فحص ERPNext: القيد اتلغى = الصرف اتلغى (بيتشال من كل الأرقام + سطر في سجل العمليات) - the ERPNext check =====
+export async function liveExpenses(list: RepExpense[]): Promise<RepExpense[]> {
+  const { docStates, isGone } = await import("./erp-alive");
+  const open = list.filter((e) => e.status !== "cancelled");
+  const jes = open.flatMap((e) => [e.je, ...e.fixes.map((f) => f.je)]).filter((n): n is string => !!n);
+  const states = jes.length ? await docStates("Journal Entry", jes) : new Map();
+  const out: RepExpense[] = [];
+  for (const e of open) {
+    if (e.status === "posted" && e.je && isGone(states.get(e.je))) {
+      void expenseGone(e);
+      continue;
+    }
+    const fixes = e.fixes.map((f) => (f.je && isGone(states.get(f.je)) ? { ...f, gone: true } : f));
+    const now = current(e.origType, e.origAmount, fixes);
+    out.push({ ...e, fixes, type: now.type, typeLabel: expenseTypeOf(now.type)?.label ?? now.type, amount: now.amount });
+  }
+  return out;
+}
+async function expenseGone(e: RepExpense) {
+  try {
+    if (!(await markCancelled(e.id))) return;
+    const { logOperation } = await import("./ops-log");
+    await logOperation({
+      actor: "ERPNext",
+      actorKind: "device",
+      source: "dashboard",
+      action: "expense_gone",
+      status: "ok",
+      summary: `💸 الصرف ${e.receiptNo} (${e.typeLabel}، ${e.amount.toLocaleString("en-US")} ج.م، ${e.repName}) اتلغى في ERPNext — اتشال من كل الأرقام`,
+      amount: e.amount,
+      invoice: e.receiptNo,
+      docs: [e.je, ...e.fixes.map((f) => f.je)].filter((n): n is string => !!n).map((name) => ({ doctype: "Journal Entry", name })),
+    });
+  } catch (err) {
+    console.error(`[expense] ${e.receiptNo} gone mark failed:`, err instanceof Error ? err.message : err);
+  }
+}
+// الصرف اللي بيتحسب: اتسجل ومش اتلغى - what counts: posted and not cancelled
+const counts = (e: RepExpense) => e.status === "posted" && e.amount > 0;
+
+// ===== ERPNext =====
+async function jeByKey(key: string): Promise<string | null> {
+  const { message } = await erpPost<{ message: { name: string }[] }>("/api/method/frappe.client.get_list", {
+    doctype: "Journal Entry",
+    filters: [["cheque_no", "=", key], ["docstatus", "=", 1]],
+    fields: ["name"],
+    limit_page_length: 1,
+  });
+  return message?.[0]?.name ?? null;
+}
+// lines: [حساب، مدين، دائن] - [account, debit, credit]
+async function postJournal(key: string, treasury: string, lines: [string, number, number][], remark: string): Promise<string> {
+  const found = await jeByKey(key);
+  if (found) return found;
+  const today = erpToday();
+  return erpExpenseJournal(
+    { treasury, expenseAccounts: expenseAccounts() },
+    {
+      doctype: "Journal Entry",
+      voucher_type: "Journal Entry",
+      company: app.company,
+      posting_date: today,
+      cheque_no: key,
+      cheque_date: today,
+      user_remark: remark,
+      accounts: lines.map(([account, d, c]) => ({ account, debit_in_account_currency: d, credit_in_account_currency: c, cost_center: app.costCenter, branch: app.branch })),
+      docstatus: 1,
+    }
+  );
+}
+async function boxOf(rep: RepConfig): Promise<string> {
+  const { reps } = await treasuryAccounts();
+  const mine = reps.find((r) => r.repId === rep.id);
+  if (!mine?.account) throw new RepError(`مينفعش تصرف: ${mine?.problem ?? "ملكش خزنة"}`, 400);
+  return mine.account;
+}
+
+// ===== 💸 صرف جديد من التطبيق - a new expense from the app =====
+const PHOTO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
+export interface ExpenseRequest {
+  uuid: string;
+  type: string;
+  amount: number | string;
+  reason: string;
+  photo?: string | null; // data:image/...;base64
+}
+export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest>): Promise<{ receipt: RepReceipt; expense: RepExpenseRow; existing: boolean; docs: string[]; edit: Record<string, unknown> }> {
+  if (isFactory(rep)) throw new RepError("المصنع ملوش خزنة مندوب", 400);
+  if (!expensesEnabled()) throw new RepError("💸 الصرف لسه مستني الإدارة تأكد حسابات المصروفات — جرّب بعدين", 503);
+  const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
+  if (!uuid) throw new RepError("uuid is required");
+  const existing = await byUuid(uuid);
+  if (existing && existing.repId !== rep.id) throw new RepError("طلب غلط", 403);
+  const done = (e: RepExpense, again: boolean) => ({ receipt: expenseReceipt(e, again), expense: expenseRow(e), existing: again, docs: e.je ? [e.je] : [], edit: editOf(e) });
+  // اتسجل قبل كده (الرد ضاع / ضغطة تانية) = نفس الإيصال - already recorded = the same receipt
+  if (existing?.status === "posted") return done(existing, true);
+  if (existing?.status === "cancelled") throw new RepError("🚫 الصرف ده اتلغى — اعمل صرف جديد", 409);
+  if (existing?.status === "posting" && Date.now() - Date.parse(existing.updatedAt) < 90_000) throw new RepError("الصرف ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
+
+  // البيانات (المحفوظة لو دي إعادة، وإلا اللي جاية) - the data (the stored ones on a retry, else the ones sent)
+  const type = existing?.origType ?? clean(body.type, 20);
+  const t = expenseTypeOf(type);
+  if (!t) throw new RepError("اختار نوع الصرف");
+  const amount = existing?.origAmount ?? r2(Math.max(0, num(typeof body.amount === "string" ? latin(body.amount) : body.amount)));
+  if (!(amount > 0)) throw new RepError("اكتب مبلغ الصرف");
+  const reason = existing?.reason ?? clean(body.reason, 200);
+  if (reason.replace(/\s/g, "").length < cfg.minReason) throw new RepError("لازم تكتب سبب الصرف", 400, { need: "reason" });
+
+  // 💼 الخزنة والرصيد دلوقتي (السيرفر، مش الموبايل) - the box and its balance now (the server, not the phone)
+  const treasury = existing?.treasury || (await boxOf(rep));
+  const balance = (await accountBalances([treasury])).get(treasury) ?? 0;
+  if (!existing && amount > balance + 0.009) throw new RepError(`المبلغ أكبر من خزنتك (${balance.toLocaleString("en-US")} ج.م)`, 400, { balance });
+
+  // 📷 صورة البون (اختياري) - the receipt photo (optional)
+  let photo = existing?.photo ?? null;
+  if (!existing && typeof body.photo === "string" && body.photo) {
+    const m = PHOTO.exec(body.photo);
+    if (!m) throw new RepError("الصورة مش مقروءة — صوّرها تاني");
+    const bytes = Buffer.from(m[2], "base64");
+    if (bytes.length > 3 * 1024 * 1024) throw new RepError("الصورة كبيرة أوي");
+    if (blobConfigured()) {
+      const blob = await put(`rep-expenses/${rep.id}-${Date.now()}.${m[1] === "jpeg" ? "jpg" : m[1]}`, bytes, { access: "private", addRandomSuffix: true, contentType: `image/${m[1]}`, token: blobToken() });
+      photo = blob.pathname;
+    }
+  }
+
+  const row = await lock({ uuid, repId: rep.id, repName: rep.name, van: rep.van, type, amount, reason, photo, treasury, before: existing?.balanceBefore ?? balance });
+  if (!row) {
+    const now = await byUuid(uuid);
+    if (now?.status === "posted") return done(now, true);
+    throw new RepError("الصرف ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
+  }
+  try {
+    const je = await postJournal(expenseKey(row.id), treasury, [[t.account, amount, 0], [treasury, 0, amount]], `صرف - ${rep.name} - ${t.label} - ${reason} - ${row.receiptNo}`);
+    const saved = (await finish(row.id, "posted", je, r2((row.balanceBefore ?? balance) - amount), null)) ?? row;
+    return done(saved, false);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const { erpOutcomeUnknown, ErpUnavailableError } = await import("./erp");
+    const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
+    // مفيش رد: يفضل posting (الإعادة بتدوّر بالمفتاح الأول) - no answer: stays posting (a retry looks the key up first)
+    await finish(row.id, unknown ? "posting" : "failed", null, null, msg.slice(0, 500)).catch(() => {});
+    console.error(`[expense] ${row.receiptNo} failed:`, msg);
+    if (unknown) throw new RepError("ERPNext مش بيرد دلوقتي — اضغط حفظ تاني (مش هيتسجل مرتين)", 503, { retry: true });
+    throw new RepError(`الصرف ما اتسجلش: ${error instanceof RepError ? error.message : msg.slice(0, 200)}`, 502, { retry: true });
+  }
+}
+// لسجل العمليات: ملخص + المبلغ - for the operations log: a summary + the amount
+const editOf = (e: RepExpense) => ({ summary: `💸 صرف ${e.receiptNo} (${e.repName}) — ${e.typeLabel} ${e.amount.toLocaleString("en-US")} ج.م — ${e.reason}`, amount: e.amount, invoice: e.receiptNo, status: e.status === "posted" ? "ok" : e.status });
+
+// ===== 🧾 إيصال صرف - the expense receipt =====
+export function expenseReceipt(e: RepExpense, copy = false): RepReceipt {
+  return {
+    kind: "expense",
+    name: e.receiptNo,
+    temporary: false,
+    date: cairoDateOf(e.createdAt),
+    time: cairoTimeOf(e.createdAt),
+    repName: e.repName,
+    van: e.van,
+    customerName: "",
+    items: [],
+    subtotal: e.amount,
+    discount: 0,
+    total: e.amount,
+    paid: e.amount,
+    remaining: 0,
+    paymentMethod: "💵 نقدي من خزنة المندوب",
+    previousBalance: e.balanceBefore,
+    newBalance: e.balanceAfter,
+    companyName: app.companyName,
+    thanks: app.thanks,
+    note: e.reason,
+    expenseType: e.typeLabel,
+    cancelled: e.status === "cancelled",
+    copy,
+    edited: e.fixes.some((f) => f.state === "posted" && !f.gone),
+  };
+}
+
+// ===== الصفوف للتطبيق والداشبورد - rows for the app and the dashboard =====
+export interface RepExpenseRow {
+  id: number;
+  receiptNo: string;
+  repId: string;
+  repName: string;
+  date: string;
+  time: string;
+  type: string;
+  typeLabel: string;
+  amount: number;
+  reason: string;
+  photo: boolean;
+  before: number | null;
+  after: number | null;
+  status: ExpenseStatus;
+  je: string | null;
+  jeUrl?: string | null;
+  error: string | null;
+  fixes: (ExpenseFix & { jeUrl?: string | null; fromLabel: string; toLabel: string })[];
+}
+const url = (je: string | null) => {
+  if (!je) return null;
+  try {
+    return erpDocUrl("Journal Entry", je);
+  } catch {
+    return null;
+  }
+};
+export function expenseRow(e: RepExpense): RepExpenseRow {
+  return {
+    id: e.id,
+    receiptNo: e.receiptNo,
+    repId: e.repId,
+    repName: e.repName,
+    date: cairoDateOf(e.createdAt),
+    time: cairoTimeOf(e.createdAt),
+    type: e.type,
+    typeLabel: e.typeLabel,
+    amount: e.amount,
+    reason: e.reason,
+    photo: !!e.photo,
+    before: e.balanceBefore,
+    after: e.balanceAfter,
+    status: e.status,
+    je: e.je,
+    jeUrl: url(e.je),
+    error: e.status === "posted" ? null : e.error,
+    fixes: e.fixes.map((f) => ({ ...f, jeUrl: url(f.je), fromLabel: expenseTypeOf(f.fromType)?.label ?? f.fromType, toLabel: expenseTypeOf(f.toType)?.label ?? f.toType })),
+  };
+}
+const byTypeOf = (rows: RepExpense[]) => {
+  const m = new Map<string, { label: string; amount: number; count: number }>();
+  for (const e of rows.filter(counts)) {
+    const x = m.get(e.type) ?? { label: e.typeLabel, amount: 0, count: 0 };
+    x.amount = r2(x.amount + e.amount);
+    x.count += 1;
+    m.set(e.type, x);
+  }
+  return Array.from(m.entries())
+    .map(([type, v]) => ({ type, ...v }))
+    .sort((a, b) => b.amount - a.amount);
+};
+
+// 📜 مصروفاتي (التطبيق): الشهر (?month=YYYY-MM) أو النهارده - my expenses: a month, else today
+export async function repExpenses(rep: RepConfig, monthRaw: string | null) {
+  const range = dayRange(monthRaw ? "month" : "today", { month: monthRaw ?? undefined, today: erpToday() });
+  const rows = expenseStoreAvailable() ? await liveExpenses(await listBetween(rep.id, range.from, range.to)) : [];
+  const shown = rows.filter((e) => e.status !== "failed" || Date.now() - Date.parse(e.createdAt) < 86_400_000);
+  return {
+    available: expenseStoreAvailable(),
+    enabled: expensesEnabled(),
+    month: range.month,
+    from: range.from,
+    to: range.to,
+    expenses: shown.map(expenseRow),
+    total: r2(rows.filter(counts).reduce((s, e) => s + e.amount, 0)),
+    byType: byTypeOf(rows),
+    types: EXPENSE_TYPES.map(({ id, label }) => ({ id, label })),
+    minReason: cfg.minReason,
+  };
+}
+export async function repExpenseReceipt(rep: RepConfig, id: number): Promise<RepReceipt> {
+  const e = await getExpense(id);
+  if (!e || e.repId !== rep.id) throw new RepError("الإيصال مش موجود", 404);
+  const [live] = e.status === "cancelled" ? [{ ...e }] : await liveExpenses([e]);
+  return expenseReceipt(live ?? { ...e, status: "cancelled" }, true);
+}
+
+// 💸 الداشبورد: ?rep=&range=&month=&day= - the dashboard list
+export async function dashboardExpenses(repRaw: string | null, rangeRaw: string | null, monthRaw: string | null, dayRaw: string | null) {
+  const rep = repRaw ? repById(repRaw) : null;
+  if (repRaw && !rep) throw new RepError("المندوب مش موجود", 404);
+  const range = dayRange((rangeRaw ?? "today") as DayRangeId, { month: monthRaw ?? undefined, day: dayRaw ?? undefined, today: erpToday() });
+  if (!expenseStoreAvailable()) return { available: false, ...range, expenses: [], totals: { count: 0, amount: 0 }, byType: [], enabled: expensesEnabled() };
+  const rows = await liveExpenses(await listBetween(rep?.id ?? null, range.from, range.to));
+  const shown = rows.filter((e) => e.status === "posted" || Date.now() - Date.parse(e.createdAt) < 7 * 86_400_000);
+  const live = rows.filter(counts);
+  return {
+    available: true,
+    enabled: expensesEnabled(),
+    ...range,
+    expenses: shown.map(expenseRow),
+    totals: { count: live.length, amount: r2(live.reduce((s, e) => s + e.amount, 0)) },
+    byType: byTypeOf(rows),
+    types: EXPENSE_TYPES.map(({ id, label }) => ({ id, label })),
+  };
+}
+// كارت المندوب: الشهر + النهارده لكل مندوب - the rep card: month + today per rep
+export async function expensesSummary() {
+  const today = erpToday();
+  const month = today.slice(0, 7);
+  if (!expenseStoreAvailable()) return { available: false, month, byRep: {}, total: { month: 0, today: 0, count: 0 } };
+  const rows = (await liveExpenses(await listBetween(null, `${month}-01`, today))).filter(counts);
+  const byRep: Record<string, { month: number; monthCount: number; today: number; todayCount: number }> = {};
+  for (const e of rows) {
+    const x = (byRep[e.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0 });
+    x.month = r2(x.month + e.amount);
+    x.monthCount += 1;
+    if (cairoDateOf(e.createdAt) === today) {
+      x.today = r2(x.today + e.amount);
+      x.todayCount += 1;
+    }
+  }
+  return { available: true, month, byRep, total: { month: r2(rows.reduce((s, e) => s + e.amount, 0)), today: r2(rows.filter((e) => cairoDateOf(e.createdAt) === today).reduce((s, e) => s + e.amount, 0)), count: rows.length } };
+}
+// 🖨️ تقرير اليوم: صرف المندوب في يوم - the daily report: a rep's expenses on a day
+export async function expensesOfDay(repId: string, day: string): Promise<RepExpense[]> {
+  if (!expenseStoreAvailable()) return [];
+  return (await liveExpenses(await listBetween(repId, day, day))).filter(counts);
+}
+export async function expensePhotoPath(id: number): Promise<string | null> {
+  return (await getExpense(id))?.photo ?? null;
+}
+export async function dashboardExpenseReceipt(id: number): Promise<RepReceipt> {
+  const e = await getExpense(id);
+  if (!e) throw new RepError("الإيصال مش موجود", 404);
+  const [live] = e.status === "cancelled" ? [] : await liveExpenses([e]);
+  return expenseReceipt(live ?? { ...e, status: "cancelled" }, true);
+}
+
+// ===== ✏️ التعديلات (الداشبورد): الصرف الجديد وتم الاطلاع - the add-ons log: new expenses + seen =====
+export async function recentExpenses(days = 14): Promise<(RepExpenseRow & { seenAt: string | null })[] | null> {
+  if (!expenseStoreAvailable()) return null;
+  const from = new Date(Date.now() - days * 86_400_000).toISOString();
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE created_at >= $1::timestamptz AND status IN ('posted', 'cancelled') ORDER BY created_at DESC LIMIT 300`, [from])) as Record<string, unknown>[];
+  const list = rows.map(toExpense);
+  const live = new Map((await liveExpenses(list)).map((e) => [e.id, e]));
+  return list.map((e) => ({ ...expenseRow(live.get(e.id) ?? { ...e, status: "cancelled" }), seenAt: e.seenAt }));
+}
+export async function markExpensesSeen(ids: number[] | null, by: string): Promise<number> {
+  if (!expenseStoreAvailable()) return 0;
+  const sql = await db();
+  const rows = (ids === null
+    ? await sql.query(`UPDATE ${TABLE} SET seen_at = now(), seen_by = $1 WHERE seen_at IS NULL RETURNING id`, [by])
+    : await sql.query(`UPDATE ${TABLE} SET seen_at = now(), seen_by = $1 WHERE seen_at IS NULL AND id = ANY($2::bigint[]) RETURNING id`, [by, ids])) as unknown[];
+  return rows.length;
+}
+
+// ===== ✏️ تصحيح من الإدارة (الأدمن بس): النوع و/أو المبلغ، بقيد جديد - an admin correction: type and/or amount, by a new JE =====
+// المبلغ أقل: مدين الخزنة / دائن المصروف بالفرق. أكتر: مدين المصروف / دائن الخزنة بالفرق. النوع اتغير: المبلغ بيتنقل من حساب
+// النوع القديم للجديد (لو الحسابين مختلفين). كله في قيد واحد متوازن
+// Less: debit the box / credit the expense by the difference. More: debit the expense / credit the box. A new type: the
+// amount moves from the old type's account to the new one (when they differ). All in one balanced JE
+export function fixLines(e: RepExpense, toType: string, toAmount: number): [string, number, number][] {
+  const from = expenseTypeOf(e.type)!;
+  const to = expenseTypeOf(toType)!;
+  const net = new Map<string, number>(); // موجب = مدين - positive = debit
+  const add = (acc: string, v: number) => net.set(acc, r2((net.get(acc) ?? 0) + v));
+  add(from.account, -e.amount);
+  add(to.account, toAmount);
+  add(e.treasury, e.amount - toAmount);
+  return Array.from(net.entries())
+    .filter(([, v]) => Math.abs(v) > 0.009)
+    .map(([acc, v]) => [acc, v > 0 ? v : 0, v < 0 ? -v : 0] as [string, number, number]);
+}
+export async function fixExpense(body: { id?: unknown; type?: unknown; amount?: unknown; confirm?: unknown; action?: unknown }, by: string): Promise<{ edit: Record<string, unknown>; expense: RepExpenseRow; docs: string[] }> {
+  const id = Number(body.id);
+  if (!Number.isInteger(id)) throw new RepError("id is required");
+  const raw = await getExpense(id);
+  if (!raw) throw new RepError("الصرف مش موجود", 404);
+  const [e] = raw.status === "posted" ? await liveExpenses([raw]) : [];
+  if (!e) throw new RepError(raw.status === "cancelled" ? "🚫 الصرف ده اتلغى" : "الصرف ده ما اتسجلش — مفيش حاجة تتصحح", 409);
+  const toType = typeof body.type === "string" && body.type ? body.type : e.type;
+  if (!expenseTypeOf(toType)) throw new RepError("نوع غلط");
+  const toAmount = body.amount === undefined || body.amount === null || body.amount === "" ? e.amount : r2(num(typeof body.amount === "string" ? latin(body.amount) : body.amount));
+  if (!(toAmount > 0)) throw new RepError("المبلغ لازم يبقى أكبر من صفر (للإلغاء: من سجل العمليات)");
+  if (toType === e.type && Math.abs(toAmount - e.amount) < 0.009) throw new RepError("مفيش تغيير");
+  const lines = fixLines(e, toType, toAmount);
+  const summary = `✏️ تصحيح صرف ${e.receiptNo} (${e.repName}): ${e.typeLabel} ${e.amount.toLocaleString("en-US")} ← ${expenseTypeOf(toType)!.label} ${toAmount.toLocaleString("en-US")} ج.م`;
+  if (body.action === "preview") return { edit: { summary, lines, amount: toAmount, invoice: e.receiptNo, status: "preview" }, expense: expenseRow(e), docs: [] };
+  if (typeof body.confirm !== "string" || body.confirm.trim() !== "تأكيد") throw new RepError('اكتب "تأكيد" عشان التصحيح يتسجل');
+  const n = e.fixes.length + 1;
+  if (n > 99) throw new RepError("تصحيحات كتير أوي على الصرف ده");
+  const fix: ExpenseFix = { n, at: new Date().toISOString(), by, fromType: e.type, toType, fromAmount: e.amount, toAmount, je: null, state: "posting", error: null };
+  await saveFixes(e.id, [...raw.fixes, fix]);
+  try {
+    // لو الحسابات اتساوت (نفس الحساب للنوعين ونفس المبلغ): من غير قيد - same accounts, same amount: no JE needed
+    fix.je = lines.length ? await postJournal(expenseKey(e.id, n), e.treasury, lines, `تصحيح صرف - ${e.repName} - ${e.receiptNo} - ${summary} - ${by}`) : null;
+    fix.state = "posted";
+  } catch (error) {
+    fix.state = "failed";
+    fix.error = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+  }
+  const saved = (await saveFixes(e.id, [...raw.fixes, fix])) ?? raw;
+  if (fix.state === "failed") throw new RepError(`التصحيح ما اتسجلش: ${fix.error}`, 502);
+  const [live] = await liveExpenses([saved]);
+  return { edit: { summary, amount: toAmount, invoice: e.receiptNo, status: "posted", before: { type: e.type, amount: e.amount }, after: { type: toType, amount: toAmount } }, expense: expenseRow(live ?? saved), docs: fix.je ? [fix.je] : [] };
+}

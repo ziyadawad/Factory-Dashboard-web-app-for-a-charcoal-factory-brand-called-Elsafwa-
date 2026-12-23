@@ -26,6 +26,7 @@ export const KIND_LABEL: Record<LedgerKind, string> = {
   settlement: "📤 تصفير",
   change: "✏️ تغيير طريقة دفع",
   edit: "✏️ تعديل فاتورة",
+  expense: "💸 صرف",
   in: "⬅️ داخل",
   out: "➡️ خارج",
 };

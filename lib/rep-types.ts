@@ -168,7 +168,8 @@ export interface RepReceipt {
   copy?: boolean; // 🖨️ إعادة طباعة: "نسخة" على الفاتورة - a reprint: marked "نسخة"
   paymentError?: string | null; // الفاتورة اتسجلت والدفعة لأ - the invoice saved but the payment didn't
   // 💵 إيصال تحصيل (من غير أصناف): total = المبلغ، والرصيد قبل ← بعد - a collection receipt (no items): total = the amount
-  kind?: "invoice" | "collection";
+  kind?: "invoice" | "collection" | "expense"; // 💸 إيصال صرف: total = المبلغ، والرصيد = الخزنة قبل ← بعد - an expense: the box before → after
+  expenseType?: string; // 💸 نوع الصرف - the expense type
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits

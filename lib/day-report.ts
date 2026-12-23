@@ -162,6 +162,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const ids = day ? day.invoices.map((i) => i.id) : [];
 
   const PER = "`tabPayment Entry Reference`";
+  // 💸 صرف المندوب في اليوم (بعد فحص ERPNext) - the rep's expenses that day (after the ERPNext check)
+  const expensesP = factory ? Promise.resolve([]) : import("./rep-expenses").then((x) => x.expensesOfDay(rep.id, date)).catch(() => null);
   const [heads, pays, setup, cols, closing, flows, changes, adjs, phone] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
@@ -196,7 +198,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   if (cols === null && collectionStoreAvailable()) notes.push("سجل التحصيلات مش متاح دلوقتي");
 
   // 💰 الفلوس - the money
-  const m: DayReportMoney = { cash: 0, vodafone: { total: 0, wallets: [] }, instapay: 0, credit: 0, other: 0 };
+  const m: DayReportMoney = { cash: 0, vodafone: { total: 0, wallets: [] }, instapay: 0, credit: 0, other: 0, expenses: { total: 0, items: [] } };
   const wallets = new Map<string, number>();
   const addMoney = (p: Pay) => {
     if (!p.amount) return;
@@ -347,6 +349,15 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       if (Math.abs(stock.total.sold - invoicePackets) > 0.5) notes.push(`⚠️ المباع من مخزن العربية (${fmt(stock.total.sold)}) مش زي باكتات الفواتير (${fmt(invoicePackets)})`);
     }
   }
+
+  // 💸 صرف: بيتشال من النقدي اللي معاه - expenses come off the cash he holds
+  const exps = await expensesP;
+  if (exps === null) notes.push("سجل الصرف مش متاح دلوقتي");
+  for (const e of (exps ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    m.expenses.items.push({ type: e.typeLabel, reason: e.reason, amount: e.amount, receiptNo: e.receiptNo });
+    m.expenses.total = money(m.expenses.total + e.amount);
+  }
+  m.cash = money(m.cash - m.expenses.total);
 
   const strip = ({ cust: _c, ...r }: DayReportRow & { cust: string }): DayReportRow => (void _c, r);
   const live = sales.filter((s) => s.kind === "sale");

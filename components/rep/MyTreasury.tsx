@@ -12,7 +12,7 @@ import { LedgerSheet } from "../TreasuryLedger";
 import type { RepLedger } from "@/lib/rep-ledger";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
-const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", change: "✏️ تغيير طريقة دفع", edit: "✏️ تعديل فاتورة (آجل)", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
+const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", change: "✏️ تغيير طريقة دفع", edit: "✏️ تعديل فاتورة (آجل)", expense: "💸 صرف", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
 const dmy = (d: string) => d.split("-").reverse().join("-");
 
 // الرصيد للهيدر وللكارت (طلب واحد) - the balance for the header and the card (one request)
@@ -88,6 +88,11 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
             <p className={`font-numbers text-[17px] font-extrabold ${color}`}>{money(v)}</p>
           </div>
         ))}
+      </div>
+      {/* 💸 صرف النهارده: سطر لوحده - today's expenses: a line of its own */}
+      <div className="flex items-center justify-between rounded-xl bg-background/60 px-3 py-1.5">
+        <span className="text-[13px] font-bold text-gray-400">💸 صرف النهارده</span>
+        <span className={`font-numbers text-[17px] font-extrabold ${(data.today.expenses ?? 0) > 0 ? "text-statusAmber" : "text-gray-500"}`}>{money(data.today.expenses ?? 0)}</span>
       </div>
       {data.today.moves.length > 0 && (
         <button type="button" onClick={() => setMovesOpen((o) => !o)} className="text-start text-[14px] font-bold text-gray-300">

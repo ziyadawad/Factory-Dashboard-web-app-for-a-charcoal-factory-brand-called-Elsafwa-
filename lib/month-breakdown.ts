@@ -324,7 +324,9 @@ async function maintenanceGroup(p: Period): Promise<Partial<Record<BreakdownId, 
         bySecond.entry(UNCLASSIFIED, entry, rest);
         continue;
       }
-      byLine.add(VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type, rest, entry);
+      // 💸 صرف المناديب من التطبيق (قيد «صرف - المندوب - النوع - …»): بند لوحده بالنوع - app rep expenses: their own line, by type
+      const repExp = r.voucher_type === "Journal Entry" ? /^(?:تصحيح )?صرف - .*? - (.+?) - /.exec(clean(r.remarks)) : null;
+      byLine.add(repExp ? `💸 صرف مناديب — ${/^تصحيح/.test(clean(r.remarks)) ? "تصحيح" : repExp[1]}` : VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type, rest, entry);
       bySecond.add(secondOf(r, clean(r.remarks)), rest, entry);
     }
     return {

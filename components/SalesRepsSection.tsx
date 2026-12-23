@@ -20,6 +20,7 @@ import { useOnGoHome } from "@/lib/go-home";
 import { useVanLoadOpenRequest, useVanLoadPending } from "@/lib/van-load-alerts";
 import VanLoadPanel from "./VanLoadPanel";
 import CollectionsPanel, { type CollectionsSummary } from "./CollectionsPanel";
+import ExpensesPanel from "./ExpensesPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
 import { RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
@@ -177,24 +178,40 @@ function DebtBox({ debt, sizes, asOfNow, transfer = 0, onOpen }: { debt: RepDebt
 // 💵 صف التحصيلات (ظاهر دايما حتى لو صفر) جنب خزنة المندوب: الشهر (العدد) · النهارده + «تفاصيل»
 // The collections row (always shown, even at 0) next to the rep's box: this month (count) · today + «details»
 type CollectedSum = { month: number; monthCount: number; today: number; todayCount: number };
-function CollectionsBox({ sum, fontSize, numberSize, onDetails }: { sum: CollectedSum | null; fontSize: number; numberSize: number; onDetails: () => void }) {
-  const v = (n: number | undefined) => (sum ? <Num value={Math.round(n ?? 0)} className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }} /> : <span className="text-gray-500">—</span>);
+// 💸 نفس الصف للمصروفات (expense) بلون تاني - the same row for the expenses (expense), another color
+// compact (أصغر درجة): من غير "ج.م" والعدد عشان ياخد جنب العمولة في نفس السطر - the smallest step: no "ج.م" / count, so it fits beside the commission
+function CollectionsBox({ sum, fontSize, numberSize, onDetails, expense = false, compact = false }: { sum: CollectedSum | null; fontSize: number; numberSize: number; onDetails: () => void; expense?: boolean; compact?: boolean }) {
+  const v = (n: number | undefined) => (sum ? <Num value={Math.round(n ?? 0)} className={`font-numbers font-extrabold ${expense ? "text-statusAmber" : "text-statusGreen"}`} style={{ fontSize: numberSize }} /> : <span className="text-gray-500">—</span>);
   return (
     <div
       data-fit-line
       onClick={(e) => e.stopPropagation()}
-      className="shrink-0 flex items-center gap-2 rounded-xl border border-statusGreen/40 bg-statusGreen/[0.06] px-3 whitespace-nowrap leading-[1.6] cursor-default"
+      className={`shrink-0 flex items-center gap-2 rounded-xl border px-3 whitespace-nowrap leading-[1.6] cursor-default ${expense ? "border-statusAmber/40 bg-statusAmber/[0.06]" : "border-statusGreen/40 bg-statusGreen/[0.06]"}`}
       style={{ fontSize }}
-      title="💵 التحصيلات (فلوس على مديونية العملاء من غير بيع)"
+      title={
+        expense
+          ? `💸 مصروفات المندوب (نقدي من خزنته: بنزين / غسيل / صيانة / ركنة …)${sum ? ` — الشهر ${Math.round(sum.month).toLocaleString("en-US")} ج.م (${sum.monthCount}) · النهارده ${Math.round(sum.today).toLocaleString("en-US")} ج.م` : ""}`
+          : "💵 التحصيلات (فلوس على مديونية العملاء من غير بيع)"
+      }
     >
-      <span className="text-gray-400 font-semibold">💵 التحصيلات:</span>
-      <span style={{ lineHeight: 1.3 }}>
-        <span className="text-gray-400">الشهر </span>
-        {v(sum?.month)} <span className="text-gray-400">ج.م ({sum ? <Num value={sum.monthCount} className="font-bold text-gray-200" /> : "—"})</span>
-        <span className="text-gray-500"> · </span>
-        <span className="text-gray-400">النهارده </span>
-        {v(sum?.today)} <span className="text-gray-400">ج.م</span>
-      </span>
+      <span className="text-gray-400 font-semibold">{expense ? "💸 مصروفات:" : "💵 التحصيلات:"}</span>
+      {compact ? (
+        <span style={{ lineHeight: 1.3 }}>
+          <span className="text-gray-400">الشهر </span>
+          {v(sum?.month)}
+          <span className="text-gray-500"> · </span>
+          <span className="text-gray-400">النهارده </span>
+          {v(sum?.today)}
+        </span>
+      ) : (
+        <span style={{ lineHeight: 1.3 }}>
+          <span className="text-gray-400">الشهر </span>
+          {v(sum?.month)} <span className="text-gray-400">ج.م ({sum ? <Num value={sum.monthCount} className="font-bold text-gray-200" /> : "—"})</span>
+          <span className="text-gray-500"> · </span>
+          <span className="text-gray-400">النهارده </span>
+          {v(sum?.today)} <span className="text-gray-400">ج.م</span>
+        </span>
+      )}
       <button
         type="button"
         onClick={(e) => {
@@ -283,18 +300,37 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${treasury?.balance ?? ""}`;
+  const [narrow, setNarrow] = useState(false); // 💸 (تحت) - see below
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${narrow}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
   // أصغر درجة (لابتوب قصير): الشارات أيقونة + رقم (الاسم كامل في التلميح) عشان سطر الشارات ميبقاش سطرين، ومسافة الكارت أقل
   // The smallest step (short laptop): badges as icon + number (full text in the tooltip) so the badge row stays one line; tighter padding
   const mini = level >= CARD_SIZES.length - 1;
+  // 💸 أصغر درجة: لو العمولة والخزنة مش واخدين سطر واحد (كارت ضيق)، المصروفات المختصرة بتاخد جنب العمولة؛ غير كده بتيجي في الآخر جنب
+  // التحصيلات. بيتقاس من عرض الكارت - the smallest step: on a narrow card (commission + cash box can't share a line) the compact
+  // expenses sit beside the commission; otherwise last, beside the collections. Measured from the card's width
+  const [cardEl, setCardEl] = useState<HTMLElement | null>(null);
+  const cardRefs = useCallback(
+    (el: HTMLElement | null) => {
+      cardRef(el);
+      setCardEl(el);
+    },
+    [cardRef]
+  );
+  useEffect(() => {
+    if (!cardEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setNarrow(cardEl.clientWidth < 700));
+    ro.observe(cardEl);
+    return () => ro.disconnect();
+  }, [cardEl]);
+  const spentBox = (compact: boolean) => onSpent && spent !== undefined && <CollectionsBox expense compact={compact} sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
   const pill = "shrink-0 flex items-center gap-1.5 rounded-full border px-3 font-semibold leading-[1.75]";
@@ -328,7 +364,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   return (
     // الضغط على الكارت (أو الاسم أو العربية) يفتح التفاصيل - clicking the card (name / van included) opens the details
     <div
-      ref={cardRef}
+      ref={cardRefs}
       onClick={onOpen}
       className={`cursor-pointer bg-card border rounded-2xl ${mini ? "px-3 py-2" : "p-4"} h-full min-h-0 flex flex-col overflow-hidden ${
         reached ? "border-statusGreen/60 shadow-[0_0_22px_rgba(34,197,94,0.25)]" : "border-cardBorder"
@@ -397,6 +433,8 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
           {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
           {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
+          {/* 💸 مصروفات: الشهر · النهارده + تفاصيل - expenses: month · today + details */}
+          {onSpent && spent !== undefined && <CollectionsBox expense sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />}
         </div>
       ) : (
         <>
@@ -475,10 +513,20 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
               The smallest step: commission, cash box and collections wrap (one sits beside the previous when it fits), same order */}
           <div className={mini ? "shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" : "contents"} style={mini ? { rowGap: sizes.cardGap } : undefined}>
             <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+            {/* 💸 أصغر درجة: المصروفات مختصرة جنب العمولة في نفس السطر - the smallest step: expenses, compact, beside the commission */}
+            {mini && narrow && spentBox(true)}
             {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
             {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
-            {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
-            {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
+            {/* 💵 التحصيلات + 💸 المصروفات: في سطر واحد لو فيه مكان (من غير ما الكارت يطول)، وإلا كل واحدة في سطر
+                Collections + expenses: one line when there is room (the card doesn't grow), else one each */}
+            {mini && narrow ? (
+              onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />
+            ) : (
+              <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
+                {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
+                {spentBox(mini)}
+              </div>
+            )}
           </div>
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
@@ -507,6 +555,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 💵 من خانة المديونية: اللوحة بتفتح على تاب المديونية - from the debt box: the panel opens on the debt tab
   const [openTab, setOpenTab] = useState<"days" | "debt" | undefined>(undefined);
   const [collectionsFor, setCollectionsFor] = useState<string | null>(null);
+  const [expensesFor, setExpensesFor] = useState<string | null>(null); // 💸 مصروفات مندوب - a rep's expenses
   // 🗑️ طلبات الإلغاء: undefined = مقفولة، null = كل المناديب، id = مندوب واحد - cancel requests: closed / all / one rep
   const [cancelsFor, setCancelsFor] = useState<string | null | undefined>(undefined);
   // 💸 التحويلات الآجلة: نفس الفكرة - later transfers: same idea
@@ -526,6 +575,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setOpenRep(null);
     setOpenTab(undefined);
     setCollectionsFor(null);
+    setExpensesFor(null);
     onRestored?.();
     setCancelsFor(undefined);
     setTransfersFor(undefined);
@@ -544,13 +594,15 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
   const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  // 💸 مصروفات الشهر / النهارده لكل مندوب - this month's / today's expenses per rep
+  const expenses = usePolling<CollectionsSummary>("/api/sales/expenses?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
-    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null),
-    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, settleFor, ledgerFor, onDetailsChange]
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || expensesFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, expensesFor, addonsOpen, commissionFor, settleFor, ledgerFor, onDetailsChange]
   );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
@@ -577,7 +629,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
     CARD_SIZES.length,
-    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}`,
+    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(expenses.data?.byRep)}`,
     allCardsFit,
     sizes === NORMAL ? 0 : 1
   );
@@ -692,6 +744,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             onDebt={() => (setOpenTab("debt"), setOpenRep(rep.name))}
             collected={collections.data?.available === false ? undefined : collections.data ? collections.data.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? { month: 0, monthCount: 0, today: 0, todayCount: 0 } : null}
             onCollected={REP_META.get(rep.name)?.id ? () => setCollectionsFor(REP_META.get(rep.name)!.id) : undefined}
+            spent={!treasuryOf(REP_META.get(rep.name)?.id) || expenses.data?.available === false ? undefined : expenses.data ? expenses.data.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? { month: 0, monthCount: 0, today: 0, todayCount: 0 } : null}
+            onSpent={REP_META.get(rep.name)?.id ? () => setExpensesFor(REP_META.get(rep.name)!.id) : undefined}
             cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
             onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}
             transferCount={confirmOf(REP_META.get(rep.name)?.id ?? "—")}
@@ -717,6 +771,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           repId={REP_META.get(detailsRep.name)?.id}
         />
       )}
+      {expensesFor && <ExpensesPanel repId={expensesFor} repName={dashboardConfig.sales.reps.find((r) => r.id === expensesFor)?.name} onClose={() => setExpensesFor(null)} />}
       {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
       {ledgerFor && <RepLedgerSheet repId={ledgerFor} repName={dashboardConfig.sales.reps.find((r) => r.id === ledgerFor)?.name ?? ledgerFor} onClose={() => setLedgerFor(null)} />}
       {settleFor && (

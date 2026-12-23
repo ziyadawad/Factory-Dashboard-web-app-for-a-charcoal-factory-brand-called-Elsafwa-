@@ -1537,6 +1537,25 @@ export const dashboardConfig = {
       // after the invoice date (0 = today only); the main login edits any invoice. Discount JEs go to this account
       editDays: 3,
       discountAccount: "5244 - خصم مسموح به - AC",
+      // 💸 صرف (مصروفات شغل المندوب): قيد يومية جديد معتمد — مدين حساب المصروف حسب النوع / دائن خزنة المندوب (نقدي بس).
+      // الحسابات = اللي الشركة بتستخدمها فعلا في مطالبات المصروفات (Expense Claim) لنفس الأنواع:
+      //   محروقات سيارات (1210 مطالبة) ← 5241 محروقات · غسيل سيارات / زيوت / كاوتش / بطارية / فلاتر ← 5242 مصاريف سيارات ·
+      //   مواصلات ← 5228 مواصلات · مصاريف متنوعة ← 5289 مصاريف متنوعة
+      // enabled: false = الحفظ مقفول لحد ما الإدارة تأكد الحسابات دي + خزنة كل مندوب (التطبيق بيقول "مستني تأكيد الإدارة")
+      // 💸 Rep work expenses: a NEW submitted Journal Entry — debit the type's expense account / credit the rep's box (cash
+      // only). The accounts = the ones the company already books these types to in Expense Claims (see above).
+      // enabled: false = saving is refused until the admin confirms these accounts and each rep's box
+      expenses: {
+        enabled: false,
+        minReason: 5, // أقل عدد حروف لسبب الصرف - the shortest reason allowed
+        types: [
+          { id: "fuel", label: "⛽ بنزين", account: "5241 - محروقات - AC" },
+          { id: "wash", label: "🚿 غسيل عربية", account: "5242 - مصاريف سيارات - AC" },
+          { id: "repair", label: "🔧 صيانة وتصليح", account: "5242 - مصاريف سيارات - AC" },
+          { id: "parking", label: "🅿️ ركنة ومواصلات", account: "5228 - مواصلات - AC" },
+          { id: "other", label: "📦 أخرى", account: "5289 - مصاريف متنوعة - AC" },
+        ],
+      },
       // أصناف التطبيق = prices.products بأقسامها (prices.sections) — مفيش شكاير - the app items = prices.products by section; no sacks
       // طرق الدفع: كاش = خزنة المندوب، فودافون كاش = محافظ الكاش (wallets.accounts اللي kind "cash")، انستاباي = حسابات
       // البنك (kind "bank"). كل محفظة / حساب بيتربط بالـ Mode of Payment اللي حسابه الافتراضي في الشركة هو نفس الحساب
