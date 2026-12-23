@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { X } from "lucide-react";
+import { DateButton } from "./DatePick";
 import type { LedgerEntry, LedgerKind, LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { ActivityEvent } from "@/lib/types";
 import type { RepReceipt } from "@/lib/rep-types";
@@ -328,9 +329,9 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { 
           </div>
           <div className={`flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[14px] ${custom ? "border-brandOrange" : "border-cardBorder"}`}>
             <span className="text-gray-400">من</span>
-            <input type="date" value={from} max={cairoToday()} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="من" className="bg-transparent font-numbers text-white outline-none [color-scheme:dark]" />
+            <DateButton value={from} max={to < cairoToday() ? to : cairoToday()} title="من" active={custom} onChange={(d) => d && setFrom(d)} className="!h-8" />
             <span className="text-gray-400">لحد</span>
-            <input type="date" value={to} max={cairoToday()} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="لحد" className="bg-transparent font-numbers text-white outline-none [color-scheme:dark]" />
+            <DateButton value={to} min={from} max={cairoToday()} title="لحد" active={custom} onChange={(d) => d && setTo(d)} className="!h-8" />
             <button type="button" onClick={() => setQuery({ from, to })} className="rounded-lg bg-brandOrange/80 px-2 font-bold text-white hover:bg-brandOrange">
               عرض
             </button>

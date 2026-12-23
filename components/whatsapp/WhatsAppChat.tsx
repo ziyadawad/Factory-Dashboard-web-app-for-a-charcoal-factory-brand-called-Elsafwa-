@@ -11,6 +11,7 @@
 import WaImage from "./WaImage";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, Download, ExternalLink, FileText, Mic, Reply, Search, Users, X } from "lucide-react";
+import { DateButton } from "../DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { usePageVisible } from "@/lib/usePolling";
 import { WaGroup, WaMessage, WaMessagesResponse, WaOutboxItem } from "@/lib/types";
@@ -417,7 +418,7 @@ export default function WhatsAppChat({ group, active, onClose }: { group: WaGrou
           >
             <input className={`${input} flex-1 min-w-[200px]`} placeholder="كلمة في الرسالة أو اسم ملف" value={q} onChange={(e) => setQ(e.target.value)} />
             <input className={`${input} w-[200px]`} placeholder="اسم الراسل" value={sender} onChange={(e) => setSender(e.target.value)} />
-            <input className={`${input} w-[170px] font-numbers`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <DateButton value={date || null} placeholder="📅 أي يوم" title="يوم الرسالة" clearable onChange={setDate} className="!h-10" />
             <button type="submit" disabled={searching} className="h-10 rounded-xl bg-emerald-500 px-4 text-[15px] font-extrabold text-black disabled:opacity-50">
               {searching ? "بيدور…" : "دوّر"}
             </button>

@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { Loader2, Plus, Trash2, Undo2, X } from "lucide-react";
+import { DateButton } from "../DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatTime12 } from "@/lib/format";
 import { Batch, BatchMember, kilnNumber, progressText } from "@/lib/batches";
@@ -333,7 +334,7 @@ export default function BatchEditSheet({
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1.5">
                 <span className="text-[15px] font-bold text-gray-300">التاريخ</span>
-                <input type="date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className={`${input} px-1 text-[15px]`} />
+                <DateButton value={date} max={today} size="lg" title="التاريخ" onChange={(d) => d && setDate(d)} className="w-full !text-[15px] !px-1" />
               </label>
               <label className="flex flex-col gap-1.5">
                 <span className="text-[15px] font-bold text-gray-300">الوقت</span>

@@ -9,6 +9,7 @@
 // admin only (a new correcting JE after a preview and typing "تأكيد"). Cancelling only from the admin log
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
+import { DateButton } from "./DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatTime12, toEnglishDigits } from "@/lib/format";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
@@ -299,17 +300,16 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
               </option>
             ))}
           </select>
-          <input
-            type="date"
+          <DateButton
             value={day}
             max={cairoToday()}
-            onChange={(e) => {
-              if (!e.target.value) return;
-              setDay(e.target.value);
+            active={range === "day"}
+            title="اختار اليوم"
+            onChange={(d) => {
+              if (!d) return;
+              setDay(d);
               setRange("day");
             }}
-            aria-label="اليوم"
-            className="h-9 rounded-xl border border-cardBorder bg-background/70 px-2 text-[15px] font-bold text-white [color-scheme:dark]"
           />
           <span className="flex-1" />
           {loading && <span className="text-[14px] text-gray-400">بيحمّل…</span>}

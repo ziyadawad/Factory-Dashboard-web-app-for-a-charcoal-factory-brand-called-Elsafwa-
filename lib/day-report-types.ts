@@ -11,6 +11,11 @@ export interface DayReportMoney {
   credit: number; // 📒 آجل النهارده: الباقي من بيع النهارده بس - the unpaid part of today's sales only
   other: number; // دفعات بحساب مش معروف (نادر) - payments to an unknown account (rare)
   expenses: { total: number; items: { type: string; reason: string; amount: number; receiptNo: string }[] }; // 💸 صرف بكل سبب - each expense with its reason
+  // 🧮 الإجماليات (نفس القواعد: التصحيحات على يوم الفاتورة، الملغي مش داخل) - the totals (same rules)
+  salesCash: number; // 🧾 نقدي من بيع النهارده بس - cash from today's sales only
+  collections: { total: number; count: number; cash: number; vodafone: number; instapay: number; other: number }; // 💵 تحصيلات (من غير بيع) بكل طريقة - collections per method
+  discounts: { total: number; invoices: number; collections: number }; // 🏷️ خصومات النهارده (فواتير + خصم تسوية في التحصيل) - today's discounts
+  totalIn: number; // 💰 إجمالي الفلوس اللي دخلت = نقدي + فودافون + انستاباي (بيع + تحصيل) - all money in
 }
 
 // 📦 صنف: الحمولة (أول اليوم + التحميل) | المباع | التفريغ | الجرد (اللي لازم يفضل في العربية)

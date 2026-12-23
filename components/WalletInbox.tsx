@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
+import { DayPick } from "./DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { useIsTreasurer } from "@/lib/share-context";
@@ -47,17 +48,9 @@ function Sheet({ title, onClose, children, wide }: { title: string; onClose: () 
   );
 }
 
+// 📅 المنتقي الموحّد (شيبس + أسهم + تقويم) - the shared picker (chips + arrows + calendar)
 function DayPicker({ value, onChange }: { value: string; onChange: (d: string) => void }) {
-  return (
-    <input
-      type="date"
-      value={value}
-      max={cairoToday()}
-      onChange={(e) => e.target.value && onChange(e.target.value)}
-      className="rounded-xl border border-cardBorder bg-background/70 px-3 py-1.5 text-[16px] text-white outline-none focus:border-brandOrange [color-scheme:dark]"
-      aria-label="اليوم"
-    />
-  );
+  return <DayPick value={value} max={cairoToday()} arrows onChange={onChange} />;
 }
 
 // ===== 📥 دخول من المناديب (محفظة واحدة) - rep receipts into one wallet =====

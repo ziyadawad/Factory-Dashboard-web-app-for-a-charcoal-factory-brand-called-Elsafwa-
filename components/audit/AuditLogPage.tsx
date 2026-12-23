@@ -8,6 +8,7 @@
 // docs); 🗑️ deletes an app record (Neon) or cancels the document in ERPNext after a preview and typing "تأكيد"
 import { useMemo, useState } from "react";
 import { ExternalLink, RefreshCw, Search, X } from "lucide-react";
+import { DateButton } from "../DatePick";
 import { usePolling } from "@/lib/usePolling";
 import { OP_LABELS } from "@/lib/ops-labels";
 import { addDays, cairoToday, dayRange } from "@/lib/cairo-day";
@@ -111,9 +112,9 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         ))}
         {range === "custom" && (
           <span className="flex items-center gap-1 text-gray-300 text-[14px]">
-            <input type="date" value={custom.from} max={custom.to} onChange={(e) => setCustom({ ...custom, from: e.target.value })} className="rounded-lg bg-background border border-cardBorder px-2 py-1 text-white" />
+            <DateButton value={custom.from} max={custom.to} title="من" onChange={(d) => d && setCustom({ ...custom, from: d })} />
             ←
-            <input type="date" value={custom.to} min={custom.from} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className="rounded-lg bg-background border border-cardBorder px-2 py-1 text-white" />
+            <DateButton value={custom.to} min={custom.from} title="لحد" onChange={(d) => d && setCustom({ ...custom, to: d })} />
           </span>
         )}
         <select value={actor} onChange={(e) => setActor(e.target.value)} className="rounded-xl bg-background border border-cardBorder px-2 py-1.5 text-white text-[14px] max-w-[200px]" aria-label="الشخص">

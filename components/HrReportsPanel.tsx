@@ -6,6 +6,7 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { CalendarDays, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Loader2, Search, X } from "lucide-react";
+import { CalendarPopup } from "./DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { useIdleClose } from "@/lib/useIdleClose";
 import { formatDayName } from "@/lib/format";
@@ -56,33 +57,17 @@ const controlClass =
 // A day: arrows for the previous / next day, the date in Arabic; clicking it opens the browser's calendar
 function DatePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const today = cairoToday();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const openCalendar = () => {
-    try {
-      inputRef.current?.showPicker();
-    } catch {
-      inputRef.current?.focus();
-    }
-  };
+  const [open, setOpen] = useState(false); // 📅 التقويم العربي الموحّد - the shared Arabic calendar
   return (
     <div className="flex items-center gap-1.5">
       <button type="button" onClick={() => onChange(addDays(value, -1))} className={`${controlClass} !px-2`} aria-label="اليوم اللي قبل">
         <ChevronRight size={18} />
       </button>
-      <button type="button" onClick={openCalendar} className={`${controlClass} relative flex items-center gap-2 whitespace-nowrap`}>
+      <button type="button" onClick={() => setOpen(true)} className={`${controlClass} relative flex items-center gap-2 whitespace-nowrap`}>
         <CalendarDays size={16} className="text-brandOrange shrink-0" />
         {formatDayName(value)}/{value.slice(0, 4)}
-        <input
-          ref={inputRef}
-          type="date"
-          value={value}
-          max={today}
-          tabIndex={-1}
-          aria-hidden
-          onChange={(e) => e.target.value && onChange(e.target.value > today ? today : e.target.value)}
-          className="absolute inset-0 opacity-0 pointer-events-none [color-scheme:dark]"
-        />
       </button>
+      {open && <CalendarPopup value={value} max={today} onPick={(d) => onChange(d > today ? today : d)} onClose={() => setOpen(false)} />}
       <button
         type="button"
         disabled={value >= today}

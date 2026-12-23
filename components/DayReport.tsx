@@ -9,6 +9,7 @@
 // over more pages (cut between rows). Read only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { DayPick } from "./DatePick";
 import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 
@@ -41,7 +42,7 @@ const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim();
 export const reportFileName = (r: Pick<Report, "rep" | "date">) => safeName(`تقرير-${r.rep.name}-${r.date}`);
 
 // ===== الصفحة نفسها (ستايل inline عشان الصورة تطلع زي المعاينة) - the page itself (inline styles so the capture matches) =====
-// بالترتيب: الهيدر ← 💰 الفلوس ← 📦 الباكتات والجرد ← 👥 العملاء - in order: header → money → packets & count → customers
+// بالترتيب: الهيدر ← 🧮 الإجماليات ← 📦 الباكتات والجرد ← 👥 العملاء - in order: header → totals → packets & count → customers
 function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement> }) {
   const f = (px: number) => `${Math.round(px * density * 10) / 10}px`;
   const cellPad = `${f(3)} ${f(5)}`;
@@ -68,46 +69,78 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
       {under}
     </div>
   );
+  // 🧮 الإجماليات (نفس أرقام الجداول تحت، من نفس الحساب على السيرفر) - the totals (the same figures as the tables below)
+  const small = (text: React.ReactNode) => <div style={{ fontSize: f(10.5), color: C.muted, fontWeight: 700, lineHeight: 1.4 }}>{text}</div>;
+  const lines = (rows: [string, number][]) => (
+    <div style={{ fontSize: f(11), fontWeight: 700, lineHeight: 1.45 }}>
+      {rows.map(([label, v]) => (
+        <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
+          <span>{label}</span>
+          <b>{n(v)}</b>
+        </div>
+      ))}
+    </div>
+  );
+  const col = m.collections ?? { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 };
+  const disc = m.discounts ?? { total: 0, invoices: 0, collections: 0 };
+  const exp = m.expenses ?? { total: 0, items: [] };
+  const salesCash = m.salesCash ?? 0;
+  const colSplit = ([["نقدي", col.cash], ["فودافون", col.vodafone], ["انستاباي", col.instapay], ["تاني", col.other]] as [string, number][]).filter(([, v]) => v > 0);
   const boxes = [
-    box(r.rep.factory ? "💵 النقدي اللي دخل" : "💵 نقدي معاه", m.cash, C.amber, <div style={{ fontSize: f(10.5), color: C.muted }}>{(m.expenses?.total ?? 0) > 0 ? "نقدي البيع + نقدي التحصيل − الصرف" : "نقدي البيع + نقدي التحصيل"}</div>),
-    // 💸 صرف بكل سبب - expenses with each reason
-    ...((m.expenses?.total ?? 0) > 0
-      ? [
-          box(
-            "💸 صرف",
-            m.expenses.total,
-            C.red,
-            <div style={{ fontSize: f(11), fontWeight: 700, lineHeight: 1.45, maxWidth: f(260) }}>
-              {m.expenses.items.map((e) => (
-                <div key={e.receiptNo} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
-                  <span style={{ whiteSpace: "normal" }}>
-                    {e.type} <span style={{ color: C.muted }}>— {e.reason}</span>
-                  </span>
-                  <b>{n(e.amount)}</b>
-                </div>
-              ))}
-            </div>
-          ),
-        ]
-      : []),
+    box("🧾 نقدي من البيع", salesCash, salesCash ? C.text : C.muted, small("من بيع النهارده بس")),
     box(
-      "📱 فودافون كاش",
-      m.vodafone.total,
-      m.vodafone.total ? C.text : C.muted,
-      m.vodafone.wallets.length > 0 && (
-        <div style={{ fontSize: f(11.5), fontWeight: 700, lineHeight: 1.45 }}>
-          {m.vodafone.wallets.map((w) => (
-            <div key={w.label} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
-              <span>{w.label}</span>
-              <b>{n(w.amount)}</b>
+      "💵 تحصيلات (من غير بيع)",
+      col.total,
+      col.total ? C.green : C.muted,
+      small(col.total ? `${colSplit.map(([k, v]) => `${k} ${n(v)}`).join(" · ")} — ${col.count} تحصيل` : "مفيش تحصيلات")
+    ),
+    box("📱 فودافون كاش توتال", m.vodafone.total, m.vodafone.total ? C.text : C.muted, m.vodafone.wallets.length > 0 ? lines(m.vodafone.wallets.map((w) => [w.label, w.amount])) : small("بيع + تحصيل")),
+    ...(m.instapay > 0 ? [box("🏦 انستاباي توتال", m.instapay, C.text, small("بيع + تحصيل"))] : []),
+    box("📒 آجل النهارده", m.credit, m.credit ? C.red : C.muted, small("الباقي من بيع النهارده بس")),
+    box(
+      "🏷️ خصومات النهارده",
+      disc.total,
+      disc.total ? C.amber : C.muted,
+      small(disc.total ? [disc.invoices ? `فواتير ${n(disc.invoices)}` : "", disc.collections ? `خصم تسوية ${n(disc.collections)}` : ""].filter(Boolean).join(" · ") + " (للعلم)" : "للعلم")
+    ),
+    box(
+      "💸 صرف النهارده",
+      exp.total,
+      exp.total ? C.red : C.muted,
+      exp.items.length ? (
+        <div style={{ fontSize: f(10.5), fontWeight: 700, lineHeight: 1.4 }}>
+          <div style={{ color: C.muted }}>{exp.items.length} مصروف</div>
+          {exp.items.map((e) => (
+            <div key={e.receiptNo} style={{ display: "flex", justifyContent: "space-between", gap: f(6) }}>
+              <span style={{ whiteSpace: "normal" }}>
+                {e.type} <span style={{ color: C.muted }}>— {e.reason}</span>
+              </span>
+              <b>{n(e.amount)}</b>
             </div>
           ))}
         </div>
+      ) : (
+        small("مفيش صرف")
       )
     ),
-    ...(m.instapay > 0 ? [box("🏦 انستاباي", m.instapay, C.text)] : []),
-    box("📒 آجل النهارده", m.credit, m.credit ? C.red : C.muted, <div style={{ fontSize: f(10.5), color: C.muted }}>الباقي من بيع النهارده بس</div>),
   ];
+  // 💼 النقدي اللي المفروض معاه (كبير ومتعلّم) + 💰 إجمالي الفلوس اللي دخلت - the cash he should hold (big) + all money in
+  const held = (
+    <div key="held" style={{ border: `2.5px solid ${C.orange}`, background: "#fff4ea", borderRadius: f(12), padding: `${f(7)} ${f(14)}` }}>
+      <div style={{ fontSize: f(15), color: C.text, fontWeight: 900, whiteSpace: "nowrap" }}>{r.rep.factory ? "💼 النقدي اللي دخل" : "💼 النقدي اللي المفروض معاه"}</div>
+      <div style={{ fontSize: f(34), fontWeight: 900, color: C.amber, lineHeight: 1.2, whiteSpace: "nowrap" }}>
+        {n(m.cash)} <span style={{ fontSize: f(14), fontWeight: 700, color: C.muted }}>ج.م</span>
+      </div>
+      {small(`${n(salesCash)} نقدي البيع + ${n(col.cash)} تحصيل نقدي${exp.total ? ` − ${n(exp.total)} صرف` : ""}`)}
+    </div>
+  );
+  const totalIn = m.totalIn ?? 0;
+  const allIn = box(
+    "💰 إجمالي الفلوس اللي دخلت",
+    totalIn,
+    C.text,
+    small(`نقدي ${n(salesCash + col.cash)} + فودافون ${n(m.vodafone.total)}${m.instapay ? ` + انستاباي ${n(m.instapay)}` : ""} (بيع + تحصيل)`)
+  );
   const hasUnload = !!r.stock?.rows.some((x) => x.unload);
   const sales = r.rows.filter((x) => x.kind !== "collection");
   const cols = r.rows.filter((x) => x.kind === "collection");
@@ -155,10 +188,14 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         </div>
       </div>
 
-      {/* 2. 💰 الفلوس - the money */}
-      {section("💰 الفلوس")}
-      <div data-row style={{ display: "grid", gridTemplateColumns: `repeat(${boxes.length}, 1fr)`, gap: f(8), alignItems: "start" }}>
+      {/* 2. 🧮 الإجماليات (قبل الجداول) - the totals (before the tables) */}
+      {section("🧮 الإجماليات")}
+      <div data-row style={{ display: "grid", gridTemplateColumns: `repeat(${boxes.length > 6 ? 4 : 3}, 1fr)`, gap: f(8), alignItems: "start" }}>
         {boxes}
+      </div>
+      <div data-row style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: f(8), alignItems: "stretch", marginTop: f(8) }}>
+        {held}
+        {allIn}
       </div>
 
       {/* 3. 📦 الباكتات والجرد - packets & stock count */}
@@ -488,15 +525,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
     <div className="fixed inset-0 below-hdr z-[90] flex flex-col bg-black/85" onClick={onClose} role="dialog" aria-label="تقرير اليوم">
       <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-card border-b border-cardBorder" onClick={(e) => e.stopPropagation()}>
         <p className="text-[18px] font-extrabold text-white">🖨️ تقرير اليوم</p>
-        <input
-          type="date"
-          value={date}
-          min={minDate}
-          max={maxDate}
-          onChange={(e) => e.target.value && setDate(e.target.value)}
-          aria-label="اليوم"
-          className="h-10 rounded-lg border border-cardBorder bg-background/70 px-2 font-numbers text-[16px] text-white [color-scheme:dark]"
-        />
+        <DayPick value={date} min={minDate} max={maxDate} arrows title="تقرير اليوم" onChange={setDate} />
         {report && (
           <span className="text-[13px] font-bold text-gray-400 whitespace-nowrap">
             آخر تحديث: <span className="font-numbers text-gray-200">{formatTime12(report.generatedAt, true)}</span>

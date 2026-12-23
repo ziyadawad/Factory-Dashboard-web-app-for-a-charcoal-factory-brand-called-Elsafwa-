@@ -4,6 +4,7 @@
 // "طرحات قديمة": pick a day → its batches → tap one to see and edit it
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { DateButton } from "../DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { usePolling } from "@/lib/usePolling";
 import { BatchMember, groupBatches } from "@/lib/batches";
@@ -59,13 +60,7 @@ export default function OldBatchesSheet({ options, onClose, onSaved }: { options
           <button type="button" onClick={() => setDay((d) => shiftDay(d, -1))} className="flex h-[56px] items-center justify-center rounded-2xl border border-cardBorder bg-card text-gray-200" aria-label="اليوم اللي قبله">
             <ChevronRight size={26} />
           </button>
-          <input
-            type="date"
-            value={day}
-            max={today}
-            onChange={(e) => e.target.value && setDay(e.target.value)}
-            className="h-[56px] rounded-2xl border border-cardBorder bg-card px-3 text-center font-numbers text-[19px] font-bold text-white outline-none focus:border-brandOrange"
-          />
+          <DateButton value={day} max={today} size="lg" title="اليوم" onChange={(d) => d && setDay(d)} className="!h-[56px] w-full !rounded-2xl !bg-card text-center" />
           <button
             type="button"
             disabled={day >= today}

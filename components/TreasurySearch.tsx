@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { ExternalLink, Search, X } from "lucide-react";
+import { DateButton } from "./DatePick";
 import { formatNumber } from "@/lib/format";
 import type { SearchAnalysis, SearchEntry, SearchKind, SearchScope, SearchSuggestion, SearchSuggestions } from "@/lib/treasury-search-types";
 import { dayLabel, KIND_LABEL, monthLabel, Part, scopeLabel, searchReport, summarize } from "@/lib/treasury-search-report";
@@ -307,9 +308,9 @@ export function TreasurySearchAnalysis({ accountNumber, pick, onBack }: { accoun
           {rangeId === "custom" && (
             <span className="flex items-center gap-1.5 text-gray-300">
               من
-              <input type="date" value={custom.from} max={today} onChange={(e) => setCustom({ ...custom, from: e.target.value })} className="rounded-lg border border-cardBorder bg-background px-2 py-0.5 text-gray-100 [color-scheme:dark]" />
+              <DateButton value={custom.from} max={today} title="من" onChange={(d) => d && setCustom({ ...custom, from: d })} />
               لحد
-              <input type="date" value={custom.to} max={today} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className="rounded-lg border border-cardBorder bg-background px-2 py-0.5 text-gray-100 [color-scheme:dark]" />
+              <DateButton value={custom.to} max={today} title="لحد" onChange={(d) => d && setCustom({ ...custom, to: d })} />
             </span>
           )}
         </div>

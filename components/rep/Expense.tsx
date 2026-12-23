@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
+import { DayPick } from "../DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { RepReceipt } from "@/lib/rep-types";
 import { newUuid } from "@/lib/rep-queue";
@@ -255,30 +256,27 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
         </div>
 
         {/* 📅 تاريخ الصرف: النهارده، أو يوم فات (صرف نسيته) لحد BACK_DAYS - today, or a missed day up to BACK_DAYS back */}
-        <label className={`${card} flex flex-col gap-2 ${late ? "border-statusAmber/70" : ""}`}>
-          <span className="flex items-center justify-between gap-2">
-            <span className="text-[17px] font-extrabold text-white">📅 تاريخ الصرف</span>
-            <input
-              type="date"
-              value={day}
-              min={minDay}
-              max={today}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (!v) return;
-                edited();
-                setDay(v < minDay ? minDay : v > today ? today : v);
-              }}
-              onFocus={() => setPad(false)}
-              className="h-12 rounded-xl border border-cardBorder bg-background/60 px-3 font-numbers text-[17px] font-bold text-white outline-none focus:border-brandOrange [color-scheme:dark]"
-            />
-          </span>
+        <div className={`${card} flex flex-col gap-2 ${late ? "border-statusAmber/70" : ""}`}>
+          <span className="text-[17px] font-extrabold text-white">📅 تاريخ الصرف</span>
+          {/* شيبس + تقويم (من غير كتابة) — آخر BACK_DAYS أيام بس - chips + a calendar (no typing) — the last BACK_DAYS days only */}
+          <DayPick
+            value={day}
+            min={minDay}
+            max={today}
+            size="lg"
+            title="تاريخ الصرف"
+            onChange={(v) => {
+              setPad(false);
+              edited();
+              setDay(v < minDay ? minDay : v > today ? today : v);
+            }}
+          />
           {lateNote ? (
             <span className="rounded-xl bg-statusAmber/15 px-3 py-2 text-center text-[16px] font-extrabold text-statusAmber">{lateNote}</span>
           ) : (
             <span className="text-[13px] text-gray-400">النهارده — لو صرف نسيته تقدر ترجع لحد {BACK_DAYS} أيام</span>
           )}
-        </label>
+        </div>
 
         {/* سبب الصرف (لازم) - the reason (required) */}
         <label data-need="reason" className={`${card} flex flex-col gap-2 ${reason && reasonShort ? "border-statusAmber/60" : ""}`}>

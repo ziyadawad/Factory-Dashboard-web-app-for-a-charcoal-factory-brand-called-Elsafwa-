@@ -226,7 +226,9 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     // 📅 متأخر: بيع / تحصيل اتسجل بتاريخ قبل يوم تسجيله، أو صرف عليه علامة المتأخر - backdated
     const late = !correction && (((e.kind === "sale" || e.kind === "collection") && posted(g) < enteredAt.slice(0, 10)) || (e.kind === "expense" && /📅 متأخر/.test(g.remarks ?? "")));
     const open: LedgerEntry["open"] = forRep ? null : e.kind === "sale" && invs[0] ? { doctype: "Sales Invoice", name: invs[0] } : e.kind === "expense" && /^EXP-\d+$/.test(e.ref) ? { expense: Number(e.ref.slice(4)) } : e.open;
-    const out = { ...e, docs, correction, late, open };
+    // ⚠️ استلام في الخزنة من غير فاتورة ولا تحصيل (الفاتورة مش موجودة) - received with no invoice and no collection
+    const orphan = e.kind === "sale" && invs.length === 0 && Math.abs(amount) > 0;
+    const out = { ...e, docs, correction, late, open, note: orphan ? `⚠️ دفعة من غير فاتورة${e.note ? ` · ${e.note}` : ""}` : e.note };
     return moved ? { ...out, note: `${out.note}${moved}`.replace(/^ · /, "") } : out;
   };
   const entryOf = (g: Gl, p: Pe | undefined, key: string, base: Omit<LedgerEntry, "kind" | "party" | "ref">, amount: number): LedgerEntry => {

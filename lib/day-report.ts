@@ -15,6 +15,7 @@ import { erpPost, erpToday } from "./erp";
 import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonLabels, repDetails } from "./sales";
 import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK, walletNumberOf } from "./rep-sales";
 import { collectionStoreAvailable } from "./rep-collections";
+import { treasuryAccounts } from "./rep-treasury";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { adjustments, applyToCredit, editsOfInvoices, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
 import { CORRECTION_REF, EDIT_MARK, dm } from "./correction-days";
@@ -148,6 +149,37 @@ async function repPhone(employee: string | undefined): Promise<string | null> {
   }
 }
 
+// ⚠️ دفعات استلام في خزنة المندوب يوم date من غير ما تتربط بفاتورة (unallocated = المبلغ كله) ومش تحصيل من التطبيق.
+// الوقت ومين = بتوع أول دفعة في سلسلة الـ amend - Receive payments into the rep's box that day linked to no invoice and
+// not an app collection. The time = the first payment in the amend chain
+async function orphanPayments(repId: string, date: string, known: Set<string>) {
+  const account = (await treasuryAccounts()).reps.find((x) => x.repId === repId)?.account;
+  if (!account) return [];
+  type P = { name: string; party: string; party_name: string; paid_amount: number; unallocated_amount: number; reference_no: string | null; creation: string; amended_from: string | null };
+  const rows = (
+    await list<P>({
+      doctype: "Payment Entry",
+      filters: [["docstatus", "=", 1], ["payment_type", "=", "Receive"], ["posting_date", "=", date], ["paid_to", "=", account]],
+      fields: ["name", "party", "party_name", "paid_amount", "unallocated_amount", "reference_no", "creation", "amended_from"],
+    })
+  ).filter((p) => num(p.paid_amount) > 0 && Math.abs(num(p.unallocated_amount) - num(p.paid_amount)) < 0.01 && !/^COL-/i.test(String(p.reference_no ?? "").trim()) && !known.has(p.name));
+  const first = new Map<string, string>(); // name → أول creation - the first creation
+  let want = rows.filter((p) => p.amended_from).map((p) => [p.name, p.amended_from as string] as [string, string]);
+  for (let hop = 0; hop < 4 && want.length; hop++) {
+    const olds = await list<{ name: string; creation: string; amended_from: string | null }>({ doctype: "Payment Entry", filters: [["name", "in", want.map(([, o]) => o)]], fields: ["name", "creation", "amended_from"] });
+    const by = new Map(olds.map((o) => [o.name, o]));
+    const next: [string, string][] = [];
+    for (const [pe, old] of want) {
+      const o = by.get(old);
+      if (!o) continue;
+      first.set(pe, o.creation);
+      if (o.amended_from) next.push([pe, o.amended_from]);
+    }
+    want = next;
+  }
+  return rows.map((p) => ({ name: p.name, customer: p.party, customerName: p.party_name || p.party, amount: money(num(p.paid_amount)), time: String(first.get(p.name) ?? p.creation).slice(11, 16) }));
+}
+
 export async function repDayReport(repRaw: string, date: string): Promise<DayReport> {
   const today = erpToday();
   checkDate(date, today);
@@ -172,10 +204,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   });
   const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
     ids.length
-      ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
+      ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number }>({
           doctype: "Sales Invoice",
           filters: [["name", "in", ids]],
-          fields: ["name", "posting_time", "customer", "remarks", "is_pos", "paid_amount"],
+          fields: ["name", "posting_time", "customer", "remarks", "is_pos", "paid_amount", "discount_amount"],
         })
       : Promise.resolve([]),
     ids.length
@@ -209,10 +241,28 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   if (cols === null && collectionStoreAvailable()) notes.push("سجل التحصيلات مش متاح دلوقتي");
 
   // 💰 الفلوس - the money
-  const m: DayReportMoney = { cash: 0, vodafone: { total: 0, wallets: [] }, instapay: 0, credit: 0, other: 0, expenses: { total: 0, items: [] } };
+  const m: DayReportMoney = {
+    cash: 0,
+    vodafone: { total: 0, wallets: [] },
+    instapay: 0,
+    credit: 0,
+    other: 0,
+    expenses: { total: 0, items: [] },
+    salesCash: 0,
+    collections: { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 },
+    discounts: { total: 0, invoices: 0, collections: 0 },
+    totalIn: 0,
+  };
   const wallets = new Map<string, number>();
-  const addMoney = (p: Pay) => {
+  // from = البيع ولا التحصيل (للإجماليات) - from = sales or collections (for the totals)
+  const addMoney = (p: Pay, from: "sale" | "collection" = "sale") => {
     if (!p.amount) return;
+    if (from === "collection") {
+      const c = m.collections;
+      c.total = money(c.total + p.amount);
+      if (p.kind === "cash" || p.kind === "vodafone" || p.kind === "instapay") c[p.kind] = money(c[p.kind] + p.amount);
+      else c.other = money(c.other + p.amount);
+    } else if (p.kind === "cash") m.salesCash = money(m.salesCash + p.amount);
     if (p.kind === "cash") m.cash = money(m.cash + p.amount);
     else if (p.kind === "vodafone") {
       m.vodafone.total = money(m.vodafone.total + p.amount);
@@ -253,7 +303,13 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       const all: (Pay & { counted: boolean; date: string; transfer: boolean })[] = mine.map((p) => ({ ...methodOf(setup, p.account, p.mode), amount: money(num(p.amount)), counted: p.counted, date: p.date, transfer: p.transfer }));
       if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) all.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)), counted: true, date, transfer: false });
       const dayPays = all.filter((p) => p.counted);
-      dayPays.forEach(addMoney);
+      dayPays.forEach((p) => addMoney(p));
+      // 🏷️ خصم الفاتورة دلوقتي (بعد تعديل الخصم / المرتجع، محسوب على يومها) - the invoice's discount now (on its day)
+      if (!inv.isReturn) {
+        const adj = adjs.get(inv.id);
+        const disc = money(num(h?.discount_amount) + (adj?.returnsDiscount ?? 0) + (adj?.discountDelta ?? 0));
+        if (disc > 0) m.discounts.invoices = money(m.discounts.invoices + disc);
+      }
       // الإجمالي دلوقتي: بعد تعديل الخصم ومرتجع الأداة (من لوحة التفاصيل) - the total now: after discount edits and tool returns
       const amount = money(inv.amount);
       const paid = money(all.reduce((s, p) => s + p.amount, 0));
@@ -325,7 +381,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       const list: Pay[] = c.parts
         .filter((p) => p.state === "posted" && p.amount > 0)
         .map((p) => ({ kind: p.method, wallet: p.method === "cash" ? null : p.targetLabel.split(" — ").slice(1).join(" — ") || null, amount: money(p.amount) }));
-      list.forEach(addMoney);
+      list.forEach((p) => addMoney(p, "collection"));
+      m.collections.count += 1;
+      if ((r.discount ?? 0) > 0) m.discounts.collections = money(m.discounts.collections + (r.discount ?? 0));
       return {
         kind: "collection" as const,
         id: r.receiptNo,
@@ -346,6 +404,41 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       };
     })
     .sort((a, b) => a.time.localeCompare(b.time));
+  // ⚠️ دفعات نقدي دخلت خزنة المندوب في ERPNext من غير فاتورة ولا تحصيل (مثلا الفاتورة اتمسحت بعد الدفعة): فلوس دخلت فعلا،
+  // فبتتحسب مع التحصيلات (فلوس من عميل من غير بيع النهارده) وعليها علامة عشان الإجماليات تبقى زي ERPNext
+  // Cash posted into the rep's box in ERPNext with no invoice and no collection (e.g. the invoice was deleted after the
+  // payment): real money in, so it counts with the collections (money from a customer without a sale today), flagged, so
+  // the totals match ERPNext
+  const orphans = factory ? [] : await orphanPayments(rep.id, date, new Set((cols ?? []).flatMap((c) => [c.receiptNo, ...c.parts.map((p) => p.pe ?? "")]).filter(Boolean))).catch(() => {
+    notes.push("دفعات من غير فاتورة مش متاحة دلوقتي");
+    return [];
+  });
+  for (const o of orphans) {
+    addMoney({ kind: "cash", wallet: null, amount: o.amount }, "collection");
+    m.collections.count += 1;
+    collections.push({
+      kind: "collection",
+      id: o.name,
+      time: o.time,
+      customer: `${o.customerName} ⚠️ دفعة من غير فاتورة`,
+      cust: o.customer,
+      items: null,
+      packets: null,
+      amount: null,
+      paid: o.amount,
+      payText: `${fmt(o.amount)} نقدي`,
+      discount: 0,
+      credit: null,
+      debtBefore: null,
+      debtAfter: null,
+      addOnOf: null,
+      edited: null,
+    });
+  }
+  if (orphans.length) {
+    collections.sort((a, b) => a.time.localeCompare(b.time));
+    notes.push(`${orphans.length} دفعة نقدي في خزنته من غير فاتورة (${orphans.map((o) => o.name).join("، ")}) — محسوبة مع التحصيلات`);
+  }
   m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
   if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);
 
@@ -434,6 +527,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     m.expenses.total = money(m.expenses.total + e.amount);
   }
   m.cash = money(m.cash - m.expenses.total);
+  m.discounts.total = money(m.discounts.invoices + m.discounts.collections);
+  // 💰 كل الفلوس اللي دخلت (من غير ما الصرف يتشال) - all the money that came in (expenses not taken off)
+  m.totalIn = money(m.cash + m.expenses.total + m.vodafone.total + m.instapay);
 
   const strip = ({ cust: _c, ...r }: DayReportRow & { cust: string }): DayReportRow => (void _c, r);
   const live = sales.filter((s) => s.kind === "sale");
