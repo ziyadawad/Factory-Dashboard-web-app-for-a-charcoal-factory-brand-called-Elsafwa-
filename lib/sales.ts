@@ -183,7 +183,58 @@ type RepRow = { posting_date: string; warehouse: string; item_code: string; qty:
 // (stock_qty في المرتجع بالسالب فبيتطرح لوحده)
 // One grouped request: stock qty per day × van warehouse × item from last month's start to the range end
 // (return lines have a negative stock_qty, so they subtract by themselves)
+// ↩️ مرتجع أداة التعديل بيتحسب على يوم فاتورته الأصلية (زي التقرير اليومي وتفاصيل المندوب): بنشيله من يوم تسجيله ونحطه على
+// يوم الفاتورة - a tool return counts on its original invoice's day (like the daily report and the rep details)
 async function loadRepRows(from: string, to: string): Promise<RepRow[]> {
+  const [rows, shifts] = await Promise.all([
+    loadRepRowsRaw(from, to),
+    toolReturnShifts(from, to).catch((error) => {
+      console.error("[erp] tool return shifts failed:", error instanceof Error ? error.message : error);
+      return [] as RepRow[];
+    }),
+  ]);
+  if (!shifts.length) return rows;
+  const key = (r: RepRow) => `${String(r.posting_date).slice(0, 10)}|${r.warehouse}|${r.item_code}`;
+  const out = new Map(rows.map((r) => [key(r), { ...r, posting_date: String(r.posting_date).slice(0, 10) }]));
+  for (const s of shifts) {
+    const k = key(s);
+    const cur = out.get(k);
+    if (cur) cur.qty = (cur.qty ?? 0) + (s.qty ?? 0);
+    else out.set(k, { ...s });
+  }
+  return Array.from(out.values());
+}
+// تصحيحات الصفوف: (−) على يوم تسجيل المرتجع و (+) على يوم الفاتورة، جوه الفترة بس - row corrections: off the return's posting
+// day, onto the invoice's day, inside the range only
+async function toolReturnShifts(from: string, to: string): Promise<RepRow[]> {
+  const child = "`tabSales Invoice Item`";
+  const rets = await getList<{ name: string; posting_date: string; return_against: string; warehouse: string; item_code: string; qty: number }>({
+    filters: [
+      ["docstatus", "=", 1],
+      ["is_return", "=", 1],
+      ["posting_date", ">=", from],
+      ["remarks", "like", "%inv-edit:%"],
+      ["Sales Invoice Item", "warehouse", "in", sales.reps.map((r) => r.warehouse)],
+    ],
+    fields: ["name", "posting_date", "return_against", "remarks", `${child}.warehouse as warehouse`, `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`],
+    group_by: `name, ${child}.warehouse, ${child}.item_code`,
+  });
+  const tool = rets.filter((r) => /\[inv-edit:\d{6}\]/.test(String((r as { remarks?: string }).remarks ?? "")) && r.return_against);
+  if (!tool.length) return [];
+  const { invoiceDates } = await import("./correction-days");
+  const days = await invoiceDates(tool.map((r) => r.return_against));
+  const out: RepRow[] = [];
+  for (const r of tool) {
+    const posted = String(r.posting_date).slice(0, 10);
+    const day = days.get(r.return_against);
+    if (!day || day === posted) continue;
+    const qty = Number(r.qty ?? 0);
+    if (posted <= to) out.push({ posting_date: posted, warehouse: r.warehouse, item_code: r.item_code, qty: -qty });
+    if (day >= from && day <= to) out.push({ posting_date: day, warehouse: r.warehouse, item_code: r.item_code, qty });
+  }
+  return out;
+}
+async function loadRepRowsRaw(from: string, to: string): Promise<RepRow[]> {
   const child = "`tabSales Invoice Item`";
   return getList<RepRow>({
     filters: [
@@ -787,7 +838,12 @@ type DetailRow = {
   stock_qty: number | null;
   owner: string | null;
   creation: string | null;
+  remarks?: string | null;
+  return_against?: string | null;
 };
+// ↩️ مرتجع اتعمل بأداة تعديل الفواتير: بيتحسب جوه فاتورته الأصلية على يومها - a tool return counts inside its original, on its day
+const TOOL_RETURN = /\[inv-edit:\d{6}\]/;
+const isToolReturn = (r: DetailRow) => !!r.is_return && TOOL_RETURN.test(r.remarks ?? "");
 
 // سطور فواتير عربية المندوب في فترة (طلب واحد) - the van's invoice lines in a date range, one request
 async function loadDetailRows(warehouse: string, from: string, to: string): Promise<DetailRow[]> {
@@ -809,10 +865,22 @@ async function loadDetailRows(warehouse: string, from: string, to: string): Prom
       "discount_amount",
       "owner",
       "creation",
+      "remarks",
       `${child}.item_code as item_code`,
       `${child}.stock_qty as stock_qty`,
     ],
     order_by: "posting_date desc, name asc",
+  });
+}
+
+// مرتجعات الأداة على فواتير الصفوف دي (أي يوم اتسجلت فيه) - tool returns against these rows' invoices (posted any day)
+async function loadToolReturns(rows: DetailRow[]): Promise<DetailRow[]> {
+  const names = Array.from(new Set(rows.filter((r) => !r.is_return).map((r) => r.name)));
+  if (!names.length) return [];
+  const child = "`tabSales Invoice Item`";
+  return getList<DetailRow>({
+    filters: [["docstatus", "=", 1], ["is_return", "=", 1], ["return_against", "in", names], ["remarks", "like", "%inv-edit:%"]],
+    fields: ["name", "return_against", "customer", "customer_name", "posting_date", "is_return", "grand_total", "discount_amount", "owner", "creation", "remarks", `${child}.item_code as item_code`, `${child}.stock_qty as stock_qty`],
   });
 }
 
@@ -827,7 +895,8 @@ function detailsFrom(
   debt: RepDebt | null,
   names: Map<string, string>,
   months: string[],
-  discountEdits: Map<string, number> = new Map()
+  discountEdits: Map<string, number> = new Map(),
+  toolReturns: DetailRow[] = []
 ): RepDetails {
   // اتسجلت إمتى ومين سجّلها (من غير أي تغيير في الأرقام) - when and by whom (numbers unchanged)
   const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -850,6 +919,7 @@ function detailsFrom(
   // الفاتورة بتيجي سطر لكل صنف: المبلغ مرة واحدة لكل فاتورة - one row per line: each invoice's total counted once
   const invoices = new Map<string, RepInvoice & { date: string; touches: boolean }>();
   for (const row of rows) {
+    if (isToolReturn(row)) continue; // على يوم فاتورته (تحت) - on its invoice's day (below)
     const date = String(row.posting_date).slice(0, 10);
     let invoice = invoices.get(row.name);
     if (!invoice) {
@@ -884,6 +954,25 @@ function detailsFrom(
     else invoice.columns[sales.products.length + carton] += qty;
     invoice.packets += packetsOf(row.item_code, qty);
     invoice.touches = true;
+  }
+
+  // ↩️ مرتجعات الأداة: المبلغ والباكتات بيقلّوا من الفاتورة الأصلية - tool returns: amount and packets come off the original
+  const counted = new Set<string>();
+  for (const row of toolReturns) {
+    const invoice = invoices.get(String(row.return_against ?? ""));
+    if (!invoice) continue;
+    if (!counted.has(row.name)) {
+      counted.add(row.name);
+      invoice.amount = money(invoice.amount + (row.grand_total ?? 0));
+      invoice.discount = money((invoice.discount ?? 0) + (row.discount_amount ?? 0));
+    }
+    const index = row.item_code ? products.get(row.item_code) : undefined;
+    if (index === undefined || !row.item_code) continue;
+    const qty = row.stock_qty ?? 0;
+    const carton = cartonIndex.get(row.item_code);
+    if (carton === undefined) invoice.columns[index] += packetsOf(row.item_code, qty);
+    else invoice.columns[sales.products.length + carton] += qty;
+    invoice.packets += packetsOf(row.item_code, qty);
   }
 
   const days = new Map<string, RepDay>();
@@ -1065,13 +1154,14 @@ function validMonth(month: string, today: string): boolean {
 // 60 s cache per rep × month (asked only when someone opens the panel / picks the month)
 const detailCache = cached<RepDetails>();
 
-export async function repDetails(warehouseOrName: string, month?: string | null): Promise<RepDetails | null> {
+// fresh: من ERPNext على طول من غير الكاش (التقرير اليومي لايف) - straight from ERPNext, no cache (the daily report is live)
+export async function repDetails(warehouseOrName: string, month?: string | null, opts: { fresh?: boolean } = {}): Promise<RepDetails | null> {
   const rep = findRep(warehouseOrName);
   if (!rep) return null;
   const today = erpToday();
   const selected = month && validMonth(month, today) ? month : today.slice(0, 7);
   const to = selected === today.slice(0, 7) ? today : lastDay(selected);
-  return detailCache(`${rep.warehouse}|${selected}|${today}`, async () => {
+  const load = async () => {
     // المديونية دايماً لحد النهارده (مش مرتبطة بالشهر) - debt is always as of today (not tied to the month)
     const factory = isFactoryWarehouse(rep.warehouse);
     const [rows, debts, months, split] = await Promise.all([
@@ -1087,9 +1177,17 @@ export async function repDetails(warehouseOrName: string, month?: string | null)
     ]);
     // الأسامي الكاملة لمين سجّل الفواتير - full names of whoever entered the invoices
     const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
-    const details = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months, await discountEditsOf(rows.map((r) => r.name)));
+    const [edits, toolReturns] = await Promise.all([
+      discountEditsOf(rows.map((r) => r.name)),
+      loadToolReturns(rows).catch((error) => {
+        console.error("[erp] tool returns failed:", error instanceof Error ? error.message : error);
+        return [] as DetailRow[];
+      }),
+    ]);
+    const details = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months, edits, toolReturns);
     return factory ? { ...details, factorySplit: split } : details;
-  });
+  };
+  return opts.fresh ? load() : detailCache(`${rep.warehouse}|${selected}|${today}`, load);
 }
 
 // ملخص السنة: صف لكل شهر فيه بيع + إجمالي السنة (نفس حساب جدول الشهر بالظبط)
@@ -1108,13 +1206,14 @@ export async function repYear(warehouseOrName: string, year: number): Promise<Re
       loadDetailRows(rep.warehouse, `${year}-01-01`, to),
       repMonths(rep.warehouse, today).catch(() => [today.slice(0, 7)]),
     ]);
+    const toolReturns = await loadToolReturns(rows).catch(() => [] as DetailRow[]);
     const width = sales.products.length + sales.cartons.length;
     const list: RepYearMonth[] = [];
     for (let m = 12; m >= 1; m--) {
       const month = `${year}-${pad(m)}`;
       const own = rows.filter((r) => String(r.posting_date).startsWith(month));
       if (own.length === 0) continue;
-      const details = detailsFrom(rep, own, month, today, null, new Map(), []);
+      const details = detailsFrom(rep, own, month, today, null, new Map(), [], new Map(), toolReturns);
       if (details.days.length === 0) continue;
       list.push({ month, ...details.total, target: details.target });
     }
@@ -1157,6 +1256,7 @@ export async function repYearDays(warehouseOrName: string, year: number): Promis
     ]);
     const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
     // "month" هنا = السنة ("2026") فكل أيام السنة بتدخل - "month" here is the year, so every day of the year is kept
-    return detailsFrom(rep, rows, String(year), today, null, names, months, await discountEditsOf(rows.map((r) => r.name)));
+    const [edits, toolReturns] = await Promise.all([discountEditsOf(rows.map((r) => r.name)), loadToolReturns(rows).catch(() => [] as DetailRow[])]);
+    return detailsFrom(rep, rows, String(year), today, null, names, months, edits, toolReturns);
   });
 }

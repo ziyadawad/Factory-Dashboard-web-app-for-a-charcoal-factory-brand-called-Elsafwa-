@@ -32,13 +32,15 @@ export interface DayReportRow {
   items: string | null; // "صغير 1 · وسط 3 · كبير 14"
   packets: number | null;
   amount: number | null; // إجمالي الفاتورة - the invoice total
-  paid: number; // المدفوع (بيع: يوم الفاتورة، تحصيل: المبلغ) - paid (sale: on the day, collection: its amount)
+  paid: number; // المدفوع (بيع: كل اللي عليها دلوقتي، تحصيل: المبلغ) - paid (sale: everything on it now, collection: its amount)
   payText: string; // "5,000 فودافون (زياد) + 4,300 نقدي" / "—"
   discount: number; // 🏷️ خصم تسوية (تحصيل بس) - settlement discount (collections only)
-  credit: number | null; // آجل من البيعة دي - credit from this sale
+  credit: number | null; // آجل من البيعة دي دلوقتي - this sale's credit now
   debtBefore: number | null;
   debtAfter: number | null; // مديونية العميل كلها بعدها - the customer's whole debt after it
   addOnOf: string | null; // ➕ إضافة على فاتورة - an add-on to an invoice
+  // ✏️ معدّلة: اللي اتغير في الفاتورة بعد اليوم ده (الخصم، آجل ← مدفوع، الطريقة، مرتجع، دفعة بعدين) - what changed after that day
+  edited: string[] | null;
 }
 
 export interface DayReport {

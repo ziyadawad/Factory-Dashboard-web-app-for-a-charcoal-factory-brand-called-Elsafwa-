@@ -11,6 +11,7 @@ import { RepConfig } from "./rep-auth";
 import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
 import { accountBalances, expenseRemark, splitNote, treasuryAccounts } from "./rep-treasury";
+import { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } from "./correction-days";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
 export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "expense" | "in" | "out";
@@ -88,10 +89,12 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
   const period = range === "settle" ? { from: lastSettlement?.date ?? start, to: today } : dayRange(range, { today });
   const { from, to } = period;
 
-  const [rows, openingRaw, preSystem, upToToday, all] = await Promise.all([
+  // ✏️ تصحيحات الفواتير بتتحسب على يوم الفاتورة: بنجيب لحد النهارده عشان تصحيح اتسجل بعد الفترة على فاتورة جواها يبان
+  // Invoice corrections count on the invoice's day: read up to today so a later correction of an invoice inside the range shows
+  const [rowsAll, openingRaw, preSystem, upToToday, all] = await Promise.all([
     list<Gl>({
       doctype: "GL Entry",
-      filters: [["account", "=", account], ["is_cancelled", "=", 0], ["posting_date", ">=", from], ["posting_date", "<=", to]],
+      filters: [["account", "=", account], ["is_cancelled", "=", 0], ["posting_date", ">=", from], ["posting_date", "<=", today > to ? today : to]],
       fields: ["voucher_type", "voucher_no", "debit", "credit", "party", "against", "posting_date", "creation", "remarks"],
       order_by: "posting_date asc, creation asc",
     }),
@@ -101,7 +104,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
     accountBalances([account]).then((m) => m.get(account) ?? 0),
   ]);
   const balance = r2(num(all));
-  const peNames = Array.from(new Set(rows.filter((r) => r.voucher_type === "Payment Entry").map((r) => r.voucher_no)));
+  const peNames = Array.from(new Set(rowsAll.filter((r) => r.voucher_type === "Payment Entry").map((r) => r.voucher_no)));
   const PER = "`tabPayment Entry Reference`";
   const [pes, refs] = peNames.length
     ? await Promise.all([
@@ -113,12 +116,43 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
   const invOf = new Map<string, string[]>();
   for (const r of refs) if (r.inv) invOf.set(r.name, [...(invOf.get(r.name) ?? []), r.inv]);
 
+  // يوم الحركة الفعلي: تصحيح فاتورة = يوم الفاتورة - each row's effective day: an invoice correction = the invoice's day
+  const corrOf = new Map<string, string>();
+  const fixOf = new Map<string, string>();
+  const colOf = new Map<string, string>();
+  for (const g of rowsAll) {
+    const p = peOf.get(g.voucher_no);
+    const inv = correctionInvoice({ voucherType: g.voucher_type, paymentType: p?.payment_type, referenceNo: p?.reference_no, remarks: p?.remarks ?? g.remarks, invoices: invOf.get(g.voucher_no) });
+    if (inv) corrOf.set(g.voucher_no, inv);
+    const fixed = fixedPayment({ voucherType: g.voucher_type, paymentType: p?.payment_type, referenceNo: p?.reference_no });
+    if (fixed) fixOf.set(g.voucher_no, fixed);
+    const col = correctedCollection({ voucherType: g.voucher_type, paymentType: p?.payment_type, referenceNo: p?.reference_no, remarks: p?.remarks ?? g.remarks });
+    if (col) colOf.set(g.voucher_no, col);
+  }
+  const [invDay, peDay, colDay] = await Promise.all([
+    invoiceDates(Array.from(new Set(corrOf.values()))).catch(() => new Map<string, string>()),
+    paymentDates(Array.from(new Set(fixOf.values()))).catch(() => new Map<string, string>()),
+    collectionDates(Array.from(new Set(colOf.values()))).catch(() => new Map<string, string>()),
+  ]);
+  const posted = (g: Gl) => String(g.posting_date).slice(0, 10);
+  const dayOf = (g: Gl) => {
+    const d = invDay.get(corrOf.get(g.voucher_no) ?? "") ?? peDay.get(fixOf.get(g.voucher_no) ?? "") ?? colDay.get(colOf.get(g.voucher_no) ?? "");
+    return d && d < posted(g) ? d : posted(g);
+  };
+  const net = (g: Gl) => num(g.debit) - num(g.credit);
+  const rows = rowsAll.filter((g) => dayOf(g) >= from && dayOf(g) <= to);
+
   const entry = (g: Gl): LedgerEntry => {
     const amount = r2(num(g.debit) - num(g.credit));
     const p = peOf.get(g.voucher_no);
     const raw = String(p?.reference_no ?? "").trim();
     const key = /^\d{0,2}$/.test(raw) ? "" : raw; // "00" / "0" = مرجع فاضي - an empty reference
     const base = { time: String(g.creation).slice(11, 16), pe: g.voucher_no, peUrl: erpDocUrl(g.voucher_type, g.voucher_no), amount, note: "" };
+    const moved = dayOf(g) !== posted(g) ? ` · ✏️ تصحيح اتسجل ${dm(posted(g))} (محسوب على يوم ${fixOf.has(g.voucher_no) ? "الدفعة" : colOf.has(g.voucher_no) ? "التحصيل" : "الفاتورة"})` : "";
+    const e = entryOf(g, p, key, base, amount);
+    return moved ? { ...e, note: `${e.note}${moved}`.replace(/^ · /, "") } : e;
+  };
+  const entryOf = (g: Gl, p: Pe | undefined, key: string, base: Omit<LedgerEntry, "kind" | "party" | "ref">, amount: number): LedgerEntry => {
     if (p?.payment_type === "Receive") {
       if (/^COL-/.test(key)) return { ...base, kind: "collection", party: p.party_name ?? "", ref: key, note: splitNote(p.remarks ?? "") ?? "" };
       return { ...base, kind: "sale", party: p.party_name ?? "", ref: (invOf.get(p.name) ?? []).join("، ") || key };
@@ -138,7 +172,9 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
   };
 
   let list_ = rows;
-  let opening = r2(num(openingRaw));
+  // رصيد أول الفترة بالأيام الفعلية: + التصحيحات اللي اتسجلت جوه / بعد الفترة على فواتير قبلها
+  // The opening by effective days: + corrections posted in / after the range for invoices before it
+  let opening = r2(num(openingRaw) + rowsAll.filter((g) => dayOf(g) < from).reduce((s, g) => s + net(g), 0));
   // من آخر تصفير: اللي قبله (وهو نفسه) جوه الرصيد الافتتاحي - since the last settlement: it and what came before are the opening
   if (range === "settle" && lastSettlement) {
     const cut = rows.findIndex((g) => g.voucher_no === lastSettlement.pe);
@@ -147,11 +183,12 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
       list_ = rows.slice(cut + 1);
     }
   }
+  if (range !== "settle") list_ = [...list_].sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || String(a.creation).localeCompare(String(b.creation)));
   const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, edit: 0, expense: 0, in: 0, out: 0 };
   const days: LedgerDay[] = [];
   let running = opening;
   for (const g of list_) {
-    const date = String(g.posting_date).slice(0, 10);
+    const date = dayOf(g);
     let day = days[days.length - 1];
     if (!day || day.date !== date) {
       day = { date, opening: running, entries: [], in: 0, out: 0, closing: running };

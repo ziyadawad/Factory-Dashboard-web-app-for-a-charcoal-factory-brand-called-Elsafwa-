@@ -107,7 +107,7 @@ export async function planCollectionEdit(body: ColEditRequest, actor: ColActor):
   if (!Number.isInteger(id) || id <= 0) throw new RepError("التحصيل مش موجود");
   const raw = await getCollection(id);
   if (!raw) throw new RepError("التحصيل مش موجود", 404);
-  const c = await liveOne(raw);
+  const c = await withTreasuryFixes(await liveOne(raw));
   // المندوب: خصم التسوية على تحصيله هو بس (مع التحصيل) - a rep: the settlement discount on his own collection only
   if (actor.rep && (kind !== "col_discount" || c.repId !== actor.rep.id)) throw new RepError("التعديل ده من الإدارة بس", 403);
   if (c.status === "posting") throw new RepError("التحصيل لسه بيتسجل — استنى ثواني", 409);
@@ -227,6 +227,28 @@ export async function planCollectionEdit(body: ColEditRequest, actor: ColActor):
 }
 
 // ===== التنفيذ - posting =====
+// 🛠️ لو الدفعة اتنقلت بتصحيح خزنة (fix-<PE>: من الخزينة الرئيسية لخزنة المندوب) الفلوس بقت هناك: أي تعديل بعدها يطلع من
+// الحساب الجديد (مش من الحساب القديم اللي في سجل التحصيل) - when a treasury fix (fix-<PE>) moved the payment to the rep's box,
+// the money is there now: any later edit takes it from the new account, not the old one stored on the collection
+async function withTreasuryFixes(c: RepCollection): Promise<RepCollection> {
+  const pes = c.parts.filter((p) => p.state === "posted" && p.pe && p.account).map((p) => p.pe as string);
+  if (!pes.length) return c;
+  const fixes = await list<{ reference_no: string; paid_from: string; paid_to: string; paid_amount: number }>({
+    doctype: "Payment Entry",
+    filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["reference_no", "in", pes.map((pe) => `fix-${pe}`)]],
+    fields: ["reference_no", "paid_from", "paid_to", "paid_amount"],
+  });
+  if (!fixes.length) return c;
+  const { reps } = await treasuryAccounts();
+  const parts = c.parts.map((p) => {
+    const f = fixes.find((x) => x.reference_no === `fix-${p.pe}` && x.paid_from === p.account && Math.abs(num(x.paid_amount) - p.amount) < 0.01);
+    if (!f) return p;
+    const box = reps.find((r) => r.account === f.paid_to);
+    return { ...p, account: f.paid_to, targetLabel: box ? `نقدي — خزنة ${box.repName}` : p.targetLabel };
+  });
+  return { ...c, parts };
+}
+
 async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   const { message } = await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body });
   return message ?? [];

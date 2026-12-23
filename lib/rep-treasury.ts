@@ -315,10 +315,58 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
       fields: ["voucher_no", "debit", "credit", "creation", "remarks"],
     }).catch(() => []),
   ]);
+  // ✏️ تصحيح فاتورة يوم قبل كده (آجل ← مدفوع / تغيير طريقة / مدفوع ← آجل): بيتحسب على يوم الفاتورة، مش على النهارده.
+  // بيبان في الحركات بس من غير ما يدخل في أرقام النهارده - a correction of an earlier day's invoice counts on the invoice's day,
+  // not today: listed in the moves, kept out of today's figures
+  const { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } = await import("./correction-days");
+  const corrPes = ins.filter((p) => p.payment_type === "Receive" && /^edit-\d{6}$/.test(String(p.reference_no ?? ""))).map((p) => String(p.name));
+  const PER = "`tabPayment Entry Reference`";
+  const peInv = corrPes.length
+    ? new Map(
+        (
+          await list<{ name: string; inv: string }>({ doctype: "Payment Entry", filters: [["name", "in", corrPes]], fields: ["name", `${PER}.reference_name as inv`] }).catch(() => [])
+        ).map((r) => [r.name, r.inv])
+      )
+    : new Map<string, string>();
+  const corrInv = (v: { voucherType: string; paymentType?: string | null; referenceNo?: string | null; remarks?: string | null; name: string }) =>
+    correctionInvoice({ ...v, invoices: peInv.has(v.name) ? [peInv.get(v.name)!] : undefined });
+  const corrNames = [
+    ...[...ins, ...outs].map((p) => corrInv({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? ""), name: String(p.name) })),
+    ...jes.map((j) => corrInv({ voucherType: "Journal Entry", remarks: j.remarks, name: j.voucher_no })),
+  ].filter((x): x is string => !!x);
+  const fixes = new Map(
+    ins.map((p) => [String(p.name), fixedPayment({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? "") })] as const).filter((x): x is [string, string] => !!x[1])
+  );
+  // ✏️ تصحيح تحصيل (طريقة / مبلغ) على يوم التحصيل - a collection correction on the collection's day
+  const colOf = new Map<string, string>();
+  for (const p of [...ins, ...outs]) {
+    const col = correctedCollection({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? "") });
+    if (col) colOf.set(String(p.name), col);
+  }
+  for (const j of jes) {
+    const col = correctedCollection({ voucherType: "Journal Entry", remarks: j.remarks });
+    if (col) colOf.set(j.voucher_no, col);
+  }
+  const [invDay, peDay, colDay] = await Promise.all([
+    invoiceDates(corrNames).catch(() => new Map<string, string>()),
+    paymentDates(Array.from(fixes.values())).catch(() => new Map<string, string>()),
+    collectionDates(Array.from(colOf.values())).catch(() => new Map<string, string>()),
+  ]);
+  // يوم الفاتورة (أو الدفعة الأصلية في تصحيح الخزنة) لو قبل النهارده، وإلا null - the invoice's (or the fixed payment's) day when before today
+  const earlier = (inv: string | null, pe?: string) => {
+    const d = (inv ? invDay.get(inv) : undefined) ?? (pe && fixes.has(pe) ? peDay.get(fixes.get(pe)!) : undefined) ?? (pe && colOf.has(pe) ? colDay.get(colOf.get(pe)!) : undefined);
+    return d && d < today ? d : null;
+  };
   const moves: TreasuryMove[] = [];
   const t = { ...empty };
   for (const p of ins) {
     const amount = r2(num(p.paid_amount));
+    const prior = earlier(corrInv({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? ""), name: String(p.name) }), String(p.name));
+    if (prior) {
+      const fix = fixes.has(String(p.name));
+      moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind: "edit", party: String(p.party_name ?? p.paid_from ?? ""), amount, note: fix ? `🛠️ تصحيح دفعة يوم ${dm(prior)} (كانت في الخزينة الرئيسية) — محسوب على يومها` : `✏️ تصحيح ${colOf.has(String(p.name)) ? "تحصيل" : "فاتورة"} يوم ${dm(prior)} — محسوب على يومه` });
+      continue;
+    }
     const kind: TreasuryMove["kind"] =
       p.payment_type === "Receive" ? (/^COL-/.test(String(p.reference_no ?? "")) ? "collection" : "sale") : /^paychg-/.test(String(p.reference_no ?? "")) ? "change" : "in";
     const split = kind === "collection" ? splitNote(String(p.remarks ?? "")) : null;
@@ -329,6 +377,11 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   }
   for (const p of outs) {
     const amount = r2(num(p.paid_amount));
+    const prior = earlier(corrInv({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? ""), name: String(p.name) }), String(p.name));
+    if (prior) {
+      moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind: "edit", party: String(p.party_name ?? p.paid_to ?? ""), amount: -amount, note: `✏️ تصحيح ${colOf.has(String(p.name)) ? "تحصيل" : "فاتورة"} يوم ${dm(prior)} — محسوب على يومه` });
+      continue;
+    }
     const kind: TreasuryMove["kind"] =
       p.payment_type === "Internal Transfer" && /^paychg-/.test(String(p.reference_no ?? "")) ? "change" : p.payment_type === "Internal Transfer" && p.paid_to === main.account ? "settlement" : "out";
     moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? p.paid_to ?? ""), amount: -amount });
@@ -345,8 +398,9 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
       t.expenses -= amount;
       continue;
     }
-    moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: inv ? "edit" : amount > 0 ? "in" : "out", party: inv ?? "", amount });
-    t.other += amount;
+    const prior = earlier(inv ?? null, j.voucher_no);
+    moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: inv || colOf.has(j.voucher_no) ? "edit" : amount > 0 ? "in" : "out", party: inv ?? colOf.get(j.voucher_no) ?? "", amount, ...(prior ? { note: `✏️ تصحيح ${inv ? "فاتورة" : "تحصيل"} يوم ${dm(prior)} — محسوب على يومه` } : {}) });
+    if (!prior) t.other += amount;
   }
   moves.sort((a, b) => b.time.localeCompare(a.time));
   return {

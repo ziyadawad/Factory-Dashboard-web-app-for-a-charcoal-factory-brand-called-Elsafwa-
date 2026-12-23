@@ -111,6 +111,9 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
   const hasUnload = !!r.stock?.rows.some((x) => x.unload);
   const sales = r.rows.filter((x) => x.kind !== "collection");
   const cols = r.rows.filter((x) => x.kind === "collection");
+  // ✏️ الفواتير اللي اتعدلت بعد اليوم: رقم صغير جنب العميل والتفاصيل تحت الجدول - invoices changed after the day: a mark + footnotes
+  const editedRows = sales.filter((x) => x.edited?.length);
+  const mark = (x: Report["rows"][number]) => editedRows.indexOf(x) + 1;
 
   return (
     <div
@@ -147,7 +150,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
             {weekday(r.date)} <span style={{ fontFamily: FONT }}>{dmy(r.date)}</span>
           </div>
           <div style={{ fontSize: f(11), color: C.muted }}>
-            اتطبع {dmy(new Date(r.generatedAt).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))} · {formatTime12(r.generatedAt, true)}
+            آخر تحديث {dmy(new Date(r.generatedAt).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }))} · {formatTime12(r.generatedAt, true)}
           </div>
         </div>
       </div>
@@ -220,6 +223,12 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                   {x.addOnOf && <span style={{ color: C.orange, fontWeight: 900 }}>↳ </span>}
                   {toEnglishDigits(x.customer)}
                   {x.kind === "return" && <span style={{ color: C.red, fontWeight: 900 }}> (مرتجع)</span>}
+                  {!!x.edited?.length && (
+                    <span title={x.edited.join("\n")} style={{ color: C.amber, fontWeight: 900, fontSize: f(10.5), whiteSpace: "nowrap" }}>
+                      {" "}
+                      ✏️ معدّلة <sup>{mark(x)}</sup>
+                    </span>
+                  )}
                 </td>
                 <td style={{ ...tdStart, fontSize: f(11.5) }}>{x.items ?? dash}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{x.packets === null ? dash : n(x.packets)}</td>
@@ -264,6 +273,16 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         </table>
       )}
 
+      {editedRows.length > 0 && (
+        <div style={{ fontSize: f(10.5), color: C.muted, marginTop: f(6), lineHeight: 1.6 }} data-row>
+          <b style={{ color: C.amber }}>✏️ اتعدلت بعد اليوم ده (الأرقام فوق بحالتها دلوقتي):</b>
+          {editedRows.map((x) => (
+            <div key={x.id}>
+              <sup style={{ color: C.amber, fontWeight: 900 }}>{mark(x)}</sup> {toEnglishDigits(x.customer)} ({x.id}): {x.edited!.join(" · ")}
+            </div>
+          ))}
+        </div>
+      )}
       {r.notes.length > 0 && <p style={{ fontSize: f(10.5), color: C.red, marginTop: f(6) }}>⚠ {r.notes.join(" · ")}</p>}
       <div style={{ flex: 1, minHeight: f(8) }} />
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: f(9.5), color: C.muted, marginTop: f(6) }}>
@@ -350,35 +369,58 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"png" | "pdf" | null>(null);
+  const [nonce, setNonce] = useState(0); // 🔄 تحديث: نجيب التقرير تاني - refresh: fetch the report again
+  const [loading, setLoading] = useState(false);
+  const [fitted, setFitted] = useState(false); // الصفحة اتظبطت على الحجم - the page settled on its size
+  const exportAfter = useRef<"png" | "pdf" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
   const [density, setDensity] = useState(0);
   const [fit, setFit] = useState(0.5);
   const [pageH, setPageH] = useState(H);
   const page = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
+  // لايف دايماً: كل فتح / تحديث / تحميل بيبني التقرير من ERPNext من جديد (مفيش كاش) - always live: every open / refresh /
+  // download rebuilds the report from ERPNext (no cache)
   useEffect(() => {
     let live = true;
-    setReport(null);
     setError(null);
-    setDensity(0);
-    fetch(`/api/sales/day-report?rep=${encodeURIComponent(rep)}&date=${date}`)
+    setLoading(true);
+    fetch(`/api/sales/day-report?rep=${encodeURIComponent(rep)}&date=${date}&t=${Date.now()}`, { cache: "no-store" })
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!live) return;
-        if (!res.ok) setError(body.error ?? "التقرير مش متاح دلوقتي");
-        else setReport(body as Report);
+        if (!res.ok) {
+          setError(body.error ?? "التقرير مش متاح دلوقتي");
+          exportAfter.current = null;
+          setBusy(null);
+        } else {
+          setFitted(false);
+          setDensity(0);
+          setReport(body as Report);
+        }
       })
-      .catch(() => live && setError("غير متصل — جرب تاني بعد شوية"));
+      .catch(() => {
+        if (!live) return;
+        setError("غير متصل — جرب تاني بعد شوية");
+        exportAfter.current = null;
+        setBusy(null);
+      })
+      .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [rep, date]);
+  }, [rep, date, nonce]);
+  // يوم تاني: امسح القديم - another day: clear the old one
+  useEffect(() => setReport(null), [rep, date]);
 
   // صفحة واحدة: صغّر لحد ما يدخل - one page: shrink until it fits
   useLayoutEffect(() => {
     if (!report || !page.current) return;
     if (page.current.scrollHeight > H + 1 && density < DENSITIES.length - 1) setDensity(density + 1);
-    else setPageH(page.current.scrollHeight);
+    else {
+      setPageH(page.current.scrollHeight);
+      setFitted(true);
+    }
   }, [report, density]);
 
   // المعاينة على قد الشاشة - the preview sized to the screen
@@ -395,21 +437,28 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
 
+  // ⬇️ التحميل: نجيب التقرير من جديد الأول، وبعد ما يترسم ويتظبط نحمّله - a download fetches the report again first, then exports it
   const save = useCallback(
-    async (kind: "png" | "pdf") => {
-      if (!report || !page.current || busy) return;
+    (kind: "png" | "pdf") => {
+      if (busy) return;
       setBusy(kind);
-      try {
-        await (kind === "png" ? downloadPng : downloadPdf)(page.current, reportFileName(report));
-      } catch (e) {
+      exportAfter.current = kind;
+      setNonce((x) => x + 1);
+    },
+    [busy]
+  );
+  useEffect(() => {
+    const kind = exportAfter.current;
+    if (!kind || !fitted || loading || !report || !page.current) return;
+    exportAfter.current = null;
+    const el = page.current;
+    (kind === "png" ? downloadPng : downloadPdf)(el, reportFileName(report))
+      .catch((e) => {
         console.error("[day-report] export failed:", e);
         alert("الملف ما اتعملش — جرب تاني");
-      } finally {
-        setBusy(null);
-      }
-    },
-    [report, busy]
-  );
+      })
+      .finally(() => setBusy(null));
+  }, [fitted, loading, report]);
 
   const pages = report ? Math.ceil((pageH - 1) / H) : 1;
   const btn = "h-11 rounded-xl px-4 text-[16px] font-extrabold whitespace-nowrap disabled:opacity-50";
@@ -427,6 +476,19 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
           aria-label="اليوم"
           className="h-10 rounded-lg border border-cardBorder bg-background/70 px-2 font-numbers text-[16px] text-white [color-scheme:dark]"
         />
+        {report && (
+          <span className="text-[13px] font-bold text-gray-400 whitespace-nowrap">
+            آخر تحديث: <span className="font-numbers text-gray-200">{formatTime12(report.generatedAt, true)}</span>
+          </span>
+        )}
+        <button
+          type="button"
+          disabled={loading || !!busy}
+          onClick={() => setNonce((x) => x + 1)}
+          className="h-10 rounded-xl px-3 text-[15px] font-extrabold whitespace-nowrap border border-cardBorder text-gray-200 hover:text-white disabled:opacity-50"
+        >
+          {loading && !busy ? "جاري التحديث..." : "🔄 تحديث"}
+        </button>
         <span className="flex-1" />
         <button type="button" disabled={!report || !!busy} onClick={() => save("png")} className={`${btn} border border-brandOrange/70 bg-brandOrange/15 text-brandOrange`}>
           {busy === "png" ? "جاري التحميل..." : "⬇️ صورة (PNG)"}
@@ -446,7 +508,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
       <div ref={box} className="flex-1 min-h-0 overflow-auto p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
         {error ? (
           <p className="text-center text-xl text-gray-300 mt-16">{error}</p>
-        ) : !report ? (
+        ) : !report || (loading && !busy) ? (
           <p className="text-center text-xl text-gray-400 mt-16">جاري تحضير التقرير...</p>
         ) : (
           <div style={{ width: W * fit, height: pageH * fit, margin: "0 auto" }} dir="ltr">

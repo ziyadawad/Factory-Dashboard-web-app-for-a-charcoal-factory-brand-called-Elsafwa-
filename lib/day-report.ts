@@ -16,7 +16,8 @@ import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonL
 import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK } from "./rep-sales";
 import { collectionStoreAvailable } from "./rep-collections";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
-import { adjustments, applyToCredit, type InvoiceAdjustment } from "./invoice-edit-store";
+import { adjustments, applyToCredit, editsOfInvoices, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
+import { CORRECTION_REF, EDIT_MARK, dm } from "./correction-days";
 import { addonOriginalOf } from "./invoice-addons";
 import type { DayReport, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
 
@@ -155,8 +156,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const factory = rep.warehouse === dashboardConfig.sales.factory.warehouse;
   const notes: string[] = [];
 
-  // 1) فواتير اليوم من لوحة التفاصيل نفسها (الملغية مش داخلة) - the day's invoices from the details panel (no cancelled)
-  const details = await repDetails(rep.warehouse, date.slice(0, 7));
+  // 1) فواتير اليوم من لوحة التفاصيل نفسها (الملغية مش داخلة)، من ERPNext على طول (من غير كاش) عشان التقرير يبقى لايف
+  // The day's invoices from the details panel (no cancelled), straight from ERPNext (no cache) so the report is always live
+  const details = await repDetails(rep.warehouse, date.slice(0, 7), { fresh: true });
   if (!details) throw new DayReportError("المندوب مش موجود", 404);
   const day = details.days.find((d) => d.date === date) ?? null;
   const ids = day ? day.invoices.map((i) => i.id) : [];
@@ -164,7 +166,11 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const PER = "`tabPayment Entry Reference`";
   // 💸 صرف المندوب في اليوم (بعد فحص ERPNext) - the rep's expenses that day (after the ERPNext check)
   const expensesP = factory ? Promise.resolve([]) : import("./rep-expenses").then((x) => x.expensesOfDay(rep.id, date)).catch(() => null);
-  const [heads, pays, setup, cols, closing, flows, changes, adjs, phone] = await Promise.all([
+  const editRows = await editsOfInvoices(ids).catch(() => {
+    notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
+    return new Map<string, EditRow[]>();
+  });
+  const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
           doctype: "Sales Invoice",
@@ -173,10 +179,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         })
       : Promise.resolve([]),
     ids.length
-      ? list<{ name: string; ref: string; posting_date: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
+      ? list<{ name: string; ref: string; posting_date: string; reference_no: string | null; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", ids]],
-          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "reference_no", "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         })
       : Promise.resolve([]),
@@ -189,11 +195,16 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       notes.push("سجل تغيير طريقة الدفع مش متاح دلوقتي");
       return new Map();
     }),
-    adjustments(ids).catch(() => {
-      notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
-      return new Map<string, InvoiceAdjustment>();
-    }),
+    adjustments(ids, editRows).catch(() => new Map<string, InvoiceAdjustment>()),
     repPhone((rep as { employee?: string }).employee),
+    // ↩️ مرتجعات اتعملت بأداة التعديل على فواتير اليوم (حتى لو اتسجلت بعدين) - tool returns against the day's invoices (even posted later)
+    ids.length
+      ? list<{ name: string; return_against: string; posting_date: string; grand_total: number; rounded_total: number; remarks: string | null }>({
+          doctype: "Sales Invoice",
+          filters: [["docstatus", "=", 1], ["is_return", "=", 1], ["return_against", "in", ids]],
+          fields: ["name", "return_against", "posting_date", "grand_total", "rounded_total", "remarks"],
+        }).catch(() => [])
+      : Promise.resolve([]),
   ]);
   if (cols === null && collectionStoreAvailable()) notes.push("سجل التحصيلات مش متاح دلوقتي");
 
@@ -210,43 +221,91 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     else m.other = money(m.other + p.amount);
   };
 
-  // 👥 البيع - the sales
+  // 👥 البيع: كل فاتورة بحالتها دلوقتي (الإجمالي بعد الخصم / المرتجع، كل الدفعات اللي عليها، الباقي دلوقتي).
+  // في فلوس اليوم: دفعات يوم الفاتورة + تصحيحاتها من أدواتنا (حتى لو اتسجلت بعدين). أي دفعة تانية بعد اليوم بتبان في السطر بس
+  // The sales: each invoice as it is NOW (total after discount edits / returns, every payment on it, the remaining now).
+  // In the day's money: payments of the invoice day + its corrections from our tools (even posted later). Any other later
+  // payment only shows on the row
   const head = new Map(heads.map((h) => [h.name, h]));
-  const sales: (DayReportRow & { cust: string })[] = (day?.invoices ?? []).map((inv) => {
-    const h = head.get(inv.id);
-    const own = pays
-      .filter((p) => p.ref === inv.id && String(p.posting_date).slice(0, 10) === date && !TRANSFER_MARK.test(p.remarks ?? ""))
-      .map((p) => ({ id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment }));
-    const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => base), adjs.get(inv.id));
-    const list: Pay[] = mine.map((p) => ({ ...methodOf(setup, p.account, p.mode), amount: money(num(p.amount)) }));
-    if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) list.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)) });
-    list.forEach(addMoney);
-    const paid = money(list.reduce((s, p) => s + p.amount, 0));
-    const credit = inv.isReturn ? 0 : money(Math.max(0, inv.amount - paid));
-    const items = details.columns
-      .map((label, i) => [label, inv.columns[i] ?? 0] as const)
-      .filter(([, v]) => v)
-      .map(([label, v]) => `${label} ${qty(Math.abs(v))}`)
-      .join(" · ");
-    return {
-      kind: inv.isReturn ? "return" : "sale",
-      id: inv.id,
-      time: String(h?.posting_time ?? inv.creation.slice(11, 16)).slice(0, 5),
-      customer: inv.customer,
-      cust: h?.customer ?? inv.customer,
-      items: items || null,
-      packets: inv.packets,
-      amount: inv.amount,
-      paid,
-      payText: inv.isReturn ? "مرتجع" : payText(list) || "—",
-      discount: 0,
-      credit,
-      debtBefore: null,
-      debtAfter: null,
-      addOnOf: addonOriginalOf(h?.remarks ?? null),
-    };
-  });
-  m.credit = money(sales.filter((s) => s.kind === "sale").reduce((a, s) => a + (s.credit ?? 0), 0));
+  const toolRets = new Map<string, { name: string; amount: number; date: string }[]>();
+  for (const r of rets) {
+    if (!EDIT_MARK.test(r.remarks ?? "")) continue;
+    toolRets.set(r.return_against, [...(toolRets.get(r.return_against) ?? []), { name: r.name, amount: money(num(r.rounded_total) || num(r.grand_total)), date: String(r.posting_date).slice(0, 10) }]);
+  }
+  const cairoDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+  const corrDocs = new Set<string>(); // مستندات التصحيح اللي اتسجلت بعد اليوم (للمديونية) - corrections posted after the day (for the debt)
+  const counted = new Map<string, number>(); // المدفوع المحسوب على اليوم لكل فاتورة - the paid counted on the day, per invoice
+  const sales: (DayReportRow & { cust: string })[] = (day?.invoices ?? [])
+    // مرتجع من أداة التعديل: جوه فاتورته الأصلية على يومها - a tool return: inside its original invoice, on its day
+    .filter((inv) => !(inv.isReturn && EDIT_MARK.test(head.get(inv.id)?.remarks ?? "")))
+    .map((inv) => {
+      const h = head.get(inv.id);
+      const own = pays
+        .filter((p) => p.ref === inv.id)
+        .map((p) => {
+          const d = String(p.posting_date).slice(0, 10);
+          const transfer = TRANSFER_MARK.test(p.remarks ?? "");
+          const correction = CORRECTION_REF.test(String(p.reference_no ?? "").trim());
+          if (correction && d > date) corrDocs.add(p.name);
+          return { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, date: d, counted: !transfer && (d === date || (correction && d > date)), transfer };
+        });
+      const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => base), adjs.get(inv.id));
+      const all: (Pay & { counted: boolean; date: string; transfer: boolean })[] = mine.map((p) => ({ ...methodOf(setup, p.account, p.mode), amount: money(num(p.amount)), counted: p.counted, date: p.date, transfer: p.transfer }));
+      if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) all.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)), counted: true, date, transfer: false });
+      const dayPays = all.filter((p) => p.counted);
+      dayPays.forEach(addMoney);
+      // الإجمالي دلوقتي: بعد تعديل الخصم ومرتجع الأداة (من لوحة التفاصيل) - the total now: after discount edits and tool returns
+      const amount = money(inv.amount);
+      const paid = money(all.reduce((s, p) => s + p.amount, 0));
+      counted.set(inv.id, money(dayPays.reduce((s, p) => s + p.amount, 0)));
+
+      // ✏️ اللي اتغير بعد اليوم ده - what changed after this day
+      const changedLater: string[] = [];
+      for (const e of editRows.get(inv.id) ?? []) {
+        if (e.status !== "done") continue;
+        const d = cairoDay(e.at);
+        if (d > date) {
+          changedLater.push(`${e.summary} (${dm(d)})`);
+          for (const doc of e.docs ?? []) corrDocs.add(doc.name);
+        }
+      }
+      const editKeys = new Set((editRows.get(inv.id) ?? []).map((e) => e.key));
+      for (const c of changes.get(inv.id) ?? []) {
+        const d = c.status === "done" ? cairoDay(c.at) : "";
+        if (d > date && !editKeys.has(String((c as { key?: string }).key ?? ""))) changedLater.push(`✏️ ${c.fromLabel} ← ${c.toLabel}: ${fmt(c.amount)} (${dm(d)})`);
+      }
+      for (const r of toolRets.get(inv.id) ?? []) {
+        corrDocs.add(r.name);
+        if (r.date > date && !changedLater.some((x) => x.includes("↩️"))) changedLater.push(`↩️ مرتجع ${fmt(Math.abs(r.amount))} (${dm(r.date)})`);
+      }
+      for (const p of all.filter((x) => !x.counted && x.amount > 0.004)) changedLater.push(`+${payText([p])} ${dm(p.date)} — ${p.transfer ? "تحويل اتأكد" : "دفعة بعد اليوم"} (مش محسوبة في فلوس اليوم)`);
+
+      const items = details.columns
+        .map((label, i) => [label, inv.columns[i] ?? 0] as const)
+        .filter(([, v]) => v)
+        .map(([label, v]) => `${label} ${qty(Math.abs(v))}`)
+        .join(" · ");
+      return {
+        kind: inv.isReturn ? "return" : "sale",
+        id: inv.id,
+        time: String(h?.posting_time ?? inv.creation.slice(11, 16)).slice(0, 5),
+        customer: inv.customer,
+        cust: h?.customer ?? inv.customer,
+        items: items || null,
+        packets: inv.packets,
+        amount,
+        paid,
+        payText: inv.isReturn ? "مرتجع" : payText(all) || "—",
+        discount: 0,
+        credit: inv.isReturn ? 0 : money(Math.max(0, amount - paid)),
+        debtBefore: null,
+        debtAfter: null,
+        addOnOf: addonOriginalOf(h?.remarks ?? null),
+        edited: changedLater.length ? changedLater : null,
+      };
+    });
+  // 📒 آجل النهارده: الباقي من بيع اليوم بعد فلوس اليوم (والتصحيحات) - today's credit: what the day's money (with corrections) left
+  m.credit = money(sales.filter((s) => s.kind === "sale").reduce((a, s) => a + Math.max(0, (s.amount ?? 0) - (counted.get(s.id) ?? 0)), 0));
   // بالوقت، والإضافة تحت الأصلية على طول - by time, each add-on right under its original
   sales.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const present = new Set(sales.map((i) => i.id));
@@ -283,6 +342,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         debtBefore: null,
         debtAfter: null,
         addOnOf: null,
+        edited: null,
       };
     })
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -300,12 +360,23 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
           group_by: "party",
         })
       : [];
+    // + تصحيحات فواتير اليوم اللي اتسجلت بعده (على يوم الفاتورة) - + the day's invoice corrections posted later (on the invoice day)
+    const late = custs.length && corrDocs.size
+      ? await list<{ party: string; d: number; c: number }>({
+          doctype: "GL Entry",
+          filters: [["party_type", "=", "Customer"], ["party", "in", custs], ["is_cancelled", "=", 0], ["posting_date", ">", date], ["voucher_no", "in", Array.from(corrDocs)]],
+          fields: ["party", "sum(debit) as d", "sum(credit) as c"],
+          group_by: "party",
+        })
+      : [];
     const end = new Map(gl.map((g) => [g.party, money(num(g.d) - num(g.c))]));
+    for (const g of late) end.set(g.party, money((end.get(g.party) ?? 0) + num(g.d) - num(g.c)));
     const byTime = [...sales, ...collections].sort((a, b) => b.time.localeCompare(a.time) || (a.kind === "collection" ? -1 : 1));
     const running = new Map<string, number>();
     for (const r of byTime) {
       const after = running.has(r.cust) ? running.get(r.cust)! : end.get(r.cust) ?? 0;
-      const delta = r.kind === "collection" ? -(r.paid + r.discount) : (r.amount ?? 0) - r.paid;
+      // البيع: اللي اتحسب على اليوم بس (الدفعات اللي بعده مش في رصيد آخر اليوم) - a sale: only what counted on the day
+      const delta = r.kind === "collection" ? -(r.paid + r.discount) : (r.amount ?? 0) - (counted.get(r.id) ?? r.paid);
       r.debtAfter = money(after);
       r.debtBefore = money(after - delta);
       running.set(r.cust, r.debtBefore);
@@ -345,8 +416,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       const sum = (k: keyof Omit<DayReportStockRow, "label">) => qty(rows.reduce((s, r) => s + r[k], 0));
       stock = { rows, total: { load: sum("load"), sold: sum("sold"), unload: sum("unload"), count: sum("count") } };
       // البيع في العربية لازم يساوي باكتات الفواتير (لو لأ: فواتير من غير تحديث مخزن) - the van's sold must equal the invoices' packets
-      const invoicePackets = qty(sales.reduce((s, r) => s + (r.packets ?? 0), 0));
-      if (Math.abs(stock.total.sold - invoicePackets) > 0.5) notes.push(`⚠️ المباع من مخزن العربية (${fmt(stock.total.sold)}) مش زي باكتات الفواتير (${fmt(invoicePackets)})`);
+      const invoicePackets = qty((day?.invoices ?? []).reduce((s, r) => s + (r.packets ?? 0), 0));
+      // مرتجع الأداة بيتحسب على يوم فاتورته، فالمخزن الفعلي ممكن يختلف عن الفواتير يومها - a tool return counts on its invoice's day
+      const toolTouched = toolRets.size > 0 || heads.some((h) => EDIT_MARK.test(h.remarks ?? ""));
+      if (!toolTouched && Math.abs(stock.total.sold - invoicePackets) > 0.5) notes.push(`⚠️ المباع من مخزن العربية (${fmt(stock.total.sold)}) مش زي باكتات الفواتير (${fmt(invoicePackets)})`);
     }
   }
 
@@ -379,7 +452,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       packets: qty(sales.reduce((s, r) => s + (r.packets ?? 0), 0)),
       amount: money(sales.reduce((s, r) => s + (r.amount ?? 0), 0)),
       paid: money([...sales, ...collections].reduce((s, r) => s + r.paid, 0)),
-      credit: m.credit,
+      credit: money(sales.reduce((s, r) => s + (r.credit ?? 0), 0)),
       collections: money(collections.reduce((s, r) => s + r.paid, 0)),
       collectionsCount: collections.length,
       invoices: live.length,
