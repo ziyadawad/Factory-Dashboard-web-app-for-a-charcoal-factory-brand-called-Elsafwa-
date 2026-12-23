@@ -197,8 +197,8 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
 export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | undefined; error?: unknown }) {
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
   return (
-    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex items-baseline gap-2 whitespace-nowrap">
+    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0">
+      <div className="shrink-0 flex items-baseline gap-2 whitespace-nowrap">
         <h3 className="text-[18px] font-extrabold text-white">💼 خزن المناديب</h3>
         <span className="text-[15px] text-gray-400">
           <b className="font-numbers text-[19px] text-statusGreen">{data ? money(data.totalWithReps) : "—"}</b> ج.م
@@ -209,18 +209,18 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
       ) : (
         // سطر واحد رفيع: 4 شيبس (اسم + رصيد + تفاصيل)، عشان جدول الحركات ياخد أغلب الشاشة
         // One slim row of 4 chips (name + balance + details), so the movements table gets most of the screen
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto">
           {data.reps.map((r) => (
             <button
               key={r.repId}
               type="button"
               onClick={() => setOpen({ id: r.repId, name: r.repName })}
               title={`📒 تفاصيل الخزنة بالأيام — ${r.account ?? r.problem ?? ""}`}
-              className="flex items-center gap-2 rounded-full border border-cardBorder bg-background/60 px-3 py-0.5 whitespace-nowrap leading-[1.7] hover:border-statusGreen/60"
+              className="shrink-0 flex items-center gap-1.5 rounded-full border border-cardBorder bg-background/60 px-2.5 py-0.5 whitespace-nowrap leading-[1.7] hover:border-statusGreen/60"
             >
               <span className="text-[15px] font-bold text-gray-200">{toEnglishDigits(r.repName)}</span>
               <span className="font-numbers text-[18px] font-extrabold text-statusGreen">{r.balance === null ? "—" : money(r.balance)}</span>
-              <span className="text-[13px] font-bold text-statusGreen/80">📒 تفاصيل</span>
+              <span className="text-[12px] font-bold text-statusGreen/80">📒 تفاصيل</span>
             </button>
           ))}
         </div>

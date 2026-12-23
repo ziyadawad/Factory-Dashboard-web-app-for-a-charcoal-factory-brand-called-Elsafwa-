@@ -2004,6 +2004,15 @@ export async function liveCollections(cols: RepCollection[]): Promise<RepCollect
 // مرة واحدة: Neon ← cancelled + سطر في سجل العمليات - once: Neon → cancelled + one admin-log line
 async function collectionGone(c: RepCollection) {
   try {
+    // 🔁 نقرا الصف من تاني ونفحص دفعاته الحالية: لو اتغيّرت (amend / تصحيح) وفيها حاجة شغالة = منلغيش
+    // Re-read the row and check its CURRENT payments: changed meanwhile (an amend / a fix) with a live one = don't cancel
+    const { getCollection } = await import("./rep-collections");
+    const { docStates, isGone } = await import("./erp-alive");
+    const now = await getCollection(c.id);
+    const pes = (now?.parts ?? []).filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string);
+    if (!now || now.status === "cancelled" || !pes.length) return;
+    const states = await docStates("Payment Entry", pes);
+    if (!pes.every((pe) => isGone(states.get(pe)))) return;
     if (!(await markCollectionCancelled(c.id, "اتلغت في ERPNext"))) return;
     const { logOperation } = await import("./ops-log");
     const docs = c.parts.filter((p) => p.pe).map((p) => ({ doctype: "Payment Entry", name: p.pe as string }));

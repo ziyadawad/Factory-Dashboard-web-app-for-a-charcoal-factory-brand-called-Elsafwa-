@@ -75,7 +75,7 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   return message ?? [];
 }
 
-type PeRow = { name: string; posting_date: string; creation: string; party_name: string | null; paid_amount: number; paid_to: string; reference_no: string | null; remarks: string | null; inv: string | null };
+type PeRow = { name: string; posting_date: string; creation: string; party_name: string | null; paid_amount: number; paid_to: string; reference_no: string | null; remarks: string | null; amended_from: string | null; inv: string | null };
 const PER = "`tabPayment Entry Reference`";
 
 // الدفعات اللي دخلت «تحت التأكيد» (كل الأيام أو فترة) - the receipts that went into the holding accounts (all days or a range)
@@ -90,7 +90,7 @@ async function holdingReceipts(accounts: string[], from?: string, to?: string): 
       ...(from ? [["posting_date", ">=", from]] : []),
       ...(to ? [["posting_date", "<=", to]] : []),
     ],
-    fields: ["name", "posting_date", "creation", "party_name", "paid_amount", "paid_to", "reference_no", "remarks", `${PER}.reference_name as inv`],
+    fields: ["name", "posting_date", "creation", "party_name", "paid_amount", "paid_to", "reference_no", "remarks", "amended_from", `${PER}.reference_name as inv`],
     order_by: "creation asc",
   });
   // سطر لكل فاتورة متوزع عليها: دفعة واحدة بس - one row per allocated invoice: keep one per payment
@@ -159,8 +159,16 @@ async function whoConfirmed(pes: string[]): Promise<Map<string, { by: string; at
   return out;
 }
 
+// وقت الدفعة الأصلية للـ amend (تصحيح الخزنة) - the original receipt's time for an amend (the treasury fix)
+async function originalTimes(rows: PeRow[]): Promise<Map<string, string>> {
+  const olds = Array.from(new Set(rows.map((r) => r.amended_from).filter((x): x is string => !!x)));
+  if (!olds.length) return new Map();
+  const found = await list<{ name: string; creation: string }>({ doctype: "Payment Entry", filters: [["name", "in", olds]], fields: ["name", "creation"] }).catch(() => []);
+  return new Map(found.map((f) => [f.name, f.creation]));
+}
+
 async function toReceipts(rows: PeRow[]): Promise<WalletReceipt[]> {
-  const [reps, conf, who] = await Promise.all([repsOf(rows), confirmationsOf(rows.map((r) => r.name)), whoConfirmed(rows.map((r) => r.name))]);
+  const [reps, conf, who, orig] = await Promise.all([repsOf(rows), confirmationsOf(rows.map((r) => r.name)), whoConfirmed(rows.map((r) => r.name)), originalTimes(rows)]);
   return rows.map((r) => {
     const wallet = walletOfHolding(r.paid_to) ?? "";
     const ref = str(r.reference_no);
@@ -168,7 +176,8 @@ async function toReceipts(rows: PeRow[]): Promise<WalletReceipt[]> {
     const sender = ref && ref !== r.inv && ref !== collection && !/^edit-\d+$/.test(ref) && !/^تحصيل$/.test(ref) && !/^ACC-SINV-/.test(ref) ? ref : null;
     const c = conf.get(r.name);
     const w = who.get(r.name);
-    const at = new Date(`${str(r.creation).replace(" ", "T").slice(0, 19)}+02:00`);
+    const created = (r.amended_from && orig.get(r.amended_from)) || r.creation;
+    const at = new Date(`${str(created).replace(" ", "T").slice(0, 19)}+02:00`);
     return {
       pe: r.name,
       peUrl: erpDocUrl("Payment Entry", r.name),
@@ -178,7 +187,7 @@ async function toReceipts(rows: PeRow[]): Promise<WalletReceipt[]> {
       customer: str(r.party_name),
       amount: r2(num(r.paid_amount)),
       date: str(r.posting_date).slice(0, 10),
-      time: Number.isNaN(at.getTime()) ? str(r.creation).slice(11, 16) : cairoTimeOf(at),
+      time: Number.isNaN(at.getTime()) ? str(created).slice(11, 16) : cairoTimeOf(at),
       sender,
       invoice: r.inv ?? null,
       collection,

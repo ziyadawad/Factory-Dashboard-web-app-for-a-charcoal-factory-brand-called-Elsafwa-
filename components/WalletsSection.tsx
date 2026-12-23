@@ -142,24 +142,9 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
             </span>
           )}
         </div>
-        {(card.offline || onInbox) && (
-          <div className="ms-auto shrink-0 flex items-center gap-2">
-            {card.offline && <OfflineBadge />}
-            {/* 📥 فلوس المناديب اللي مستنية تأكيد - reps' money waiting to be confirmed */}
-            {onInbox && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onInbox();
-                }}
-                title="📥 دخول من المناديب (مستني تأكيد)"
-                className={`rounded-full border px-2 font-bold whitespace-nowrap leading-[1.7] ${pending ? "border-statusAmber/70 bg-statusAmber/15 text-statusAmber" : "border-cardBorder text-gray-400 hover:text-white"}`}
-                style={{ fontSize: `min(${sizes.flowLabelFontSize - 1}px, 4cqi)` }}
-              >
-                📥 دخول من المناديب ({formatNumber(pending ?? 0)})
-              </button>
-            )}
+        {card.offline && (
+          <div className="ms-auto">
+            <OfflineBadge />
           </div>
         )}
       </div>
@@ -181,9 +166,27 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
         <div className="flex-1 min-h-0 flex flex-col justify-evenly" style={{ gap: sizes.cardGap }}>
           {/* الرصيد - balance */}
           <div className="min-w-0">
-            <p className="text-gray-400 font-semibold leading-[1.5]" style={{ fontSize: sizes.balanceLabelFontSize }}>
-              الرصيد
-            </p>
+            {/* «الرصيد» وجنبه 📥 فلوس المناديب اللي مستنية تأكيد (في المساحة الفاضية، من غير ما الاسم يتقص)
+                «الرصيد» with the reps' money waiting for confirmation beside it (in the free space, the name stays whole) */}
+            <div className="flex items-center gap-2 min-w-0">
+              <p className="text-gray-400 font-semibold leading-[1.5]" style={{ fontSize: sizes.balanceLabelFontSize }}>
+                الرصيد
+              </p>
+              {onInbox && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onInbox();
+                  }}
+                  title="📥 دخول من المناديب (مستني تأكيد)"
+                  className={`ms-auto min-w-0 truncate rounded-full border px-2 font-bold whitespace-nowrap leading-[1.7] ${pending ? "border-statusAmber/70 bg-statusAmber/15 text-statusAmber" : "border-cardBorder text-gray-400 hover:text-white"}`}
+                  style={{ fontSize: `min(${sizes.flowLabelFontSize - 1}px, 4.2cqi)` }}
+                >
+                  📥 دخول من المناديب ({formatNumber(pending ?? 0)})
+                </button>
+              )}
+            </div>
             <p className="whitespace-nowrap" style={{ lineHeight: 1.15 }}>
               <span
                 dir="ltr"
