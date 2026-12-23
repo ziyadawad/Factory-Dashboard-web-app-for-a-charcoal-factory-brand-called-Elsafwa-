@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
         available: true,
         unseen: list.filter((a) => !a.seenAt).length + editRows.filter((e) => !e.seenAt).length,
         addons: list.map((a) => ({ ...a, addonUrl: url(a.addon), originalUrl: url(a.original) })),
-        edits: editRows.map((e) => ({ ...e, invoiceUrl: url(e.invoice) })),
+        edits: editRows.map((e) => ({ ...e, invoiceUrl: /^COL-/.test(e.invoice) ? null : url(e.invoice) })),
       },
       { headers: NO_STORE }
     );

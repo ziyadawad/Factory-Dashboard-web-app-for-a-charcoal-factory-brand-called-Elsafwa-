@@ -10,7 +10,8 @@ import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpPost } from "./erp";
 
-export type EditKind = "discount" | "return" | "method" | "to_credit" | "to_paid";
+// col_* = 💵 تعديلات التحصيل (invoice = رقم الإيصال COL-xxxxx) - collection edits (invoice = the receipt number)
+export type EditKind = "discount" | "return" | "method" | "to_credit" | "to_paid" | "col_method" | "col_amount" | "col_discount";
 export type EditTotals = { total: number; discount: number; paid: number; remaining: number };
 export interface EditDoc {
   doctype: string;
@@ -57,6 +58,9 @@ export const KIND_TEXT: Record<EditKind, string> = {
   method: "💳 طريقة الدفع",
   to_credit: "📒 مدفوع ← آجل",
   to_paid: "💵 آجل ← مدفوع",
+  col_method: "💵 تحصيل — طريقة الدفع",
+  col_amount: "💵 تحصيل — تعديل المبلغ",
+  col_discount: "🏷️ خصم تسوية",
 };
 
 // اسم الجدول (الاختبارات بس بتغيّره عشان متلمسش الجدول الحقيقي) - the table name (only tests change it, to keep off the real one)

@@ -19,7 +19,7 @@ import TransfersPanel, { awaitingConfirm, pendingTransferTotal, TransfersBadge, 
 import { useOnGoHome } from "@/lib/go-home";
 import { useVanLoadOpenRequest, useVanLoadPending } from "@/lib/van-load-alerts";
 import VanLoadPanel from "./VanLoadPanel";
-import CollectionsPanel, { type CollectionsData } from "./CollectionsPanel";
+import CollectionsPanel, { type CollectionsSummary } from "./CollectionsPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
 import { RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
@@ -156,23 +156,38 @@ function DebtBox({ debt, sizes, asOfNow, transfer = 0, onOpen }: { debt: RepDebt
   );
 }
 
-// 💵 "تحصيلات النهارده: 3 · 4,500 ج.م" جنب زرار التحميل (مستخبي لو صفر) - today's collections next to the load button (hidden at 0)
-function CollectedToday({ count, amount, size, short, onClick }: { count: number; amount: number; size: number; short?: boolean; onClick: () => void }) {
-  if (count <= 0) return null;
+// 💵 صف التحصيلات (ظاهر دايما حتى لو صفر) جنب خزنة المندوب: الشهر (العدد) · النهارده + «تفاصيل»
+// The collections row (always shown, even at 0) next to the rep's box: this month (count) · today + «details»
+type CollectedSum = { month: number; monthCount: number; today: number; todayCount: number };
+function CollectionsBox({ sum, fontSize, numberSize, onDetails }: { sum: CollectedSum | null; fontSize: number; numberSize: number; onDetails: () => void }) {
+  const v = (n: number | undefined) => (sum ? <Num value={Math.round(n ?? 0)} className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }} /> : <span className="text-gray-500">—</span>);
   return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      className="shrink-0 flex items-center gap-1 rounded-full border border-statusGreen/50 bg-statusGreen/10 px-3 font-bold leading-[1.75] whitespace-nowrap text-statusGreen hover:bg-statusGreen/20 transition-colors"
-      style={{ fontSize: size }}
-      title="تحصيلات النهارده (من غير بيع) — اضغط للتفاصيل"
+    <div
+      data-fit-line
+      onClick={(e) => e.stopPropagation()}
+      className="shrink-0 flex items-center gap-2 rounded-xl border border-statusGreen/40 bg-statusGreen/[0.06] px-3 whitespace-nowrap leading-[1.6] cursor-default"
+      style={{ fontSize }}
+      title="💵 التحصيلات (فلوس على مديونية العملاء من غير بيع)"
     >
-      💵 <span className={short ? "sr-only" : ""}>تحصيلات النهارده:</span> <Num value={count} className="font-extrabold" /> · <Num value={Math.round(amount)} className="font-extrabold" />
-      <span className={short ? "sr-only" : ""}> ج.م</span>
-    </button>
+      <span className="text-gray-400 font-semibold">💵 التحصيلات:</span>
+      <span style={{ lineHeight: 1.3 }}>
+        <span className="text-gray-400">الشهر </span>
+        {v(sum?.month)} <span className="text-gray-400">ج.م ({sum ? <Num value={sum.monthCount} className="font-bold text-gray-200" /> : "—"})</span>
+        <span className="text-gray-500"> · </span>
+        <span className="text-gray-400">النهارده </span>
+        {v(sum?.today)} <span className="text-gray-400">ج.م</span>
+      </span>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDetails();
+        }}
+        className="ms-auto rounded-full border border-cardBorder px-2.5 font-bold text-gray-300 hover:text-white"
+      >
+        تفاصيل
+      </button>
+    </div>
   );
 }
 
@@ -250,12 +265,12 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: { count: number; amount: number }; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${collected?.count ?? 0}|${collected?.amount ?? 0}|${treasury?.balance ?? ""}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${treasury?.balance ?? ""}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
@@ -308,7 +323,6 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
           <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small} />
-          {collected && onCollected && <CollectedToday count={collected.count} amount={collected.amount} size={sizes.vanFontSize} short={small} onClick={onCollected} />}
           {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
           {reached && (
             <span
@@ -334,6 +348,8 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
           {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
+          {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
+          {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
         </div>
       ) : (
         <>
@@ -411,6 +427,8 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
           {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
           {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
+          {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
+          {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
           <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
@@ -474,7 +492,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
-  const collections = usePolling<CollectionsData>("/api/sales/collections?range=today", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
   const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
@@ -568,6 +586,14 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           style={{ fontSize: stripNumber * 0.8 }}
         />
         {/* إجمالي طلبات الإلغاء المستنية - all pending cancel requests */}
+        {/* 💵 تحصيلات الشهر لكل المناديب - this month's collections, all reps */}
+        {collections.data?.available && (
+          <p className={`whitespace-nowrap text-gray-300 font-semibold ${stripText}`} style={{ lineHeight: 1.1 }} title={`💵 تحصيلات الشهر (${collections.data.total.count}) — النهارده ${Math.round(collections.data.total.today).toLocaleString("en-US")} ج.م`}>
+            💵 تحصيلات الشهر:{" "}
+            <Num value={Math.round(collections.data.total.month)} className="font-extrabold text-statusGreen" style={{ fontSize: stripNumber * 0.75 }} />
+            <span className="text-gray-400"> ج.م</span>
+          </p>
+        )}
         <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
         {addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
@@ -612,7 +638,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             pastMonth={pastMonth}
             onOpen={() => (setOpenTab(undefined), setOpenRep(rep.name))}
             onDebt={() => (setOpenTab("debt"), setOpenRep(rep.name))}
-            collected={collections.data?.byRep[REP_META.get(rep.name)?.id ?? "—"]}
+            collected={collections.data?.available === false ? undefined : collections.data ? collections.data.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? { month: 0, monthCount: 0, today: 0, todayCount: 0 } : null}
             onCollected={REP_META.get(rep.name)?.id ? () => setCollectionsFor(REP_META.get(rep.name)!.id) : undefined}
             cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
             onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}

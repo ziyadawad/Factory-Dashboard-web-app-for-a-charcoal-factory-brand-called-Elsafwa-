@@ -366,7 +366,9 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
 // invoice only (or unlinked = a credit for the customer), and lines on allowed accounts only (discount allowed / the box /
 // wallet that received). The key in cheque_no
 export const EDIT_KEY = /^edit-\d{6}$/;
-export type EditJeRules = { invoice: string; customer: string; receivable: string; accounts: string[] };
+// invoices = 💵 تعديل تحصيل / خصم تسوية: سطور العميل ممكن تتربط بأكتر من فاتورة (أقدم الفواتير / فواتير الدفعة) — كلها للعميل ده
+// invoices = a collection edit / settlement discount: the customer's lines may link several invoices (all this customer's)
+export type EditJeRules = { invoice: string; invoices?: string[]; customer: string; receivable: string; accounts: string[] };
 const jeChecked = new Set<string>(); // من erpEditJournal بس - through erpEditJournal only
 let jeRules: EditJeRules | null = null;
 function editJeProblem(body: Record<string, unknown>): string | null {
@@ -377,7 +379,7 @@ function editJeProblem(body: Record<string, unknown>): string | null {
   if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
   if (!EDIT_KEY.test(String(body.cheque_no ?? ""))) return "المفتاح غلط";
   const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
-  if (rows.length < 2 || rows.length > 3) return "عدد السطور غلط";
+  if (rows.length < 2 || rows.length > (rules.invoices?.length ? 16 : 3)) return "عدد السطور غلط";
   let dr = 0;
   let cr = 0;
   for (const r of rows) {
@@ -389,7 +391,7 @@ function editJeProblem(body: Record<string, unknown>): string | null {
     if (r.party_type || r.party) {
       if (r.party_type !== "Customer" || r.party !== rules.customer || r.account !== rules.receivable) return "سطر العميل غلط";
       if (r.reference_type || r.reference_name) {
-        if (r.reference_type !== "Sales Invoice" || r.reference_name !== rules.invoice) return "الربط على فاتورة تانية";
+        if (r.reference_type !== "Sales Invoice" || (r.reference_name !== rules.invoice && !(rules.invoices ?? []).includes(String(r.reference_name)))) return "الربط على فاتورة تانية";
       }
     } else {
       if (!rules.accounts.includes(String(r.account ?? ""))) return "الحساب مش مسموح";

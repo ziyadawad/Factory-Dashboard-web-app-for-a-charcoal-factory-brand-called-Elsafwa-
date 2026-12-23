@@ -741,29 +741,27 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   }
   line();
 
-  // 💵 إيصال تحصيل: المبلغ والطريقة والمديونية قبل ← بعد (من غير أصناف) - a collection: amount, method, debt before → after
+  // 💵 إيصال تحصيل: المديونية قبل · المدفوع (كل طريقة بمبلغها) · خصم تسوية · الباقي بعد (من غير أصناف)
+  // A collection: the debt before · paid (every method with its amount) · settlement discount · the rest after (no items)
   if (collection) {
-    row("مبلغ التحصيل", `${nf(r.total)} ج.م`, 24, 800);
     const bits = (text: string) => text.split(" · ").map((p) => p.trim().replace(/^رقم\s+/, "رقم: ")).filter(Boolean);
+    if (r.previousBalance !== null) row("المديونية قبل", nf(r.previousBalance), 20);
+    row("المدفوع", `${nf(r.paid)} ج.م`, 24, 800);
     const parts = r.payments ?? [];
-    if (parts.length > 1) {
-      for (const p of parts) {
-        const [first, ...rest] = bits(`${p.text}${p.failed ? " (متسجلش)" : ""}`);
-        row(`• ${first ?? ""}`, nf(p.amount), 17);
-        for (const piece of rest) para(piece, 17);
-        for (const num of p.numbers ?? []) textRow([{ text: num, px: 17, weight: 700, x: W - M, align: "right", ltr: true }]);
-      }
-    } else if (r.paymentMethod) {
-      for (const piece of bits(r.paymentMethod)) para(piece, 17);
-      for (const num of r.paymentNumbers ?? []) textRow([{ text: num, px: 18, weight: 700, x: W - M, align: "right", ltr: true }]);
+    for (const p of parts.length ? parts : r.paymentMethod ? [{ text: r.paymentMethod, amount: r.paid, numbers: r.paymentNumbers ?? [] }] : []) {
+      const [first, ...rest] = bits(`${p.text}${"failed" in p && p.failed ? " (متسجلش)" : ""}`);
+      row(`• ${first ?? ""}`, nf(p.amount), 18);
+      for (const piece of rest) para(piece, 17);
+      for (const num of p.numbers ?? []) textRow([{ text: num, px: 17, weight: 700, x: W - M, align: "right", ltr: true }]);
     }
+    const disc = r.settlementDiscount ?? 0;
+    if (disc > 0) row("خصم تسوية", `− ${nf(disc)}`, 20, 700);
     if (r.note) para(`ملاحظة: ${r.note}`, 17);
-    if (r.previousBalance !== null || r.newBalance !== null) {
+    if (r.newBalance !== null) {
       line(1);
-      if (r.previousBalance !== null) row("المديونية قبل", nf(r.previousBalance), 19);
-      if (r.newBalance !== null) row("المديونية بعد", nf(r.newBalance), 21, 800);
+      row("الباقي بعد", `${nf(r.newBalance)} ج.م`, 23, 800);
     }
-  } else {
+    } else {
   // جدول الأصناف - the items table
   const xName = W - M;
   const xQty = Math.round(W * 0.46);
@@ -830,6 +828,15 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
     if (r.previousBalance !== null) row("رصيد العميل قبل", nf(r.previousBalance), 19);
     if (r.newBalance !== null) row(r.balanceNote ?? "رصيد العميل بعد", nf(r.newBalance), 20, 800);
   }
+  }
+  // ✍️ إيصال التحصيل: سطر توقيع العميل - a collection receipt: the customer's signature line
+  if (collection) {
+    line();
+    y += Math.round(18 * s);
+    textRow([{ text: "توقيع العميل:", px: 19, weight: 700, x: W - M, align: "right" }]);
+    y += Math.round(26 * s);
+    c.fillRect(M, y, W - 2 * M, Math.max(1, Math.round(1.5 * s)));
+    y += Math.round(10 * s);
   }
   line();
   // QR ← صفحة منتجاتنا وأسعارنا: حوالي 25 مم (8 نقط للمللي = 200 نقطة) في النص، تصحيح M وهامش أبيض 3 خانات فوق وتحت

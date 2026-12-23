@@ -4,7 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
-import { adjustments, applyToCredit, remainingAfter, totalAfter, type InvoiceAdjustment } from "./invoice-edit-store";
+import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
 import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStatus } from "./cancel-requests";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
@@ -1672,7 +1672,7 @@ export async function declineTransfer(id: number, reasonRaw: unknown): Promise<R
 // collection) the office confirms from the same transfers sheet. Never a cancel / edit / delete
 
 // فواتير العميل المفتوحة، الأقدم الأول - the customer's open invoices, oldest first
-async function openInvoicesOf(customer: string): Promise<{ name: string; outstanding: number }[]> {
+export async function openInvoicesOf(customer: string): Promise<{ name: string; outstanding: number }[]> {
   const rows = await listAs<{ name: string; outstanding_amount: number }>({
     doctype: "Sales Invoice",
     filters: [["customer", "=", customer], ["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["company", "=", app.company]],
@@ -1682,7 +1682,7 @@ async function openInvoicesOf(customer: string): Promise<{ name: string; outstan
   return rows.map((r) => ({ name: r.name, outstanding: money(num(r.outstanding_amount)) })).filter((r) => r.outstanding > 0);
 }
 const receivableCache = cached<string>(60 * 60_000);
-const receivableAccount = () =>
+export const receivableAccount = () =>
   receivableCache("all", async () => {
     const rows = await listAs<{ default_receivable_account: string | null }>({ doctype: "Company", filters: [["name", "=", app.company]], fields: ["default_receivable_account"] });
     const a = rows[0]?.default_receivable_account;
@@ -1694,7 +1694,7 @@ const receivableAccount = () =>
 // (رصيد افتتاحي / قيد) بيفضل unallocated على العميل. بترجع اسمها
 // A NEW Payment Entry (Receive) from the customer into the wallet / cash box, allocated to his oldest invoices (FIFO).
 // Anything above the invoices (opening balance / journal) stays unallocated on the customer. Returns its name
-async function collectionPayment(auth: string, p: { customer: string; amount: number; target: RepPayTarget; ref: string; remarks: string }): Promise<string> {
+export async function collectionPayment(auth: string, p: { customer: string; amount: number; target: RepPayTarget; ref: string; remarks: string }): Promise<string> {
   const open = await openInvoicesOf(p.customer);
   let left = p.amount;
   const refs: { reference_doctype: string; reference_name: string; allocated_amount: number }[] = [];
@@ -1731,7 +1731,7 @@ async function collectionPayment(auth: string, p: { customer: string; amount: nu
   return erpCollectionPayment(auth, pe);
 }
 
-async function peByMarker(marker: string): Promise<string | null> {
+export async function peByMarker(marker: string): Promise<string | null> {
   const rows = await listAs<{ name: string }>({ doctype: "Payment Entry", filters: [["remarks", "like", `%${marker}%`], ["docstatus", "!=", 2]], fields: ["name"], limit_page_length: 1 });
   return rows[0]?.name ?? null;
 }
@@ -1772,10 +1772,14 @@ const walletNumbers = (target: string | null) => dashboardConfig.wallets.account
 const partText = (p: CollectionPart) => [p.targetLabel, p.ref && `رقم ${p.ref}`].filter(Boolean).join(" · ");
 
 // إيصال التحصيل (من سجل Neon، من غير ما نسأل ERPNext) - the collection receipt (from the Neon log, no ERPNext call)
-export function collectionReceipt(c: RepCollection, copy = false): RepReceipt {
+// المديونية بعد = قبل − اللي اتسجل − خصم التسوية (بتتحسب، عشان التعديلات تبان) - after = before − recorded − discount (derived)
+const afterOf = (c: RepCollection, discount: number) =>
+  c.balanceBefore === null ? c.balanceAfter : money(c.balanceBefore - c.parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0) - discount);
+
+export function collectionReceipt(c: RepCollection, copy = false, discount = 0): RepReceipt {
   const rep = repById(c.repId);
   const { date, time } = cairoParts(c.createdAt);
-  const done = c.parts.filter((p) => p.state === "posted");
+  const done = c.parts.filter((p) => p.state === "posted" && p.amount > 0);
   const paid = money(done.reduce((s, p) => s + p.amount, 0));
   const failed = c.parts.filter((p) => p.state === "failed" || p.state === "pending");
   return {
@@ -1788,36 +1792,66 @@ export function collectionReceipt(c: RepCollection, copy = false): RepReceipt {
     van: c.van,
     ...(rep && isFactory(rep) ? { factory: true } : {}),
     customerName: c.customerName,
-    customerAddress: null,
+    customerAddress: c.area || null,
     items: [],
-    subtotal: c.amount,
+    subtotal: paid,
     discount: 0,
-    total: c.amount,
+    total: paid,
     paid,
     remaining: 0,
     paymentMethod: done.map(partText).join(" + ") || null,
     paymentNumbers: done.flatMap((p) => (p.method === "vodafone" ? walletNumbers(p.target) : [])),
-    payments: c.parts.map((p) => ({ text: partText(p), amount: p.amount, numbers: p.method === "vodafone" ? walletNumbers(p.target) : [], ...(p.state === "failed" || p.state === "pending" ? { failed: true } : {}) })),
+    payments: c.parts
+      .filter((p) => p.amount > 0)
+      .map((p) => ({ text: partText(p), amount: p.amount, numbers: p.method === "vodafone" ? walletNumbers(p.target) : [], ...(p.state === "failed" || p.state === "pending" ? { failed: true } : {}) })),
     previousBalance: c.balanceBefore,
-    newBalance: c.balanceAfter,
+    newBalance: afterOf(c, discount),
+    ...(discount > 0 ? { settlementDiscount: discount } : {}),
     companyName: app.companyName,
     thanks: app.thanks,
     note: c.note || null,
     ...(copy ? { copy: true } : {}),
     paymentError: failed.length
       ? `${failed.length === c.parts.length ? "التحصيل" : "جزء من التحصيل"} ما اتسجلش${failed[0]?.error ? ` (${failed[0].error})` : ""} — جرب تاني`
-      : null,
+      : c.discountWanted > 0 && discount < c.discountWanted - 0.004
+        ? `🏷️ خصم التسوية (${c.discountWanted.toLocaleString("en-US")}) ما اتسجلش — اضغط حفظ تاني (مش هيتسجل مرتين)`
+        : null,
   };
 }
+// الإيصال بخصم التسوية اللي اتعمل - the receipt with the settlement discount done
+// 🛡️ مستندات التحصيل في ERPNext (للرد → سجل العمليات، عشان الأدمن يقدر يلغيها من هناك بس) - its ERPNext documents (for the admin log)
+async function collectionDocs(c: RepCollection): Promise<string[]> {
+  const { collectionEditsOf } = await import("./collection-edits");
+  const edits = await collectionEditsOf([c.receiptNo]);
+  return [...c.parts.map((p) => p.pe), ...(edits.get(c.receiptNo) ?? []).flatMap((e) => e.docs.map((d) => d.name))].filter((x): x is string => !!x);
+}
+export async function collectionReceiptFull(c: RepCollection, copy = false): Promise<RepReceipt> {
+  const { collectionEditsOf, discountDone } = await import("./collection-edits");
+  const edits = await collectionEditsOf([c.receiptNo]);
+  return collectionReceipt(c, copy, discountDone(edits.get(c.receiptNo)));
+}
+// 🏷️ خصم التسوية اللي اتطلب مع التحصيل (مرة واحدة بمفتاح التحصيل) - the discount asked with the collection (once, keyed by it)
+async function settleDiscount(rep: RepConfig, c: RepCollection): Promise<void> {
+  if (!(c.discountWanted > 0) || c.status === "failed" || c.status === "posting") return;
+  const { applyCollectionEdit } = await import("./collection-edits");
+  try {
+    await applyCollectionEdit({ kind: "col_discount", collection: c.id, amount: c.discountWanted, key: `coldisc-${c.uuid}` }, { rep, by: rep.name });
+  } catch (e) {
+    console.error(`[rep] collection ${c.receiptNo} discount failed:`, e instanceof Error ? e.message : e);
+  }
+}
 
-export async function createCollection(rep: RepConfig, body: Partial<RepCollectionRequest>): Promise<{ receipt: RepReceipt; existing: boolean }> {
+export async function createCollection(rep: RepConfig, body: Partial<RepCollectionRequest>): Promise<{ receipt: RepReceipt; existing: boolean; docs: string[] }> {
   if (!collectionStoreAvailable()) throw new RepError("التحصيل مش متاح دلوقتي (قاعدة البيانات مش متوصلة)", 503);
   const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
   if (!uuid) throw new RepError("uuid is required");
   const existing = await collectionByUuid(uuid);
   if (existing && existing.repId !== rep.id) throw new RepError("طلب غلط", 403);
   // اتسجل قبل كده (الرد ضاع / ضغطة تانية) = نفس الإيصال - already recorded (a lost reply / a second tap) = the same receipt
-  if (existing?.status === "posted") return { receipt: collectionReceipt(existing), existing: true };
+  if (existing?.status === "posted") {
+    await settleDiscount(rep, existing);
+    return { receipt: await collectionReceiptFull(existing), existing: true, docs: await collectionDocs(existing) };
+  }
   if (existing?.status === "posting" && Date.now() - Date.parse(existing.updatedAt) < 90_000) throw new RepError("التحصيل ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
 
   const customer = existing?.customer ?? (typeof body.customer === "string" ? body.customer.trim() : "");
@@ -1830,10 +1864,14 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
   // الأجزاء (المحفوظة لو دي إعادة، وإلا اللي جاية) - the parts (the stored ones on a retry, else the ones sent)
   let parts: CollectionPart[];
   let note: string;
+  let discountWanted = 0;
   if (existing) {
     parts = existing.parts;
     note = existing.note;
+    discountWanted = existing.discountWanted;
   } else {
+    // 🏷️ خصم تسوية (اختياري) - an optional settlement discount
+    discountWanted = money(Math.max(0, num(typeof body.discount === "string" ? latinDigits(body.discount) : body.discount)));
     const cleanRef = (v: unknown) => (typeof v === "string" ? v.replace(new RegExp("[^\\p{L}\\p{N}\\-/ ]", "gu"), "").trim().slice(0, 40) : "");
     const amountOf = (v: unknown) => money(Math.max(0, num(typeof v === "string" ? latinDigits(v) : v)));
     const wanted = (Array.isArray(body.payments) ? body.payments : [])
@@ -1860,12 +1898,14 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
   const toDo = money(parts.filter((p) => p.state === "pending" || p.state === "failed").reduce((s, p) => s + p.amount, 0));
   if (!(available > 0)) throw new RepError("العميل ده ملوش مديونية دلوقتي", 400, { balance: available });
   if (toDo > available + 0.01) throw new RepError(`المبلغ أكبر من المديونية (${available.toLocaleString("en-US")} ج.م)`, 400, { balance: available });
+  if (!existing && toDo + discountWanted > available + 0.01)
+    throw new RepError(`التحصيل + خصم التسوية (${money(toDo + discountWanted).toLocaleString("en-US")}) أكبر من المديونية (${available.toLocaleString("en-US")} ج.م)`, 400, { balance: available });
 
   const total = money(parts.reduce((s, p) => s + p.amount, 0));
-  const lock = await lockCollection({ uuid, repId: rep.id, repName: rep.name, van: rep.van, customer, customerName: picked.name, amount: total, parts, note, balanceBefore: existing?.balanceBefore ?? balance });
+  const lock = await lockCollection({ uuid, repId: rep.id, repName: rep.name, van: rep.van, customer, customerName: picked.name, amount: total, parts, note, balanceBefore: existing?.balanceBefore ?? balance, discountWanted, area: picked.address ?? picked.area ?? "" });
   if (!lock) {
     const now = await collectionByUuid(uuid);
-    if (now?.status === "posted") return { receipt: collectionReceipt(now), existing: true };
+    if (now?.status === "posted") return { receipt: await collectionReceiptFull(now), existing: true, docs: await collectionDocs(now) };
     throw new RepError("التحصيل ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
   }
   parts = lock.parts;
@@ -1909,13 +1949,18 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     if (down) throw new RepError("ERPNext مش بيرد دلوقتي — اضغط حفظ تاني (مش هيتسجل مرتين)", 503, { retry: true });
     throw new RepError(`التحصيل ما اتسجلش: ${parts.find((p) => p.error)?.error ?? "حصلت مشكلة"}`, 502, { retry: true });
   }
-  return { receipt: collectionReceipt(saved), existing: false };
+  await settleDiscount(rep, saved);
+  return { receipt: await collectionReceiptFull(saved), existing: false, docs: await collectionDocs(saved) };
 }
 
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
-export function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null): RepCollectionRow {
+export function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null, edits?: EditRow[]): RepCollectionRow {
   const { date, time } = cairoParts(c.createdAt);
-  const parts = c.parts.map((p) => ({ method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null }));
+  const parts = c.parts.map((p, index) => ({
+    method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, index, target: p.target,
+    ...(p.via ? { via: p.via } : {}), ...(p.reduced ? { reduced: p.reduced } : {}),
+  }));
+  const discount = edits ? money(edits.filter((e) => e.kind === "col_discount" && e.status === "done").reduce((s, e) => s + e.amount, 0)) : 0;
   const posted = money(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0));
   const failed = money(parts.filter((p) => p.state !== "posted").reduce((s, p) => s + p.amount, 0));
   return {
@@ -1923,46 +1968,97 @@ export function collectionRow(c: RepCollection, peUrl?: (name: string) => string
     amount: posted, posted, failed, parts,
     status: c.status === "posting" ? "posting" : posted <= 0 ? "failed" : failed > 0 ? "partial" : "posted",
     note: c.note,
+    area: c.area,
+    discount,
+    discountFailed: c.discountWanted > 0 && discount < c.discountWanted - 0.004 ? money(c.discountWanted - discount) : 0,
+    before: c.balanceBefore,
+    after: afterOf(c, discount),
+    edits: (edits ?? []).map((e) => ({ id: e.id, kind: e.kind, summary: e.summary, by: e.by, byRole: e.byRole, at: e.at, status: e.status, error: e.error, docs: e.docs })),
   };
+}
+// الصفوف بخصم التسوية وسجل التعديلات - the rows with the settlement discount and the edit log
+async function rowsOf(cols: RepCollection[], peUrl?: (name: string) => string | null): Promise<RepCollectionRow[]> {
+  const { collectionEditsOf } = await import("./collection-edits");
+  const edits = await collectionEditsOf(cols.map((c) => c.receiptNo));
+  return cols.map((c) => collectionRow(c, peUrl, edits.get(c.receiptNo) ?? []));
 }
 
 const dayShift = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 // النهارده / امبارح / الشهر (لحد النهارده) - today / yesterday / this month (up to today)
-export function collectionRange(raw: unknown): { from: string; to: string; range: "today" | "yesterday" | "month" } {
+// + الأسبوع (آخر 7 أيام) / شهر معين (YYYY-MM) / يوم معين (YYYY-MM-DD) - + the week (last 7 days) / a given month / a given day
+export type CollectionRangeId = "today" | "yesterday" | "week" | "month" | "day";
+export function collectionRange(raw: unknown, monthRaw?: unknown, dayRaw?: unknown): { from: string; to: string; range: CollectionRangeId; month: string } {
   const today = erpToday();
-  if (raw === "yesterday") return { from: dayShift(today, -1), to: dayShift(today, -1), range: "yesterday" };
-  if (raw === "month") return { from: `${today.slice(0, 7)}-01`, to: today, range: "month" };
-  return { from: today, to: today, range: "today" };
+  const month = typeof monthRaw === "string" && /^\d{4}-\d{2}$/.test(monthRaw) && monthRaw <= today.slice(0, 7) ? monthRaw : today.slice(0, 7);
+  const monthEnd = (m: string) => (m === today.slice(0, 7) ? today : dayShift(`${m === "9999-12" ? m : nextMonth(m)}-01`, -1));
+  if (raw === "day" && typeof dayRaw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dayRaw) && dayRaw <= today) return { from: dayRaw, to: dayRaw, range: "day", month: dayRaw.slice(0, 7) };
+  if (raw === "yesterday") return { from: dayShift(today, -1), to: dayShift(today, -1), range: "yesterday", month: today.slice(0, 7) };
+  if (raw === "week") return { from: dayShift(today, -6), to: today, range: "week", month: today.slice(0, 7) };
+  if (raw === "month") return { from: `${month}-01`, to: monthEnd(month), range: "month", month };
+  return { from: today, to: today, range: "today", month: today.slice(0, 7) };
 }
+const nextMonth = (m: string) => {
+  const [y, mo] = m.split("-").map(Number);
+  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
+};
 const totalsOfCollections = (rows: RepCollectionRow[]) => ({
   count: rows.filter((r) => r.amount > 0).length,
   amount: money(rows.reduce((s, r) => s + r.amount, 0)),
 });
 
-// المندوب: تحصيلاته النهارده - the rep's collections today
-export async function repCollections(rep: RepConfig) {
-  if (!collectionStoreAvailable()) return { available: false, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]) };
-  const { from, to } = collectionRange("today");
-  const rows = ((await listCollections(rep.id, from, to)) ?? []).map((c) => collectionRow(c));
-  return { available: true, collections: rows, totals: totalsOfCollections(rows) };
+// المندوب: تحصيلاته النهارده، أو 📜 شهر كامل (?month=YYYY-MM) - the rep's collections today, or a whole month
+export async function repCollections(rep: RepConfig, monthRaw?: string | null) {
+  const month = monthRaw ? collectionRange("month", monthRaw) : null;
+  if (!collectionStoreAvailable()) return { available: false, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]), month: month?.month ?? null };
+  const { from, to } = month ?? collectionRange("today");
+  const rows = await rowsOf((await listCollections(rep.id, from, to)) ?? []);
+  return { available: true, collections: rows, totals: totalsOfCollections(rows), month: month?.month ?? null };
 }
 // إيصال لإعادة الطباعة (بتاعه بس) - a receipt to reprint (his only)
 export async function repCollectionReceipt(rep: RepConfig, id: number): Promise<RepReceipt> {
   const c = await getCollection(id);
   if (!c || c.repId !== rep.id) throw new RepError("الإيصال ده مش موجود", 404);
-  return collectionReceipt(c, true);
+  return collectionReceiptFull(c, true);
+}
+// الداشبورد: إيصال تحصيل (للطباعة / الصورة) - the dashboard: a collection receipt (print / image)
+export async function dashboardCollectionReceipt(id: number): Promise<RepReceipt> {
+  const c = await getCollection(id);
+  if (!c) throw new RepError("الإيصال ده مش موجود", 404);
+  return collectionReceiptFull(c, true);
+}
+// 💵 ملخص الشهر + النهارده لكل مندوب (كروت المناديب + الإجمالي فوق) - this month + today per rep (the rep cards + the total)
+export async function collectionsSummary() {
+  const today = erpToday();
+  const empty = { available: false, month: today.slice(0, 7), byRep: {} as Record<string, { month: number; monthCount: number; today: number; todayCount: number }>, total: { month: 0, count: 0, today: 0 } };
+  if (!collectionStoreAvailable()) return empty;
+  const rows = ((await listCollections(null, `${today.slice(0, 7)}-01`, today)) ?? []).map((c) => collectionRow(c));
+  const out = { ...empty, available: true };
+  for (const r of rows) {
+    if (r.amount <= 0) continue;
+    const b = (out.byRep[r.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0 });
+    b.month = money(b.month + r.amount);
+    b.monthCount += 1;
+    out.total.month = money(out.total.month + r.amount);
+    out.total.count += 1;
+    if (r.date === today) {
+      b.today = money(b.today + r.amount);
+      b.todayCount += 1;
+      out.total.today = money(out.total.today + r.amount);
+    }
+  }
+  return out;
 }
 
 // الداشبورد: تحصيلات مندوب (أو الكل) في فترة، بلينك الـ Payment Entry - the dashboard: a rep's (or all) collections
-export async function dashboardCollections(repId: string | null, rangeRaw: unknown) {
-  const { from, to, range } = collectionRange(rangeRaw);
-  if (!collectionStoreAvailable()) return { available: false, range, from, to, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]), byRep: {} as Record<string, { count: number; amount: number }> };
+export async function dashboardCollections(repId: string | null, rangeRaw: unknown, monthRaw?: unknown, dayRaw?: unknown) {
+  const { from, to, range, month } = collectionRange(rangeRaw, monthRaw, dayRaw);
+  if (!collectionStoreAvailable()) return { available: false, range, month, from, to, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]), byRep: {} as Record<string, { count: number; amount: number }> };
   let peUrl: ((name: string) => string | null) | undefined;
   try {
     erpDocUrl("Payment Entry", "x");
     peUrl = (name) => erpDocUrl("Payment Entry", name);
   } catch {}
-  const rows = ((await listCollections(repId, from, to)) ?? []).map((c) => collectionRow(c, peUrl));
+  const rows = await rowsOf((await listCollections(repId, from, to)) ?? [], peUrl);
   const byRep: Record<string, { count: number; amount: number }> = {};
   for (const r of rows) {
     if (r.amount <= 0) continue;
@@ -1970,5 +2066,5 @@ export async function dashboardCollections(repId: string | null, rangeRaw: unkno
     b.count += 1;
     b.amount = money(b.amount + r.amount);
   }
-  return { available: true, range, from, to, collections: rows, totals: totalsOfCollections(rows), byRep };
+  return { available: true, range, month, from, to, collections: rows, totals: totalsOfCollections(rows), byRep };
 }

@@ -461,51 +461,171 @@ function TodayCollections({ repId, refreshKey }: { repId: string; refreshKey: nu
       {error && !data && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
       {data && list.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">لسه مفيش تحصيلات النهارده</p>}
       {list.map((c) => (
-        <div key={c.id} className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start">
-          <span className="flex items-center gap-2">
-            <span dir="ltr" className="font-numbers text-[14px] font-bold text-gray-400">{c.time}</span>
-            <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
-                c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
-              }`}
-            >
-              {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
-            </span>
-          </span>
-          <span className="flex items-center gap-2">
-            <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{c.receiptNo}</span>
-            <span className="flex-1" />
-            <b className="font-numbers text-[19px] text-statusGreen">{money(c.amount > 0 ? c.amount : c.failed)}</b>
-          </span>
-          <span className="flex flex-wrap gap-1">
-            {c.parts.map((p, i) => (
-              <span
-                key={i}
-                className={`rounded-md px-1.5 py-0.5 text-[12px] font-bold ${p.state === "posted" ? "bg-statusGreen/10 text-statusGreen" : "bg-statusRed/10 text-statusRed"}`}
-              >
-                {p.label} <span className="font-numbers">{money(p.amount)}</span>
-              </span>
-            ))}
-          </span>
-          <span className="mt-1 grid grid-cols-2 gap-2">
-            <button type="button" disabled={busy !== null} onClick={() => open(c.id)} className="h-11 rounded-xl bg-brandOrange text-[15px] font-extrabold text-black disabled:opacity-50">
-              {busy === c.id ? "…" : "📄 التفاصيل"}
-            </button>
-            <button
-              type="button"
-              disabled={opener.printing !== null || c.amount <= 0}
-              onClick={() => opener.print(`col:${c.id}`, () => receiptOf(c.id))}
-              className="h-11 rounded-xl bg-brandBlue text-[15px] font-extrabold text-white disabled:opacity-50"
-            >
-              {opener.printing === `col:${c.id}` ? "بيطبع…" : "🖨️ طباعة"}
-            </button>
-          </span>
-          <PrintNoteLine k={`col:${c.id}`} />
-        </div>
+        <CollectionCard key={c.id} c={c} busy={busy} onOpen={open} onPrint={() => opener.print(`col:${c.id}`, () => receiptOf(c.id))} />
       ))}
       {rowError && <p className="text-center text-[14px] font-bold text-statusRed">{rowError}</p>}
     </section>
+  );
+}
+
+// 💵 كارت تحصيل: الوقت والعميل والمبلغ، كل طريقة بمبلغها، خصم التسوية، المديونية قبل ← بعد، الحالة، و📄 / 🖨️
+// A collection card: time, customer, amount, every method with its amount, the settlement discount, debt before → after, state
+function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollectionRow; busy: number | null; onOpen: (id: number) => void; onPrint: () => void; showDate?: boolean }) {
+  const opener = useOpener();
+  return (
+    <div className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start">
+      <span className="flex items-center gap-2">
+        <span dir="ltr" className="font-numbers text-[14px] font-bold text-gray-400">
+          {showDate ? `${c.date.slice(5)} ` : ""}
+          {c.time}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
+            c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+          }`}
+        >
+          {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+        </span>
+      </span>
+      <span className="flex items-center gap-2">
+        <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{c.receiptNo}</span>
+        {(c.edits?.length ?? 0) > 0 && <span className="rounded-full border border-sky-400/50 px-1.5 text-[11px] font-bold text-sky-300">✏️ معدّل</span>}
+        <span className="flex-1" />
+        <b className="font-numbers text-[19px] text-statusGreen">{money(c.amount > 0 ? c.amount : c.failed)}</b>
+      </span>
+      <span className="flex flex-wrap gap-1">
+        {c.parts
+          .filter((p) => p.amount > 0)
+          .map((p, i) => (
+            <span key={i} className={`rounded-md px-1.5 py-0.5 text-[12px] font-bold ${p.state === "posted" ? "bg-statusGreen/10 text-statusGreen" : "bg-statusRed/10 text-statusRed"}`}>
+              {p.label} <span className="font-numbers">{money(p.amount)}</span>
+            </span>
+          ))}
+        {(c.discount ?? 0) > 0 && (
+          <span className="rounded-md bg-statusAmber/10 px-1.5 py-0.5 text-[12px] font-bold text-statusAmber">
+            🏷️ خصم تسوية <span className="font-numbers">{money(c.discount!)}</span>
+          </span>
+        )}
+        {(c.discountFailed ?? 0) > 0 && <span className="rounded-md bg-statusRed/10 px-1.5 py-0.5 text-[12px] font-bold text-statusRed">⚠ خصم {money(c.discountFailed!)} ما اتسجلش</span>}
+      </span>
+      {c.before !== null && c.before !== undefined && (
+        <span className="text-[13px] text-gray-400">
+          المديونية <span className="font-numbers text-gray-200">{money(c.before)}</span> ← <span className="font-numbers font-bold text-white">{c.after === null || c.after === undefined ? "—" : money(c.after)}</span>
+        </span>
+      )}
+      <span className="mt-1 grid grid-cols-2 gap-2">
+        <button type="button" disabled={busy !== null} onClick={() => onOpen(c.id)} className="h-11 rounded-xl bg-brandOrange text-[15px] font-extrabold text-black disabled:opacity-50">
+          {busy === c.id ? "…" : "📄 التفاصيل"}
+        </button>
+        <button type="button" disabled={opener.printing !== null || c.amount <= 0} onClick={onPrint} className="h-11 rounded-xl bg-brandBlue text-[15px] font-extrabold text-white disabled:opacity-50">
+          {opener.printing === `col:${c.id}` ? "بيطبع…" : "🖨️ طباعة"}
+        </button>
+      </span>
+      <PrintNoteLine k={`col:${c.id}`} />
+    </div>
+  );
+}
+
+// 📜 تحصيلاتي (تاب التحصيل): شهر بشهر، متجمعة باليوم بإجمالي كل يوم - my collections, month by month, grouped by day
+const monthLabel = (m: string) => `${["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+const lastMonths = (n: number) => {
+  const now = nowCairo().slice(0, 7);
+  const out: string[] = [];
+  let [y, m] = now.split("-").map(Number);
+  for (let i = 0; i < n; i++) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+};
+export function CollectionHistory({ refreshKey, onDetails, onSettings }: { refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
+  const [month, setMonth] = useState(() => nowCairo().slice(0, 7));
+  const [data, setData] = useState<CollectionsToday | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  const { printing, note, print } = usePrinter(onDetails);
+  const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
+  const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    repFetch<CollectionsToday>(`/api/rep/collection?month=${month}`)
+      .then((d) => live && setData(d))
+      .catch((e) => live && setError(e instanceof Error ? e.message : "مش متاح دلوقتي"));
+    return () => {
+      live = false;
+    };
+  }, [month, refreshKey]);
+  const receiptOf = async (id: number) => (await repFetch<{ receipt: RepReceipt }>(`/api/rep/collection?id=${id}`)).receipt;
+  const open = async (id: number) => {
+    setBusy(id);
+    setRowError(null);
+    try {
+      onDetails(await receiptOf(id), null);
+    } catch (e) {
+      setRowError(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const shown = data && (data as CollectionsToday & { month?: string }).month === month ? data : null;
+  const days = useMemo(() => {
+    const m = new Map<string, RepCollectionRow[]>();
+    for (const c of shown?.collections ?? []) m.set(c.date, [...(m.get(c.date) ?? []), c]);
+    return Array.from(m.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [shown]);
+  if (data && !data.available) return null;
+  return (
+    <OpenerContext.Provider value={opener}>
+      <NoteContext.Provider value={notes}>
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 pt-2">
+            <p className="flex-1 text-[19px] font-extrabold text-white">📜 تحصيلاتي</p>
+            <select
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
+              aria-label="الشهر"
+              className="h-10 rounded-xl border border-cardBorder bg-card px-2 text-[15px] font-bold text-white outline-none focus:border-brandOrange"
+            >
+              {lastMonths(12).map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {shown && (
+            <p className="flex items-baseline justify-between rounded-xl border border-cardBorder bg-card/60 px-3 py-2 text-[14px] text-gray-300">
+              <span>إجمالي {monthLabel(month)}</span>
+              <span>
+                <b className="font-numbers text-white">{shown.totals.count}</b> تحصيل · <b className="font-numbers text-[17px] text-statusGreen">{money(shown.totals.amount)}</b> ج.م
+              </span>
+            </p>
+          )}
+          {error && !shown && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
+          {!shown && !error && <p className="py-3 text-center text-[15px] text-gray-400">جاري التحميل…</p>}
+          {shown && days.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">مفيش تحصيلات في {monthLabel(month)}</p>}
+          {days.map(([day, rows]) => (
+            <div key={day} className="flex flex-col gap-2">
+              <p className="flex items-baseline justify-between border-b border-white/10 pb-1 pt-1 text-[15px] font-extrabold text-gray-200">
+                <span dir="ltr" className="font-numbers">{day}</span>
+                <span className="font-numbers text-statusGreen">{money(rows.reduce((s, r) => s + r.amount, 0))} ج.م</span>
+              </p>
+              {rows.map((c) => (
+                <CollectionCard key={c.id} c={c} busy={busy} onOpen={open} onPrint={() => print(`col:${c.id}`, () => receiptOf(c.id))} />
+              ))}
+            </div>
+          ))}
+          {rowError && <p className="text-center text-[14px] font-bold text-statusRed">{rowError}</p>}
+        </section>
+      </NoteContext.Provider>
+    </OpenerContext.Provider>
   );
 }
 

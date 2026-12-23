@@ -172,6 +172,7 @@ export interface RepReceipt {
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits
+  settlementDiscount?: number; // 🏷️ خصم تسوية على إيصال التحصيل - a settlement discount on the collection receipt
 }
 
 // 💵 تحصيل من الموبايل: مديونية عميل من خطه، من غير فاتورة - a collection from the phone: a route customer's debt, no sale
@@ -181,6 +182,7 @@ export interface RepCollectionRequest {
   amount: number; // اللي المندوب شافه (للمقارنة مع مجموع الأجزاء) - what the rep saw (checked against the parts)
   payments: RepPayPart[]; // نقدي / فودافون كاش / انستاباي (فلوس دخلت بس) - cash / Vodafone Cash / InstaPay (money received only)
   note?: string | null;
+  discount?: number; // 🏷️ خصم تسوية (اختياري): التحصيل + الخصم مش أكتر من المديونية - optional; collection + discount ≤ the debt
 }
 
 // 💵 تحصيل في "فواتيري النهارده" / لوحة الداشبورد - a collection in today's list / the dashboard sheet
@@ -196,9 +198,16 @@ export interface RepCollectionRow {
   amount: number; // اللي اتسجل (عليه Payment Entry) - what was recorded (has a Payment Entry)
   posted: number;
   failed: number; // متسجلش - not recorded
-  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null }[];
+  // index = رقم الجزء في التحصيل (للتعديل)، via = جه من تعديل، reduced = اتشال منه بقيد - the part index (for edits), from an edit, lowered by a JE
+  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null; index?: number; target?: string | null; via?: string; reduced?: number }[];
   status: "posted" | "partial" | "failed" | "posting";
   note: string;
+  area?: string; // 📍 منطقة العميل - the customer's area
+  discount?: number; // 🏷️ خصم التسوية اللي اتعمل - the settlement discount done
+  discountFailed?: number; // 🏷️ خصم اتطلب وما اتسجلش - asked for but not recorded
+  before?: number | null; // المديونية قبل - the debt before
+  after?: number | null; // المديونية بعد (بعد التحصيل والخصم) - after (after the collection and the discount)
+  edits?: { id: number; kind: string; summary: string; by: string; byRole: string; at: string; status: string; error: string | null; docs: { doctype: string; name: string; url: string | null }[] }[];
 }
 
 export interface RepTodayInvoice {

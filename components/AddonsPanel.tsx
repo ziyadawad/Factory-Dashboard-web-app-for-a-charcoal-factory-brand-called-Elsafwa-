@@ -149,7 +149,7 @@ function EditRow({ e, onDone }: { e: EditLogRow; onDone: () => void }) {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px]">
         <span className="text-gray-200 font-bold">{toEnglishDigits(e.customerName)}</span>
         <span className="text-gray-400">
-          الفاتورة{" "}
+          {/^COL-/.test(e.invoice) ? "إيصال التحصيل" : "الفاتورة"}{" "}
           {e.invoiceUrl ? (
             <a href={e.invoiceUrl} target="_blank" rel="noopener noreferrer" dir="ltr" className="font-numbers font-extrabold text-sky-300 hover:underline">
               {e.invoice} ↗
@@ -170,7 +170,13 @@ function EditRow({ e, onDone }: { e: EditLogRow; onDone: () => void }) {
           )
         )}
       </div>
-      {e.before && (
+      {e.before && /^COL-/.test(e.invoice) && (
+        <p className="font-numbers text-[14px] text-gray-300">
+          التحصيل {t(e.before.total).toLocaleString("en-US")} ← <b className="text-white">{t((e.after ?? e.before).total).toLocaleString("en-US")}</b> · خصم التسوية {t(e.before.discount).toLocaleString("en-US")} ←{" "}
+          <b className="text-white">{t((e.after ?? e.before).discount).toLocaleString("en-US")}</b> · رصيد العميل {t(e.before.remaining).toLocaleString("en-US")} ← <b className="text-white">{t((e.after ?? e.before).remaining).toLocaleString("en-US")}</b>
+        </p>
+      )}
+      {e.before && !/^COL-/.test(e.invoice) && (
         <p className="font-numbers text-[14px] text-gray-300">
           الإجمالي {t(e.before.total).toLocaleString("en-US")} ← <b className="text-white">{t((e.after ?? e.before).total).toLocaleString("en-US")}</b> · الخصم {t(e.before.discount).toLocaleString("en-US")} ←{" "}
           <b className="text-white">{t((e.after ?? e.before).discount).toLocaleString("en-US")}</b> · المدفوع {t(e.before.paid).toLocaleString("en-US")} ← <b className="text-white">{t((e.after ?? e.before).paid).toLocaleString("en-US")}</b> · الباقي{" "}

@@ -130,6 +130,7 @@ export const MONEY_ACTIONS: { path: string; methods: string[]; label: string }[]
   { path: "/api/sales/treasuries/settle", methods: ["POST"], label: "تصفير / استلام نقدية من خزنة مندوب" },
   { path: "/api/sales/invoice-payments", methods: ["POST"], label: "تغيير طريقة الدفع" },
   { path: "/api/sales/invoice-edits", methods: ["POST"], label: "تعديل فاتورة (خصم / مرتجع / آجل / دفعة)" },
+  { path: "/api/sales/collection-edits", methods: ["POST"], label: "تعديل تحصيل (طريقة الدفع / المبلغ / خصم تسوية)" },
   { path: "/api/sales/transfers", methods: ["POST", "DELETE"], label: "تأكيد / رفض / مسح طلب تحويل آجل" },
 ];
 // عمليات بتتعرف من الـ body (السيرفر بيفحصها في الـ route): مسح / دمج عميل من ERPNext - body-level (checked in the route)

@@ -19,7 +19,8 @@ export async function GET(request: NextRequest) {
       if (!Number.isInteger(id)) return repJson({ error: "id is required" }, 400);
       return repJson({ receipt: await repCollectionReceipt(rep, id) });
     }
-    return repJson(await repCollections(rep));
+    // 📜 تحصيلاتي: شهر كامل (?month=YYYY-MM)، من غيره النهارده - my collections: a whole month, else today
+    return repJson(await repCollections(rep, request.nextUrl.searchParams.get("month")));
   } catch (e) {
     return repErrorResponse(e, "collections");
   }

@@ -20,6 +20,10 @@ export interface CollectionPart {
   state: "pending" | "posted" | "failed";
   pe: string | null; // اسم الـ Payment Entry - the Payment Entry name
   error: string | null;
+  via?: string; // ✏️ جزء جه من تعديل (تغيير طريقة / زيادة المبلغ) - a part that came from an edit (method change / more money)
+  reduced?: number; // ✏️ اتشال منه بقيد (تعديل المبلغ بالنقص) - taken off it by a JE (amount lowered)
+  edit?: number; // التعديل اللي عمل الجزء ده - the edit that made this part
+  applied?: number[]; // التعديلات اللي اتطبقت عليه (عشان الإعادة متطبقهاش مرتين) - edits applied to it (a retry never applies twice)
 }
 export type CollectionStatus = "posting" | "posted" | "partial" | "failed";
 export interface RepCollection {
@@ -38,6 +42,8 @@ export interface RepCollection {
   balanceAfter: number | null;
   status: CollectionStatus;
   error: string | null;
+  area: string; // 📍 منطقة / عنوان العميل وقت التحصيل - the customer's area / address at the time
+  discountWanted: number; // 🏷️ خصم التسوية اللي المندوب طلبه مع التحصيل - the settlement discount the rep asked for with it
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }
@@ -62,6 +68,8 @@ const SCHEMA = [
      updated_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS rep_collections_rep ON rep_collections (rep_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS rep_collections_customer ON rep_collections (customer)`,
+  `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS discount_wanted numeric NOT NULL DEFAULT 0`,
+  `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS area text NOT NULL DEFAULT ''`,
 ];
 
 let client: NeonQueryFunction<false, false> | null = null;
@@ -103,6 +111,8 @@ const toCollection = (r: Record<string, unknown>): RepCollection => ({
   balanceAfter: r.balance_after === null || r.balance_after === undefined ? null : r2(Number(r.balance_after)),
   status: (STATUSES.includes(r.status as CollectionStatus) ? r.status : "failed") as CollectionStatus,
   error: r.error ? String(r.error) : null,
+  discountWanted: r2(Number(r.discount_wanted ?? 0)),
+  area: String(r.area ?? ""),
   createdAt: new Date(String(r.created_at)).toISOString(),
   updatedAt: new Date(String(r.updated_at ?? r.created_at)).toISOString(),
 });
@@ -125,18 +135,18 @@ export async function getCollection(id: number): Promise<RepCollection | null> {
 // The saving lock: a new "posting" row, or one that failed before / a stale lock (over 90 s = the server died midway).
 // Someone else saving it now = null (the second tap waits). A retry only finishes the parts not yet recorded
 export async function lockCollection(c: {
-  uuid: string; repId: string; repName: string; van: string; customer: string; customerName: string; amount: number; parts: CollectionPart[]; note: string; balanceBefore: number;
+  uuid: string; repId: string; repName: string; van: string; customer: string; customerName: string; amount: number; parts: CollectionPart[]; note: string; balanceBefore: number; discountWanted?: number; area?: string;
 }): Promise<RepCollection | null> {
   const sql = await db();
   if (!sql) return null;
   const rows = (await sql.query(
-    `INSERT INTO rep_collections (uuid, rep_id, rep_name, van, customer, customer_name, amount, parts, note, balance_before, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, 'posting')
+    `INSERT INTO rep_collections (uuid, rep_id, rep_name, van, customer, customer_name, amount, parts, note, balance_before, status, discount_wanted, area)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, 'posting', $11, $12)
      ON CONFLICT (uuid) DO UPDATE SET status = 'posting', updated_at = now()
        WHERE rep_collections.rep_id = EXCLUDED.rep_id
          AND (rep_collections.status IN ('failed', 'partial') OR (rep_collections.status = 'posting' AND rep_collections.updated_at < now() - interval '90 seconds'))
      RETURNING *`,
-    [c.uuid, c.repId, c.repName, c.van, c.customer, c.customerName, r2(c.amount), JSON.stringify(c.parts), c.note, r2(c.balanceBefore)]
+    [c.uuid, c.repId, c.repName, c.van, c.customer, c.customerName, r2(c.amount), JSON.stringify(c.parts), c.note, r2(c.balanceBefore), r2(c.discountWanted ?? 0), c.area ?? ""]
   )) as Record<string, unknown>[];
   return rows[0] ? toCollection(rows[0]) : null;
 }
@@ -171,4 +181,19 @@ export async function listCollections(repId: string | null, fromDay: string, toD
     [repId, fromDay, toDay]
   )) as Record<string, unknown>[];
   return rows.map(toCollection);
+}
+
+// ✏️ بعد تعديل اتعمل (طريقة / مبلغ / خصم): الأجزاء والمبلغ والرصيد بعد - after a done edit: the parts, amount and balance after
+export async function updateCollectionAfterEdit(id: number, patch: { parts?: CollectionPart[]; amount?: number; balanceDelta?: number }): Promise<void> {
+  const sql = await db();
+  if (!sql) return;
+  await sql.query(
+    `UPDATE rep_collections SET
+       parts = COALESCE($2::jsonb, parts),
+       amount = COALESCE($3, amount),
+       balance_after = CASE WHEN balance_after IS NULL THEN NULL ELSE balance_after + $4 END,
+       updated_at = now()
+     WHERE id = $1`,
+    [id, patch.parts ? JSON.stringify(patch.parts) : null, patch.amount === undefined ? null : r2(patch.amount), r2(patch.balanceDelta ?? 0)]
+  );
 }

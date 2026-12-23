@@ -749,6 +749,8 @@ export default function RepApp() {
             onBusy={setCollectBusy}
             preset={collectFor}
             onSettings={() => setTab("settings")}
+            onDetails={openDetails}
+            refreshKey={listVersion}
             onSaved={() => {
               setListVersion((v) => v + 1);
               loadTransfers();

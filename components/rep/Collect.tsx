@@ -16,6 +16,7 @@ import { newUuid } from "@/lib/rep-queue";
 import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } from "@/lib/rep-print";
 import { money, repFetch, RepFetchError } from "./api";
 import PrinterBar from "./PrinterBar";
+import { CollectionHistory } from "./MyInvoices";
 import { showActions, showMissing } from "./scrollTo";
 
 type Method = "cash" | "vodafone" | "instapay";
@@ -112,8 +113,10 @@ function Picker({ options, balances, onPick, onClose }: { options: RepOptions; b
   );
 }
 
-export default function Collect({ options, onSaved, onSettings, onBusy, preset }: {
+export default function Collect({ options, onSaved, onSettings, onBusy, preset, onDetails, refreshKey = 0 }: {
   options: RepOptions;
+  onDetails?: (r: RepReceipt, invoice: string | null) => void; // 📜 تحصيلاتي: التفاصيل على الشاشة - my collections: details on screen
+  refreshKey?: number;
   onSaved: () => void;
   onSettings: () => void;
   onBusy?: (busy: boolean) => void;
@@ -130,7 +133,8 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
   const [ref, setRef] = useState("");
   const [parts, setParts] = useState<Part[]>([emptyPart()]);
   const [note, setNote] = useState("");
-  const [pad, setPad] = useState<number | "main" | null>("main");
+  const [discount, setDiscount] = useState(""); // 🏷️ خصم تسوية (اختياري) - an optional settlement discount
+  const [pad, setPad] = useState<number | "main" | "disc" | null>("main");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,6 +176,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     }
   };
   const total = amountOf(amount);
+  const disc = amountOf(discount);
   const insta = options.payTargets.instapay[0] ?? null;
   const targetsOf = (m: Method): RepPayTarget[] => (m === "cash" ? [options.payTargets.cash] : m === "vodafone" ? options.payTargets.vodafone : insta ? [insta] : []);
   const targetFor = (m: Method, picked: string | null) => (m === "cash" ? null : m === "instapay" ? insta?.id ?? null : picked);
@@ -196,6 +201,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     if (balance === undefined) return "بيجيب المديونية…";
     if (!(total > 0)) return "اكتب مبلغ التحصيل";
     if (typeof balance === "number" && total > balance + 0.009) return "المبلغ أكبر من المديونية";
+    if (typeof balance === "number" && total + disc > balance + 0.009) return `التحصيل + خصم التسوية أكبر من المديونية (${money(balance)})`;
     if (typeof balance === "number" && balance <= 0) return "العميل ده ملوش مديونية";
     if (splitOpen) return rest > 0 ? `الباقي للتقسيم ${money(rest)} — وزّعه على الأجزاء` : `الأجزاء أكبر من المبلغ بـ ${money(-rest)} — قلّل جزء`;
     for (const p of payParts.filter((x) => x.amount > 0)) {
@@ -206,7 +212,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
   };
   const why = blocked();
   const canSave = !why && !saving && !saved;
-  const over = typeof balance === "number" && total > balance + 0.009;
+  const over = typeof balance === "number" && total + disc > balance + 0.009;
 
   const reset = () => {
     setUuid(newUuid());
@@ -218,6 +224,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     setRef("");
     setParts([emptyPart()]);
     setNote("");
+    setDiscount("");
     setPad("main");
     setError(null);
     setUnsure(false);
@@ -241,14 +248,14 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     setError(null);
     try {
       const r = await repFetch<{ receipt: RepReceipt; existing: boolean }>("/api/rep/collection", {
-        json: { uuid, customer: customer.id, amount: total, payments: payParts.filter((p) => p.amount > 0), note: note.trim() || null },
+        json: { uuid, customer: customer.id, amount: total, payments: payParts.filter((p) => p.amount > 0), note: note.trim() || null, ...(disc > 0 ? { discount: disc } : {}) },
         timeoutMs: 20_000,
       });
       setSaved(r.receipt);
       setUnsure(false);
       setPad(null);
       if (!needsBluefy()) connectPrinterEarly();
-      setBalances((b) => (b && customer ? { ...b, [customer.id]: Math.max(0, r2((b[customer.id] ?? 0) - r.receipt.paid)) } : b));
+      setBalances((b) => (b && customer ? { ...b, [customer.id]: Math.max(0, r2((b[customer.id] ?? 0) - r.receipt.paid - (r.receipt.settlementDiscount ?? 0))) } : b));
       onSaved();
     } catch (e) {
       const status = e instanceof RepFetchError ? e.status : 0;
@@ -292,7 +299,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
   const needOf = (reason: string) =>
     reason === "اختار العميل الأول" || reason === "العميل ده ملوش مديونية" || reason === "بيجيب المديونية…"
       ? "customer"
-      : reason === "اكتب مبلغ التحصيل" || reason === "المبلغ أكبر من المديونية"
+      : reason === "اكتب مبلغ التحصيل" || reason === "المبلغ أكبر من المديونية" || reason.startsWith("التحصيل + خصم")
         ? "amount"
         : "pay";
   const trySave = () => {
@@ -502,6 +509,16 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
           className={`${card} h-14 py-0 text-[16px] text-white outline-none focus:border-brandOrange`}
         />
 
+        {/* 🏷️ خصم تسوية (اختياري): يقفل الباقي على العميل — قيد بيتسجل في التعديلات - an optional settlement discount */}
+        <div className={`${card} flex flex-col gap-2`}>
+          <AmountField label="🏷️ خصم تسوية (اختياري)" value={discount} open={pad === "disc"} onToggle={() => setPad(pad === "disc" ? null : "disc")} onChange={(v) => (edited(), setDiscount(v))} />
+          {typeof balance === "number" && total > 0 && balance - total > 0.009 && (
+            <button type="button" onClick={() => (edited(), setDiscount(String(r2(balance - total))))} className="h-10 rounded-xl border border-statusAmber/50 text-[14px] font-bold text-statusAmber">
+              اقفل الباقي بخصم ({money(r2(balance - total))})
+            </button>
+          )}
+        </div>
+
         {customer && typeof balance === "number" && total > 0 && !over && (
           <div className={`${card} flex flex-col gap-1 text-[17px]`}>
             <p className="flex justify-between text-gray-400">
@@ -512,9 +529,15 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
               <span>التحصيل</span>
               <span className="font-numbers">− {money(total)}</span>
             </p>
+            {disc > 0 && (
+              <p className="flex justify-between font-bold text-statusAmber">
+                <span>🏷️ خصم تسوية</span>
+                <span className="font-numbers">− {money(disc)}</span>
+              </p>
+            )}
             <p className="flex justify-between text-[20px] font-extrabold text-white">
-              <span>المديونية بعد</span>
-              <span className="font-numbers">{money(r2(balance - total))}</span>
+              <span>الباقي بعد</span>
+              <span className="font-numbers">{money(r2(balance - total - disc))}</span>
             </p>
           </div>
         )}
@@ -584,6 +607,9 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
           </div>
         </div>
       </div>
+
+      {/* 📜 تحصيلاتي: الشهر متجمع باليوم - my collections: the month grouped by day */}
+      {onDetails && <CollectionHistory refreshKey={refreshKey} onDetails={onDetails} onSettings={onSettings} />}
 
       {picking && (
         <Picker
