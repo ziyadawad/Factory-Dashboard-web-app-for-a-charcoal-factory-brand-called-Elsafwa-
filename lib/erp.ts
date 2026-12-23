@@ -173,6 +173,8 @@ function guardWrite(path: string, init: RequestInit) {
   // 💼 تحويل داخلي بين خزنة مندوب والخزينة الرئيسية (تصفير / تصحيح): Payment Entry جديد Internal Transfer بس، من
   // erpInternalTransfer بس - a NEW Internal Transfer between a rep's cash box and the main treasury, through erpInternalTransfer only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Payment Entry" && internalChecked.has(String(body.reference_no ?? "")) && internalProblem(body) === null) return;
+  // ✏️ تعديل فاتورة (خصم / مدفوع ← آجل): Journal Entry جديد بس، من erpEditJournal بس - a NEW Journal Entry, through erpEditJournal only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && jeChecked.has(String(body.cheque_no ?? "")) && editJeProblem(body) === null) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -305,7 +307,8 @@ export const erpOutcomeUnknown = (error: unknown) => error instanceof RetryableE
 const BLOCKED_METHODS =
   /^\/api\/method\/(frappe\.client\.(cancel|submit|delete|save|bulk_update|insert_many|set_value)|run_doc_method|frappe\.desk\.form\.save\.|frappe\.desk\.form\.linked_with\.|frappe\.desk\.reportview\.delete_items|frappe\.model\.|frappe\.client\.rename_doc|.*\.(cancel|amend|delete_doc|merge|make_return|reconcile|submit)\b)/;
 const SALES_INSERT_DOCTYPES = new Set(["Sales Invoice", "Payment Entry", "Customer", "Address", "Comment"]);
-const SALES_READ_METHODS = /^\/api\/method\/erpnext\.accounts\.doctype\.payment_entry\.payment_entry\.get_payment_entry$/;
+// get_payment_entry / make_sales_return: بيرجعوا مستند متجهز من غير ما يحفظوه - they return a mapped doc without saving it
+const SALES_READ_METHODS = /^\/api\/method\/erpnext\.accounts\.doctype\.(payment_entry\.payment_entry\.get_payment_entry|sales_invoice\.sales_invoice\.make_sales_return)$/;
 function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const method = (init.method ?? "GET").toUpperCase();
   if (method === "GET") return;
@@ -340,8 +343,112 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
     const collection = refs.length !== 1 || /\[rep-collection:/.test(remarks) || /^تحصيل - /.test(remarks);
     if (collection && !(collectionChecked.has(collectionMarkerOf(body)) && collectionProblem(body) === null)) throw new ErpWriteBlocked("🔒 التحصيل بيتسجل من erpCollectionPayment بس");
   }
+  // ↩️ مرتجع (Credit Note) بيعدّي من erpReturnInvoice بس - a return goes through erpReturnInvoice only
+  if (method === "POST" && res && !res[2] && res[1] === "Sales Invoice" && (Number(body.is_return) === 1 || body.return_against)) {
+    if (!(returnChecked.has(editMarkerOf(body)) && returnProblem(body) === null)) throw new ErpWriteBlocked("🔒 المرتجع بيتسجل من erpReturnInvoice بس");
+  }
   if (method === "POST" && res && !res[2] && SALES_INSERT_DOCTYPES.has(res[1]) && [undefined, 0, 1].includes(body.docstatus as number)) return;
   throw new ErpWriteBlocked(`🔒 يوزر المناديب مش مسموحله: ${method} ${plain}`);
+}
+
+// ===== ✏️ تعديل فاتورة من غير إلغاء: مستند تصحيح جنب الفاتورة - editing an invoice without cancelling: a correcting document =====
+// (1) قيد يومية جديد (Journal Entry، معتمد) بيوزر الداشبورد: سطر للعميل على حساب المدينين مربوط بالفاتورة دي بس (أو من غير
+// ربط = رصيد للعميل)، وسطر على حساب واحد من المسموح (الخصم المسموح به / الخزنة / المحفظة اللي استلمت). المفتاح في cheque_no
+// (1) A NEW Journal Entry (submitted) as the dashboard user: the customer's line on the receivable account, linked to this
+// invoice only (or unlinked = a credit for the customer), and lines on allowed accounts only (discount allowed / the box /
+// wallet that received). The key in cheque_no
+export const EDIT_KEY = /^edit-\d{6}$/;
+export type EditJeRules = { invoice: string; customer: string; receivable: string; accounts: string[] };
+const jeChecked = new Set<string>(); // من erpEditJournal بس - through erpEditJournal only
+let jeRules: EditJeRules | null = null;
+function editJeProblem(body: Record<string, unknown>): string | null {
+  const rules = jeRules;
+  if (!rules) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  if (!EDIT_KEY.test(String(body.cheque_no ?? ""))) return "المفتاح غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (rows.length < 2 || rows.length > 3) return "عدد السطور غلط";
+  let dr = 0;
+  let cr = 0;
+  for (const r of rows) {
+    const d = Number(r.debit_in_account_currency ?? 0);
+    const c = Number(r.credit_in_account_currency ?? 0);
+    if (!Number.isFinite(d) || !Number.isFinite(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return "مبلغ سطر غلط";
+    dr += d;
+    cr += c;
+    if (r.party_type || r.party) {
+      if (r.party_type !== "Customer" || r.party !== rules.customer || r.account !== rules.receivable) return "سطر العميل غلط";
+      if (r.reference_type || r.reference_name) {
+        if (r.reference_type !== "Sales Invoice" || r.reference_name !== rules.invoice) return "الربط على فاتورة تانية";
+      }
+    } else {
+      if (!rules.accounts.includes(String(r.account ?? ""))) return "الحساب مش مسموح";
+      if (r.reference_type || r.reference_name) return "ربط على سطر مش للعميل";
+    }
+  }
+  if (Math.abs(dr - cr) > 0.005 || dr <= 0 || dr > 10_000_000) return "القيد مش متوازن";
+  if (!rows.some((r) => r.party === rules.customer)) return "لازم سطر للعميل";
+  return null;
+}
+// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpEditJournal(rules: EditJeRules, doc: Record<string, unknown>): Promise<string> {
+  jeRules = rules;
+  const problem = editJeProblem(doc);
+  const key = String(doc.cheque_no ?? "");
+  if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
+  jeChecked.add(key);
+  try {
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    jeChecked.delete(key);
+  }
+}
+
+// (2) مرتجع (Sales Invoice is_return، Credit Note) بيوزر المناديب: على الفاتورة الأصلية بس، كل السطور بالسالب ومن نفس
+// مخزن العربية، update_stock، معتمد. الـ marker في remarks
+// (2) A return (Sales Invoice is_return, Credit Note) as the reps' user: against the original only, every line negative and
+// from the same van warehouse, update_stock, submitted. The marker in remarks
+const EDIT_MARKER = /\[inv-edit:\d{6}\]/;
+export const editMarkerOf = (body: Record<string, unknown>) => EDIT_MARKER.exec(String(body.remarks ?? ""))?.[0] ?? "";
+export type ReturnRules = { against: string; warehouse: string; customer: string };
+const returnChecked = new Set<string>(); // من erpReturnInvoice بس - through erpReturnInvoice only
+let returnRules: ReturnRules | null = null;
+function returnProblem(body: Record<string, unknown>): string | null {
+  const rules = returnRules;
+  if (!rules) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (Number(body.is_return) !== 1 || body.return_against !== rules.against) return "لازم مرتجع على الفاتورة الأصلية";
+  if (body.customer !== rules.customer) return "العميل غلط";
+  if (Number(body.update_stock) !== 1 || Number(body.is_pos)) return "لازم update_stock ومن غير POS";
+  const items = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]) : [];
+  if (!items.length || items.length > 60) return "الأصناف غلط";
+  for (const it of items) if (!(Number(it.qty) < 0) || it.warehouse !== rules.warehouse || !it.item_code) return "سطر غلط";
+  return null;
+}
+export async function erpReturnInvoice(auth: string, rules: ReturnRules, doc: Record<string, unknown>): Promise<string> {
+  returnRules = rules;
+  const problem = returnProblem(doc);
+  const marker = editMarkerOf(doc);
+  if (problem || !marker) throw new ErpWriteBlocked(`🔒 المرتجع ده مش مسموح: ${problem ?? "من غير marker"}`);
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent("Sales Invoice")}`;
+  returnChecked.add(marker);
+  try {
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) }, auth);
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    returnChecked.delete(marker);
+  }
 }
 
 // ===== 💵 تحصيل (Payment Entry جديد Receive من عميل، موزع على أقدم فواتيره) - a collection (a NEW Receive Payment Entry) =====

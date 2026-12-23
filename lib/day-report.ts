@@ -13,6 +13,7 @@ import { catalog, collectionRow, METHOD_LABEL, paymentSetup, TRANSFER_MARK } fro
 import { collectionStoreAvailable, listCollections } from "./rep-collections";
 import { transferLeft, transfersOfInvoices } from "./rep-transfers";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
+import { adjustments, applyToCredit, type InvoiceAdjustment } from "./invoice-edit-store";
 import { addonOriginalOf } from "./invoice-addons";
 import { customerRows } from "./customers";
 import type { DayReport, DayReportCollection, DayReportInvoice, DayReportMoney, DayReportStockMove } from "./day-report-types";
@@ -144,7 +145,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const PER = "`tabPayment Entry Reference`";
   const items = catalog();
   const nameOf = (code: string) => items.find((c) => c.code === code)?.name ?? code;
-  const [heads, pays, setup, transfers, cols, custs, moves, stock, changes] = await Promise.all([
+  const [heads, pays, setup, transfers, cols, custs, moves, stock, changes, adjs] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
           doctype: "Sales Invoice",
@@ -181,6 +182,12 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       notes.push("سجل تغيير طريقة الدفع مش متاح دلوقتي");
       return new Map();
     }),
+    // ✏️ تعديلات الفواتير: مدفوع ← آجل بيشيل من الدفع (الخصم جوه أرقام الفاتورة، والمرتجع صف لوحده)
+    // invoice edits: paid → credit comes off the payments (the discount is inside the invoice numbers; a return is its own row)
+    adjustments(ids).catch(() => {
+      notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
+      return new Map<string, InvoiceAdjustment>();
+    }),
   ]);
   let changedAny = false;
   if (cols === null) notes.push("سجل التحصيلات مش متاح دلوقتي");
@@ -202,8 +209,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       .filter((p) => p.ref === inv.id && String(p.posting_date).slice(0, 10) === date && !TRANSFER_MARK.test(p.remarks ?? ""))
       .map((p) => ({ id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, changed: false }));
     // الطريقة الجديدة بعد تغيير الإدارة (الجزء اللي اتنقل بيتحسب على الحساب الجديد) - the new method after an admin change
-    const mine = applyChanges(own, changes.get(inv.id), (base) => ({ ...base, changed: true }));
-    const changed = mine.some((p) => p.changed);
+    const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => ({ ...base, changed: true })), adjs.get(inv.id));
+    const changed = mine.some((p) => p.changed) || !!adjs.get(inv.id)?.edited || !!inv.discountEdit;
     if (changed) changedAny = true;
     const methods = new Map<string, number>();
     for (const p of mine) {

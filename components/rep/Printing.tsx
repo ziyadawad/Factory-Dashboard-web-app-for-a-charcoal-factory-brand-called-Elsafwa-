@@ -143,6 +143,9 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
             <X size={24} />
           </button>
         </div>
+        {receipt.edited && (
+          <p className="rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 py-2 text-[15px] font-bold text-sky-300">✏️ معدّلة — الأرقام بعد التعديل (مرتجع / خصم / طريقة دفع)</p>
+        )}
         {receipt.addTo && (
           <p className="rounded-xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2 text-[15px] font-bold text-sky-300">
             ➕ إضافة على فاتورة <span dir="ltr" className="font-numbers">{receipt.addTo}</span>

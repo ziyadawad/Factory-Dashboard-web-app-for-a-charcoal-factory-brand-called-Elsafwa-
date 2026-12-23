@@ -1,5 +1,6 @@
 // المبيعات: صفحة مبيعات المناديب وصفحة الموزعين - sales: the reps page and the distributors page
 // قراية بس من ERPNext (Sales Invoice المعتمدة) - read-only from ERPNext (submitted Sales Invoices)
+import { discountDeltasBetween, editsOfInvoices, type EditRow } from "./invoice-edit-store";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { isMonth, monthBoundsOf } from "./month";
@@ -612,6 +613,19 @@ function cachedSection<T extends { month: string }>(key: string, load: (today: s
   };
 }
 
+// ✏️ قيود الخصم على فواتير (من سجل التعديلات) - discount JEs on invoices (from the edit log)
+async function discountEditsOf(names: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const unique = Array.from(new Set(names));
+  if (!unique.length) return out;
+  const edits = await editsOfInvoices(unique).catch(() => new Map<string, EditRow[]>());
+  edits.forEach((rows, name) => {
+    const d = rows.filter((e) => e.kind === "discount" && e.status === "done").reduce((s, e) => s + e.amount, 0);
+    if (Math.abs(d) > 0.004) out.set(name, money(d));
+  });
+  return out;
+}
+
 // خصومات فترة على فواتير المناديب المعتمدة - discounts on the reps' submitted invoices in a range
 async function loadRepDiscounts(from: string, to: string): Promise<Map<string, number>> {
   const child = "`tabSales Invoice Item`";
@@ -643,7 +657,9 @@ export const salesRepsSection = cachedSection("sales reps", async (today) => {
     factorySales(month),
   ]);
   const result = repsFrom(rows, month, prevMonth, debts);
-  result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
+  // + ✏️ قيود الخصم على فواتير الشهر - + discount JEs on this month's invoices
+  const edited = await discountDeltasBetween(`${month}-01`, today).catch(() => null);
+  result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money((discounts.get(sales.reps[i].warehouse) ?? 0) + (edited?.byRep.get(sales.reps[i].id) ?? 0)) : null));
   if (factory) void devCheckPackets("reps page", `${month}-01`, today, { reps: result.totalPackets, factory: factory.packets, split: factory.split });
   return { ...result, factory };
 });
@@ -703,7 +719,9 @@ export async function salesValueBetween(from: string, to: string): Promise<numbe
     ],
     fields: ["grand_total", "rounded_total"],
   });
-  return rows.reduce((n, r) => n + (Number(r.rounded_total) || Number(r.grand_total) || 0), 0);
+  // − ✏️ قيود الخصم (المرتجع فاتورة بالسالب أصلاً) - minus discount JEs (a return is already a negative invoice)
+  const edited = await discountDeltasBetween(from, to).catch(() => null);
+  return rows.reduce((n, r) => n + (Number(r.rounded_total) || Number(r.grand_total) || 0), 0) - (edited?.total ?? 0);
 }
 
 // ===== مبيعات المناديب لشهر مختار (منتقي الشهر في الهيدر) - reps sales for a picked month (the header picker) =====
@@ -808,7 +826,8 @@ function detailsFrom(
   today: string,
   debt: RepDebt | null,
   names: Map<string, string>,
-  months: string[]
+  months: string[],
+  discountEdits: Map<string, number> = new Map()
 ): RepDetails {
   // اتسجلت إمتى ومين سجّلها (من غير أي تغيير في الأرقام) - when and by whom (numbers unchanged)
   const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -840,8 +859,10 @@ function detailsFrom(
         isReturn: !!row.is_return,
         columns: blank(),
         packets: 0,
-        amount: money(row.grand_total ?? 0),
-        discount: money(row.discount_amount ?? 0),
+        // ✏️ قيد خصم بعد الفاتورة: على يوم الفاتورة نفسها (المرتجع ليه صف لوحده) - a discount JE on the invoice's own day
+        amount: money((row.grand_total ?? 0) - (discountEdits.get(row.name) ?? 0)),
+        discount: money((row.discount_amount ?? 0) + (discountEdits.get(row.name) ?? 0)),
+        ...(discountEdits.has(row.name) ? { discountEdit: discountEdits.get(row.name) } : {}),
         ...entered(row, date),
         date,
         touches: false,
@@ -1066,7 +1087,7 @@ export async function repDetails(warehouseOrName: string, month?: string | null)
     ]);
     // الأسامي الكاملة لمين سجّل الفواتير - full names of whoever entered the invoices
     const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
-    const details = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months);
+    const details = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months, await discountEditsOf(rows.map((r) => r.name)));
     return factory ? { ...details, factorySplit: split } : details;
   });
 }
@@ -1136,6 +1157,6 @@ export async function repYearDays(warehouseOrName: string, year: number): Promis
     ]);
     const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
     // "month" هنا = السنة ("2026") فكل أيام السنة بتدخل - "month" here is the year, so every day of the year is kept
-    return detailsFrom(rep, rows, String(year), today, null, names, months);
+    return detailsFrom(rep, rows, String(year), today, null, names, months, await discountEditsOf(rows.map((r) => r.name)));
   });
 }

@@ -12,11 +12,13 @@
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
-import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, ErpUnavailableError } from "./erp";
+import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
 import { FACTORY, isFactory, RepConfig } from "./rep-auth";
 import { METHOD_LABEL, paymentSetup, payTargets, RepError } from "./rep-sales";
 import { postTransfer, treasuryAccounts } from "./rep-treasury";
 import { transferByInvoice, transferLeft } from "./rep-transfers";
+import { adjustments, applyToCredit, editsOfInvoices, publicEdit, remainingAfter, totalAfter, type EditRow, type InvoiceEdit } from "./invoice-edit-store";
+import { addonOriginalOf } from "./invoice-addons";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -65,9 +67,19 @@ export interface PayTargetOption {
   numbers: string[];
   account: string;
 }
+export interface InvoiceItemLine {
+  code: string;
+  name: string;
+  qty: number; // اتباع - sold
+  returned: number; // اترجع - returned
+  rate: number;
+  uom: string;
+}
 export interface InvoicePayments {
   invoice: string;
+  date: string; // YYYY-MM-DD
   customer: string;
+  customerId: string;
   isReturn: boolean;
   cancelled: boolean;
   total: number;
@@ -82,9 +94,26 @@ export interface InvoicePayments {
   changes: PayChange[];
   targets: PayTargetOption[];
   main: { account: string | null; label: string };
+  // ✏️ بعد التعديلات (total / discount / paid فوق بعد التعديلات كمان) - after the edits (total / discount / paid above too)
+  original: { total: number; discount: number };
+  subtotal: number; // الأصناف قبل الخصم بعد المرتجع - items before discount, after returns
+  remaining: number; // < 0 = رصيد للعميل - < 0 = a customer credit
+  customerCredit: number;
+  items: InvoiceItemLine[];
+  returns: { name: string; url: string | null }[];
+  edits: InvoiceEdit[];
+  edited: boolean;
+  isAddon: boolean;
+  editable: { ok: boolean; reason: string | null; until: string | null };
 }
 
+// ✏️ المندوب بيعدّل فواتيره لحد editDays بعد تاريخها - a rep edits his own invoices up to editDays after their date
+export const editDays = () => Math.max(0, Number((dashboardConfig.sales.repApp as { editDays?: number }).editDays ?? 3));
+export const editUntil = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + editDays() * 86_400_000).toISOString().slice(0, 10);
+
 // ===== Neon =====
+// اسم الجدول (الاختبارات بس بتغيّره) - the table name (only tests change it)
+const CHANGES_TABLE = /^[a-z_]{3,40}$/.test(process.env.PAYMENT_CHANGES_TABLE ?? "") ? process.env.PAYMENT_CHANGES_TABLE! : "invoice_payment_changes";
 let sqlClient: NeonQueryFunction<false, false> | null = null;
 let ready: Promise<void> | null = null;
 export const paymentChangesAvailable = () => basketDatabaseUrl() !== null;
@@ -95,7 +124,7 @@ async function db(): Promise<NeonQueryFunction<false, false>> {
   if (!ready) {
     const sql = sqlClient;
     ready = (async () => {
-      await sql.query(`CREATE TABLE IF NOT EXISTS invoice_payment_changes (
+      await sql.query(`CREATE TABLE IF NOT EXISTS ${CHANGES_TABLE} (
         id bigserial PRIMARY KEY,
         key text NOT NULL UNIQUE,
         invoice text NOT NULL,
@@ -117,10 +146,10 @@ async function db(): Promise<NeonQueryFunction<false, false>> {
       )`);
       // قفل 60 ثانية وقت التسجيل: طلبين بنفس المفتاح في نفس اللحظة عمرهم ما يعملوا تحويلين
       // a 60 s lease while posting: two requests with the same key at the same moment never post twice
-      await sql.query(`ALTER TABLE invoice_payment_changes ADD COLUMN IF NOT EXISTS locked_until timestamptz`);
-      await sql.query(`CREATE INDEX IF NOT EXISTS invoice_payment_changes_invoice ON invoice_payment_changes (invoice)`);
+      await sql.query(`ALTER TABLE ${CHANGES_TABLE} ADD COLUMN IF NOT EXISTS locked_until timestamptz`);
+      await sql.query(`CREATE INDEX IF NOT EXISTS ${CHANGES_TABLE}_invoice ON ${CHANGES_TABLE} (invoice)`);
       // تغيير واحد بس بيتسجل في نفس الوقت لكل فاتورة - one change posting at a time per invoice
-      await sql.query(`CREATE UNIQUE INDEX IF NOT EXISTS invoice_payment_changes_one_posting ON invoice_payment_changes (invoice) WHERE status = 'posting'`);
+      await sql.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${CHANGES_TABLE}_one_posting ON ${CHANGES_TABLE} (invoice) WHERE status = 'posting'`);
     })().catch((e) => {
       ready = null;
       throw e;
@@ -165,7 +194,7 @@ export async function changesOfInvoices(invoices: string[]): Promise<Map<string,
   const out = new Map<string, ChangeRow[]>();
   if (!invoices.length || !paymentChangesAvailable()) return out;
   const sql = await db();
-  const rows = (await sql.query(`SELECT * FROM invoice_payment_changes WHERE invoice = ANY($1::text[]) ORDER BY id`, [invoices])) as Record<string, unknown>[];
+  const rows = (await sql.query(`SELECT * FROM ${CHANGES_TABLE} WHERE invoice = ANY($1::text[]) ORDER BY id`, [invoices])) as Record<string, unknown>[];
   for (const r of rows.map(toChange)) out.set(r.invoice, [...(out.get(r.invoice) ?? []), r]);
   return out;
 }
@@ -238,7 +267,7 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
   // تطبيق المناديب: فواتيره هو بس - the rep app: only his own invoices
   if (opts.rep && rep?.id !== opts.rep.id) throw new RepError("الفاتورة دي مش بتاعتك", 404);
   const PER = "`tabPayment Entry Reference`";
-  const [pes, lab, transfer, changesMap, targets] = await Promise.all([
+  const [pes, lab, transfer, changesMap, targets, editsMap] = await Promise.all([
     list<{ name: string; posting_date: string; creation: string; mode_of_payment: string | null; paid_to: string | null; amount: number }>({
       doctype: "Payment Entry",
       filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "=", name]],
@@ -250,7 +279,9 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
     transferByInvoice(name).catch(() => null),
     changesOfInvoices([name]).catch(() => new Map<string, ChangeRow[]>()),
     rep ? targetOptions(rep).catch(() => []) : Promise.resolve([]),
+    editsOfInvoices([name]).catch(() => new Map<string, EditRow[]>()),
   ]);
+  const adj = (await adjustments([name], editsMap).catch(() => new Map())).get(name);
   const changes = changesMap.get(name) ?? [];
   const transferPes = new Set((transfer?.payments ?? []).map((p) => p.name));
   type Raw = { id: string; amount: number; account: string | null; mode: string | null; date: string; time: string; pe: string | null; viaTransfer: boolean; changed: PayLine["changed"] };
@@ -286,7 +317,9 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
     line.account = f.paid_to;
     line.changed = { at: new Date(`${str(f.creation).replace(" ", "T")}+02:00`).toISOString(), from: `${lineText(was)} (تصحيح)` };
   }
-  const applied = applyChanges(raw, changes, (base, c) => ({ ...base, pe: c.pe, date: c.at.slice(0, 10), time: new Date(c.at).toLocaleTimeString("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }), viaTransfer: false, changed: { at: c.at, from: c.fromLabel } }));
+  const applied0 = applyChanges(raw, changes, (base, c) => ({ ...base, pe: c.pe, date: c.at.slice(0, 10), time: new Date(c.at).toLocaleTimeString("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }), viaTransfer: false, changed: { at: c.at, from: c.fromLabel } }));
+  // مدفوع ← آجل (قيد): السطر بيقل - paid → credit (a JE): the line shrinks
+  const applied = applyToCredit(applied0, adj);
   // نقدي في خزنة مندوب: اتصفّت (تحويل للخزينة الرئيسية) من يوم الدفعة؟ - rep cash: settled to the main treasury since the payment?
   const boxLines = applied.filter((l) => l.account && lab.boxes.has(l.account));
   const settledSince = new Map<string, string>();
@@ -323,27 +356,73 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
       changeable: !cancelled && !!rep && m.kind !== "other" && !!l.account && l.amount > 0 && !l.id.startsWith("pos-"),
     };
   });
-  const total = r2(num(doc.rounded_total) || num(doc.grand_total));
+  const origTotal = r2(num(doc.rounded_total) || num(doc.grand_total));
+  const total = totalAfter(origTotal, adj);
   const outstanding = r2(num(doc.outstanding_amount));
+  const remaining = remainingAfter(outstanding, adj);
   const t = transfer && transfer.status !== "void" && transfer.status !== "rejected" ? transfer : null;
   const left = t ? r2(transferLeft(t)) : 0;
+  // الأصناف (متجمعة بالكود) واللي اترجع منها - the items (by code) and what was returned
+  const items: InvoiceItemLine[] = [];
+  for (const it of (doc.items as Record<string, unknown>[] | undefined) ?? []) {
+    const code = str(it.item_code);
+    const row = items.find((x) => x.code === code && Math.abs(x.rate - num(it.rate)) < 0.001);
+    if (row) row.qty = r2(row.qty + num(it.qty));
+    else items.push({ code, name: str(it.item_name) || code, qty: r2(num(it.qty)), returned: 0, rate: r2(num(it.rate)), uom: str(it.uom) });
+  }
+  for (const ri of adj?.returnItems ?? []) {
+    let left_ = ri.qty;
+    for (const row of items.filter((x) => x.code === ri.code)) {
+      const take = Math.min(left_, row.qty - row.returned);
+      row.returned = r2(row.returned + take);
+      left_ -= take;
+    }
+  }
+  const isReturn = Number(doc.is_return) === 1;
+  const isPos = Number(doc.is_pos) === 1;
+  const date = str(doc.posting_date).slice(0, 10);
+  const until = editUntil(date);
+  const today = erpToday();
+  const editable = cancelled
+    ? { ok: false, reason: "الفاتورة ملغية", until: null }
+    : isReturn
+      ? { ok: false, reason: "ده مرتجع", until: null }
+      : isPos
+        ? { ok: false, reason: "فاتورة POS — اتعدّل من ERPNext", until: null }
+        : !rep
+          ? { ok: false, reason: "الفاتورة مش من عربية مندوب ولا من المصنع", until: null }
+          : opts.rep && today > until
+            ? { ok: false, reason: `التعديل من التطبيق لحد ${until.split("-").reverse().join("/")} بس — اطلب من الإدارة`, until }
+            : { ok: true, reason: null, until: opts.rep ? until : null };
   return {
     invoice: name,
+    date,
     customer: str(doc.customer_name) || str(doc.customer),
-    isReturn: Number(doc.is_return) === 1,
+    customerId: str(doc.customer),
+    isReturn,
     cancelled,
     total,
-    discount: r2(num(doc.discount_amount)),
+    discount: r2(num(doc.discount_amount) + (adj?.returnsDiscount ?? 0) + (adj?.discountDelta ?? 0)),
     discountPercent: r2(num(doc.additional_discount_percentage)),
     paid: r2(lines.reduce((s, l) => s + l.amount, 0)),
     outstanding,
     rep: rep ? { id: rep.id, name: rep.name, factory: isFactory(rep) } : null,
     lines,
     transfer: t ? { status: t.status, expected: r2(t.expected), received: r2(t.received), left, method: t.expectedMethod } : null,
-    credit: r2(Math.max(0, outstanding - Math.min(left, outstanding))),
+    credit: r2(Math.max(0, remaining - Math.min(left, Math.max(0, remaining)))),
     changes: changes.map(publicChange).reverse(),
-    targets: opts.rep ? [] : targets,
+    targets,
     main: { account: lab.main, label: "الخزينة الرئيسية" },
+    original: { total: origTotal, discount: r2(num(doc.discount_amount)) },
+    subtotal: r2(items.reduce((s, i) => s + (i.qty - i.returned) * i.rate, 0)),
+    remaining,
+    customerCredit: r2(Math.max(0, -remaining)),
+    items,
+    returns: (adj?.returnNames ?? []).map((n: string) => ({ name: n, url: erpDocUrl("Sales Invoice", n) })),
+    edits: (editsMap.get(name) ?? []).map(publicEdit).reverse(),
+    edited: !!adj?.edited || changes.some((c) => c.status === "done"),
+    isAddon: !!addonOriginalOf(doc.remarks),
+    editable,
   };
 }
 
@@ -351,7 +430,7 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
 const KEY = /^[A-Za-z0-9-]{8,80}$/;
 async function changeByKey(key: string): Promise<ChangeRow | null> {
   const sql = await db();
-  const rows = (await sql.query(`SELECT * FROM invoice_payment_changes WHERE key = $1`, [key])) as Record<string, unknown>[];
+  const rows = (await sql.query(`SELECT * FROM ${CHANGES_TABLE} WHERE key = $1`, [key])) as Record<string, unknown>[];
   return rows[0] ? toChange(rows[0]) : null;
 }
 
@@ -369,28 +448,29 @@ async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
       allowed,
       factoryCash: row.toKind === "cash" && row.toAccount === (await treasuryAccounts()).main.account,
     });
-    const rows = (await sql.query(`UPDATE invoice_payment_changes SET status = 'done', pe = $2, error = NULL, done_at = now(), locked_until = NULL WHERE id = $1 RETURNING *`, [row.id, pe])) as Record<string, unknown>[];
+    const rows = (await sql.query(`UPDATE ${CHANGES_TABLE} SET status = 'done', pe = $2, error = NULL, done_at = now(), locked_until = NULL WHERE id = $1 RETURNING *`, [row.id, pe])) as Record<string, unknown>[];
     return publicChange(toChange(rows[0]));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
-    await sql.query(`UPDATE invoice_payment_changes SET status = $2, error = $3, locked_until = NULL WHERE id = $1`, [row.id, unknown ? "posting" : "failed", message.slice(0, 500)]);
+    await sql.query(`UPDATE ${CHANGES_TABLE} SET status = $2, error = $3, locked_until = NULL WHERE id = $1`, [row.id, unknown ? "posting" : "failed", message.slice(0, 500)]);
     throw new RepError(unknown ? "ERPNext مردش — اضغط تأكيد تاني (مش هيتعمل مرتين)" : `التحويل ما اتعملش: ${message}`, unknown ? 503 : 502);
   }
 }
 
 // الحسابات اللي التحويل مسموح بينها: الخزينة الرئيسية + خزن المناديب + محافظ فودافون كاش + انستاباي
 // The accounts a change may move between: the main treasury + the reps' boxes + Vodafone Cash wallets + InstaPay
-async function allowedAccounts(): Promise<string[]> {
+export async function allowedAccounts(): Promise<string[]> {
   const [{ main, reps }, t] = await Promise.all([treasuryAccounts(), payTargets(FACTORY)]);
   return Array.from(new Set([main.account, ...reps.map((r) => r.account), ...t.vodafone.map((w) => w.account), ...t.instapay.map((w) => w.account)].filter((a): a is string => !!a)));
 }
 
 export type ChangeRequest = { invoice?: unknown; line?: unknown; amount?: unknown; to?: unknown; target?: unknown; source?: unknown; key?: unknown };
 // المعاينة والتنفيذ بنفس الحساب (preview = اللي هيتسجل بالظبط) - the preview and the run share one computation
-export async function planChange(body: ChangeRequest): Promise<{ data: InvoicePayments; line: PayLine; amount: number; from: { account: string; label: string }; to: PayTargetOption; remarks: string }> {
+export async function planChange(body: ChangeRequest, opts: { rep?: RepConfig } = {}): Promise<{ data: InvoicePayments; line: PayLine; amount: number; from: { account: string; label: string }; to: PayTargetOption; remarks: string }> {
   const invoice = str(body.invoice);
-  const data = await invoicePayments(invoice);
+  const data = await invoicePayments(invoice, opts);
+  if (opts.rep && !data.editable.ok) throw new RepError(data.editable.reason ?? "مينفعش تعدّل الفاتورة دي", 403);
   if (data.cancelled) throw new RepError("الفاتورة ملغية");
   if (data.isReturn) throw new RepError("ده مرتجع — مفيش تغيير طريقة دفع");
   if (body.to === "credit") throw new RepError("مدفوع ← آجل: ده محتاج يتعمل من ERPNext");
@@ -404,6 +484,8 @@ export async function planChange(body: ChangeRequest): Promise<{ data: InvoicePa
   if (!to) throw new RepError(body.to === "vodafone" ? "اختار المحفظة" : "اختار الطريقة الجديدة");
   // الفلوس فين دلوقتي: نفس الحساب، إلا لو نقدي المندوب اتصفّى (الخزينة الرئيسية افتراضي) - where the money is now
   let from = { account: line.account, label: line.target ?? line.accountLabel };
+  // المندوب: النقدي اللي اتصفّى خلاص مبقاش معاه - the rep: settled cash is no longer with him
+  if (opts.rep && line.settled) throw new RepError("النقدي ده اتصفّى للخزينة الرئيسية خلاص — التغيير من الإدارة", 409);
   if (line.settled) {
     if (body.source !== "line" && body.source !== "main") throw new RepError("نقدية المندوب اتصفّت للخزينة الرئيسية بعد الدفعة دي — اختار الفلوس هتتسحب منين", 409);
     if (body.source === "main") {
@@ -418,7 +500,7 @@ export async function planChange(body: ChangeRequest): Promise<{ data: InvoicePa
   return { data, line, amount, from, to, remarks: `تغيير طريقة دفع فاتورة ${invoice}: ${oldLabel} -> ${to.label}` };
 }
 
-export async function changePayment(body: ChangeRequest, by: string): Promise<{ change: PayChange; payments: InvoicePayments }> {
+export async function changePayment(body: ChangeRequest, by: string, opts: { rep?: RepConfig } = {}): Promise<{ change: PayChange; payments: InvoicePayments }> {
   const key = str(body.key);
   if (!KEY.test(key)) throw new RepError("مفتاح غلط — افتح الفاتورة تاني");
   const sql = await db();
@@ -427,16 +509,16 @@ export async function changePayment(body: ChangeRequest, by: string): Promise<{ 
   const existing = await changeByKey(key);
   if (existing) {
     if (existing.status === "failed") throw new RepError(`التحويل ده ما اتعملش: ${existing.error ?? ""}`, 409);
-    if (existing.status === "done") return { change: publicChange(existing), payments: await invoicePayments(existing.invoice) };
+    if (existing.status === "done") return { change: publicChange(existing), payments: await invoicePayments(existing.invoice, opts) };
     // posting من محاولة مردتش: نكمّلها لو محدش شغال عليها دلوقتي - posting from an unanswered try: finish it if nobody is on it now
     const claimed = (await sql.query(
-      `UPDATE invoice_payment_changes SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'posting' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`,
+      `UPDATE ${CHANGES_TABLE} SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'posting' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`,
       [existing.id]
     )) as Record<string, unknown>[];
     if (!claimed[0]) throw new RepError("بيتسجل دلوقتي — استنى ثواني وافتح الفاتورة تاني", 409);
-    return { change: await run(toChange(claimed[0]), allowed), payments: await invoicePayments(existing.invoice) };
+    return { change: await run(toChange(claimed[0]), allowed), payments: await invoicePayments(existing.invoice, opts) };
   }
-  const plan = await planChange(body);
+  const plan = await planChange(body, opts);
   // الـ Mode of Payment بتاع الحساب الجديد - the new account's Mode of Payment
   const [ft, { reps }] = await Promise.all([payTargets(FACTORY), treasuryAccounts()]);
   const modeOf =
@@ -447,15 +529,15 @@ export async function changePayment(body: ChangeRequest, by: string): Promise<{ 
   let rows: Record<string, unknown>[];
   try {
     rows = (await sql.query(
-      `INSERT INTO invoice_payment_changes (key, invoice, source, amount, from_label, to_label, from_account, to_account, to_kind, to_id, to_mode, created_by, locked_until)
+      `INSERT INTO ${CHANGES_TABLE} (key, invoice, source, amount, from_label, to_label, from_account, to_account, to_kind, to_id, to_mode, created_by, locked_until)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + interval '60 seconds') ON CONFLICT (key) DO NOTHING RETURNING *`,
       [key, plan.data.invoice, plan.line.id, plan.amount, fromLabel, plan.to.label, plan.from.account, plan.to.account, plan.to.kind, plan.to.id, modeOf, by]
     )) as Record<string, unknown>[];
   } catch (e) {
-    if (/invoice_payment_changes_one_posting/.test(e instanceof Error ? e.message : "")) throw new RepError("فيه تغيير على الفاتورة دي لسه بيتسجل — استنى ثانية وافتحها تاني", 409);
+    if (/_one_posting/.test(e instanceof Error ? e.message : "")) throw new RepError("فيه تغيير على الفاتورة دي لسه بيتسجل — استنى ثانية وافتحها تاني", 409);
     throw e;
   }
-  if (!rows[0]) return changePayment(body, by); // ضغطة تانية سبقت - a second click won the insert
+  if (!rows[0]) return changePayment(body, by, opts); // ضغطة تانية سبقت - a second click won the insert
   const change = await run(toChange(rows[0]), allowed);
-  return { change, payments: await invoicePayments(plan.data.invoice) };
+  return { change, payments: await invoicePayments(plan.data.invoice, opts) };
 }

@@ -12,26 +12,49 @@ import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, 
 import type { QueuedInvoice } from "@/lib/rep-queue";
 import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
-import { PaymentLines } from "../InvoicePayments";
+import { InvoiceEditPanel, type EditSender } from "../InvoicePayments";
 import type { InvoicePayments } from "@/lib/invoice-payments";
 
-// 💳 طريقة الدفع (قراية بس) لما الفاتورة تتفتح - how it was paid (read only) when the invoice is opened
-function MyPayments({ name }: { name: string }) {
+// ✏️ تعديل فاتورتي (من غير موافقة، لحد editDays بعد تاريخها) - editing my invoice (no approval, up to editDays after its date)
+const repSender: EditSender = (body) => repFetch("/api/rep/invoice-edits", { json: body, timeoutMs: 45_000 });
+
+// 💳 طريقة الدفع + ✏️ التعديل لما الفاتورة تتفتح - how it was paid + editing, when the invoice is opened
+function MyPayments({ name, onEdited, onAddItems, onEditable }: { name: string; onEdited: () => void; onAddItems?: () => void; onEditable?: (ok: boolean) => void }) {
   const [data, setData] = useState<InvoicePayments | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let live = true;
     repFetch<InvoicePayments>(`/api/rep/invoice-payments?name=${encodeURIComponent(name)}`)
-      .then((d) => live && setData(d))
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        onEditable?.(d.editable.ok);
+      })
       .catch((e) => live && setError(e instanceof Error ? e.message : "مش متاح دلوقتي"));
     return () => {
       live = false;
     };
-  }, [name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, tick]);
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-[14px] font-bold text-gray-300">💳 طريقة الدفع</p>
-      {data ? <PaymentLines data={data} compact /> : <p className="text-[13px] text-gray-500">{error ?? "جاري التحميل…"}</p>}
+      <p className="text-[14px] font-bold text-gray-300">💳 طريقة الدفع والتعديل</p>
+      {data ? (
+        <InvoiceEditPanel
+          data={data}
+          send={repSender}
+          rep
+          compact
+          onAddItems={onAddItems}
+          onChanged={() => {
+            setTick((t) => t + 1);
+            onEdited();
+          }}
+        />
+      ) : (
+        <p className="text-[13px] text-gray-500">{error ?? "جاري التحميل…"}</p>
+      )}
     </div>
   );
 }
@@ -139,7 +162,7 @@ const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; a
 
 // فاتورة متسجلة: الضغط بيفتح الأزرار (التفاصيل والطباعة / اطلب تعديل / طلب إلغاء). مفيش تعديل ولا إلغاء من التطبيق
 // A saved invoice: tapping opens its buttons (details + print / request an edit / request a cancel). Never edited here
-// onAddTo = «➕ إضافة على الفاتورة» (فواتير النهارده الأصلية بس) - the add-on button (today's originals only)
+// onAddTo = «➕ إضافة على الفاتورة» (الأصلية بس؛ السيرفر بيتأكد من مهلة editDays) - the add-on button (originals only; the server checks the editDays window)
 function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
   inv: RepInvoiceRow;
   showDate?: boolean;
@@ -151,6 +174,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<null | "edit" | "cancel">(null);
+  const [editable, setEditable] = useState(false); // ✏️ بيتعدّل على طول (من غير طلب) - editable directly (no request)
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const run = async (fn: () => Promise<void>) => {
@@ -182,6 +206,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
             {inv.time}
           </span>
           <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{nested ? "➕ إضافة" : inv.customerName}</span>
+          {inv.edited && <span className="shrink-0 rounded-full border border-sky-400/50 bg-sky-400/10 px-2 text-[12px] font-bold text-sky-300">✏️ معدّلة</span>}
           <Status kind={inv.cancelled ? "cancelled" : "ok"} />
         </span>
         {inv.addOnOf && !nested && (
@@ -218,7 +243,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
           <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
             {inv.name}
           </p>
-          <MyPayments name={inv.name} />
+          <MyPayments name={inv.name} onEdited={onChanged} onAddItems={onAddTo} onEditable={setEditable} />
           {mode ? (
             <>
               <textarea
@@ -248,13 +273,14 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
               <button type="button" disabled={busy} onClick={details} className="h-11 rounded-xl bg-brandOrange text-[14px] font-extrabold text-black disabled:opacity-50">
                 {busy ? "…" : "🧾 التفاصيل والطباعة"}
               </button>
+              {/* بعد مهلة التعديل: طلب للإدارة زي الأول - after the edit window: a request to the office as before */}
               <button
                 type="button"
-                disabled={inv.editRequested}
+                disabled={inv.editRequested || editable}
                 onClick={() => setMode("edit")}
                 className="h-11 rounded-xl border border-brandBlue/60 text-[14px] font-bold text-sky-300 disabled:opacity-40"
               >
-                ✏️ اطلب تعديل
+                {editable ? "✏️ عدّل من فوق" : "✏️ اطلب تعديل"}
               </button>
               <button
                 type="button"
@@ -265,11 +291,7 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
               >
                 طلب إلغاء
               </button>
-              {onAddTo && (
-                <button type="button" onClick={onAddTo} className="col-span-3 h-12 rounded-xl border border-brandBlue/60 bg-brandBlue/10 text-[16px] font-extrabold text-sky-300">
-                  ➕ إضافة على الفاتورة
-                </button>
-              )}
+
             </div>
           )}
           {error && <p className="text-center text-[14px] font-bold text-statusRed">{error}</p>}
@@ -409,7 +431,7 @@ function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
     <>
       {top.map((inv) => {
         const extra = (addonsOf.get(inv.name) ?? []).slice().sort((a, b) => a.time.localeCompare(b.time));
-        const canAdd = !!onAddTo && !inv.cancelled && !inv.addOnOf && inv.date === nowCairo() && inv.cancelStatus !== "approved";
+        const canAdd = !!onAddTo && !inv.cancelled && !inv.addOnOf && inv.cancelStatus !== "approved";
         const row = <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={onChanged} onAddTo={canAdd ? () => onAddTo!(inv) : undefined} />;
         if (!extra.length) return row;
         const live = [inv, ...extra].filter((i) => !i.cancelled);
@@ -443,7 +465,7 @@ function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
 }
 
 // 📅 فواتير الشهر: إجماليات الشهر فوق، وكل يوم بعنوانه وإجماليه - this month: month totals on top, each day with its total
-function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: () => void; onReprint: (r: RepReceipt) => void }) {
+function MonthInvoices({ repId, onBack, onReprint, onAddTo }: { repId: string; onBack: () => void; onReprint: (r: RepReceipt) => void; onAddTo?: (inv: RepInvoiceRow) => void }) {
   const month = nowCairo().slice(0, 7);
   const { data, error, loading, load } = useSaved<RepMonthInvoices>(`${LIST_KEY}${repId}:month:${month}`, `/api/rep/invoices?month=${month}`);
   const days = useMemo(() => {
@@ -477,7 +499,7 @@ function MonthInvoices({ repId, onBack, onReprint }: { repId: string; onBack: ()
               <b className="font-numbers text-[17px] text-brandOrange">{money(Math.round(live.reduce((s, i) => s + i.total, 0) * 100) / 100)}</b>
             </div>
             {list.map((inv) => (
-              <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} />
+              <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} onAddTo={onAddTo && !inv.cancelled && !inv.addOnOf ? () => onAddTo(inv) : undefined} />
             ))}
           </section>
         );
@@ -507,7 +529,7 @@ export default function MyInvoices({
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
   const packetsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
 
-  if (view === "month") return <MonthInvoices repId={repId} onBack={() => setView("today")} onReprint={onReprint} />;
+  if (view === "month") return <MonthInvoices repId={repId} onBack={() => setView("today")} onReprint={onReprint} onAddTo={onAddTo} />;
 
   // الإجماليات بالمستنية كمان (لسه مش في ERPNext) - totals include the waiting ones too (not in ERPNext yet)
   const todayQueue = queue.filter((q) => cairoDate(q.createdAt) === nowCairo());

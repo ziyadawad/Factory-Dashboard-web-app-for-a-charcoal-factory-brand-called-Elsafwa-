@@ -563,6 +563,7 @@ export interface RepInvoice {
   creation: string; // وقت التسجيل "2026-11-15 09:42" - when it was entered
   owner: string; // سجّلها (الاسم الكامل) - entered by (full name)
   lateDays: number; // اتسجلت بعد تاريخها بكام يوم - days between posting_date and creation
+  discountEdit?: number; // ✏️ خصم اتعدّل بقيد (+ زاد / − قل)، داخل amount و discount - a discount JE (inside amount and discount)
 }
 
 export interface RepDay {

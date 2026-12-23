@@ -4,6 +4,7 @@
 // The answer is ready-made text (fields and tables) the panel shows as is. Salary adjustments: no amount ever
 // leaves the server.
 
+import { adjustments, remainingAfter, totalAfter, type InvoiceAdjustment } from "./invoice-edit-store";
 import { erpDocUrl, erpGet, erpPost } from "./erp";
 import { fullNames, shortAccount } from "./account-details";
 import { advanceDues, AdvanceRef } from "./advance-due";
@@ -187,15 +188,21 @@ async function invoiceBody(doc: Doc): Promise<Body> {
     fields: ["sum(outstanding_amount) as total"],
   }).catch(() => null);
   const isReturn = Number(doc.is_return) === 1;
-  const grand = Number(doc.grand_total) || 0;
-  const outstanding = Number(doc.outstanding_amount) || 0;
+  // ✏️ الأرقام بعد التعديلات (مرتجع / قيد خصم / آجل) - the numbers after the edits (return / discount JE / credit)
+  const adj = isReturn || Number(doc.docstatus) !== 1 ? undefined : (await adjustments([str(doc.name)]).catch(() => new Map<string, InvoiceAdjustment>())).get(str(doc.name));
+  const grand0 = Number(doc.rounded_total) || Number(doc.grand_total) || 0;
+  const grand = adj?.edited ? totalAfter(grand0, adj) : Number(doc.grand_total) || 0;
+  const outstanding = adj?.edited ? remainingAfter(Number(doc.outstanding_amount) || 0, adj) : Number(doc.outstanding_amount) || 0;
   const fields: ActivityDetails["fields"] = [
     { label: "العميل", value: aliasText(str(doc.customer_name) || customer), ...(customer ? { customer } : {}) },
     { label: "المندوب / العربية", value: rep ? `${rep.name} — ${rep.van}` : "—" },
     { label: "المخزن", value: warehouses.join("، ") || str(doc.set_warehouse) || "—" },
-    { label: isReturn ? "إجمالي المرتجع" : "الإجمالي", value: egp(grand), tone: "accent" },
-    { label: "المدفوع", value: egp(Number(doc.paid_amount) || Math.max(0, grand - outstanding)), tone: "in" },
-    { label: "الباقي على الفاتورة", value: egp(outstanding), tone: outstanding > 0 ? "out" : undefined },
+    { label: isReturn ? "إجمالي المرتجع" : adj?.edited ? "✏️ الإجمالي بعد التعديل" : "الإجمالي", value: egp(grand), tone: "accent" },
+    ...(adj?.edited ? [{ label: "الإجمالي الأصلي", value: egp(grand0) }] : []),
+    { label: "المدفوع", value: egp(adj?.edited ? grand - outstanding : Number(doc.paid_amount) || Math.max(0, grand - outstanding)), tone: "in" },
+    outstanding < 0
+      ? { label: "💚 رصيد للعميل", value: egp(-outstanding), tone: "in" }
+      : { label: "الباقي على الفاتورة", value: egp(outstanding), tone: outstanding > 0 ? "out" : undefined },
   ];
   if (debt?.[0]) fields.push({ label: "مديونية العميل دلوقتي", value: egp(debt[0].total), tone: "out" });
   if (isReturn && doc.return_against) fields.push({ label: "مرتجع من فاتورة", value: str(doc.return_against) });

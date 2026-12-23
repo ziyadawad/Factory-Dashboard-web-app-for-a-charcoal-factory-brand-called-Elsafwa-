@@ -706,6 +706,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   if (r.temporary) band("فاتورة مؤقتة — لسه ما اتسجلتش", 20);
   if (r.cancelled) center("— ملغية —", 24, 800);
   if (r.copy) band("— نسخة —", 22);
+  if (r.edited) band("— معدّلة — الأرقام بعد التعديل", 20);
   line();
   center(collection ? "إيصال رقم" : "فاتورة رقم", 18);
   center(r.name, 22, 800, true);

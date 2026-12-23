@@ -171,6 +171,7 @@ export interface RepReceipt {
   kind?: "invoice" | "collection";
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
+  edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits
 }
 
 // 💵 تحصيل من الموبايل: مديونية عميل من خطه، من غير فاتورة - a collection from the phone: a route customer's debt, no sale
@@ -227,6 +228,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   editRequested: boolean;
   customer?: string; // id العميل في ERPNext - the ERPNext customer id
   addOnOf?: string | null; // ➕ إضافة على الفاتورة دي (بتظهر تحتها) - an add-on to this invoice (shown under it)
+  edited?: boolean; // ✏️ معدّلة (خصم / مرتجع / طريقة دفع / آجل) - edited
 }
 export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };
 

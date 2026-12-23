@@ -272,7 +272,7 @@ const cairoDate = () => erpToday();
 export interface TreasuryMove {
   pe: string;
   time: string; // HH:mm
-  kind: "sale" | "collection" | "settlement" | "change" | "in" | "out"; // change = ✏️ تغيير طريقة دفع من الإدارة - an admin payment-method change
+  kind: "sale" | "collection" | "settlement" | "change" | "edit" | "in" | "out"; // change = ✏️ تغيير طريقة دفع، edit = ✏️ تعديل فاتورة (مدفوع ← آجل)
   party: string;
   amount: number; // موجب = دخل الخزنة، سالب = خرج - positive = in, negative = out
 }
@@ -295,7 +295,7 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   const today = cairoDate();
   const account = mine.account;
   const fields = ["name", "payment_type", "party_name", "paid_amount", "reference_no", "paid_from", "paid_to", "creation", "posting_date"];
-  const [balances, ins, outs, last, request] = await Promise.all([
+  const [balances, ins, outs, last, request, jes] = await Promise.all([
     accountBalances([account]),
     list<Record<string, string | number>>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["posting_date", "=", today], ["paid_to", "=", account]], fields }),
     list<Record<string, string | number>>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["posting_date", "=", today], ["paid_from", "=", account]], fields }),
@@ -307,6 +307,12 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
       limit_page_length: 1,
     }),
     treasuryStoreAvailable() ? openRequest(rep.id).then((o) => o ?? lastRequest(rep.id)).catch(() => null) : Promise.resolve(null),
+    // قيود النهارده على الخزنة (✏️ تعديل فاتورة: مدفوع ← آجل) - today's JEs on the box (invoice edit: paid → credit)
+    list<{ voucher_no: string; debit: number; credit: number; creation: string; remarks: string | null }>({
+      doctype: "GL Entry",
+      filters: [["account", "=", account], ["posting_date", "=", today], ["voucher_type", "=", "Journal Entry"], ["is_cancelled", "=", 0]],
+      fields: ["voucher_no", "debit", "credit", "creation", "remarks"],
+    }).catch(() => []),
   ]);
   const moves: TreasuryMove[] = [];
   const t = { ...empty };
@@ -326,6 +332,12 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? p.paid_to ?? ""), amount: -amount });
     if (kind === "settlement") t.settlements += amount;
     else t.other -= amount;
+  }
+  for (const j of jes) {
+    const amount = r2(num(j.debit) - num(j.credit));
+    const inv = /تعديل فاتورة (\S+)/.exec(j.remarks ?? "")?.[1];
+    moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: inv ? "edit" : amount > 0 ? "in" : "out", party: inv ?? "", amount });
+    t.other += amount;
   }
   moves.sort((a, b) => b.time.localeCompare(a.time));
   return {

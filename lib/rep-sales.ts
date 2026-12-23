@@ -4,6 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
+import { adjustments, applyToCredit, remainingAfter, totalAfter, type InvoiceAdjustment } from "./invoice-edit-store";
 import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStatus } from "./cancel-requests";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
@@ -732,7 +733,7 @@ async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unkno
 // بإنشاء جديد بس — مفيش إلغاء / مسح / amend). بترجع اسمها
 // A NEW Payment Entry (Receive) against an invoice with the wallet's Mode of Payment and account, as the reps' ERPNext user
 // (the hard guard allows creating only — no cancel / delete / amend). Returns its name
-async function paymentForInvoice(
+export async function paymentForInvoice(
   auth: string,
   p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string }
 ): Promise<string> {
@@ -1074,9 +1075,13 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   const { message: inv } = await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name }, true);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   if (!lines.some((l) => l.warehouse === rep.warehouse)) throw new RepError("الفاتورة دي مش من عربيتك", 403);
-  const grand = money(num(inv.rounded_total) || num(inv.grand_total));
-  const outstanding = money(num(inv.outstanding_amount));
-  const [balance, payments, pendingTransfer] = await Promise.all([
+  // ✏️ بعد التعديلات (مرتجع / خصم / آجل) - after the edits (return / discount / credit)
+  const adj = (await adjustments([name]).catch(() => new Map<string, InvoiceAdjustment>())).get(name);
+  const grand = totalAfter(money(num(inv.rounded_total) || num(inv.grand_total)), adj);
+  const outstanding = Math.max(0, remainingAfter(money(num(inv.outstanding_amount)), adj));
+  const returned = new Map<string, number>();
+  for (const r of adj?.returnItems ?? []) returned.set(r.code, (returned.get(r.code) ?? 0) + r.qty);
+  const [balance, payments0, pendingTransfer] = await Promise.all([
     customerBalance(String(inv.customer)).catch(() => null),
     listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; remarks: string | null; amount: number }>({
       doctype: "Payment Entry",
@@ -1087,6 +1092,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     }).catch(() => []),
     transferByInvoice(name).catch(() => null),
   ]);
+  const payments = applyToCredit(payments0.map((p) => ({ ...p, id: p.name, amount: num(p.amount) })), adj);
   // اسم المحفظة زي صفحة المحافظ لو الحساب واحد منها - the wallet label (as on the wallets page) when the account is one
   const setup = payments.length ? await paymentSetup().catch(() => null) : null;
   const labelOf = (account: string | null) => {
@@ -1113,9 +1119,19 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     customerAddress:
       String(inv.address_display ?? "").replace(/<br\s*\/?>/gi, " — ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").replace(/(\s—\s*)+$/, "").trim() ||
       (await addressOf(String(inv.customer))),
-    items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty), rate: num(l.rate), amount: num(l.amount) })),
-    subtotal: money(num(inv.total)),
-    discount: money(num(inv.discount_amount)),
+    // اللي اترجع بيتشال من الأصناف (السطر اللي اترجع كله بيختفي) - returned quantities come off (a fully returned line vanishes)
+    items: lines
+      .map((l) => {
+        const code = String(l.item_code);
+        const back = Math.min(num(l.qty), returned.get(code) ?? 0);
+        if (back) returned.set(code, (returned.get(code) ?? 0) - back);
+        const qty = money(num(l.qty) - back);
+        return { name: String(l.item_name ?? l.item_code), qty, rate: num(l.rate), amount: money(qty * num(l.rate)) };
+      })
+      .filter((l) => l.qty > 0),
+    // المرتجع: grand + discount_amount = إجمالي أصنافه (بالسالب) - a return: grand + discount_amount = its items (negative)
+    subtotal: money(num(inv.total) + (adj ? adj.returnsTotal + adj.returnsDiscount : 0)),
+    discount: money(num(inv.discount_amount) + (adj ? adj.returnsDiscount + adj.discountDelta : 0)),
     // السبب من remarks (اتكتب وقت الحفظ) - the reason from remarks (written when saved)
     discountReason: /سبب الخصم: ([^—\[\n]+)/.exec(String(inv.remarks ?? ""))?.[1]?.trim() || null,
     total: grand,
@@ -1145,6 +1161,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     thanks: app.thanks,
     cancelled: Number(inv.docstatus) === 2,
     addTo: addonOriginalOf(inv.remarks),
+    edited: !!adj?.edited,
   };
 }
 
@@ -1162,7 +1179,10 @@ async function checkAddonOriginal(rep: RepConfig, original: string, customer: st
   if (!lines.some((l) => l.warehouse === rep.warehouse)) throw new RepError("الإضافة على فواتيرك انت بس", 403);
   if (Number(inv.docstatus) !== 1) throw new RepError("الفاتورة الأصلية ملغية أو مش متسجلة — مينفعش تضيف عليها");
   if (Number(inv.is_return)) throw new RepError("مينفعش تضيف على مرتجع");
-  if (String(inv.posting_date) !== erpToday()) throw new RepError("الإضافة على فواتير النهارده بس");
+  // نفس مهلة تعديل الفواتير (editDays بعد تاريخ الفاتورة) - the same window as invoice edits (editDays after the invoice date)
+  const days = Math.max(0, Number((app as { editDays?: number }).editDays ?? 3));
+  const until = new Date(Date.parse(`${String(inv.posting_date).slice(0, 10)}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  if (erpToday() > until) throw new RepError(`الإضافة على الفاتورة لحد ${until.split("-").reverse().join("/")} بس`);
   if (addonOriginalOf(inv.remarks)) throw new RepError("دي فاتورة إضافة — اعمل الإضافة على الفاتورة الأصلية");
   if (String(inv.customer) !== customer) throw new RepError("الإضافة لنفس عميل الفاتورة بس");
 }
@@ -1234,7 +1254,10 @@ export async function receiptForDashboard(name: string): Promise<RepReceipt> {
 // كاش 60 ثانية لكل مندوب وفترة، وبيتمسح لما يعمل فاتورة أو طلب - 60 s cache per rep and range, cleared on a new invoice / request
 const listCache = new Map<string, { at: number; value: Promise<RepInvoiceRow[]> }>();
 function forgetLists(rep: RepConfig) {
-  for (const key of Array.from(listCache.keys())) if (key.startsWith(`${rep.id}|`)) listCache.delete(key);
+  forgetRepLists(rep.id);
+}
+export function forgetRepLists(repId: string) {
+  for (const key of Array.from(listCache.keys())) if (key.startsWith(`${repId}|`)) listCache.delete(key);
 }
 function repInvoiceRows(rep: RepConfig, from: string, to: string): Promise<RepInvoiceRow[]> {
   const key = `${rep.id}|${from}|${to}`;
@@ -1266,7 +1289,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   ]);
   const names = rows.map((r) => r.name);
   const PER = "`tabPayment Entry Reference`";
-  const [pays, comments, setup, changes] = names.length
+  const [pays, comments, setup, changes, adjs] = names.length
     ? await Promise.all([
         listAs<{ name: string; ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
           doctype: "Payment Entry",
@@ -1282,8 +1305,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
         paymentSetup().catch(() => null),
         // ✏️ تغييرات طريقة الدفع من الإدارة - the admin's payment-method changes
         import("./invoice-payments").then((m) => m.changesOfInvoices(names)).catch(() => null),
+        // ✏️ تعديلات الفواتير (خصم / مرتجع / آجل) - invoice edits (discount / return / credit)
+        adjustments(names).catch(() => new Map<string, InvoiceAdjustment>()),
       ])
-    : [[], [], null, null];
+    : [[], [], null, null, new Map<string, InvoiceAdjustment>()];
   const packets = new Map<string, number>();
   // الباكت من مقاسات الباكت بس (الفحم المضغوط مش باكت) - packets from the packet sizes only (compressed charcoal isn't)
   const packetItems = productOfItem();
@@ -1303,7 +1328,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   byRef.forEach((lines, ref) =>
     payOf.set(
       ref,
-      applyChanges(lines, changes?.get(ref), (base) => ({ ...base, transfer: false, changed: true })).map((l) => ({
+      applyToCredit(applyChanges(lines, changes?.get(ref), (base) => ({ ...base, transfer: false, changed: true })), adjs.get(ref)).map((l) => ({
         text: (l.transfer ? "تحويل — اتأكد" : labelOf(l.account, l.mode)) + (l.changed ? " ✏️" : ""),
         amount: l.amount,
       }))
@@ -1311,15 +1336,19 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   );
   const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
   return rows.map((r) => {
-    const total = money(num(r.rounded_total) || num(r.grand_total));
-    const remaining = money(num(r.outstanding_amount));
+    // بعد التعديلات: المرتجع بيطرح من الإجمالي والباكت، الخصم من الإجمالي - after edits: returns and discount
+    const adj = adjs.get(r.name);
+    const total = totalAfter(money(num(r.rounded_total) || num(r.grand_total)), adj);
+    const remaining = Math.max(0, remainingAfter(money(num(r.outstanding_amount)), adj));
+    const returnedPackets = (adj?.returnItems ?? []).reduce((s, i) => s + (packetItems.has(i.code) ? packetsOf(i.code, i.stockQty) : 0), 0);
     return {
       name: r.name,
       date: String(r.posting_date),
       time: String(r.posting_time ?? "").slice(0, 5),
       customerName: aliasText(r.customer_name),
       customer: r.customer,
-      packets: Math.round(packets.get(r.name) ?? 0),
+      edited: !!adj?.edited,
+      packets: Math.round((packets.get(r.name) ?? 0) - returnedPackets),
       total,
       paid: money(total - remaining),
       remaining,

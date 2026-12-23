@@ -12,7 +12,7 @@ import { RepError } from "./rep-sales";
 import { accountBalances, treasuryAccounts } from "./rep-treasury";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
-export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "in" | "out";
+export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "in" | "out";
 export interface LedgerEntry {
   time: string; // HH:MM
   kind: LedgerKind;
@@ -129,6 +129,9 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
       if (amount < 0 && p.paid_to === main.account) return { ...base, kind: "settlement", party: "الخزينة الرئيسية", ref: key, note: "" };
       return { ...base, kind: amount > 0 ? "in" : "out", party: shortAcc(amount > 0 ? p.paid_from : p.paid_to), ref: key, note: (p.remarks ?? "").split("\n")[0].slice(0, 120) };
     }
+    // ✏️ قيد تعديل فاتورة (مدفوع ← آجل): الفلوس طلعت من الخزنة - an invoice-edit JE (paid → credit): money out of the box
+    const editInv = /تعديل فاتورة (\S+)/.exec(g.remarks ?? "")?.[1];
+    if (g.voucher_type === "Journal Entry" && editInv) return { ...base, kind: "edit", party: g.party || "", ref: editInv, note: "مدفوع ← آجل (الفلوس ما وصلتش)" };
     return { ...base, kind: amount > 0 ? "in" : "out", party: g.party || shortAcc(g.against ?? ""), ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].slice(0, 120) };
   };
 
@@ -142,7 +145,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
       list_ = rows.slice(cut + 1);
     }
   }
-  const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, in: 0, out: 0 };
+  const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, edit: 0, in: 0, out: 0 };
   const days: LedgerDay[] = [];
   let running = opening;
   for (const g of list_) {
