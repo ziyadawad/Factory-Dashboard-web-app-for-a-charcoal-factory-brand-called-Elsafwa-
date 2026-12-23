@@ -266,11 +266,13 @@ export const splitNote = (remarks: string) => {
 
 // ===== المندوب: خزنتي - the rep: my box =====
 // 💸 قيد صرف من التطبيق (الملاحظة في ERPNext): النوع والسبب - an app expense JE (its remark): the type and reason
-export function expenseRemark(remarks: string | null | undefined): { type: string; reason: string; no: string } | null {
+// late: «📅 متأخر — اتسجلت يوم …» (السطر التاني) لو الصرف اتسجل بتاريخ قبل يوم التسجيل - set when backdated (2nd line)
+export function expenseRemark(remarks: string | null | undefined): { type: string; reason: string; no: string; late: string | null } | null {
   const text = (remarks ?? "").split("\n")[0];
-  if (/^تصحيح صرف - /.test(text)) return { type: "✏️ تصحيح صرف", reason: /(EXP-\d+)/.exec(text)?.[1] ?? "", no: /(EXP-\d+)/.exec(text)?.[1] ?? "" };
+  const late = /📅 متأخر[^\n]*/.exec(remarks ?? "")?.[0] ?? null;
+  if (/^تصحيح صرف - /.test(text)) return { type: "✏️ تصحيح صرف", reason: /(EXP-\d+)/.exec(text)?.[1] ?? "", no: /(EXP-\d+)/.exec(text)?.[1] ?? "", late: null };
   const m = /^صرف - .*? - (.+?) - (.*) - (EXP-\d+)\s*$/.exec(text);
-  return m ? { type: m[1], reason: m[2], no: m[3] } : null;
+  return m ? { type: m[1], reason: m[2], no: m[3], late } : null;
 }
 export interface TreasuryMove {
   pe: string;
@@ -395,7 +397,7 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     // 💸 صرف / تصحيح صرف: «صرف - المندوب - النوع - السبب - EXP-…» - an expense (or its correction)
     const exp = expenseRemark(j.remarks);
     if (exp) {
-      moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: "expense", party: exp.type, amount, note: exp.reason });
+      moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: "expense", party: exp.type, amount, note: exp.late ? `${exp.reason} · ${exp.late}` : exp.reason });
       t.expenses -= amount;
       continue;
     }

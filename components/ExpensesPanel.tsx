@@ -171,7 +171,10 @@ function PrintPage({ rows, title, sub, byType, total, count, pageRef }: { rows: 
               {list.map((r, i) => (
                 <tr key={r.id} data-row style={{ background: i % 2 ? "#f7f8fa" : "#fff", opacity: r.status === "posted" ? 1 : 0.55 }}>
                   <td style={{ ...td, whiteSpace: "nowrap" }}>{formatTime12(r.time, true)}</td>
-                  <td style={{ ...td, fontWeight: 700, whiteSpace: "nowrap" }}>{r.typeLabel}</td>
+                  <td style={{ ...td, fontWeight: 700, whiteSpace: "nowrap" }}>
+                    {r.typeLabel}
+                    {r.late ? <div style={{ fontSize: 10, color: "#b45309" }}>📅 متأخر — اتسجل {Number(r.enteredDate.slice(8, 10))}/{Number(r.enteredDate.slice(5, 7))}</div> : null}
+                  </td>
                   <td style={{ ...td, textAlign: "start" }}>{toEnglishDigits(r.reason)}</td>
                   <td style={{ ...td, fontWeight: 800, color: "#b45309" }}>{money(r.amount)}</td>
                   <td style={{ ...td, whiteSpace: "nowrap" }}>
@@ -368,6 +371,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
                       </td>
                       <td className="px-2 py-2">
                         <span className="font-bold text-white">{e.typeLabel}</span>
+                        {e.late && <span className="ms-2 rounded-full border border-statusAmber/60 px-1.5 text-[12px] font-bold text-statusAmber" title="اتسجل بعد يوم الصرف">{`📅 متأخر — اتسجل ${Number(e.enteredDate.slice(8, 10))}/${Number(e.enteredDate.slice(5, 7))} ${formatTime12(e.time, true)}`}</span>}
                         <span className="block text-[14px] text-gray-300">📝 {toEnglishDigits(e.reason)}</span>
                         {e.fixes.map((f) => (
                           <span key={f.n} className={`block text-[12px] ${f.state === "posted" && !f.gone ? "text-sky-300" : "text-statusRed"}`}>

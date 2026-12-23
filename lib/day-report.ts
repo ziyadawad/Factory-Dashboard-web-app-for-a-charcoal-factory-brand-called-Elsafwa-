@@ -427,7 +427,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const exps = await expensesP;
   if (exps === null) notes.push("سجل الصرف مش متاح دلوقتي");
   for (const e of (exps ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    m.expenses.items.push({ type: e.typeLabel, reason: e.reason, amount: e.amount, receiptNo: e.receiptNo });
+    // 📅 المتأخر على يومه هنا، ومعاه وقت التسجيل الحقيقي - a backdated one shows on its day, with the real entry time
+    const at = new Date(e.createdAt);
+    const late = e.late ? ` · 📅 متأخر (اتسجل ${new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(at)})` : "";
+    m.expenses.items.push({ type: e.typeLabel, reason: `${e.reason}${late}`, amount: e.amount, receiptNo: e.receiptNo });
     m.expenses.total = money(m.expenses.total + e.amount);
   }
   m.cash = money(m.cash - m.expenses.total);

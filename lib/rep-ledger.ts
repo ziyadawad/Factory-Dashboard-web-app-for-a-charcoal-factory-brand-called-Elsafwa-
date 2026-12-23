@@ -167,7 +167,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     // ✏️ قيد تعديل فاتورة (مدفوع ← آجل): الفلوس طلعت من الخزنة - an invoice-edit JE (paid → credit): money out of the box
     const editInv = /تعديل فاتورة (\S+)/.exec(g.remarks ?? "")?.[1];
     const exp = g.voucher_type === "Journal Entry" ? expenseRemark(g.remarks) : null;
-    if (exp) return { ...base, kind: "expense", party: exp.type, ref: exp.no || g.voucher_no, note: exp.reason };
+    if (exp) return { ...base, kind: "expense", party: exp.type, ref: exp.no || g.voucher_no, note: exp.late ? `${exp.reason} · ${exp.late}` : exp.reason };
     if (g.voucher_type === "Journal Entry" && editInv) return { ...base, kind: "edit", party: g.party || "", ref: editInv, note: "مدفوع ← آجل (الفلوس ما وصلتش)" };
     return { ...base, kind: amount > 0 ? "in" : "out", party: g.party || shortAcc(g.against ?? ""), ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].slice(0, 120) };
   };

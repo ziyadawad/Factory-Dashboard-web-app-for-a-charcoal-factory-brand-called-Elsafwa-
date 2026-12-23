@@ -170,6 +170,9 @@ export interface RepReceipt {
   // 💵 إيصال تحصيل (من غير أصناف): total = المبلغ، والرصيد قبل ← بعد - a collection receipt (no items): total = the amount
   kind?: "invoice" | "collection" | "expense"; // 💸 إيصال صرف: total = المبلغ، والرصيد = الخزنة قبل ← بعد - an expense: the box before → after
   expenseType?: string; // 💸 نوع الصرف - the expense type
+  expenseDate?: string; // 📅 تاريخ الصرف YYYY-MM-DD - the expense date
+  enteredAt?: string; // وقت التسجيل "YYYY-MM-DD HH:mm" - the entry time
+  late?: boolean; // 📅 متأخر (تاريخ الصرف قبل يوم التسجيل) - backdated
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits

@@ -87,6 +87,12 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
         </span>
       </p>
       {r.customerAddress && <p className="text-[14px] text-gray-400">📍 {r.customerAddress}</p>}
+      {r.kind === "expense" && r.expenseDate && (
+        <p className={`text-[15px] font-bold ${r.late ? "text-statusAmber" : "text-gray-300"}`}>
+          📅 تاريخ الصرف: <span className="font-numbers">{Number(r.expenseDate.slice(8, 10))}/{Number(r.expenseDate.slice(5, 7))}</span>
+          {r.late ? " · متأخر" : ""} — وقت التسجيل: <span className="font-numbers" dir="ltr">{r.enteredAt ? `${Number(r.enteredAt.slice(8, 10))}/${Number(r.enteredAt.slice(5, 7))} ${r.enteredAt.slice(11, 16)}` : ""}</span>
+        </p>
+      )}
       <p dir="ltr" className="text-end font-numbers text-[13px] text-gray-500">{r.name}</p>
       {r.items.length > 0 && (
         <table className="w-full text-[15px]">

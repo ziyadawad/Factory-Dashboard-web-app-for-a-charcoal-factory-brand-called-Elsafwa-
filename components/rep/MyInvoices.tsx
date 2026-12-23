@@ -631,6 +631,7 @@ function ExpenseCard({ e, busy, onOpen, onPrint }: { e: RepExpenseRow; busy: num
         <span className="shrink-0 font-numbers text-[13px] text-gray-400">{formatTime12(e.time, true)}</span>
       </span>
       <span className="line-clamp-2 text-[14px] text-gray-300">📝 {e.reason}</span>
+      {e.late && <span className="text-[13px] font-bold text-statusAmber">{`📅 متأخر — اتسجل ${Number(e.enteredDate.slice(8, 10))}/${Number(e.enteredDate.slice(5, 7))} ${formatTime12(e.time, true)}`}</span>}
       <span className="flex items-center gap-2">
         <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{e.receiptNo}</span>
         {e.photo && <span className="text-[12px] text-gray-400">📷</span>}

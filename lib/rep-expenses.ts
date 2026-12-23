@@ -12,7 +12,7 @@ import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { put } from "@vercel/blob";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
-import { cairoBounds, cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
+import { addDays, cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { erpDocUrl, erpExpenseJournal, erpPost, erpToday } from "./erp";
 import { isFactory, repById, type RepConfig } from "./rep-auth";
 import { RepError } from "./rep-sales";
@@ -72,7 +72,9 @@ export interface RepExpense {
   error: string | null;
   fixes: ExpenseFix[];
   seenAt: string | null; // ✏️ التعديلات: «تم الاطلاع» - seen in the add-ons log
-  createdAt: string;
+  date: string; // 📅 تاريخ الصرف (YYYY-MM-DD): اللي اتختار، وإلا يوم التسجيل - the chosen day, else the entry day
+  late: boolean; // 📅 متأخر: تاريخ الصرف قبل يوم التسجيل - backdated: before the entry day
+  createdAt: string; // وقت التسجيل الحقيقي - the real entry time
   updatedAt: string;
 }
 
@@ -101,7 +103,12 @@ const SCHEMA = [
      updated_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS rep_expenses_rep ON rep_expenses (rep_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS rep_expenses_created ON rep_expenses (created_at DESC)`,
+  // 📅 تاريخ الصرف (فاضي = يوم التسجيل في القاهرة) - the expense date (empty = the Cairo entry day)
+  `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS expense_date date`,
+  `CREATE INDEX IF NOT EXISTS rep_expenses_day ON rep_expenses ((COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)))`,
 ];
+// اليوم الفعلي للصرف في SQL - the expense's effective day in SQL
+const DAY_SQL = `COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)`;
 // جدول تجربة (EXPENSES_TABLE) للتجربة المحلية بس - a test table name for local tests only
 const TABLE = /^[a-z_]{3,40}$/.test(process.env.EXPENSES_TABLE ?? "") ? process.env.EXPENSES_TABLE! : "rep_expenses";
 let client: NeonQueryFunction<false, false> | null = null;
@@ -163,7 +170,14 @@ function toExpense(r: Record<string, unknown>): RepExpense {
     error: r.error ? String(r.error) : null,
     fixes,
     seenAt: r.seen_at ? new Date(String(r.seen_at)).toISOString() : null,
-    createdAt: new Date(String(r.created_at)).toISOString(),
+    ...(() => {
+      const createdAt = new Date(String(r.created_at)).toISOString();
+      const entered = cairoDateOf(createdAt);
+      // عمود date بيرجع Date نص الليل بالتوقيت المحلي: من مكوّناته المحلية (مش toISOString) - a date column comes back as local midnight
+      const d = r.expense_date;
+      const chosen = d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : d ? String(d).slice(0, 10) : entered;
+      return { createdAt, date: chosen, late: chosen < entered };
+    })(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
   };
 }
@@ -177,14 +191,14 @@ export async function getExpense(id: number): Promise<RepExpense | null> {
 }
 // رجّع الصرف لـ posting (جديد، أو فشل، أو posting واقف أكتر من 90 ثانية). null = حد تاني شغال عليه دلوقتي
 // Lock the expense as posting (new, failed, or posting stuck > 90 s). null = someone else is on it right now
-async function lock(e: { uuid: string; repId: string; repName: string; van: string; type: string; amount: number; reason: string; photo: string | null; treasury: string; before: number }): Promise<RepExpense | null> {
+async function lock(e: { uuid: string; repId: string; repName: string; van: string; type: string; amount: number; reason: string; photo: string | null; treasury: string; before: number; date: string }): Promise<RepExpense | null> {
   const rows = (await (await db()).query(
-    `INSERT INTO ${TABLE} (uuid, rep_id, rep_name, van, type, amount, reason, photo, treasury, balance_before, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posting')
+    `INSERT INTO ${TABLE} (uuid, rep_id, rep_name, van, type, amount, reason, photo, treasury, balance_before, status, expense_date)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posting', $11::date)
      ON CONFLICT (uuid) DO UPDATE SET status = 'posting', updated_at = now()
        WHERE ${TABLE}.status = 'failed' OR (${TABLE}.status = 'posting' AND ${TABLE}.updated_at < now() - interval '90 seconds')
      RETURNING *`,
-    [e.uuid, e.repId, e.repName, e.van, e.type, e.amount, e.reason, e.photo, e.treasury, e.before]
+    [e.uuid, e.repId, e.repName, e.van, e.type, e.amount, e.reason, e.photo, e.treasury, e.before, e.date]
   )) as Record<string, unknown>[];
   return rows[0] ? toExpense(rows[0]) : null;
 }
@@ -203,12 +217,11 @@ async function markCancelled(id: number): Promise<boolean> {
   const rows = (await (await db()).query(`UPDATE ${TABLE} SET status = 'cancelled', error = 'اتلغى في ERPNext', updated_at = now() WHERE id = $1 AND status <> 'cancelled' RETURNING id`, [id])) as unknown[];
   return rows.length > 0;
 }
-// repId = null: كل المناديب - all reps
+// repId = null: كل المناديب. بتاريخ الصرف (📅 المتأخر على يومه) - all reps. By the expense date (a backdated one on its day)
 async function listBetween(repId: string | null, from: string, to: string): Promise<RepExpense[]> {
-  const { start, end } = cairoBounds(from, to);
   const rows = (await (await db()).query(
-    `SELECT * FROM ${TABLE} WHERE ($1::text IS NULL OR rep_id = $1) AND created_at >= $2::timestamptz AND created_at < $3::timestamptz ORDER BY created_at DESC LIMIT 2000`,
-    [repId, start, end]
+    `SELECT * FROM ${TABLE} WHERE ($1::text IS NULL OR rep_id = $1) AND ${DAY_SQL} >= $2::date AND ${DAY_SQL} <= $3::date ORDER BY ${DAY_SQL} DESC, created_at DESC LIMIT 2000`,
+    [repId, from, to]
   )) as Record<string, unknown>[];
   return rows.map(toExpense);
 }
@@ -264,10 +277,11 @@ async function jeByKey(key: string): Promise<string | null> {
   return message?.[0]?.name ?? null;
 }
 // lines: [حساب، مدين، دائن] - [account, debit, credit]
-async function postJournal(key: string, treasury: string, lines: [string, number, number][], remark: string): Promise<string> {
+// day: تاريخ القيد (📅 تاريخ الصرف)، وإلا النهارده - the JE's posting date (the expense date), else today
+async function postJournal(key: string, treasury: string, lines: [string, number, number][], remark: string, day?: string): Promise<string> {
   const found = await jeByKey(key);
   if (found) return found;
-  const today = erpToday();
+  const today = day ?? erpToday();
   return erpExpenseJournal(
     { treasury, expenseAccounts: expenseAccounts() },
     {
@@ -298,8 +312,27 @@ export interface ExpenseRequest {
   amount: number | string;
   reason: string;
   photo?: string | null; // data:image/...;base64
+  date?: string | null; // 📅 تاريخ الصرف YYYY-MM-DD (فاضي = النهارده) - the expense date (empty = today)
 }
-export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest>): Promise<{ receipt: RepReceipt; expense: RepExpenseRow; existing: boolean; docs: string[]; edit: Record<string, unknown> }> {
+// 📅 أقدم تاريخ مسموح للمندوب (نفس مهلة تعديل الفواتير) - the earliest date a rep may pick (the invoice-edit window)
+export const expenseBackDays = () => Math.max(0, Number((dashboardConfig.sales.repApp as { editDays?: number }).editDays ?? 3));
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const dmOf = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+const DAY_NAMES = ["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+export const dayLabel = (d: string) => `${DAY_NAMES[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${dmOf(d)}`;
+// anyDate: الإدارة (ziyad / hamada) — أي يوم فات. المندوب: لحد editDays ورا. ولا يوم جاي - treasurers: any past day; a rep:
+// up to editDays back; never a future day
+export function checkExpenseDate(raw: unknown, anyDate = false): string {
+  const today = erpToday();
+  if (raw === undefined || raw === null || raw === "") return today;
+  const d = typeof raw === "string" && DATE_RE.test(raw) && !Number.isNaN(Date.parse(`${raw}T12:00:00Z`)) ? raw : null;
+  if (!d) throw new RepError("تاريخ الصرف غلط");
+  if (d > today) throw new RepError("📅 مينفعش تاريخ الصرف يبقى بكرة أو بعده");
+  const min = addDays(today, -expenseBackDays());
+  if (!anyDate && d < min) throw new RepError(`📅 تقدر تسجل صرف لحد ${expenseBackDays()} أيام ورا بس (من ${dayLabel(min)})`, 400, { minDate: min });
+  return d;
+}
+export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest>, opts: { anyDate?: boolean } = {}): Promise<{ receipt: RepReceipt; expense: RepExpenseRow; existing: boolean; docs: string[]; edit: Record<string, unknown> }> {
   if (isFactory(rep)) throw new RepError("المصنع ملوش خزنة مندوب", 400);
   if (!expensesEnabled()) throw new RepError("💸 الصرف لسه مستني الإدارة تأكد حسابات المصروفات — جرّب بعدين", 503);
   const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
@@ -319,6 +352,8 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
   const amount = existing?.origAmount ?? r2(Math.max(0, num(typeof body.amount === "string" ? latin(body.amount) : body.amount)));
   if (!(amount > 0)) throw new RepError("اكتب مبلغ الصرف");
   const reason = existing?.reason ?? clean(body.reason, 200);
+  // 📅 تاريخ الصرف (المحفوظ لو دي إعادة) - the expense date (the stored one on a retry)
+  const date = existing?.date ?? checkExpenseDate(body.date, opts.anyDate);
   if (reason.replace(/\s/g, "").length < cfg.minReason) throw new RepError("لازم تكتب سبب الصرف", 400, { need: "reason" });
 
   // 💼 الخزنة والرصيد دلوقتي (السيرفر، مش الموبايل) - the box and its balance now (the server, not the phone)
@@ -339,14 +374,16 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
     }
   }
 
-  const row = await lock({ uuid, repId: rep.id, repName: rep.name, van: rep.van, type, amount, reason, photo, treasury, before: existing?.balanceBefore ?? balance });
+  const row = await lock({ uuid, repId: rep.id, repName: rep.name, van: rep.van, type, amount, reason, photo, treasury, before: existing?.balanceBefore ?? balance, date });
   if (!row) {
     const now = await byUuid(uuid);
     if (now?.status === "posted") return done(now, true);
     throw new RepError("الصرف ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
   }
   try {
-    const je = await postJournal(expenseKey(row.id), treasury, [[t.account, amount, 0], [treasury, 0, amount]], `صرف - ${rep.name} - ${t.label} - ${reason} - ${row.receiptNo}`);
+    // 📅 المتأخر: القيد بتاريخ الصرف، والملاحظة فيها وقت التسجيل الحقيقي - backdated: the JE on the expense date, the real entry time in the remark
+    const late = row.late ? `\n📅 متأخر — اتسجلت يوم ${dayLabel(cairoDateOf(row.createdAt))} ${cairoTimeOf(row.createdAt)}` : "";
+    const je = await postJournal(expenseKey(row.id), treasury, [[t.account, amount, 0], [treasury, 0, amount]], `صرف - ${rep.name} - ${t.label} - ${reason} - ${row.receiptNo}${late}`, row.date);
     const saved = (await finish(row.id, "posted", je, r2((row.balanceBefore ?? balance) - amount), null)) ?? row;
     return done(saved, false);
   } catch (error) {
@@ -361,7 +398,13 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
   }
 }
 // لسجل العمليات: ملخص + المبلغ - for the operations log: a summary + the amount
-const editOf = (e: RepExpense) => ({ summary: `💸 صرف ${e.receiptNo} (${e.repName}) — ${e.typeLabel} ${e.amount.toLocaleString("en-US")} ج.م — ${e.reason}`, amount: e.amount, invoice: e.receiptNo, status: e.status === "posted" ? "ok" : e.status });
+const editOf = (e: RepExpense) => ({
+  summary: `💸 صرف ${e.receiptNo} (${e.repName}) — ${e.typeLabel} ${e.amount.toLocaleString("en-US")} ج.م — ${e.reason}${e.late ? ` — 📅 متأخر: بتاريخ ${dayLabel(e.date)}، اتسجل ${dayLabel(cairoDateOf(e.createdAt))} ${cairoTimeOf(e.createdAt)}` : ""}`,
+  amount: e.amount,
+  invoice: e.receiptNo,
+  status: e.status === "posted" ? "ok" : e.status,
+  ...(e.late ? { after: { expenseDate: e.date, enteredAt: e.createdAt } } : {}),
+});
 
 // ===== 🧾 إيصال صرف - the expense receipt =====
 export function expenseReceipt(e: RepExpense, copy = false): RepReceipt {
@@ -371,6 +414,10 @@ export function expenseReceipt(e: RepExpense, copy = false): RepReceipt {
     temporary: false,
     date: cairoDateOf(e.createdAt),
     time: cairoTimeOf(e.createdAt),
+    // 📅 تاريخ الصرف + وقت التسجيل (الاتنين على الإيصال) - the expense date + the entry time (both on the receipt)
+    expenseDate: e.date,
+    enteredAt: `${cairoDateOf(e.createdAt)} ${cairoTimeOf(e.createdAt)}`,
+    late: e.late,
     repName: e.repName,
     van: e.van,
     customerName: "",
@@ -399,8 +446,10 @@ export interface RepExpenseRow {
   receiptNo: string;
   repId: string;
   repName: string;
-  date: string;
-  time: string;
+  date: string; // 📅 تاريخ الصرف - the expense date
+  time: string; // وقت التسجيل - the entry time
+  late: boolean; // 📅 متأخر - backdated
+  enteredDate: string; // يوم التسجيل - the entry day
   type: string;
   typeLabel: string;
   amount: number;
@@ -428,8 +477,10 @@ export function expenseRow(e: RepExpense): RepExpenseRow {
     receiptNo: e.receiptNo,
     repId: e.repId,
     repName: e.repName,
-    date: cairoDateOf(e.createdAt),
+    date: e.date,
     time: cairoTimeOf(e.createdAt),
+    late: e.late,
+    enteredDate: cairoDateOf(e.createdAt),
     type: e.type,
     typeLabel: e.typeLabel,
     amount: e.amount,
@@ -512,12 +563,12 @@ export async function expensesSummary() {
     const x = (byRep[e.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0 });
     x.month = r2(x.month + e.amount);
     x.monthCount += 1;
-    if (cairoDateOf(e.createdAt) === today) {
+    if (e.date === today) {
       x.today = r2(x.today + e.amount);
       x.todayCount += 1;
     }
   }
-  return { available: true, month, byRep, total: { month: r2(rows.reduce((s, e) => s + e.amount, 0)), today: r2(rows.filter((e) => cairoDateOf(e.createdAt) === today).reduce((s, e) => s + e.amount, 0)), count: rows.length } };
+  return { available: true, month, byRep, total: { month: r2(rows.reduce((s, e) => s + e.amount, 0)), today: r2(rows.filter((e) => e.date === today).reduce((s, e) => s + e.amount, 0)), count: rows.length } };
 }
 // 🖨️ تقرير اليوم: صرف المندوب في يوم - the daily report: a rep's expenses on a day
 export async function expensesOfDay(repId: string, day: string): Promise<RepExpense[]> {

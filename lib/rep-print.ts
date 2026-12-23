@@ -748,6 +748,9 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   // 💸 إيصال صرف: النوع · المبلغ · السبب · الخزنة قبل ← بعد - an expense: type · amount · reason · the box before → after
   if (expense) {
     row("النوع", r.expenseType ?? "", 21, 400, 800);
+    // 📅 تاريخ الصرف + وقت التسجيل - the expense date + the entry time
+    if (r.expenseDate) row(r.late ? "📅 تاريخ الصرف (متأخر)" : "📅 تاريخ الصرف", `${Number(r.expenseDate.slice(8, 10))}/${Number(r.expenseDate.slice(5, 7))}/${r.expenseDate.slice(0, 4)}`, 20, 400, 800);
+    if (r.enteredAt) row("وقت التسجيل", `${Number(r.enteredAt.slice(8, 10))}/${Number(r.enteredAt.slice(5, 7))} ${r.enteredAt.slice(11, 16)}`, 18);
     row("المبلغ", `${nf(r.total)} ج.م`, 25, 800);
     row("الدفع", "نقدي من خزنة المندوب", 18);
     if (r.note) para(`السبب: ${r.note}`, 19, 700);

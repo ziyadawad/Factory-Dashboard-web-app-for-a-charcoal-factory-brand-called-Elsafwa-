@@ -33,6 +33,13 @@ const digits = (t: string) =>
     .slice(0, 9);
 const amountOf = (t: string) => r2(Math.max(0, Number(digits(t)) || 0));
 const reasonLength = (t: string) => t.replace(/\s/g, "").length;
+// 📅 تاريخ الصرف: النهارده (القاهرة)، ويرجع لحد editDays (نفس مهلة تعديل الفواتير). السيرفر بيفحص تاني
+// The expense date: today (Cairo), back up to editDays (the invoice-edit window). The server checks again
+const BACK_DAYS = Math.max(0, Number((dashboardConfig.sales.repApp as { editDays?: number }).editDays ?? 3));
+const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const DAY_NAMES = ["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+const dayLabel = (d: string) => `${DAY_NAMES[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 
 type Box = { account: string | null; balance: number | null; problem: string | null; enabled?: boolean };
 
@@ -48,6 +55,7 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
   const [type, setType] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
+  const [day, setDay] = useState(cairoToday);
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [pad, setPad] = useState(false);
@@ -84,6 +92,10 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
     }
   };
   const total = amountOf(amount);
+  const today = cairoToday();
+  const minDay = addDays(today, -BACK_DAYS);
+  const late = day < today;
+  const lateNote = late ? `⚠️ هتتسجل بتاريخ ${dayLabel(day)}` : null;
   const balance = box?.balance ?? null;
   // الصرف مفتوح؟ (السيرفر هو اللي بيقرر، والكونفج لحد ما الرد ييجي) - open? (the server decides; the config until it answers)
   const enabled = box?.enabled ?? CFG.enabled;
@@ -108,6 +120,7 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
     setType(null);
     setAmount("");
     setReason("");
+    setDay(cairoToday());
     setPhoto(null);
     setPhotoError(null);
     setPad(false);
@@ -125,7 +138,7 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
     setError(null);
     try {
       const r = await repFetch<{ receipt: RepReceipt; existing: boolean }>("/api/rep/expense", {
-        json: { uuid, type, amount: total, reason: reason.trim(), ...(photo ? { photo } : {}) },
+        json: { uuid, type, amount: total, reason: reason.trim(), date: day, ...(photo ? { photo } : {}) },
         timeoutMs: 25_000,
       });
       setSaved(r.receipt);
@@ -241,6 +254,32 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
           {over && <p className="rounded-xl bg-statusRed/15 px-3 py-2 text-center text-[16px] font-extrabold text-statusRed">⚠ المبلغ أكبر من خزنتك</p>}
         </div>
 
+        {/* 📅 تاريخ الصرف: النهارده، أو يوم فات (صرف نسيته) لحد BACK_DAYS - today, or a missed day up to BACK_DAYS back */}
+        <label className={`${card} flex flex-col gap-2 ${late ? "border-statusAmber/70" : ""}`}>
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[17px] font-extrabold text-white">📅 تاريخ الصرف</span>
+            <input
+              type="date"
+              value={day}
+              min={minDay}
+              max={today}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!v) return;
+                edited();
+                setDay(v < minDay ? minDay : v > today ? today : v);
+              }}
+              onFocus={() => setPad(false)}
+              className="h-12 rounded-xl border border-cardBorder bg-background/60 px-3 font-numbers text-[17px] font-bold text-white outline-none focus:border-brandOrange [color-scheme:dark]"
+            />
+          </span>
+          {lateNote ? (
+            <span className="rounded-xl bg-statusAmber/15 px-3 py-2 text-center text-[16px] font-extrabold text-statusAmber">{lateNote}</span>
+          ) : (
+            <span className="text-[13px] text-gray-400">النهارده — لو صرف نسيته تقدر ترجع لحد {BACK_DAYS} أيام</span>
+          )}
+        </label>
+
         {/* سبب الصرف (لازم) - the reason (required) */}
         <label data-need="reason" className={`${card} flex flex-col gap-2 ${reason && reasonShort ? "border-statusAmber/60" : ""}`}>
           <span className="text-[17px] font-extrabold text-white">
@@ -309,6 +348,7 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
               <span>خزنتك بعد</span>
               <span className="font-numbers">{money(r2(balance - total))}</span>
             </p>
+            {lateNote && <p className="mt-1 rounded-xl bg-statusAmber/15 px-3 py-2 text-center text-[16px] font-extrabold text-statusAmber">{lateNote}</p>}
           </div>
         )}
       </div>
@@ -355,7 +395,7 @@ export default function Expense({ onSaved, onSettings, onBusy, onDetails, refres
             ) : saving ? (
               "بيسجل…"
             ) : (
-              `💾 حفظ الصرف · ${money(total)}`
+              `💾 حفظ الصرف · ${money(total)}${late ? ` · 📅 ${dayLabel(day)}` : ""}`
             )}
           </button>
           {why && !saving && !saved && !unsure && <p className="text-center text-[15px] font-bold text-statusAmber">☝️ {why}</p>}
