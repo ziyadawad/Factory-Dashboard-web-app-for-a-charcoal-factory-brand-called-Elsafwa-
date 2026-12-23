@@ -13,10 +13,10 @@ import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
 import { useIsTreasurer } from "@/lib/share-context";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
-import { LedgerSheet, SettleSummary } from "./TreasuryLedger";
+import { LedgerSheet, ledgerQs, SettleSummary, type LedgerQuery } from "./TreasuryLedger";
 
-const loadLedger = async (rep: string, range: LedgerRange): Promise<RepLedger> => {
-  const res = await fetch(`/api/sales/treasuries/ledger?rep=${encodeURIComponent(rep)}&range=${range}`, { cache: "no-store" });
+const loadLedger = async (rep: string, q: LedgerQuery): Promise<RepLedger> => {
+  const res = await fetch(`/api/sales/treasuries/ledger?rep=${encodeURIComponent(rep)}&${ledgerQs(q)}`, { cache: "no-store" });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
   return json as RepLedger;
@@ -30,7 +30,7 @@ function useSettleLedger(repId: string) {
   const [l, setL] = useState<RepLedger | null>(null);
   useEffect(() => {
     let live = true;
-    loadLedger(repId, "settle").then((d) => live && setL(d)).catch(() => undefined);
+    loadLedger(repId, { range: "settle" }).then((d) => live && setL(d)).catch(() => undefined);
     return () => {
       live = false;
     };
@@ -54,32 +54,41 @@ async function settle(body: Record<string, unknown>): Promise<Settlement> {
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
 export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails, onCash }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void }) {
   return (
+    // الجزء الرئيسي (الاسم + الرصيد + ‹) زرار بيفتح الكشف، و💰 / ⬆️ توريد زراير جنبه (مش جواه)
+    // The main part (label + balance + ‹) is a button that opens the statement; 💰 / ⬆️ deposit are buttons beside it (not inside)
     <div
       data-fit-line
       onClick={(e) => e.stopPropagation()}
-      className="shrink-0 flex items-center gap-2 rounded-xl border border-statusGreen/40 bg-statusGreen/[0.06] px-3 whitespace-nowrap leading-[1.6] cursor-default"
+      className={`shrink-0 flex items-center gap-2 rounded-xl border border-statusGreen/40 bg-statusGreen/[0.06] whitespace-nowrap leading-[1.6] cursor-default overflow-hidden ${onDetails ? "pe-3" : "px-3"}`}
       style={{ fontSize }}
       title="💼 خزنة المندوب (رصيد لايف من ERPNext)"
     >
-      <span className="relative text-gray-400 font-semibold">
-        💼 خزنة المندوب:
-      </span>
-      <span style={{ lineHeight: 1.3 }}>
-        {balance === null ? <span className="text-gray-500">—</span> : <span className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }}>{money(balance)}</span>}{" "}
-        <span className="text-gray-400">ج.م</span>
-      </span>
-      {onDetails && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDetails();
-          }}
-          className={`${onSettle ? "" : "ms-auto "}rounded-full border border-cardBorder px-2.5 font-bold text-gray-300 hover:text-white`}
-        >
-          📒 تفاصيل
-        </button>
-      )}
+      {(() => {
+        const inner = (
+          <>
+            <span className="relative text-gray-400 font-semibold">💼 خزنة المندوب:</span>
+            <span style={{ lineHeight: 1.3 }}>
+              {balance === null ? <span className="text-gray-500">—</span> : <span className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }}>{money(balance)}</span>}{" "}
+              <span className="text-gray-400">ج.م</span>
+            </span>
+          </>
+        );
+        if (!onDetails) return inner;
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDetails();
+            }}
+            title="📒 كشف الخزنة — اضغط للتفاصيل"
+            className={`group flex items-center gap-2 self-stretch ps-3 pe-2 text-start cursor-pointer transition-colors hover:bg-statusGreen/[0.12] active:bg-statusGreen/[0.18] flex-1`}
+          >
+            {inner}
+            <span aria-hidden className="ms-auto ps-1 shrink-0 font-extrabold text-gray-500 group-hover:text-white">‹</span>
+          </button>
+        );
+      })()}
       {/* 💰 المعاملات النقدية (يوم / شهر + المحافظ) - the cash panel (day / month + wallets) */}
       {onCash && (
         <button
@@ -90,7 +99,7 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
           }}
           title="💰 المعاملات النقدية"
           aria-label="المعاملات النقدية"
-          className={`${onSettle || onDetails ? "" : "ms-auto "}rounded-full border border-cardBorder px-1.5 text-gray-300 hover:text-white`}
+          className={`${onSettle ? "" : "ms-auto "}rounded-full border border-cardBorder px-1.5 text-gray-300 hover:text-white`}
         >
           💰
         </button>
@@ -207,20 +216,20 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
       {!data ? (
         <p className="text-gray-400">{error ? "مش متاح دلوقتي" : "جاري التحميل…"}</p>
       ) : (
-        // سطر واحد رفيع: 4 شيبس (اسم + رصيد + تفاصيل)، عشان جدول الحركات ياخد أغلب الشاشة
-        // One slim row of 4 chips (name + balance + details), so the movements table gets most of the screen
+        // سطر واحد رفيع: 4 شيبس (اسم + رصيد + ‹ — الشيب كلها بتفتح الكشف)، عشان جدول الحركات ياخد أغلب الشاشة
+        // One slim row of 4 chips (name + balance + ‹ — the whole chip opens the statement), so the movements table gets most of the screen
         <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto">
           {data.reps.map((r) => (
             <button
               key={r.repId}
               type="button"
               onClick={() => setOpen({ id: r.repId, name: r.repName })}
-              title={`📒 تفاصيل الخزنة بالأيام — ${r.account ?? r.problem ?? ""}`}
-              className="shrink-0 flex items-center gap-1.5 rounded-full border border-cardBorder bg-background/60 px-2.5 py-0.5 whitespace-nowrap leading-[1.7] hover:border-statusGreen/60"
+              title={`📒 كشف الخزنة — ${r.account ?? r.problem ?? ""}`}
+              className="group shrink-0 flex items-center gap-1.5 rounded-full border border-cardBorder bg-background/60 px-2.5 py-0.5 whitespace-nowrap leading-[1.7] cursor-pointer transition-colors hover:border-statusGreen/60 hover:bg-statusGreen/10 active:bg-statusGreen/15"
             >
               <span className="text-[15px] font-bold text-gray-200">{toEnglishDigits(r.repName)}</span>
               <span className="font-numbers text-[18px] font-extrabold text-statusGreen">{r.balance === null ? "—" : money(r.balance)}</span>
-              <span className="text-[12px] font-bold text-statusGreen/80">📒 تفاصيل</span>
+              <span aria-hidden className="text-[15px] font-extrabold text-gray-500 group-hover:text-white">‹</span>
             </button>
           ))}
         </div>

@@ -176,23 +176,27 @@ function DebtBox({ debt, sizes, asOfNow, transfer = 0, onOpen }: { debt: RepDebt
   );
 }
 
-// 💵 صف التحصيلات (ظاهر دايما حتى لو صفر) جنب خزنة المندوب: الشهر (العدد) · النهارده + «تفاصيل»
-// The collections row (always shown, even at 0) next to the rep's box: this month (count) · today + «details»
+// 💵 صف التحصيلات (ظاهر دايما حتى لو صفر) جنب خزنة المندوب: الشهر (العدد) · النهارده — الصف كله زرار بيفتح التفاصيل (‹)
+// The collections row (always shown, even at 0) next to the rep's box: this month (count) · today — the whole row is a button that opens the details (‹)
 type CollectedSum = { month: number; monthCount: number; today: number; todayCount: number };
 // 💸 نفس الصف للمصروفات (expense) بلون تاني - the same row for the expenses (expense), another color
 // compact (أصغر درجة): من غير "ج.م" والعدد عشان ياخد جنب العمولة في نفس السطر - the smallest step: no "ج.م" / count, so it fits beside the commission
 function CollectionsBox({ sum, fontSize, numberSize, onDetails, expense = false, compact = false }: { sum: CollectedSum | null; fontSize: number; numberSize: number; onDetails: () => void; expense?: boolean; compact?: boolean }) {
   const v = (n: number | undefined) => (sum ? <Num value={Math.round(n ?? 0)} className={`font-numbers font-extrabold ${expense ? "text-statusAmber" : "text-statusGreen"}`} style={{ fontSize: numberSize }} /> : <span className="text-gray-500">—</span>);
   return (
-    <div
+    <button
+      type="button"
       data-fit-line
-      onClick={(e) => e.stopPropagation()}
-      className={`shrink-0 flex items-center gap-2 rounded-xl border px-3 whitespace-nowrap leading-[1.6] cursor-default ${expense ? "border-statusAmber/40 bg-statusAmber/[0.06]" : "border-statusGreen/40 bg-statusGreen/[0.06]"}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onDetails();
+      }}
+      className={`group shrink-0 flex items-center gap-2 rounded-xl border px-3 whitespace-nowrap leading-[1.6] text-start cursor-pointer transition-colors active:scale-[0.99] ${expense ? "border-statusAmber/40 bg-statusAmber/[0.06] hover:border-statusAmber/70 hover:bg-statusAmber/[0.12]" : "border-statusGreen/40 bg-statusGreen/[0.06] hover:border-statusGreen/70 hover:bg-statusGreen/[0.12]"}`}
       style={{ fontSize }}
       title={
         expense
           ? `💸 مصروفات المندوب (نقدي من خزنته: بنزين / غسيل / صيانة / ركنة …)${sum ? ` — الشهر ${Math.round(sum.month).toLocaleString("en-US")} ج.م (${sum.monthCount}) · النهارده ${Math.round(sum.today).toLocaleString("en-US")} ج.م` : ""}`
-          : "💵 التحصيلات (فلوس على مديونية العملاء من غير بيع)"
+          : "💵 التحصيلات (فلوس على مديونية العملاء من غير بيع) — اضغط للتفاصيل"
       }
     >
       <span className="text-gray-400 font-semibold">{expense ? "💸 مصروفات:" : "💵 التحصيلات:"}</span>
@@ -213,17 +217,8 @@ function CollectionsBox({ sum, fontSize, numberSize, onDetails, expense = false,
           {v(sum?.today)} <span className="text-gray-400">ج.م</span>
         </span>
       )}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDetails();
-        }}
-        className="ms-auto rounded-full border border-cardBorder px-2.5 font-bold text-gray-300 hover:text-white"
-      >
-        تفاصيل
-      </button>
-    </div>
+      <span aria-hidden className="ms-auto ps-1 shrink-0 font-extrabold text-gray-500 group-hover:text-white">‹</span>
+    </button>
   );
 }
 
@@ -270,7 +265,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
         e.stopPropagation();
         onOpen();
       }}
-      className="shrink-0 flex items-center gap-2 rounded-xl border border-brandYellow/40 bg-brandYellow/[0.06] px-3 whitespace-nowrap leading-[1.6] text-start hover:border-brandYellow/70 hover:bg-brandYellow/10 transition-colors"
+      className="group shrink-0 flex items-center gap-2 rounded-xl border border-brandYellow/40 bg-brandYellow/[0.06] px-3 whitespace-nowrap leading-[1.6] text-start cursor-pointer hover:border-brandYellow/70 hover:bg-brandYellow/10 active:scale-[0.99] transition-colors"
       style={{ fontSize: sizes.infoFontSize }}
       title="💰 العمولة — اضغط لجدول الشرايح"
     >
@@ -297,6 +292,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
       ) : (
         <span className="ms-auto ps-1 text-statusAmber font-semibold">تبدأ من {commissionStartText()}</span>
       )}
+      <span aria-hidden className="ms-1 shrink-0 font-extrabold text-gray-500 group-hover:text-white">‹</span>
     </button>
   );
 }
@@ -432,9 +428,9 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
           {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
-          {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
+          {/* 💵 التحصيلات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - collections: month · today (the whole row opens the details) */}
           {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
-          {/* 💸 مصروفات: الشهر · النهارده + تفاصيل - expenses: month · today + details */}
+          {/* 💸 مصروفات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - expenses: month · today (the whole row opens the details) */}
           {onSpent && spent !== undefined && <CollectionsBox expense sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />}
         </div>
       ) : (

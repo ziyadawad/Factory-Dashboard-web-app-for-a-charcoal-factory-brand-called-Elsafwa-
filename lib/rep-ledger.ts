@@ -11,6 +11,7 @@ import { RepConfig } from "./rep-auth";
 import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
 import { accountBalances, expenseRemark, splitNote, treasuryAccounts } from "./rep-treasury";
+import { fullNames } from "./account-details";
 import { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } from "./correction-days";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
@@ -24,6 +25,14 @@ export interface LedgerEntry {
   peUrl: string | null;
   amount: number; // + داخل / − خارج - + in / − out
   note: string;
+  date: string; // تاريخ ERPNext (posting date) - the ERPNext posting date
+  enteredAt: string; // وقت التسجيل الحقيقي "YYYY-MM-DD HH:mm" - the real entry time
+  late: boolean; // 📅 متأخر: اتسجلت بتاريخ قبل يوم تسجيلها - backdated
+  correction: boolean; // ✏️ تصحيح من التطبيق (مخفي في الشاشة إلا لو اتطلب) - an app correction (hidden unless asked)
+  by: string; // المندوب / سجّلها - who recorded it
+  balanceAfter: number; // الرصيد بعدها - the balance after it
+  docs: { doctype: string; name: string; url: string | null }[]; // مستندات ERPNext (الفاتورة + الدفعة) - the ERPNext documents
+  open: { doctype: string; name: string } | { expense: number } | null; // تفاصيلنا لما تدوس على السطر - our details on a click
 }
 export interface LedgerDay {
   date: string;
@@ -49,6 +58,8 @@ export interface RepLedger {
   totals: Record<LedgerKind, number>;
   days: LedgerDay[];
   lastSettlement: { date: string; amount: number; pe: string } | null;
+  erpClosing: number; // رصيد ERPNext (GL) في آخر يوم الفترة - the ERPNext (GL) balance at the period's end
+  forRep: boolean; // تطبيق المناديب: من غير لينكات ERPNext - the reps' app: no ERPNext links
   generatedAt: string;
 }
 
@@ -62,13 +73,14 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   return message ?? [];
 }
 
-type Gl = { voucher_type: string; voucher_no: string; debit: number; credit: number; party: string | null; against: string | null; posting_date: string; creation: string; remarks: string | null };
-type Pe = { name: string; payment_type: string; reference_no: string | null; party_name: string | null; paid_from: string; paid_to: string; remarks: string | null };
+type Gl = { voucher_type: string; voucher_no: string; debit: number; credit: number; party: string | null; against: string | null; posting_date: string; creation: string; remarks: string | null; owner: string };
+type Pe = { name: string; payment_type: string; reference_no: string | null; party_name: string | null; paid_from: string; paid_to: string; remarks: string | null; amended_from: string | null };
 
 export const LEDGER_RANGES: LedgerRange[] = ["today", "yesterday", "week", "month", "settle"];
 
 // custom: يوم معيّن أو شهر معيّن (💰 المعاملات النقدية) - a given day or month (the cash panel)
-export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { from: string; to: string } | null): Promise<RepLedger> {
+// forRep: تطبيق المناديب (خزنتي) — من غير لينكات ERPNext ولا تفاصيلنا - the reps' app: no ERPNext links, no details
+export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { from: string; to: string } | null, forRep = false): Promise<RepLedger> {
   const range: LedgerRange = LEDGER_RANGES.includes(rangeRaw as LedgerRange) ? (rangeRaw as LedgerRange) : "today";
   const { main, reps } = await treasuryAccounts();
   const box = reps.find((r) => r.repId === rep.id);
@@ -92,28 +104,64 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
 
   // ✏️ تصحيحات الفواتير بتتحسب على يوم الفاتورة: بنجيب لحد النهارده عشان تصحيح اتسجل بعد الفترة على فاتورة جواها يبان
   // Invoice corrections count on the invoice's day: read up to today so a later correction of an invoice inside the range shows
-  const [rowsAll, openingRaw, preSystem, upToToday, all] = await Promise.all([
+  const [rowsAll, openingRaw, preSystem, upToToday, all, erpClosingRaw] = await Promise.all([
     list<Gl>({
       doctype: "GL Entry",
       filters: [["account", "=", account], ["is_cancelled", "=", 0], ["posting_date", ">=", from], ["posting_date", "<=", today > to ? today : to]],
-      fields: ["voucher_type", "voucher_no", "debit", "credit", "party", "against", "posting_date", "creation", "remarks"],
+      fields: ["voucher_type", "voucher_no", "debit", "credit", "party", "against", "posting_date", "creation", "remarks", "owner"],
       order_by: "posting_date asc, creation asc",
     }),
     erpBalanceOn(account, addDays(from, -1)),
     erpBalanceOn(account, addDays(start, -1)),
     erpBalanceOn(account, today),
     accountBalances([account]).then((m) => m.get(account) ?? 0),
+    erpBalanceOn(account, to),
   ]);
   const balance = r2(num(all));
   const peNames = Array.from(new Set(rowsAll.filter((r) => r.voucher_type === "Payment Entry").map((r) => r.voucher_no)));
   const PER = "`tabPayment Entry Reference`";
   const [pes, refs] = peNames.length
     ? await Promise.all([
-        list<Pe>({ doctype: "Payment Entry", filters: [["name", "in", peNames]], fields: ["name", "payment_type", "reference_no", "party_name", "paid_from", "paid_to", "remarks"] }),
+        list<Pe>({ doctype: "Payment Entry", filters: [["name", "in", peNames]], fields: ["name", "payment_type", "reference_no", "party_name", "paid_from", "paid_to", "remarks", "amended_from"] }),
         list<{ name: string; inv: string }>({ doctype: "Payment Entry", filters: [["name", "in", peNames], ["Payment Entry Reference", "reference_doctype", "=", "Sales Invoice"]], fields: ["name", `${PER}.reference_name as inv`] }),
       ])
     : [[], []];
   const peOf = new Map(pes.map((p) => [p.name, p]));
+  // ✏️ دفعة اتعملها amend (تصحيح خزنة / تعديل): وقت التسجيل ومين سجّلها = بتوع الدفعة الأصلية (أول واحدة في السلسلة)
+  // An amended payment (a treasury fix / an edit): the entry time and who = the ORIGINAL payment's (first in the chain)
+  const origin = new Map<string, { owner: string; creation: string }>();
+  {
+    let want = pes.filter((p) => p.amended_from).map((p) => [p.name, p.amended_from as string] as [string, string]);
+    for (let hop = 0; hop < 4 && want.length; hop++) {
+      const olds = await list<{ name: string; owner: string; creation: string; amended_from: string | null }>({ doctype: "Payment Entry", filters: [["name", "in", want.map(([, o]) => o)]], fields: ["name", "owner", "creation", "amended_from"] }).catch(() => []);
+      const byName = new Map(olds.map((o) => [o.name, o]));
+      const next: [string, string][] = [];
+      for (const [pe, old] of want) {
+        const o = byName.get(old);
+        if (!o) continue;
+        origin.set(pe, { owner: o.owner, creation: o.creation });
+        if (o.amended_from) next.push([pe, o.amended_from]);
+      }
+      want = next;
+    }
+  }
+  // 👤 مين سجّلها: يوزر المناديب = المندوب، الداشبورد = اللي في الملاحظة، غير كده الاسم الكامل
+  // Who recorded it: the reps' user = the rep, the dashboard = the name in the remark, else the full name
+  for (const g of rowsAll) {
+    const o = origin.get(g.voucher_no);
+    if (o) Object.assign(g, { owner: o.owner, creation: o.creation });
+  }
+  const owners = Array.from(new Set(rowsAll.map((g) => g.owner).filter(Boolean)));
+  const names = await fullNames(owners.filter((o) => !/^(sales|dashboard)@/.test(o))).catch(() => new Map<string, string>());
+  const byOf = (g: Gl, remarks: string) => {
+    if (/^sales@/.test(g.owner)) return rep.name;
+    if (/^dashboard@/.test(g.owner)) {
+      const who = /\(([^()\n]{2,40})\)\s*(?:—|$)/.exec(remarks)?.[1] ?? /— ([A-Za-z][\w.]{1,30})$/.exec(remarks.split("\n")[0])?.[1];
+      return who ? `الداشبورد (${who})` : "الداشبورد";
+    }
+    return names.get(g.owner) ?? g.owner.replace(/@.*/, "");
+  };
+  const url = (doctype: string, name: string) => (forRep ? null : erpDocUrl(doctype, name));
   const invOf = new Map<string, string[]>();
   for (const r of refs) if (r.inv) invOf.set(r.name, [...(invOf.get(r.name) ?? []), r.inv]);
 
@@ -136,10 +184,14 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     collectionDates(Array.from(new Set(colOf.values()))).catch(() => new Map<string, string>()),
   ]);
   const posted = (g: Gl) => String(g.posting_date).slice(0, 10);
-  const dayOf = (g: Gl) => {
+  // يوم الفاتورة / الدفعة / التحصيل اللي التصحيح عليه (للملاحظة بس) - the day the correction is for (the note only)
+  const forDay = (g: Gl) => {
     const d = invDay.get(corrOf.get(g.voucher_no) ?? "") ?? peDay.get(fixOf.get(g.voucher_no) ?? "") ?? colDay.get(colOf.get(g.voucher_no) ?? "");
     return d && d < posted(g) ? d : posted(g);
   };
+  // الكشف ماشي بتاريخ ERPNext (posting date) عشان الرصيد النهائي لأي يوم = رصيد GL في اليوم ده بالظبط
+  // The statement follows ERPNext's posting date so any day's closing = the GL balance on that day exactly
+  const dayOf = posted;
   const net = (g: Gl) => num(g.debit) - num(g.credit);
   const rows = rowsAll.filter((g) => dayOf(g) >= from && dayOf(g) <= to);
 
@@ -148,10 +200,34 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     const p = peOf.get(g.voucher_no);
     const raw = String(p?.reference_no ?? "").trim();
     const key = /^\d{0,2}$/.test(raw) ? "" : raw; // "00" / "0" = مرجع فاضي - an empty reference
-    const base = { time: String(g.creation).slice(11, 16), pe: g.voucher_no, peUrl: erpDocUrl(g.voucher_type, g.voucher_no), amount, note: "" };
-    const moved = dayOf(g) !== posted(g) ? ` · ✏️ تصحيح اتسجل ${dm(posted(g))} (محسوب على يوم ${fixOf.has(g.voucher_no) ? "الدفعة" : colOf.has(g.voucher_no) ? "التحصيل" : "الفاتورة"})` : "";
+    const enteredAt = String(g.creation).slice(0, 16);
+    const fixed = corrOf.has(g.voucher_no) || fixOf.has(g.voucher_no) || colOf.has(g.voucher_no);
+    const base = {
+      time: String(g.creation).slice(11, 16),
+      pe: g.voucher_no,
+      peUrl: url(g.voucher_type, g.voucher_no),
+      amount,
+      note: "",
+      date: dayOf(g),
+      enteredAt,
+      late: false,
+      correction: fixed,
+      by: byOf(g, p?.remarks ?? g.remarks ?? ""),
+      balanceAfter: 0,
+      docs: [{ doctype: g.voucher_type, name: g.voucher_no, url: url(g.voucher_type, g.voucher_no) }],
+      open: forRep ? null : ({ doctype: g.voucher_type, name: g.voucher_no } as LedgerEntry["open"]),
+    };
+    const moved = forDay(g) !== posted(g) ? ` · ✏️ تصحيح على ${fixOf.has(g.voucher_no) ? "دفعة" : colOf.has(g.voucher_no) ? "تحصيل" : "فاتورة"} يوم ${dm(forDay(g))}` : "";
     const e = entryOf(g, p, key, base, amount);
-    return moved ? { ...e, note: `${e.note}${moved}`.replace(/^ · /, "") } : e;
+    // الفاتورة (أو فواتير التحصيل) جنب الدفعة - the invoice(s) beside the payment
+    const invs = p ? invOf.get(p.name) ?? [] : [];
+    const docs = [...invs.map((name) => ({ doctype: "Sales Invoice", name, url: url("Sales Invoice", name) })), ...e.docs];
+    const correction = e.correction || ["fix", "change", "edit"].includes(e.kind);
+    // 📅 متأخر: بيع / تحصيل اتسجل بتاريخ قبل يوم تسجيله، أو صرف عليه علامة المتأخر - backdated
+    const late = !correction && (((e.kind === "sale" || e.kind === "collection") && posted(g) < enteredAt.slice(0, 10)) || (e.kind === "expense" && /📅 متأخر/.test(g.remarks ?? "")));
+    const open: LedgerEntry["open"] = forRep ? null : e.kind === "sale" && invs[0] ? { doctype: "Sales Invoice", name: invs[0] } : e.kind === "expense" && /^EXP-\d+$/.test(e.ref) ? { expense: Number(e.ref.slice(4)) } : e.open;
+    const out = { ...e, docs, correction, late, open };
+    return moved ? { ...out, note: `${out.note}${moved}`.replace(/^ · /, "") } : out;
   };
   const entryOf = (g: Gl, p: Pe | undefined, key: string, base: Omit<LedgerEntry, "kind" | "party" | "ref">, amount: number): LedgerEntry => {
     if (p?.payment_type === "Receive") {
@@ -173,8 +249,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
   };
 
   let list_ = rows;
-  // رصيد أول الفترة بالأيام الفعلية: + التصحيحات اللي اتسجلت جوه / بعد الفترة على فواتير قبلها
-  // The opening by effective days: + corrections posted in / after the range for invoices before it
+  // رصيد أول الفترة = رصيد GL قبل أول يوم - the opening = the GL balance before the first day
   let opening = r2(num(openingRaw) + rowsAll.filter((g) => dayOf(g) < from).reduce((s, g) => s + net(g), 0));
   // من آخر تصفير: اللي قبله (وهو نفسه) جوه الرصيد الافتتاحي - since the last settlement: it and what came before are the opening
   if (range === "settle" && lastSettlement) {
@@ -196,6 +271,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
       days.push(day);
     }
     const e = entry(g);
+    e.balanceAfter = r2(running + e.amount);
     day.entries.push(e);
     if (e.amount >= 0) day.in = r2(day.in + e.amount);
     else day.out = r2(day.out - e.amount);
@@ -219,6 +295,8 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     totals,
     days,
     lastSettlement,
+    erpClosing: r2(num(erpClosingRaw)),
+    forRep,
     generatedAt: new Date().toISOString(),
   };
 }

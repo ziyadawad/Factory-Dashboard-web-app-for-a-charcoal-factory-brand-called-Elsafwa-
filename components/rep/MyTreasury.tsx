@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { RepTreasury } from "@/lib/rep-treasury";
 import { formatTime12 } from "@/lib/format";
 import { money, repFetch, RepFetchError } from "./api";
-import { LedgerSheet } from "../TreasuryLedger";
+import { LedgerSheet, ledgerQs } from "../TreasuryLedger";
 import type { RepLedger } from "@/lib/rep-ledger";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
@@ -130,7 +130,7 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
         📒 تفاصيل الخزنة (بالأيام)
       </button>
       {ledgerOpen && (
-        <LedgerSheet title="كشف خزنتي" onClose={() => setLedgerOpen(false)} load={(r) => repFetch<RepLedger>(`/api/rep/treasury/ledger?range=${r}`, { timeoutMs: 25_000 })} />
+        <LedgerSheet title="كشف خزنتي" onClose={() => setLedgerOpen(false)} load={(r) => repFetch<RepLedger>(`/api/rep/treasury/ledger?${ledgerQs(r)}`, { timeoutMs: 25_000 })} />
       )}
     </div>
   );

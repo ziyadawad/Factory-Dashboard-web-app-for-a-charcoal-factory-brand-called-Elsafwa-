@@ -342,6 +342,27 @@ export async function downloadPng(node: HTMLElement, name: string) {
   saveBlob(blob, `${name}.png`);
 }
 
+// 🖨️ طباعة نفس الصفحة (صورة جوه iframe مخفي) - print the same page (an image inside a hidden iframe)
+export async function printNode(node: HTMLElement, name: string) {
+  const { canvas } = await capture(node);
+  const src = canvas.toDataURL("image/png");
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument!;
+  doc.open();
+  doc.write(`<!doctype html><html><head><title>${name.replace(/[<>&]/g, "")}</title><style>@page{size:A4;margin:8mm}html,body{margin:0}img{width:100%;display:block}</style></head><body><img src="${src}"></body></html>`);
+  doc.close();
+  await new Promise<void>((ok) => {
+    const img = doc.querySelector("img");
+    if (!img || img.complete) ok();
+    else img.onload = () => ok();
+  });
+  frame.contentWindow?.focus();
+  frame.contentWindow?.print();
+  setTimeout(() => frame.remove(), 60_000);
+}
+
 export async function downloadPdf(node: HTMLElement, name: string) {
   const [{ canvas, height, scale }, { jsPDF }] = await Promise.all([capture(node), import("jspdf")]);
   const cuts = pageCuts(node, height);
