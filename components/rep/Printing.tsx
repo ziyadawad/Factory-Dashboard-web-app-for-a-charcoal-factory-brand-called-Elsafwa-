@@ -6,10 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bluetooth, Copy, ExternalLink, Usb, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import {
-  bluetoothSupported, connectPrinterEarly, forgetPrinter, loadNativeQr, loadPaper, loadPrinter, NativeQrState, needsBluefy, NoPrinterError, PaperWidth, pickPrinter,
+  bluetoothSupported, connectForPrint, connectPrinterEarly, forgetPrinter, loadNativeQr, loadPaper, loadPrinter, NativeQrState, needsBluefy, NoPrinterError, PaperWidth, pickPrinter,
   PrintBusyError, printErrorText, printQrTest, printReceipt, PrintStats, receiptPreview, saveNativeQr, savePaper, SavedPrinter, testReceipt, usbSupported,
 } from "@/lib/rep-print";
 import { RepInfo, RepReceipt } from "@/lib/rep-types";
+import type { InvoicePayments } from "@/lib/invoice-payments";
+import { EditHistory } from "../InvoicePayments";
+import { repFetch } from "./api";
 
 const BLUEFY = dashboardConfig.sales.repApp.bluefy;
 
@@ -65,9 +68,107 @@ export function BluefyGuide() {
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
 
 
-// إعادة الطباعة: بتطبع على البلوتوث لوحدها لو فيه طابعة محفوظة، والزرار موجود لو حاجة وقفت
-// A reprint: prints over Bluetooth by itself when a printer is saved; the button stays in case
-export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { receipt: RepReceipt; autoPrint: boolean; onClose: () => void; onSettings: () => void }) {
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+// 📄 التفاصيل على الشاشة بس (العميل، الأصناف بسعر الشريحة، الخصم، الدفع، الباقي، الرصيد، ملاحظة) - the details on screen only
+function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
+  const row = (label: string, value: string, cls = "text-white") => (
+    <p className="flex justify-between gap-3 text-[16px]">
+      <span className="text-gray-400">{label}</span>
+      <span className={`font-numbers font-bold ${cls}`}>{value}</span>
+    </p>
+  );
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 p-3">
+      <p className="flex items-baseline justify-between gap-2">
+        <span className="min-w-0 truncate text-[19px] font-extrabold text-white">👤 {r.customerName}</span>
+        <span dir="ltr" className="shrink-0 font-numbers text-[13px] text-gray-400">
+          {r.date} {r.time}
+        </span>
+      </p>
+      {r.customerAddress && <p className="text-[14px] text-gray-400">📍 {r.customerAddress}</p>}
+      <p dir="ltr" className="text-end font-numbers text-[13px] text-gray-500">{r.name}</p>
+      {r.items.length > 0 && (
+        <table className="w-full text-[15px]">
+          <thead>
+            <tr className="text-[13px] text-gray-400">
+              <th className="py-1 text-start font-bold">الصنف</th>
+              <th className="py-1 font-bold">الكمية</th>
+              <th className="py-1 font-bold">السعر</th>
+              <th className="py-1 text-end font-bold">الإجمالي</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.items.map((it, i) => (
+              <tr key={i} className="border-t border-white/5">
+                <td className="py-1.5 text-start font-bold text-white">{it.name}</td>
+                <td className="py-1.5 text-center font-numbers text-gray-200">{fmt(it.qty)}</td>
+                <td className="py-1.5 text-center font-numbers text-gray-200">{fmt(it.rate)}</td>
+                <td className="py-1.5 text-end font-numbers font-bold text-white">{fmt(it.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="flex flex-col gap-1 border-t border-white/10 pt-2">
+        {r.items.length > 0 && row("قبل الخصم", fmt(r.subtotal))}
+        {r.discount > 0 && row(`الخصم${r.discountReason ? ` (${r.discountReason})` : ""}`, `− ${fmt(r.discount)}`, "text-statusAmber")}
+        {row(r.kind === "collection" ? "مبلغ التحصيل" : "الإجمالي", fmt(r.total), "text-white text-[19px]")}
+        {(r.payments ?? []).map((p, i) => (
+          <p key={i} className={`flex justify-between gap-3 text-[15px] ${p.failed ? "text-statusRed" : "text-statusGreen"}`}>
+            <span className="min-w-0">
+              {p.failed ? "⚠ " : "✓ "}
+              {p.text}
+              {p.numbers?.length ? <span dir="ltr" className="ms-1 font-numbers text-[12px] text-gray-400">{p.numbers.join(" / ")}</span> : null}
+            </span>
+            <span className="shrink-0 font-numbers font-bold">{fmt(p.amount)}</span>
+          </p>
+        ))}
+        {(r.transfer ?? 0) > 0 && row("⏳ تحويل آجل", fmt(r.transfer ?? 0), "text-sky-300")}
+        {r.kind !== "collection" && row("الباقي (آجل)", fmt(r.remaining), r.remaining > 0 ? "text-statusAmber" : "text-statusGreen")}
+        {r.previousBalance !== null && row("رصيد العميل قبل", fmt(r.previousBalance), "text-gray-200")}
+        {r.newBalance !== null && row(r.balanceNote ?? "رصيد العميل بعد", fmt(r.newBalance), "text-white")}
+        {r.note && <p className="text-[14px] text-gray-300">📝 {r.note}</p>}
+      </div>
+    </div>
+  );
+}
+
+// ✏️ سجل التصحيحات (الفاتورة بس) - the corrections history (invoices only)
+function Corrections({ invoice }: { invoice: string }) {
+  const [data, setData] = useState<InvoicePayments | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    repFetch<InvoicePayments>(`/api/rep/invoice-payments?name=${encodeURIComponent(invoice)}`)
+      .then((d) => live && setData(d))
+      .catch((e) => live && setError(e instanceof Error ? e.message : "مش متاح دلوقتي"));
+    return () => {
+      live = false;
+    };
+  }, [invoice]);
+  if (error) return <p className="text-[13px] text-gray-500">سجل التعديلات مش متاح: {error}</p>;
+  if (!data) return <p className="text-[13px] text-gray-500">بيجيب سجل التعديلات…</p>;
+  if (!data.edits.length && !data.changes.length) return <p className="text-[14px] text-gray-400">✏️ مفيش تعديلات على الفاتورة دي</p>;
+  return (
+    <div className="rounded-2xl border border-cardBorder bg-card/80 p-3">
+      <EditHistory data={data} compact />
+    </div>
+  );
+}
+
+// 🧾 الإيصال: mode "print" = 🖨️ بتطبع على البلوتوث لوحدها (لو فيه طابعة متوصلة)، mode "details" = 📄 على الشاشة بس (عمرها ما
+// بتطبع ولا بتفتح البلوتوث لوحدها)، وزرار «🖨️ طباعة» تحت لو عايز
+// The receipt: "print" = prints over Bluetooth by itself (when a printer is connected); "details" = on screen only (never
+// prints or opens Bluetooth by itself), with an optional «🖨️ طباعة» at the bottom
+export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details = false, invoice = null }: {
+  receipt: RepReceipt;
+  autoPrint: boolean;
+  onClose: () => void;
+  onSettings: () => void;
+  details?: boolean;
+  invoice?: string | null; // للتفاصيل: سجل التعديلات - for details: the corrections history
+}) {
   const [preview, setPreview] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -115,14 +216,26 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
   }, [receipt]);
 
   useEffect(() => {
-    if (!autoPrint || autoPrinted.current || !loadPrinter() || needsBluefy()) return;
+    if (details || !autoPrint || autoPrinted.current || !loadPrinter() || needsBluefy()) return;
     autoPrinted.current = true;
     print();
-  }, [autoPrint, print]);
+  }, [details, autoPrint, print]);
   // وصّل الطابعة وهي الفاتورة بتترسم - connect while the receipt renders
   useEffect(() => {
-    if (!needsBluefy()) connectPrinterEarly();
-  }, []);
+    if (!details && !needsBluefy()) connectPrinterEarly();
+  }, [details]);
+  // 🖨️ من التفاصيل: يوصّل الطابعة الأول (أو يفتح القايمة) وبعدين يطبع - from the details: connect first (or the chooser), then print
+  const printFromDetails = async () => {
+    if (busyRef.current) return;
+    setError(null);
+    try {
+      await connectForPrint();
+    } catch (e) {
+      setError(await printErrorText(e));
+      return;
+    }
+    await print();
+  };
   // وصّل الطابعة تاني واطبع (ضغطة واحدة؛ Bluefy مش بيفتكر الطابعة بعد ما الصفحة تتقفل) - reconnect and print in one tap
   const reconnect = async () => {
     setError(null);
@@ -138,7 +251,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
     <div className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur" role="dialog" aria-modal="true">
       <div className="mx-auto flex w-full max-w-[560px] flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-[22px] font-extrabold text-white">{receipt.kind === "collection" ? (receipt.copy ? "🖨️ نسخة من إيصال التحصيل" : "✓ التحصيل اتسجل") : receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
+          <h2 className="flex-1 text-[22px] font-extrabold text-white">{details ? (receipt.kind === "collection" ? "📄 تفاصيل التحصيل" : "📄 تفاصيل الفاتورة") : receipt.kind === "collection" ? (receipt.copy ? "🖨️ نسخة من إيصال التحصيل" : "✓ التحصيل اتسجل") : receipt.copy ? "🖨️ نسخة من الفاتورة" : receipt.temporary ? "⏳ فاتورة مؤقتة" : "✓ الفاتورة اتسجلت"}</h2>
           <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="إغلاق">
             <X size={24} />
           </button>
@@ -157,10 +270,22 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
           </p>
         )}
         {receipt.paymentError && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">⚠ {receipt.paymentError}</p>}
-        <div className="flex-1 min-h-0 overflow-auto rounded-2xl bg-white p-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {preview ? <img src={preview} alt="الفاتورة" className="mx-auto w-full max-w-[384px]" /> : <p className="py-10 text-center text-gray-500">بيجهز الفاتورة…</p>}
-        </div>
+        {details ? (
+          <div className="flex-1 min-h-0 overflow-auto flex flex-col gap-3">
+            <ReceiptDetails receipt={receipt} />
+            {invoice && <Corrections invoice={invoice} />}
+            <p className="text-[14px] font-bold text-gray-400">🧾 شكل الإيصال</p>
+            <div className="rounded-2xl bg-white p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {preview ? <img src={preview} alt="الفاتورة" className="mx-auto w-full max-w-[384px]" /> : <p className="py-10 text-center text-gray-500">بيجهز الإيصال…</p>}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-auto rounded-2xl bg-white p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {preview ? <img src={preview} alt="الفاتورة" className="mx-auto w-full max-w-[384px]" /> : <p className="py-10 text-center text-gray-500">بيجهز الفاتورة…</p>}
+          </div>
+        )}
         {status && <p className="text-center text-[17px] font-bold text-statusGreen">{status}</p>}
         {error && (
           <p className="text-center text-[16px] font-bold text-statusRed">
@@ -175,16 +300,36 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings }: { rece
             <Bluetooth size={22} /> وصّل الطابعة واطبع
           </button>
         )}
-        {bluefy ? (
-          <BluefyGuide />
+        {details ? (
+          // 📄 التفاصيل: الطباعة اختيارية من هنا - the details: printing is optional from here
+          <div className="grid grid-cols-2 gap-2">
+            {bluefy ? (
+              <span className="col-span-2">
+                <BluefyGuide />
+              </span>
+            ) : (
+              <button type="button" disabled={busy} onClick={printFromDetails} className={`${btn} bg-brandBlue text-white`}>
+                {busy ? "بيطبع…" : "🖨️ طباعة"}
+              </button>
+            )}
+            <button type="button" onClick={onClose} className={`${btn} ${bluefy ? "col-span-2" : ""} bg-statusGreen/90 text-black`}>
+              قفل
+            </button>
+          </div>
         ) : (
-          <button type="button" disabled={busy} onClick={print} className={`${btn} h-16 text-[21px] bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
-            {busy ? "بيطبع…" : "🖨️ طباعة بلوتوث"}
-          </button>
+          <>
+            {bluefy ? (
+              <BluefyGuide />
+            ) : (
+              <button type="button" disabled={busy} onClick={print} className={`${btn} h-16 text-[21px] bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
+                {busy ? "بيطبع…" : "🖨️ طباعة بلوتوث"}
+              </button>
+            )}
+            <button type="button" onClick={onClose} className={`${btn} bg-statusGreen/90 text-black`}>
+              {receipt.copy ? "قفل" : "فاتورة جديدة"}
+            </button>
+          </>
         )}
-        <button type="button" onClick={onClose} className={`${btn} bg-statusGreen/90 text-black`}>
-          {receipt.copy ? "قفل" : "فاتورة جديدة"}
-        </button>
       </div>
     </div>
   );

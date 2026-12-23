@@ -257,6 +257,12 @@ async function execute(row: Settlement, amount: number, by: string, remarks: str
 
 const cairoDate = () => erpToday();
 
+// ✂️ "(جزء 1 من 2)" في ملاحظات تحصيل متقسم - the part marker in a split collection's remarks
+export const splitNote = (remarks: string) => {
+  const m = /\(جزء (\d+) من (\d+)\)/.exec(remarks);
+  return m ? `✂️ جزء ${m[1]} من ${m[2]} — الباقي بطريقة تانية` : null;
+};
+
 // ===== المندوب: خزنتي - the rep: my box =====
 export interface TreasuryMove {
   pe: string;
@@ -264,6 +270,7 @@ export interface TreasuryMove {
   kind: "sale" | "collection" | "settlement" | "change" | "edit" | "in" | "out"; // change = ✏️ تغيير طريقة دفع، edit = ✏️ تعديل فاتورة (مدفوع ← آجل)
   party: string;
   amount: number; // موجب = دخل الخزنة، سالب = خرج - positive = in, negative = out
+  note?: string; // ✂️ "جزء 1 من 2" لتحصيل متقسم (النقدي بس في الخزنة) - a split collection's part (only the cash is in the box)
 }
 export interface RepTreasury {
   available: boolean;
@@ -282,7 +289,7 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   if (!mine.account) return { available: false, account: null, problem: mine.problem, balance: null, today: empty, lastSettlement: null };
   const today = cairoDate();
   const account = mine.account;
-  const fields = ["name", "payment_type", "party_name", "paid_amount", "reference_no", "paid_from", "paid_to", "creation", "posting_date"];
+  const fields = ["name", "payment_type", "party_name", "paid_amount", "reference_no", "paid_from", "paid_to", "creation", "posting_date", "remarks"];
   const [balances, ins, outs, last, jes] = await Promise.all([
     accountBalances([account]),
     list<Record<string, string | number>>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["posting_date", "=", today], ["paid_to", "=", account]], fields }),
@@ -307,7 +314,8 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     const amount = r2(num(p.paid_amount));
     const kind: TreasuryMove["kind"] =
       p.payment_type === "Receive" ? (/^COL-/.test(String(p.reference_no ?? "")) ? "collection" : "sale") : /^paychg-/.test(String(p.reference_no ?? "")) ? "change" : "in";
-    moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? (p.payment_type === "Internal Transfer" ? p.paid_from : "")), amount });
+    const split = kind === "collection" ? splitNote(String(p.remarks ?? "")) : null;
+    moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind, party: String(p.party_name ?? (p.payment_type === "Internal Transfer" ? p.paid_from : "")), amount, ...(split ? { note: split } : {}) });
     if (kind === "sale") t.sales += amount;
     else if (kind === "collection") t.collections += amount;
     else t.other += amount;

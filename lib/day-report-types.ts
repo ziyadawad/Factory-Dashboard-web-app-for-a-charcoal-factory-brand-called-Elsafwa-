@@ -24,6 +24,7 @@ export interface DayReportCollection {
   customer: string;
   amount: number; // اللي اتسجل - recorded
   method: string; // "نقدي" / "فودافون كاش — ..." (+ لو متقسم - joined when split)
+  parts?: { label: string; amount: number }[]; // ✂️ كل طريقة بمبلغها - every method with its amount
   before: number | null;
   after: number | null;
   failed: number; // متسجلش - not recorded

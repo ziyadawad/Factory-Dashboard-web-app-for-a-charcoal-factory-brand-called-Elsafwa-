@@ -208,7 +208,15 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                   {n(c.amount)}
                   {c.failed > 0 && <div style={{ fontSize: f(10), color: C.red }}>متسجلش {n(c.failed)}</div>}
                 </td>
-                <td style={{ ...tdStart, fontSize: f(11) }}>{c.method}</td>
+                <td style={{ ...tdStart, fontSize: f(11) }}>
+                  {c.parts && c.parts.length > 1
+                    ? c.parts.map((p, j) => (
+                        <div key={j}>
+                          {p.label} <b>{n(p.amount)}</b>
+                        </div>
+                      ))
+                    : c.method}
+                </td>
                 <td style={{ ...td, whiteSpace: "nowrap" }}>
                   {c.before === null ? "—" : n(c.before)} ← {c.after === null ? "—" : n(c.after)}
                 </td>

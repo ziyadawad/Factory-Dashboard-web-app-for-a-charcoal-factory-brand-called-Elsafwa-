@@ -9,7 +9,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpDocUrl, erpPost, erpToday } from "./erp";
 import { RepConfig } from "./rep-auth";
 import { RepError } from "./rep-sales";
-import { accountBalances, treasuryAccounts } from "./rep-treasury";
+import { accountBalances, splitNote, treasuryAccounts } from "./rep-treasury";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
 export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "in" | "out";
@@ -120,7 +120,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepL
     const key = /^\d{0,2}$/.test(raw) ? "" : raw; // "00" / "0" = مرجع فاضي - an empty reference
     const base = { time: String(g.creation).slice(11, 16), pe: g.voucher_no, peUrl: erpDocUrl(g.voucher_type, g.voucher_no), amount, note: "" };
     if (p?.payment_type === "Receive") {
-      if (/^COL-/.test(key)) return { ...base, kind: "collection", party: p.party_name ?? "", ref: key };
+      if (/^COL-/.test(key)) return { ...base, kind: "collection", party: p.party_name ?? "", ref: key, note: splitNote(p.remarks ?? "") ?? "" };
       return { ...base, kind: "sale", party: p.party_name ?? "", ref: (invOf.get(p.name) ?? []).join("، ") || key };
     }
     if (p?.payment_type === "Internal Transfer") {

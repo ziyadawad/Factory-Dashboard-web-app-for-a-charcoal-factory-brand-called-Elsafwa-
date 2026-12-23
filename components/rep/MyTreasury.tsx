@@ -101,6 +101,7 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
               <span className="w-[62px] shrink-0 text-gray-400">{formatTime12(m.time, true)}</span>
               <span className="min-w-0 flex-1 truncate text-gray-200">
                 {KIND[m.kind]} {m.party && <span className="text-gray-400">· {m.party}</span>}
+                {m.note && <span className="block text-[12px] font-bold text-sky-300">{m.note}</span>}
               </span>
               <span dir="ltr" className={`font-numbers font-extrabold ${m.amount < 0 ? "text-sky-300" : "text-statusGreen"}`}>
                 {m.amount < 0 ? "−" : "+"}

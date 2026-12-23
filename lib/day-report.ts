@@ -278,6 +278,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
             customer: r.customerName,
             amount: r.amount,
             method: Array.from(new Set(c.parts.filter((p) => p.state === "posted").map((p) => (p.method === "cash" ? METHOD_LABEL.cash : p.targetLabel)))).join(" + ") || "—",
+            // ✂️ كل طريقة بمبلغها (التقسيم) - every method with its amount (a split)
+            parts: c.parts.filter((p) => p.state === "posted").map((p) => ({ label: p.method === "cash" ? METHOD_LABEL.cash : p.targetLabel, amount: money(p.amount) })),
             before: c.balanceBefore,
             after: c.balanceAfter,
             failed: r.failed,

@@ -79,7 +79,9 @@ export default function RepApp() {
   const [saveError, setSaveError] = useState<string | null>(null);
   // فاتورة شبهها: نفس الـ uuid لو قال "أيوه" - a similar invoice: the same uuid if he says yes
   const [duplicate, setDuplicate] = useState<{ message: string; uuid: string } | null>(null);
-  const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean } | null>(null);
+  // details = 📄 على الشاشة بس (عمرها ما بتطبع) - on screen only (never prints)
+  const [receipt, setReceipt] = useState<{ r: RepReceipt; auto: boolean; details?: boolean; invoice?: string | null } | null>(null);
+  const openDetails = useCallback((r: RepReceipt, invoice: string | null) => setReceipt({ r, auto: false, details: true, invoice }), []);
   // الفاتورة اللي لسه متسجلة: الفورم مقفول عليها لحد ما يطبع أو يختار من غير ورق. options = نسخة وقت الحفظ (المخزن بعدها اتغير)
   // The invoice just saved: the form stays locked on it until he prints or goes paperless. options = the copy at saving
   const [saved, setSaved] = useState<{ uuid: string; receipt: RepReceipt; options: RepOptions; priceDate: string } | null>(null);
@@ -695,6 +697,8 @@ export default function RepApp() {
           queue={queue}
           refreshKey={listVersion}
           onReprint={(r) => setReceipt({ r, auto: true })}
+          onDetails={openDetails}
+          onSettings={() => setTab("settings")}
           onSend={(uuid) => flush({ only: uuid })}
           onEdit={(q) => {
             if (!options || printing) return;
@@ -832,7 +836,7 @@ export default function RepApp() {
           </div>
         </div>
       )}
-      {receipt && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
+      {receipt && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} details={!!receipt.details} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
     </RepShell>
   );
 }

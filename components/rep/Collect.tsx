@@ -182,6 +182,9 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     ref: p.ref.trim(),
   }));
   const partsSum = r2(payParts.reduce((s, p) => s + p.amount, 0));
+  // ✂️ الباقي للتقسيم (لايف): لازم يبقى 0 عشان الحفظ يتفتح - the rest to split (live): must be 0 for Save to open
+  const rest = r2(total - partsSum);
+  const splitOpen = mode === "part" && total > 0 && Math.abs(rest) > 0.009;
   const problemOf = (p: (typeof payParts)[number]): string | null => {
     if (p.method === "cash") return options.payTargets.cash.problem ? `خزنة الكاش: ${options.payTargets.cash.problem}` : null;
     const t = targetsOf(p.method).find((x) => x.id === p.target);
@@ -194,7 +197,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
     if (!(total > 0)) return "اكتب مبلغ التحصيل";
     if (typeof balance === "number" && total > balance + 0.009) return "المبلغ أكبر من المديونية";
     if (typeof balance === "number" && balance <= 0) return "العميل ده ملوش مديونية";
-    if (mode === "part" && Math.abs(partsSum - total) > 0.009) return `مجموع الأجزاء ${money(partsSum)} — لازم يبقى ${money(total)}`;
+    if (splitOpen) return rest > 0 ? `الباقي للتقسيم ${money(rest)} — وزّعه على الأجزاء` : `الأجزاء أكبر من المبلغ بـ ${money(-rest)} — قلّل جزء`;
     for (const p of payParts.filter((x) => x.amount > 0)) {
       const why = problemOf(p);
       if (why) return why;
@@ -440,7 +443,12 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
                       </button>
                     )}
                   </div>
-                  <AmountField label="المبلغ" value={p.amount} open={pad === i} onToggle={() => setPad(pad === i ? null : i)} onChange={(v) => setPart(i, { amount: v })} />
+                  {/* نفس كيبورد التقسيم بتاع الفاتورة - the invoice split's own keypad */}
+                  <button type="button" onClick={() => setPad(pad === i ? null : i)} className={`flex items-center justify-between rounded-lg border bg-background/60 px-3 py-2 ${pad === i ? "border-brandOrange" : "border-cardBorder"}`}>
+                    <span className="text-[15px] text-gray-300">المبلغ</span>
+                    <span className="font-numbers text-[22px] font-extrabold text-white">{p.amount || "0"}</span>
+                  </button>
+                  {pad === i && <Keypad compact value={p.amount} maxLength={7} onChange={(v) => setPart(i, { amount: v })} />}
                   {p.method !== "cash" && <Targets m={p.method} value={p.target} onPick={(id) => setPart(i, { target: id })} />}
                   {p.method === "cash" && <Targets m="cash" value={null} onPick={() => {}} />}
                   {p.method !== "cash" && (
@@ -467,7 +475,16 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
                   ➕ جزء تاني
                 </button>
               )}
-              <p className={`flex justify-between rounded-lg px-3 py-2 text-[15px] font-bold ${Math.abs(partsSum - total) > 0.009 ? "bg-statusRed/15 text-statusRed" : "bg-background/40 text-gray-300"}`}>
+              <p
+                role="status"
+                className={`flex justify-between rounded-lg px-3 py-2 text-[16px] font-extrabold ${
+                  !(total > 0) ? "bg-background/40 text-gray-300" : rest < -0.009 ? "bg-statusRed/15 text-statusRed" : rest > 0.009 ? "bg-statusAmber/15 text-statusAmber" : "bg-statusGreen/15 text-statusGreen"
+                }`}
+              >
+                <span>{rest < -0.009 ? "⚠ الأجزاء أكبر من المبلغ بـ" : Math.abs(rest) <= 0.009 && total > 0 ? "✓ الباقي للتقسيم" : "الباقي للتقسيم"}</span>
+                <span className="font-numbers">{money(Math.abs(rest))}</span>
+              </p>
+              <p className="flex justify-between px-1 text-[13px] font-bold text-gray-400">
                 <span>مجموع الأجزاء</span>
                 <span className="font-numbers">
                   {money(partsSum)} / {money(total)}
@@ -534,7 +551,8 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset }
             type="button"
             // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
             // Disabled only while saving / once saved; when something is missing it stays faded and a tap goes to that field
-            disabled={saving || !!saved}
+            // ✂️ التقسيم مش مقفول (الباقي ≠ 0) = الحفظ مقفول - an unbalanced split = Save disabled
+            disabled={saving || !!saved || (splitOpen && !unsure)}
             aria-disabled={!(canSave || unsure)}
             onClick={trySave}
             className={`flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-statusGreen to-emerald-600 text-[21px] font-extrabold text-black shadow-[0_8px_30px_rgba(34,197,94,0.3)] disabled:opacity-45 ${canSave || unsure ? "" : "opacity-45"}`}

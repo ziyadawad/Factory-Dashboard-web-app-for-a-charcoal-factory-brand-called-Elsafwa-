@@ -156,7 +156,7 @@ export function PaymentLines({ data, compact = false, onChange, onDiscount, onTo
 }
 
 // ===== سجل التعديلات - the edit history =====
-function EditHistory({ data, compact }: { data: Data; compact: boolean }) {
+export function EditHistory({ data, compact }: { data: Data; compact: boolean }) {
   const edits = data.edits;
   // تغييرات طريقة الدفع القديمة (قبل سجل التعديلات) - older method changes (before the edit log)
   const logged = new Set(edits.flatMap((e) => e.docs.map((d) => d.name)));

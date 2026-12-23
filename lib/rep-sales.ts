@@ -1843,7 +1843,9 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     if (wanted.some((p) => !COLLECTION_METHODS.includes(p.method))) throw new RepError("طريقة الدفع دي مش للتحصيل — اختار نقدي / فودافون كاش / انستاباي");
     const total = money(wanted.reduce((s, p) => s + p.amount, 0));
     if (!(total > 0)) throw new RepError("اكتب مبلغ التحصيل");
-    if (typeof body.amount === "number" && Math.abs(body.amount - total) > 0.01) throw new RepError("مجموع الأجزاء مش زي مبلغ التحصيل — راجع المبالغ");
+    // ✂️ الأجزاء لازم تساوي مبلغ التحصيل بالظبط - the parts must add up to the collection amount exactly
+    if (typeof body.amount !== "number" || !Number.isFinite(body.amount)) throw new RepError("مبلغ التحصيل ناقص");
+    if (Math.abs(body.amount - total) > 0.009) throw new RepError(`مجموع الأجزاء ${total.toLocaleString("en-US")} مش زي مبلغ التحصيل ${body.amount.toLocaleString("en-US")} — راجع المبالغ`);
     parts = [];
     for (const w of wanted) {
       const { method, target } = await chosenTarget(rep, w.method, w.target);
@@ -1883,7 +1885,8 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
           amount: part.amount,
           target,
           ref: part.ref,
-          remarks: `تحصيل - ${rep.name} - ${lock.receiptNo} — ${part.targetLabel}${parts.length > 1 ? ` (جزء ${i + 1} من ${parts.length})` : ""}${note ? ` — ${note}` : ""} ${marker}`,
+          // "تحصيل - <المندوب> - <رقم الإيصال> (جزء x من n)" — كل جزء Payment Entry لوحده على حسابه - every part its own PE on its account
+          remarks: `تحصيل - ${rep.name} - ${lock.receiptNo}${parts.length > 1 ? ` (جزء ${i + 1} من ${parts.length})` : ""} — ${part.targetLabel}${note ? ` — ${note}` : ""} ${marker}`,
         }));
       parts[i] = { ...part, state: "posted", pe, error: null };
     } catch (error) {

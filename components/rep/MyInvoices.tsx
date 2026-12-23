@@ -1,12 +1,12 @@
 "use client";
 
 // 📋 فواتيري: النهارده (الأحدث فوق) بالوقت والعميل والباكتات والإجمالي وتقسيم الدفع والحالة (✅ اتسجلت / ⏳ مستنية /
-// ⚠ فيها مشكلة)، والضغط على فاتورة = تفاصيلها + إعادة طباعة. تحتها 📅 فواتير الشهر (متجمعة باليوم) .
+// ⚠ فيها مشكلة)، والضغط على فاتورة = أزرارها: 📄 التفاصيل (على الشاشة بس) / 🖨️ طباعة (على طول) / تعديل / إلغاء. تحتها 📅 فواتير الشهر (متجمعة باليوم) .
 // طلب واحد لكل شاشة، وآخر نسخة محفوظة على الموبايل فبتظهر على طول
 // My invoices: today (newest first) with time, customer, packets, total, payment split and status (✅ saved / ⏳ waiting
-// / ⚠ a problem); tapping one = its details + reprint. Below: 📅 this month (grouped by day).
+// / ⚠ a problem); tapping one = its buttons: 📄 details (on screen only) / 🖨️ print (directly) / edit / cancel. Below: 📅 this month (grouped by day).
 // One request per screen, and the last copy is kept on the phone so it shows at once
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import type { QueuedInvoice } from "@/lib/rep-queue";
@@ -14,6 +14,72 @@ import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
 import { InvoiceEditPanel, type EditSender } from "../InvoicePayments";
 import type { InvoicePayments } from "@/lib/invoice-payments";
+import { connectForPrint, needsBluefy, printErrorText, PrintBusyError, printReceipt } from "@/lib/rep-print";
+
+// 📄 / 🖨️ لكل فاتورة وتحصيل: التفاصيل = الشاشة بس (عمرها ما بتطبع ولا بتفتح البلوتوث)؛ الطباعة = على طول (بتوصّل الطابعة الأول
+// لو مش متوصلة — من الضغطة نفسها عشان قايمة البلوتوث تتفتح — والإيصال بيتجاب في نفس الوقت)
+// Per invoice and collection: details = on screen only (never prints or opens Bluetooth); print = directly (connects the
+// printer first when needed — from the tap itself so the Bluetooth chooser may open — while the receipt loads)
+type Opener = {
+  details: (r: RepReceipt, invoice: string | null) => void;
+  printing: string | null; // المفتاح اللي بيطبع دلوقتي - the key printing now
+  print: (key: string, load: () => Promise<RepReceipt>) => void;
+};
+const OpenerContext = createContext<Opener | null>(null);
+const useOpener = () => useContext(OpenerContext)!;
+type PrintNote = { key: string; text: string; ok: boolean } | null;
+function usePrinter(details: Opener["details"]) {
+  const [printing, setPrinting] = useState<string | null>(null);
+  const [note, setNote] = useState<PrintNote>(null);
+  const busy = useRef(false);
+  const print = useCallback(
+    (key: string, load: () => Promise<RepReceipt>) => {
+      if (busy.current) return; // ضغطة تانية وهي بتطبع = بتتجاهل - a second tap while printing is ignored
+      busy.current = true;
+      setPrinting(key);
+      setNote(null);
+      // 🍏 آيفون من غير Bluefy: الإيصال بشرح Bluefy (مفيش طباعة من هنا) - an iPhone without Bluefy: the receipt with the guide
+      const bluefy = needsBluefy();
+      const link = bluefy ? null : connectForPrint();
+      link?.catch(() => {}); // الخطأ بيتعرض تحت - shown below
+      (async () => {
+        try {
+          const r = await load();
+          if (bluefy) return details(r, null);
+          await link;
+          const st = await printReceipt(r);
+          setNote({ key, ok: true, text: `✓ اتطبعت · ${st.seconds} ث` });
+        } catch (e) {
+          if (e instanceof PrintBusyError) return;
+          setNote({ key, ok: false, text: await printErrorText(e) });
+        } finally {
+          busy.current = false;
+          setPrinting(null);
+        }
+      })();
+    },
+    [details],
+  );
+  return { printing, note, print };
+}
+const NoteContext = createContext<{ note: PrintNote; onSettings?: () => void }>({ note: null });
+function PrintNoteLine({ k }: { k: string }) {
+  const { note, onSettings } = useContext(NoteContext);
+  if (note?.key !== k) return null;
+  return (
+    <p role={note.ok ? "status" : "alert"} className={`text-center text-[14px] font-bold ${note.ok ? "text-statusGreen" : "text-statusRed"}`}>
+      {note.text}
+      {!note.ok && onSettings && (
+        <>
+          {" "}
+          <button type="button" onClick={onSettings} className="underline underline-offset-4">
+            الإعدادات
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
 
 // ✏️ تعديل فاتورتي (من غير موافقة، لحد editDays بعد تاريخها) - editing my invoice (no approval, up to editDays after its date)
 const repSender: EditSender = (body) => repFetch("/api/rep/invoice-edits", { json: body, timeoutMs: 45_000 });
@@ -160,13 +226,12 @@ const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; a
     </div>
   );
 
-// فاتورة متسجلة: الضغط بيفتح الأزرار (التفاصيل والطباعة / اطلب تعديل / طلب إلغاء). مفيش تعديل ولا إلغاء من التطبيق
-// A saved invoice: tapping opens its buttons (details + print / request an edit / request a cancel). Never edited here
+// فاتورة متسجلة: الضغط بيفتح الأزرار (📄 التفاصيل / 🖨️ طباعة / تعديل / طلب إلغاء). مفيش إلغاء من التطبيق
+// A saved invoice: tapping opens its buttons (details / print / edit / request a cancel). Never cancelled here
 // onAddTo = «➕ إضافة على الفاتورة» (الأصلية بس؛ السيرفر بيتأكد من مهلة editDays) - the add-on button (originals only; the server checks the editDays window)
-function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
+function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
   inv: RepInvoiceRow;
   showDate?: boolean;
-  onReprint: (r: RepReceipt) => void;
   onChanged: () => void;
   onAddTo?: () => void;
   nested?: boolean; // ➕ إضافة متعرضة تحت فاتورتها - an add-on shown under its invoice
@@ -188,7 +253,11 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
       setBusy(false);
     }
   };
-  const details = () => run(async () => onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(inv.name)}`)).receipt));
+  const opener = useOpener();
+  const receiptOf = async () => (await repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(inv.name)}`)).receipt;
+  const details = () => run(async () => opener.details(await receiptOf(), inv.name));
+  const printKey = `inv:${inv.name}`;
+  const printingThis = opener.printing === printKey;
   const send = () =>
     run(async () => {
       if (mode === "edit") await repFetch("/api/rep/edit-request", { json: { name: inv.name, note } });
@@ -269,9 +338,18 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
-              <button type="button" disabled={busy} onClick={details} className="h-11 rounded-xl bg-brandOrange text-[14px] font-extrabold text-black disabled:opacity-50">
-                {busy ? "…" : "🧾 التفاصيل والطباعة"}
+            // 2×2 عشان تكفي على 360px - 2×2 so it fits on 360px
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={busy} onClick={details} className="h-11 rounded-xl bg-brandOrange text-[15px] font-extrabold text-black disabled:opacity-50">
+                {busy ? "…" : "📄 التفاصيل"}
+              </button>
+              <button
+                type="button"
+                disabled={opener.printing !== null}
+                onClick={() => opener.print(printKey, receiptOf)}
+                className="h-11 rounded-xl bg-brandBlue text-[15px] font-extrabold text-white disabled:opacity-50"
+              >
+                {printingThis ? "بيطبع…" : "🖨️ طباعة"}
               </button>
               {/* بعد مهلة التعديل: طلب للإدارة زي الأول - after the edit window: a request to the office as before */}
               <button
@@ -291,9 +369,9 @@ function SavedRow({ inv, showDate, onReprint, onChanged, onAddTo, nested }: {
               >
                 طلب إلغاء
               </button>
-
             </div>
           )}
+          <PrintNoteLine k={printKey} />
           {error && <p className="text-center text-[14px] font-bold text-statusRed">{error}</p>}
         </div>
       )}
@@ -345,21 +423,23 @@ function PendingRow({
   );
 }
 
-// 💵 التحصيلات النهارده (لوحدها، برّه إجماليات الفواتير): الوقت والعميل والمبلغ والطريقة والحالة، والضغط = الإيصال + طباعة تاني
-// Today's collections (apart from the invoice totals): time, customer, amount, method and state; a tap = the receipt + reprint
+// 💵 التحصيلات النهارده (لوحدها، برّه إجماليات الفواتير): الوقت والعميل والمبلغ وكل طريقة بمبلغها والحالة، و📄 التفاصيل / 🖨️ طباعة
+// Today's collections (apart from the invoice totals): time, customer, amount, every method with its amount, state; details / print
 type CollectionsToday = { available: boolean; collections: RepCollectionRow[]; totals: { count: number; amount: number; posted: number; pending: number } };
-function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; refreshKey: number; onReprint: (r: RepReceipt) => void }) {
+function TodayCollections({ repId, refreshKey }: { repId: string; refreshKey: number }) {
+  const opener = useOpener();
   const { data, error, load } = useSaved<CollectionsToday>(`${LIST_KEY}${repId}:collections:${nowCairo()}`, "/api/rep/collection");
   useEffect(() => {
     if (refreshKey > 0) load();
   }, [refreshKey, load]);
   const [busy, setBusy] = useState<number | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  const receiptOf = async (id: number) => (await repFetch<{ receipt: RepReceipt }>(`/api/rep/collection?id=${id}`)).receipt;
   const open = async (id: number) => {
     setBusy(id);
     setRowError(null);
     try {
-      onReprint((await repFetch<{ receipt: RepReceipt }>(`/api/rep/collection?id=${id}`)).receipt);
+      opener.details(await receiptOf(id), null);
     } catch (e) {
       setRowError(e instanceof Error ? e.message : "حصلت مشكلة");
     } finally {
@@ -381,7 +461,7 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
       {error && !data && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
       {data && list.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">لسه مفيش تحصيلات النهارده</p>}
       {list.map((c) => (
-        <button key={c.id} type="button" disabled={busy !== null} onClick={() => open(c.id)} className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start disabled:opacity-60">
+        <div key={c.id} className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start">
           <span className="flex items-center gap-2">
             <span dir="ltr" className="font-numbers text-[14px] font-bold text-gray-400">{c.time}</span>
             <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
@@ -408,8 +488,21 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
               </span>
             ))}
           </span>
-          {busy === c.id && <span className="text-[13px] text-gray-400">بيجيب الإيصال…</span>}
-        </button>
+          <span className="mt-1 grid grid-cols-2 gap-2">
+            <button type="button" disabled={busy !== null} onClick={() => open(c.id)} className="h-11 rounded-xl bg-brandOrange text-[15px] font-extrabold text-black disabled:opacity-50">
+              {busy === c.id ? "…" : "📄 التفاصيل"}
+            </button>
+            <button
+              type="button"
+              disabled={opener.printing !== null || c.amount <= 0}
+              onClick={() => opener.print(`col:${c.id}`, () => receiptOf(c.id))}
+              className="h-11 rounded-xl bg-brandBlue text-[15px] font-extrabold text-white disabled:opacity-50"
+            >
+              {opener.printing === `col:${c.id}` ? "بيطبع…" : "🖨️ طباعة"}
+            </button>
+          </span>
+          <PrintNoteLine k={`col:${c.id}`} />
+        </div>
       ))}
       {rowError && <p className="text-center text-[14px] font-bold text-statusRed">{rowError}</p>}
     </section>
@@ -417,9 +510,8 @@ function TodayCollections({ repId, refreshKey, onReprint }: { repId: string; ref
 }
 
 // 📋 فواتير النهارده: كل إضافة تحت فاتورتها الأصلية وإجماليهم مع بعض - each add-on under its original, with their combined total
-function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
+function TodayRows({ invoices, onChanged, onAddTo }: {
   invoices: RepInvoiceRow[];
-  onReprint: (r: RepReceipt) => void;
   onChanged: () => void;
   onAddTo?: (inv: RepInvoiceRow) => void;
 }) {
@@ -432,7 +524,7 @@ function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
       {top.map((inv) => {
         const extra = (addonsOf.get(inv.name) ?? []).slice().sort((a, b) => a.time.localeCompare(b.time));
         const canAdd = !!onAddTo && !inv.cancelled && !inv.addOnOf && inv.cancelStatus !== "approved";
-        const row = <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={onChanged} onAddTo={canAdd ? () => onAddTo!(inv) : undefined} />;
+        const row = <SavedRow key={inv.name} inv={inv} onChanged={onChanged} onAddTo={canAdd ? () => onAddTo!(inv) : undefined} />;
         if (!extra.length) return row;
         const live = [inv, ...extra].filter((i) => !i.cancelled);
         const sum = (pick: (i: RepInvoiceRow) => number) => Math.round(live.reduce((s, i) => s + pick(i), 0) * 100) / 100;
@@ -441,7 +533,7 @@ function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
             {row}
             <div className="flex flex-col gap-1.5 ps-4">
               {extra.map((a) => (
-                <SavedRow key={a.name} inv={a} nested onReprint={onReprint} onChanged={onChanged} />
+                <SavedRow key={a.name} inv={a} nested onChanged={onChanged} />
               ))}
             </div>
             <p className="flex items-baseline gap-2 px-3 pb-1 text-[14px] text-gray-300">
@@ -465,7 +557,7 @@ function TodayRows({ invoices, onReprint, onChanged, onAddTo }: {
 }
 
 // 📅 فواتير الشهر: إجماليات الشهر فوق، وكل يوم بعنوانه وإجماليه - this month: month totals on top, each day with its total
-function MonthInvoices({ repId, onBack, onReprint, onAddTo }: { repId: string; onBack: () => void; onReprint: (r: RepReceipt) => void; onAddTo?: (inv: RepInvoiceRow) => void }) {
+function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () => void; onAddTo?: (inv: RepInvoiceRow) => void }) {
   const month = nowCairo().slice(0, 7);
   const { data, error, loading, load } = useSaved<RepMonthInvoices>(`${LIST_KEY}${repId}:month:${month}`, `/api/rep/invoices?month=${month}`);
   const days = useMemo(() => {
@@ -499,7 +591,7 @@ function MonthInvoices({ repId, onBack, onReprint, onAddTo }: { repId: string; o
               <b className="font-numbers text-[17px] text-brandOrange">{money(Math.round(live.reduce((s, i) => s + i.total, 0) * 100) / 100)}</b>
             </div>
             {list.map((inv) => (
-              <SavedRow key={inv.name} inv={inv} onReprint={onReprint} onChanged={load} onAddTo={onAddTo && !inv.cancelled && !inv.addOnOf ? () => onAddTo(inv) : undefined} />
+              <SavedRow key={inv.name} inv={inv} onChanged={load} onAddTo={onAddTo && !inv.cancelled && !inv.addOnOf ? () => onAddTo(inv) : undefined} />
             ))}
           </section>
         );
@@ -509,12 +601,14 @@ function MonthInvoices({ repId, onBack, onReprint, onAddTo }: { repId: string; o
 }
 
 export default function MyInvoices({
-  options, queue, onReprint, onSend, onEdit, onDelete, refreshKey, onAddTo,
+  options, queue, onReprint, onDetails, onSettings, onSend, onEdit, onDelete, refreshKey, onAddTo,
 }: {
+  onDetails: (r: RepReceipt, invoice: string | null) => void; // 📄 على الشاشة بس - on screen only
+  onSettings?: () => void;
   onAddTo?: (inv: RepInvoiceRow) => void; // ➕ إضافة على فاتورة من النهارده - an add-on to one of today's invoices
   options: RepOptions | null;
   queue: QueuedInvoice[];
-  onReprint: (r: RepReceipt) => void;
+  onReprint: (r: RepReceipt) => void; // 🖨️ المؤقتة (من الموبايل) - the temporary one (from the phone)
   onSend: (uuid?: string) => void;
   onEdit: (q: QueuedInvoice) => void;
   onDelete: (q: QueuedInvoice) => void;
@@ -528,8 +622,16 @@ export default function MyInvoices({
   }, [refreshKey, load]);
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
   const packetsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
+  const { printing, note, print } = usePrinter(onDetails);
+  const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
+  const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
+  const wrap = (body: React.ReactNode) => (
+    <OpenerContext.Provider value={opener}>
+      <NoteContext.Provider value={notes}>{body}</NoteContext.Provider>
+    </OpenerContext.Provider>
+  );
 
-  if (view === "month") return <MonthInvoices repId={repId} onBack={() => setView("today")} onReprint={onReprint} onAddTo={onAddTo} />;
+  if (view === "month") return wrap(<MonthInvoices repId={repId} onBack={() => setView("today")} onAddTo={onAddTo} />);
 
   // الإجماليات بالمستنية كمان (لسه مش في ERPNext) - totals include the waiting ones too (not in ERPNext yet)
   const todayQueue = queue.filter((q) => cairoDate(q.createdAt) === nowCairo());
@@ -544,7 +646,7 @@ export default function MyInvoices({
     : null;
   const pending = [...queue].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  return (
+  return wrap(
     <div className="flex flex-col gap-3">
       {totals && <Totals t={totals} />}
       <div className="flex items-center gap-2">
@@ -563,11 +665,11 @@ export default function MyInvoices({
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
       {/* Checks today's queue only: an unsent invoice from an earlier day must not hide the message */}
       {data?.invoices.length === 0 && todayQueue.length === 0 && <p className="py-8 text-center text-gray-400">لسه مفيش فواتير النهارده</p>}
-      {data && <TodayRows invoices={data.invoices} onReprint={onReprint} onChanged={load} onAddTo={onAddTo} />}
+      {data && <TodayRows invoices={data.invoices} onChanged={load} onAddTo={onAddTo} />}
       <button type="button" onClick={() => setView("month")} className="h-14 rounded-2xl border border-brandOrange/60 bg-brandOrange/10 text-[18px] font-extrabold text-brandOrange">
         📅 فواتير الشهر
       </button>
-      <TodayCollections repId={repId} refreshKey={refreshKey} onReprint={onReprint} />
-    </div>
+      <TodayCollections repId={repId} refreshKey={refreshKey} />
+    </div>,
   );
 }

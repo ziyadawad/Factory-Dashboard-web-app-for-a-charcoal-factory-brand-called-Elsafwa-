@@ -1063,17 +1063,24 @@ export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper(
 // Print from one tap: when not connected, the saved printer is tried for a moment; if it doesn't answer the chooser opens
 // first. The wait is short because the browser only allows the chooser for a few seconds after the tap
 export async function printReceiptAsking(r: RepReceipt): Promise<PrintStats> {
-  const saved = loadPrinter();
-  if (saved?.kind !== "usb" && !(link?.kind === "bluetooth" && link.server.connected)) {
-    await requireBluetooth();
-    if (saved) await Promise.race([ensureLink().catch(() => {}), sleep(2500)]);
-    if (!linkAlive()) {
-      await pickPrinter("bluetooth").catch((error) => {
-        if (!linkAlive()) throw error; // المحفوظة ردت والقايمة مفتوحة - the saved one answered while the chooser was open
-      });
-    }
-  }
+  await connectForPrint();
   return printReceipt(r);
+}
+
+// 🔌 الطابعة جاهزة للطباعة: المحفوظة (لو بترد) وإلا قايمة البلوتوث. لازم تبدأ من الضغطة نفسها (المتصفح بيسمح بالقايمة جوه
+// الضغطة بس) — زرار «🖨️ طباعة» بيبدأها مع تحميل الإيصال في نفس الوقت
+// The printer ready to print: the saved one (if it answers), else the Bluetooth chooser. Must start from the tap itself
+// (the browser allows the chooser only inside a tap) — the «🖨️ طباعة» button starts it while the receipt loads
+export async function connectForPrint(): Promise<void> {
+  const saved = loadPrinter();
+  if (saved?.kind === "usb" || (link?.kind === "bluetooth" && link.server.connected)) return;
+  await requireBluetooth();
+  if (saved) await Promise.race([ensureLink().catch(() => {}), sleep(2500)]);
+  if (!linkAlive()) {
+    await pickPrinter("bluetooth").catch((error) => {
+      if (!linkAlive()) throw error; // المحفوظة ردت والقايمة مفتوحة - the saved one answered while the chooser was open
+    });
+  }
 }
 
 // المعاينة على الشاشة (QR صورة) - the on-screen preview (the QR as an image)
