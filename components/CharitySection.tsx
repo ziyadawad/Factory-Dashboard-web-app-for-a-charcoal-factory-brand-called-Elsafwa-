@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ArrowUpRight, CalendarDays, HandHeart, Vault, Wallet, type LucideIcon } from "lucide-react";
 import { Charity, CharityFund, CharityOperation } from "@/lib/types";
 import { DATE_LOCALE, formatNumber, toEnglishDigits } from "@/lib/format";
@@ -103,6 +104,21 @@ function FundCard({ fund, onOpen }: { fund: CharityFund; onOpen?: () => void }) 
   const sizes = dashboardConfig.sizes.charityPage;
   const page3 = dashboardConfig.sizes.page3;
   const negative = fund.balance < 0;
+  // شباك قصير: لو مفيش مكان ولا لسطر عملية كامل، "آخر العمليات" بتستخبى بدل ما تبان مقصوصة (الكل بيتفتح بالضغط)
+  // A short window: with no room for even one whole operation row, "آخر العمليات" hides instead of showing cut (all open on click)
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const [noRoom, setNoRoom] = useState(false);
+  useEffect(() => {
+    if (!listEl) return;
+    const measure = () => {
+      const first = listEl.firstElementChild as HTMLElement | null;
+      setNoRoom(!!first && listEl.clientHeight + 1 < first.offsetHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(listEl);
+    return () => observer.disconnect();
+  }, [listEl]);
 
   return (
     <div
@@ -154,7 +170,7 @@ function FundCard({ fund, onOpen }: { fund: CharityFund; onOpen?: () => void }) 
       </div>
 
       {/* آخر عمليات صرف/إيداع (من غير الرصيد الافتتاحي) بتاخد باقي الكارت - the last صرف / إيداع fill the rest */}
-      <div className="flex-1 min-h-0 flex flex-col gap-1">
+      <div className={`flex-1 min-h-0 flex flex-col gap-1 ${noRoom ? "invisible" : ""}`}>
         <p className="text-gray-400 font-semibold text-sm shrink-0">آخر العمليات</p>
         {fund.recent.length === 0 ? (
           <div
@@ -164,7 +180,8 @@ function FundCard({ fund, onOpen }: { fund: CharityFund; onOpen?: () => void }) 
             لا توجد عمليات
           </div>
         ) : (
-          <div className="min-h-0 flex flex-col gap-1 overflow-hidden">
+          // السطور اللي مش واخدة مكان كامل بتلف لعمود تاني مستخبي: مفيش سطر مقصوص نصه - rows without full room wrap into a hidden column: no half-cut row
+          <div ref={setListEl} className="flex-1 min-h-0 flex flex-col flex-wrap content-start gap-1 overflow-hidden [&>*]:w-full">
             {fund.recent.map((op) => (
               <OperationRow key={op.id} op={op} />
             ))}

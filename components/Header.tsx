@@ -331,7 +331,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           </p>
         </div>
         {/* 👤 المستخدم الداخل + خروج - the signed-in user + sign out */}
-        <span className="hdr-user"><UserChip /></span>
+        <span className="hdr-user"><UserChip showProfile={page?.id === "audit"} /></span>
       </div>
 
       {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص

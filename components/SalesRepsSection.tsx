@@ -40,23 +40,40 @@ const CARD_SIZES: Sizes[] = [NORMAL, { ...NORMAL, ...COMPACT }, { ...NORMAL, ...
 // On laptops (narrower than SAME_SIZE_BELOW) all 4 cards share one step; on the TV each card is on its own (a badge on one card never shrinks another's big number)
 const SAME_SIZE_BELOW = 1600;
 const allCardsFit = (grid: HTMLElement) => window.innerWidth >= SAME_SIZE_BELOW || (Array.from(grid.children) as HTMLElement[]).every(cardFits);
+// صفوف الشبكة على قد المحتوى على الأقل (minmax(min-content, 1fr)): عمر الكارت ما بيتعصر فوق بعضه. فالمقاس "بيكفي" لما طول
+// المحتوى الطبيعي ≤ المساحة اللي الصف واخدها فعلا من الشاشة (لو آخر درجة ومكفتش: الشبكة بتسكرول شوية بدل ما حاجة تركب على حاجة)
+// Grid rows are at least as tall as their content (minmax(min-content, 1fr)): a card is never squeezed into itself. So a
+// step "fits" when the natural content height ≤ the room the row really gets on screen (if the last step still doesn't
+// fit, the grid scrolls a little instead of anything overlapping)
+function naturalHeight(card: HTMLElement): number {
+  const cs = getComputedStyle(card);
+  // غلاف display: contents مالوش طول: ولاده هم اللي بيتحسبوا - a display: contents wrapper has no box: its children count
+  const kids = (Array.from(card.children) as HTMLElement[]).flatMap((kid) => (getComputedStyle(kid).display === "contents" ? (Array.from(kid.children) as HTMLElement[]) : [kid]));
+  const gap = parseFloat(cs.rowGap) || 0;
+  const body = kids.reduce((sum, kid) => {
+    if (kid.dataset.fitMiddle === undefined) return sum + kid.offsetHeight;
+    const parts = Array.from(kid.children) as HTMLElement[];
+    return sum + (kid.dataset.fitMiddle === "column" ? parts.reduce((s, c) => s + c.offsetHeight + 8, 0) : Math.max(0, ...parts.map((c) => c.offsetHeight)));
+  }, 0);
+  return body + gap * Math.max(0, kids.length - 1) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+}
 function cardFits(card: HTMLElement): boolean {
-  if (card.scrollHeight > card.clientHeight + 1) return false;
+  const grid = card.parentElement;
+  if (grid && naturalHeight(card) > (grid.clientHeight - (parseFloat(getComputedStyle(grid).rowGap) || 0)) / 2 + 1) return false;
   const middle = card.querySelector<HTMLElement>("[data-fit-middle]");
-  if (middle) {
-    const kids = Array.from(middle.children) as HTMLElement[];
-    const need = middle.dataset.fitMiddle === "column" ? kids.reduce((s, c) => s + c.offsetHeight + 8, 0) : Math.max(0, ...kids.map((c) => c.offsetHeight));
-    if (need > middle.clientHeight + 1 || !noSideOverflow(middle)) return false;
-  }
+  if (middle && !noSideOverflow(middle)) return false;
   return Array.from(card.querySelectorAll("[data-fit-line], [data-fit-line] > *")).every(noSideOverflow);
 }
 
 // دايرة نسبة التارجت (نفس شكل دونت الحضور): برتقاني تحت التارجت، أخضر ولامع لو وصل، والنسبة الحقيقية في النص
 // Target ring (same style as the attendance donut): orange below target, glowing green at 100%+, the real % in the middle
-function TargetRing({ percent, reached, sizes }: { percent: number; reached: boolean; sizes: Sizes }) {
-  const size = sizes.donutSize;
+// size: الدايرة بتكبر مع الكارت (المساحة الفاضية في صف النص)، والسُمك والنسبة بنفس النسبة - the ring grows with the card
+// (the free height of the middle row); thickness and the % scale with it
+function TargetRing({ percent, reached, sizes, size: grown }: { percent: number; reached: boolean; sizes: Sizes; size?: number }) {
+  const size = Math.max(sizes.donutSize, Math.round(grown ?? 0));
+  const k = size / sizes.donutSize;
   const outerRadius = size / 2 - 2;
-  const innerRadius = outerRadius - sizes.donutThickness;
+  const innerRadius = outerRadius - sizes.donutThickness * k;
   const filled = Math.min(100, Math.max(0, percent));
   const color = reached ? "#22C55E" : "#FF7A00";
   const chartData = [
@@ -65,6 +82,7 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
   ].filter((part) => part.value > 0);
   return (
     <div
+      data-ring
       className="relative shrink-0"
       style={{
         width: size,
@@ -95,11 +113,11 @@ function TargetRing({ percent, reached, sizes }: { percent: number; reached: boo
         <Percent
           value={percent}
           className={`font-extrabold leading-tight ${reached ? "text-statusGreen" : "text-brandOrange"}`}
-          style={{ fontSize: sizes.donutPercentFontSize }}
+          style={{ fontSize: Math.round(sizes.donutPercentFontSize * k) }}
         />
         {/* أصغر دايرة: النسبة بس - the smallest ring: the % only */}
         {sizes.donutLabelFontSize > 0 && (
-          <span className="text-gray-400 whitespace-nowrap leading-tight" style={{ fontSize: sizes.donutLabelFontSize }}>
+          <span className="text-gray-400 whitespace-nowrap leading-tight" style={{ fontSize: Math.round(sizes.donutLabelFontSize * k) }}>
             من التارجت
           </span>
         )}
@@ -198,7 +216,7 @@ const REP_META = new Map(
 
 // كارت مندوب - one rep's card
 // 🚚 "حمّل العربية" + شارة حمرا بعدد طلبات المندوب المستنية - the load button + a red badge with his pending requests
-function VanLoadButton({ count, onClick, size }: { count: number; onClick: () => void; size: number }) {
+function VanLoadButton({ count, onClick, size, short }: { count: number; onClick: () => void; size: number; short?: boolean }) {
   return (
     <button
       type="button"
@@ -213,7 +231,7 @@ function VanLoadButton({ count, onClick, size }: { count: number; onClick: () =>
       title={count > 0 ? `${count} طلب تحميل مستني المراجعة` : "🚚 حمّل العربية — تحميل / تفريغ عربية المندوب"}
       aria-label="حمّل العربية"
     >
-      🚚 حمّل العربية
+      🚚 <span className={short ? "sr-only" : ""}>حمّل العربية</span>
       {count > 0 && (
         <span dir="ltr" className="absolute -top-2 -end-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[13px] font-extrabold leading-none text-white ring-2 ring-card">
           {count > 9 ? "9+" : count}
@@ -274,17 +292,45 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= 2;
+  // أصغر درجة (لابتوب قصير): الشارات أيقونة + رقم (الاسم كامل في التلميح) عشان سطر الشارات ميبقاش سطرين، ومسافة الكارت أقل
+  // The smallest step (short laptop): badges as icon + number (full text in the tooltip) so the badge row stays one line; tighter padding
+  const mini = level >= CARD_SIZES.length - 1;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
   const pill = "shrink-0 flex items-center gap-1.5 rounded-full border px-3 font-semibold leading-[1.75]";
   const commission = commissionOf(rep.monthPackets, month);
+  // ⭕ الدايرة بتكبر مع الكارت (لحد 130 بكسل) في المساحة الفاضية بس (طول صف النص، والعرض اللي رقم الشهر مش محتاجه)، وبعد ما
+  // درجة المقاس تستقر: وقت اختيار الدرجة بتبقى بمقاسها العادي، فعمرها ما تخلّي الكارت ينزل درجة. ولو الشبكة بتسكرول: مقاسها العادي
+  // ⭕ The ring grows with the card (up to 130 px) into free room only (the middle row's height, and the width the month
+  // number doesn't need), after the size step settles: while the step is chosen it is at its normal size, so it never
+  // pushes the card down a step. When the grid scrolls: its normal size
+  const [middleEl, setMiddleEl] = useState<HTMLDivElement | null>(null);
+  const [ring, setRing] = useState<{ level: number; size?: number }>({ level: -1 });
+  useEffect(() => {
+    if (!middleEl) return;
+    const measure = () => {
+      const grid = middleEl.closest<HTMLElement>("[data-rep-grid]");
+      const ringEl = middleEl.querySelector<HTMLElement>("[data-ring]");
+      const text = middleEl.firstElementChild as HTMLElement | null;
+      if (!ringEl || !text || (grid && grid.scrollHeight > grid.clientHeight + 1)) return setRing({ level });
+      const need = Math.max(0, ...(Array.from(text.children) as HTMLElement[]).map((c) => c.scrollWidth));
+      const byWidth = ringEl.offsetWidth + text.clientWidth - need - 8;
+      const size = Math.min(130, middleEl.clientHeight - 4, byWidth);
+      setRing({ level, size: size >= Math.max(96, sizes.donutSize + 4) ? Math.floor(size) : undefined });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(middleEl);
+    return () => observer.disconnect();
+  }, [middleEl, level, sizes.donutSize]);
+  const ringSize = ring.level === level ? ring.size : undefined;
 
   return (
     // الضغط على الكارت (أو الاسم أو العربية) يفتح التفاصيل - clicking the card (name / van included) opens the details
     <div
       ref={cardRef}
       onClick={onOpen}
-      className={`cursor-pointer bg-card border rounded-2xl p-4 h-full min-h-0 flex flex-col overflow-hidden ${
+      className={`cursor-pointer bg-card border rounded-2xl ${mini ? "px-3 py-2" : "p-4"} h-full min-h-0 flex flex-col overflow-hidden ${
         reached ? "border-statusGreen/60 shadow-[0_0_22px_rgba(34,197,94,0.25)]" : "border-cardBorder"
       }`}
       style={{ gap: sizes.cardGap }}
@@ -309,7 +355,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             style={{ fontSize: sizes.vanFontSize }}
             title="خصومات الشهر على فواتير المندوب"
           >
-            🏷️ خصومات <Num value={Math.round(rep.monthDiscount ?? 0)} className="font-bold" /> ج.م
+            🏷️ {!mini && "خصومات "}<Num value={Math.round(rep.monthDiscount ?? 0)} className="font-bold" />{!mini && " ج.م"}
           </span>
         )}
         {rep.isTop && (
@@ -323,13 +369,14 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
           <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small} />
-          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} />}
+          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} short={mini} />}
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
               style={{ fontSize: sizes.vanFontSize + 1 }}
+              title="وصل للتارجت"
             >
-              ✅ وصل للتارجت
+              ✅{!mini && " وصل للتارجت"}
             </span>
           )}
           {offline && <OfflineBadge />}
@@ -354,7 +401,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
       ) : (
         <>
           {/* مبيعات الشهر ودايرة التارجت وآخر يوم بيع - month packets, target ring and the last selling day */}
-          <div data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${small ? "gap-3" : "gap-4"}`}>
+          <div ref={setMiddleEl} data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${small ? "gap-3" : "gap-4"}`}>
             <div data-fit-line className="flex-1 min-w-0">
               <p className="text-gray-400 font-semibold leading-[1.5] whitespace-nowrap" style={{ fontSize: sizes.labelFontSize }}>
                 مبيعات الشهر
@@ -370,7 +417,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
                 </span>
               </p>
             </div>
-            <TargetRing percent={percent} reached={reached} sizes={sizes} />
+            <TargetRing percent={percent} reached={reached} sizes={sizes} size={ringSize} />
             {/* آخر يوم بيع وتحته المديونية برّه - the last selling day, with the outstanding debt under it */}
             <div className="shrink-0 flex flex-col" style={{ gap: sizes.debtBoxGap }}>
               <div
@@ -424,11 +471,15 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             </div>
           </div>
 
-          <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
-          {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
-          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
-          {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
-          {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
+          {/* أصغر درجة: العمولة والخزنة والتحصيلات بيلفّوا (اللي ياخد جنب اللي قبله في نفس السطر)، بنفس الترتيب
+              The smallest step: commission, cash box and collections wrap (one sits beside the previous when it fits), same order */}
+          <div className={mini ? "shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" : "contents"} style={mini ? { rowGap: sizes.cardGap } : undefined}>
+            <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+            {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
+            {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} />}
+            {/* 💵 التحصيلات: الشهر · النهارده + تفاصيل - collections: month · today + details */}
+            {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
+          </div>
 
           {/* المنتجات: صف العادي بالباكت وتحته صف الكراتين بعددها - per product: regular row (packets), then cartons (count) */}
           <div className={`shrink-0 flex flex-col ${small ? "gap-1" : "gap-1.5"}`}>
@@ -521,8 +572,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
   const { ref: stripRef, level: strip } = useFitLevel(
     7,
-    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}`,
-    noSideOverflow
+    `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}|${addons.data?.available}|${collections.data?.available}|${Math.round(collections.data?.total.month ?? 0)}`,
+    (el) => noSideOverflow(el) && el.offsetHeight <= sizes.summaryHeight + 1
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
     CARD_SIZES.length,
@@ -554,8 +605,9 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const stripNumber = sizes.summaryNumberFontSize * (strip >= 6 ? 0.65 : strip >= 4 ? 0.8 : 1);
 
   return (
-    <div className={`h-full min-h-0 flex flex-col gap-4 transition-opacity duration-300 ${stale ? "opacity-50" : ""}`}>
-      <SummaryStrip height={sizes.summaryHeight} fitRef={stripRef} gapClass={strip >= 5 ? "gap-3" : strip >= 2 ? "gap-4" : "gap-6"}>
+    // شباك قصير (≤ 700 بكسل طول): الشريط والمسافات أصغر شوية - a short window (≤ 700 px tall): a slightly lower strip and gaps
+    <div className={`h-full min-h-0 flex flex-col gap-4 [@media(max-height:700px)]:gap-3 transition-opacity duration-300 ${stale ? "opacity-50" : ""}`}>
+      <SummaryStrip height={sizes.summaryHeight} shortClass="[@media(max-height:700px)]:!h-[52px]" fitRef={stripRef} gapClass={strip >= 5 ? "gap-x-3 gap-y-1" : strip >= 2 ? "gap-4" : "gap-6"} wrap={strip >= 6}>
         <div className={`p-2 rounded-xl bg-brandOrange/15 text-brandOrange ${strip >= 6 ? "hidden" : ""}`}>
           <Truck size={26} />
         </div>
@@ -627,7 +679,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       </SummaryStrip>
 
       {/* 4 كروت 2×2 - 4 equal cards */}
-      <div ref={setGrid} className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
+      <div ref={setGrid} data-rep-grid className="flex-1 min-h-0 grid grid-cols-2 gap-4 [@media(max-height:700px)]:gap-3 overflow-y-auto overflow-x-hidden" style={{ gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}>
         {data.reps.map((rep) => (
           <RepCard
             key={rep.name}

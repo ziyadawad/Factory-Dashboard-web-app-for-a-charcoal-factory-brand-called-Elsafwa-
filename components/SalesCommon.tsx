@@ -64,12 +64,13 @@ export function ProductChips({ products, fontSize, accent, center = false }: {
 }
 
 // الشريط اللي فوق الصفحة - the strip at the top of a page
-export function SummaryStrip({ height, children, fitRef, gapClass = "gap-6" }: { height: number; children: ReactNode; fitRef?: (el: HTMLElement | null) => void; gapClass?: string }) {
+// wrap: آخر درجة ولسه مش واخد في سطر: بينزل سطر تاني بدل ما حاجة تتقص - wrap: the last step and still too wide: a 2nd line, nothing cut
+export function SummaryStrip({ height, children, fitRef, gapClass = "gap-6", wrap = false, shortClass = "" }: { height: number; children: ReactNode; fitRef?: (el: HTMLElement | null) => void; gapClass?: string; wrap?: boolean; shortClass?: string }) {
   return (
     <div
       ref={fitRef}
-      className={`shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center ${gapClass} overflow-hidden`}
-      style={{ height }}
+      className={`shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center ${gapClass} ${wrap ? "flex-wrap py-2" : `overflow-hidden ${shortClass}`}`}
+      style={wrap ? { minHeight: height } : { height }}
     >
       {children}
     </div>

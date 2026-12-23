@@ -1,12 +1,14 @@
 "use client";
 
-// 👤 المستخدم الداخل في الهيدر + 🚪 خروج. الأدمن: صورته + "Administrator" + اسمه (لو الصورة مش موجودة: أفاتار عادي)
-// The signed-in user in the header + sign out. The admin: photo + "Administrator" + name (missing photo: a neutral avatar)
+// 👤 المستخدم الداخل في الهيدر + 🚪 خروج. شارة الأدمن (صورته + "Administrator" + اسمه) في صفحة سجل العمليات بس
+// (showProfile)، وباقي الصفحات: الاسم الصغير + خروج زي أي مستخدم
+// The signed-in user in the header + sign out. The admin badge (photo + "Administrator" + name) only on the operations-log
+// page (showProfile); every other page: the small name + sign out like any user
 import { useEffect, useRef, useState } from "react";
 import { LogOut, UserRound } from "lucide-react";
 import { useShareScope, useViewer } from "@/lib/share-context";
 
-export default function UserChip({ compact = false }: { compact?: boolean }) {
+export default function UserChip({ compact = false, showProfile = false }: { compact?: boolean; showProfile?: boolean }) {
   const viewer = useViewer();
   const share = useShareScope();
   const [photoOk, setPhotoOk] = useState(true);
@@ -28,7 +30,7 @@ export default function UserChip({ compact = false }: { compact?: boolean }) {
       window.location.href = "/login";
     }
   };
-  const profile = viewer.profile;
+  const profile = showProfile ? viewer.profile : null;
   return (
     <div className="flex items-center gap-1.5 shrink-0 rounded-xl border border-cardBorder bg-background/60 ps-1.5 pe-1 py-1" dir="rtl">
       {profile ? (

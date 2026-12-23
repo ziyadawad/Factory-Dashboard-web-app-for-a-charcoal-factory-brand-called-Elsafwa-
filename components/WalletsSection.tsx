@@ -272,7 +272,8 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
       </SummaryStrip>
 
       {/* 8 كروت 4×2 - eight equal cards, 4 per row */}
-      <div ref={ref} className="flex-1 min-h-0 grid grid-cols-4 grid-rows-2 gap-4">
+      {/* الصف عمره ما يصغر عن محتواه (مفيش سطر يتقص)، ولو الشباك قصير قوي الكروت بتسكرول شوية - a row never shrinks below its content (nothing cut); in a very short window the cards scroll a little */}
+      <div ref={ref} className="flex-1 min-h-0 grid grid-cols-4 gap-4 overflow-y-auto overflow-x-hidden" style={{ gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}>
         {data.list.map((card) => (
           <WalletCardView
             key={card.name}
