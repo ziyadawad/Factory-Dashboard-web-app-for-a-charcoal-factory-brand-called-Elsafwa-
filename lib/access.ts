@@ -122,7 +122,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
 const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
 // صفحة الأدمن بس - the admin page only
-const ADMIN_APIS = ["/api/audit/*"];
+const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete"];
 
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money

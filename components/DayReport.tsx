@@ -9,7 +9,7 @@
 // over more pages (cut between rows). Read only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { DayReport as Report, DayReportInvoice } from "@/lib/day-report-types";
+import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 
 const W = 794; // A4 بـ 96dpi - A4 at 96 dpi
@@ -37,40 +37,60 @@ const ltr = (text: string) => `\u2066${text}\u2069`;
 const n = (v: number) => (v < 0 ? ltr(formatNumber(Math.round(v * 100) / 100)) : formatNumber(Math.round(v * 100) / 100));
 const dmy = (date: string) => date.split("-").reverse().join("-");
 const weekday = (date: string) => WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()];
-const time12 = (t: string) => (t ? formatTime12(t, true) : "—");
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim();
 export const reportFileName = (r: Pick<Report, "rep" | "date">) => safeName(`تقرير-${r.rep.name}-${r.date}`);
 
 // ===== الصفحة نفسها (ستايل inline عشان الصورة تطلع زي المعاينة) - the page itself (inline styles so the capture matches) =====
+// بالترتيب: الهيدر ← 💰 الفلوس ← 📦 الباكتات والجرد ← 👥 العملاء - in order: header → money → packets & count → customers
 function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement> }) {
   const f = (px: number) => `${Math.round(px * density * 10) / 10}px`;
-  const cellPad = `${f(2.5)} ${f(5)}`;
-  const th: React.CSSProperties = { background: C.head, color: "#fff", fontWeight: 800, fontSize: f(11.5), padding: cellPad, textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.head}` };
-  const td: React.CSSProperties = { fontSize: f(12), padding: cellPad, textAlign: "center", borderBottom: `1px solid ${C.line}`, verticalAlign: "middle", lineHeight: 1.35 };
+  const cellPad = `${f(3)} ${f(5)}`;
+  const th: React.CSSProperties = { background: C.head, color: "#fff", fontWeight: 800, fontSize: f(12), padding: cellPad, textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.head}` };
+  const td: React.CSSProperties = { fontSize: f(12.5), padding: cellPad, textAlign: "center", borderBottom: `1px solid ${C.line}`, verticalAlign: "middle", lineHeight: 1.35 };
   const tdStart: React.CSSProperties = { ...td, textAlign: "start" };
   const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", tableLayout: "auto" };
+  const totalRow: React.CSSProperties = { background: "#fdf0e4" };
   const section = (title: string, extra?: React.ReactNode) => (
-    <div style={{ display: "flex", alignItems: "baseline", gap: f(8), margin: `${f(9)} 0 ${f(4)}`, borderBottom: `2px solid ${C.orange}`, paddingBottom: f(2) }}>
-      <span style={{ fontSize: f(14.5), fontWeight: 900, color: C.text }}>{title}</span>
-      {extra && <span style={{ fontSize: f(11.5), color: C.muted, fontWeight: 600 }}>{extra}</span>}
+    <div style={{ display: "flex", alignItems: "baseline", gap: f(8), margin: `${f(12)} 0 ${f(5)}`, borderBottom: `2px solid ${C.orange}`, paddingBottom: f(2) }}>
+      <span style={{ fontSize: f(16), fontWeight: 900, color: C.text }}>{title}</span>
+      {extra && <span style={{ fontSize: f(12), color: C.muted, fontWeight: 700 }}>{extra}</span>}
     </div>
   );
-  const s = r.summary;
-  const factory = r.rep.factory;
-  const boxes: [string, string, string?, string?][] = [
-    ["الباكت المباع", n(s.packets), undefined, C.text],
-    ["المبيعات", `${n(s.amount)}`, "ج.م", C.text],
-    ["الخصومات", `${n(s.discount)}`, "ج.م", s.discount ? C.blue : C.muted],
-    ["فلوس دخلت النهارده", `${n(s.moneyIn)}`, "ج.م", C.green],
-    ["الباقي على العملاء (آجل)", `${n(s.remaining)}`, "ج.م", s.remaining ? C.red : C.muted],
-    ["التحصيلات", `${n(s.collections.amount)}`, `ج.م · ${s.collections.count} تحصيل`, s.collections.amount ? C.green : C.muted],
-    ["عدد العملاء", n(s.customers), `${s.invoices} فاتورة${s.returns ? ` · ${s.returns} مرتجع` : ""}`, C.text],
-    [factory ? "النقدي اللي دخل" : "نقدي مع المندوب", `${n(s.cashWithRep)}`, "ج.م", C.amber],
+  const m = r.money;
+  const t = r.totals;
+  const dash = <span style={{ color: C.muted }}>—</span>;
+  const box = (label: string, value: number, color: string, under?: React.ReactNode) => (
+    <div key={label} style={{ border: `1.5px solid ${C.line}`, background: C.card, borderRadius: f(10), padding: `${f(6)} ${f(12)}` }}>
+      <div style={{ fontSize: f(13.5), color: C.muted, fontWeight: 800, whiteSpace: "nowrap" }}>{label}</div>
+      <div style={{ fontSize: f(27), fontWeight: 900, color, lineHeight: 1.25, whiteSpace: "nowrap" }}>
+        {n(value)} <span style={{ fontSize: f(13), fontWeight: 700, color: C.muted }}>ج.م</span>
+      </div>
+      {under}
+    </div>
+  );
+  const boxes = [
+    box(r.rep.factory ? "💵 النقدي اللي دخل" : "💵 نقدي معاه", m.cash, C.amber, <div style={{ fontSize: f(10.5), color: C.muted }}>نقدي البيع + نقدي التحصيل</div>),
+    box(
+      "📱 فودافون كاش",
+      m.vodafone.total,
+      m.vodafone.total ? C.text : C.muted,
+      m.vodafone.wallets.length > 0 && (
+        <div style={{ fontSize: f(11.5), fontWeight: 700, lineHeight: 1.45 }}>
+          {m.vodafone.wallets.map((w) => (
+            <div key={w.label} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
+              <span>{w.label}</span>
+              <b>{n(w.amount)}</b>
+            </div>
+          ))}
+        </div>
+      )
+    ),
+    ...(m.instapay > 0 ? [box("🏦 انستاباي", m.instapay, C.text)] : []),
+    box("📒 آجل النهارده", m.credit, m.credit ? C.red : C.muted, <div style={{ fontSize: f(10.5), color: C.muted }}>الباقي من بيع النهارده بس</div>),
   ];
-  const byId = new Map(r.invoices.map((i) => [i.id, i]));
-  const live = r.invoices.filter((i) => !i.isReturn);
-  const sum = (pick: (i: DayReportInvoice) => number, rows = r.invoices) => rows.reduce((a, i) => a + pick(i), 0);
-  const empty = (text: string) => <p style={{ fontSize: f(12), color: C.muted, margin: `${f(2)} 0` }}>{text}</p>;
+  const hasUnload = !!r.stock?.rows.some((x) => x.unload);
+  const sales = r.rows.filter((x) => x.kind !== "collection");
+  const cols = r.rows.filter((x) => x.kind === "collection");
 
   return (
     <div
@@ -79,21 +99,27 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
       lang="ar"
       style={{ width: `${W}px`, minHeight: `${H}px`, boxSizing: "border-box", padding: `${f(22)} ${f(26)} ${f(18)}`, background: "#ffffff", color: C.text, fontFamily: FONT, display: "flex", flexDirection: "column" }}
     >
-      {/* الهيدر - header */}
+      {/* 1. الهيدر - header */}
       <div style={{ display: "flex", alignItems: "center", gap: f(12), borderBottom: `3px solid ${C.orange}`, paddingBottom: f(8) }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" style={{ width: f(58), height: f(58), objectFit: "contain" }} />
+        <img src="/logo.png" alt="" style={{ width: f(62), height: f(62), objectFit: "contain" }} />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: f(20), fontWeight: 900, lineHeight: 1.2 }}>
+          <div style={{ fontSize: f(21), fontWeight: 900, lineHeight: 1.2 }}>
             {COMPANY} <span style={{ color: C.orange }}>· تقرير يومي</span>
           </div>
-          <div style={{ fontSize: f(15), fontWeight: 800, lineHeight: 1.5 }}>
+          <div style={{ fontSize: f(16), fontWeight: 800, lineHeight: 1.5 }}>
             {r.rep.name}
             <span style={{ color: C.muted, fontWeight: 700 }}>
               {" "}
               · {r.rep.van}
               {r.rep.line ? ` · ${r.rep.line}` : ""}
             </span>
+            {r.rep.phone && (
+              <span style={{ color: C.muted, fontWeight: 700 }}>
+                {" "}
+                · 📞 <span dir="ltr">{toEnglishDigits(r.rep.phone)}</span>
+              </span>
+            )}
           </div>
         </div>
         <div style={{ textAlign: "end" }}>
@@ -106,212 +132,23 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         </div>
       </div>
 
-      {/* أ. الملخص - summary */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: f(6), marginTop: f(9) }}>
-        {boxes.map(([label, value, unit, color]) => (
-          <div key={label} style={{ border: `1px solid ${C.line}`, background: C.card, borderRadius: f(8), padding: `${f(4)} ${f(8)}` }}>
-            <div style={{ fontSize: f(11), color: C.muted, fontWeight: 700, whiteSpace: "nowrap" }}>{label}</div>
-            <div style={{ fontSize: f(19), fontWeight: 900, color, lineHeight: 1.3, whiteSpace: "nowrap" }}>
-              {value} {unit && <span style={{ fontSize: f(10.5), fontWeight: 700, color: C.muted }}>{unit}</span>}
-            </div>
-          </div>
-        ))}
+      {/* 2. 💰 الفلوس - the money */}
+      {section("💰 الفلوس")}
+      <div data-row style={{ display: "grid", gridTemplateColumns: `repeat(${boxes.length}, 1fr)`, gap: f(8), alignItems: "start" }}>
+        {boxes}
       </div>
 
-      {/* ب. المبيعات - sales */}
-      {section("المبيعات", `${s.invoices} فاتورة${s.returns ? ` · ${s.returns} مرتجع` : ""}`)}
-      {r.invoices.length === 0 ? (
-        empty("مفيش بيع اليوم ده")
-      ) : (
-        <table style={table}>
-          <thead>
-            <tr>
-              {["#", "الوقت", "العميل", "المنطقة", "الأصناف", "باكت", "الإجمالي", "خصم", "المدفوع", "الباقي", "الدفع"].map((h) => (
-                <th key={h} style={th}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {r.invoices.map((inv, i) => {
-              const addon = inv.addOnOf && byId.has(inv.addOnOf);
-              const bg = inv.isReturn ? "#fff1f1" : addon ? "#fff7ed" : i % 2 ? C.zebra : "#fff";
-              return (
-                <tr key={inv.id} style={{ background: bg }} data-row>
-                  <td style={{ ...td, color: C.muted }}>{i + 1}</td>
-                  <td style={{ ...td, whiteSpace: "nowrap" }}>{time12(inv.time)}</td>
-                  <td style={{ ...tdStart, fontWeight: 700 }}>
-                    {addon && <span style={{ color: C.orange, fontWeight: 900 }}>↳ </span>}
-                    {toEnglishDigits(inv.customer)}
-                    {inv.isReturn && <span style={{ color: C.red, fontWeight: 900 }}> (مرتجع)</span>}
-                    {inv.addOnOf && <div style={{ fontSize: f(10), color: C.orange, fontWeight: 700 }}>➕ إضافة على فاتورة {inv.addOnOf}</div>}
-                  </td>
-                  <td style={{ ...td, color: C.muted }}>{inv.area ? toEnglishDigits(inv.area) : "—"}</td>
-                  <td style={{ ...tdStart, fontSize: f(11) }}>{inv.items || "—"}</td>
-                  <td style={{ ...td, fontWeight: 800 }}>{n(inv.packets)}</td>
-                  <td style={{ ...td, fontWeight: 800 }}>{n(inv.total)}</td>
-                  <td style={{ ...td, color: inv.discount ? C.blue : C.muted }}>{inv.discount ? n(inv.discount) : "—"}</td>
-                  <td style={{ ...td, color: C.green }}>{inv.paid ? n(inv.paid) : "—"}</td>
-                  <td style={{ ...td, color: inv.remaining ? C.red : C.muted, fontWeight: inv.remaining ? 800 : 400 }}>{inv.remaining ? n(inv.remaining) : "—"}</td>
-                  <td style={{ ...tdStart, fontSize: f(10.5) }}>
-                    {inv.method}
-                    {inv.transfer && (
-                      <div style={{ color: C.amber, fontWeight: 700 }}>
-                        ⏳ تحويل {n(inv.transfer.expected)}
-                        {inv.transfer.approved ? ` · اتأكد ${n(inv.transfer.approved)}` : ""}
-                        {inv.transfer.pending ? ` · مستني ${n(inv.transfer.pending)}` : ""}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-            <tr style={{ background: "#fdf0e4", fontWeight: 900 }} data-row>
-              <td style={{ ...tdStart, fontWeight: 900 }} colSpan={5}>
-                الإجمالي
-              </td>
-              <td style={{ ...td, fontWeight: 900 }}>{n(sum((i) => i.packets))}</td>
-              <td style={{ ...td, fontWeight: 900 }}>{n(sum((i) => i.total))}</td>
-              <td style={{ ...td, fontWeight: 900, color: C.blue }}>{n(sum((i) => i.discount))}</td>
-              <td style={{ ...td, fontWeight: 900, color: C.green }}>{n(sum((i) => i.paid))}</td>
-              <td style={{ ...td, fontWeight: 900, color: C.red }}>{n(sum((i) => i.remaining, live))}</td>
-              <td style={td} />
-            </tr>
-          </tbody>
-        </table>
-      )}
-
-      {/* ج. التحصيلات - collections */}
-      {section("التحصيلات (فلوس من غير بيع)", s.collections.count ? `${s.collections.count} تحصيل · ${n(s.collections.amount)} ج.م` : undefined)}
-      {r.collections === null ? (
-        empty("سجل التحصيلات مش متاح دلوقتي")
-      ) : r.collections.length === 0 ? (
-        empty("مفيش تحصيلات اليوم ده")
-      ) : (
-        <table style={table}>
-          <thead>
-            <tr>
-              {["الوقت", "العميل", "المبلغ", "الطريقة", "الرصيد قبل ← بعد", "الإيصال"].map((h) => (
-                <th key={h} style={th}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {r.collections.map((c, i) => (
-              <tr key={c.receiptNo} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
-                <td style={{ ...td, whiteSpace: "nowrap" }}>{time12(c.time)}</td>
-                <td style={{ ...tdStart, fontWeight: 700 }}>{toEnglishDigits(c.customer)}</td>
-                <td style={{ ...td, fontWeight: 800, color: C.green }}>
-                  {n(c.amount)}
-                  {c.failed > 0 && <div style={{ fontSize: f(10), color: C.red }}>متسجلش {n(c.failed)}</div>}
-                </td>
-                <td style={{ ...tdStart, fontSize: f(11) }}>
-                  {c.parts && c.parts.length > 1
-                    ? c.parts.map((p, j) => (
-                        <div key={j}>
-                          {p.label} <b>{n(p.amount)}</b>
-                        </div>
-                      ))
-                    : c.method}
-                </td>
-                <td style={{ ...td, whiteSpace: "nowrap" }}>
-                  {c.before === null ? "—" : n(c.before)} ← {c.after === null ? "—" : n(c.after)}
-                </td>
-                <td style={{ ...td, color: C.muted, fontSize: f(10.5) }}>{c.receiptNo}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      {/* د + هـ: الفلوس بالطريقة + الأصناف - money by method + products */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: f(14) }}>
-        <div>
-          {section("الفلوس اللي دخلت بالطريقة")}
-          <table style={table}>
-            <thead>
-              <tr>
-                {["الطريقة", "من البيع", "من التحصيل", "الإجمالي"].map((h) => (
-                  <th key={h} style={th}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {r.money.length === 0 && (
-                <tr data-row>
-                  <td style={{ ...td, color: C.muted }} colSpan={4}>
-                    مفيش فلوس دخلت
-                  </td>
-                </tr>
-              )}
-              {r.money.map((m, i) => (
-                <tr key={m.key} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
-                  <td style={{ ...tdStart, fontWeight: 700, fontSize: f(11) }}>{m.key}</td>
-                  <td style={td}>{m.sales ? n(m.sales) : "—"}</td>
-                  <td style={td}>{m.collections ? n(m.collections) : "—"}</td>
-                  <td style={{ ...td, fontWeight: 800 }}>{n(m.total)}</td>
-                </tr>
-              ))}
-              {r.transfers.count > 0 && (
-                <tr data-row>
-                  <td style={{ ...tdStart, fontWeight: 700, fontSize: f(11), color: C.amber }}>⏳ تحويل آجل ({r.transfers.count})</td>
-                  <td style={{ ...td, fontSize: f(11) }} colSpan={2}>
-                    <span style={{ color: C.green }}>اتأكد {n(r.transfers.approved)}</span> · <span style={{ color: C.amber }}>مستني {n(r.transfers.pending)}</span>
-                  </td>
-                  <td style={{ ...td, fontWeight: 800 }}>{n(r.transfers.approved)}</td>
-                </tr>
-              )}
-              <tr style={{ background: "#fdf0e4" }} data-row>
-                <td style={{ ...tdStart, fontWeight: 900 }}>الإجمالي</td>
-                <td style={{ ...td, fontWeight: 900 }}>{n(r.money.reduce((a, m) => a + m.sales, 0))}</td>
-                <td style={{ ...td, fontWeight: 900 }}>{n(r.money.reduce((a, m) => a + m.collections, 0))}</td>
-                <td style={{ ...td, fontWeight: 900, color: C.green }}>{n(s.moneyIn)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div style={{ marginTop: f(5), border: `2px solid ${C.amber}`, background: "#fffbeb", borderRadius: f(8), padding: `${f(3)} ${f(10)}`, display: "flex", justifyContent: "space-between", alignItems: "center", fontWeight: 900 }}>
-            <span style={{ fontSize: f(12.5) }}>{factory ? "النقدي اللي دخل" : "نقدي المفروض مع المندوب"}</span>
-            <span style={{ fontSize: f(15.5), color: C.amber }}>
-              {n(s.cashWithRep)} <span style={{ fontSize: f(10.5) }}>ج.م</span>
-            </span>
-          </div>
-          <div style={{ fontSize: f(10), color: C.muted, marginTop: f(2) }}>= النقدي من البيع + النقدي من التحصيل</div>
-        </div>
-        <div>
-          {section("الأصناف اللي اتباعت", s.packets ? `${n(s.packets)} باكت` : undefined)}
-          {r.columns.length === 0 ? (
-            empty("مفيش بيع")
-          ) : (
-            <table style={table}>
-              <tbody>
-                {r.columns.map((c, i) => (
-                  <tr key={c.label} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
-                    <td style={{ ...tdStart, fontWeight: 700 }}>{c.label}</td>
-                    <td style={{ ...td, fontWeight: 900, width: "40%" }}>{n(c.value)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-
-      {/* و. العربية - the truck (مش للمصنع - not for the factory) */}
-      {r.truck && (
+      {/* 3. 📦 الباكتات والجرد - packets & stock count */}
+      {r.stock && (
         <>
-          {section("العربية", "تحميل / تفريغ اليوم + الرصيد آخر اليوم")}
-          {r.truck.moves.length === 0 ? (
-            empty("مفيش تحميل ولا تفريغ اليوم ده")
+          {section("📦 الباكتات والجرد", `حمولة ${n(r.stock.total.load)} · مباع ${n(r.stock.total.sold)}${hasUnload ? ` · تفريغ ${n(r.stock.total.unload)}` : ""} · الجرد ${n(r.stock.total.count)}`)}
+          {r.stock.rows.length === 0 ? (
+            <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>العربية فاضية ومفيش حركة</p>
           ) : (
-            <table style={table}>
+            <table style={{ ...table, width: hasUnload ? "72%" : "62%" }}>
               <thead>
                 <tr>
-                  {["الوقت", "النوع", "من / إلى", "الأصناف", "الكمية", "رقم الحركة"].map((h) => (
+                  {["الصنف", "الحمولة", "المباع", ...(hasUnload ? ["التفريغ"] : []), "الجرد"].map((h) => (
                     <th key={h} style={th}>
                       {h}
                     </th>
@@ -319,63 +156,101 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                 </tr>
               </thead>
               <tbody>
-                {r.truck.moves.map((m, i) => (
-                  <tr key={m.id} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
-                    <td style={{ ...td, whiteSpace: "nowrap" }}>{time12(m.time)}</td>
-                    <td style={{ ...td, fontWeight: 800, color: m.kind === "load" ? C.green : m.kind === "unload" ? C.red : C.text }}>{m.kind === "load" ? "تحميل" : m.kind === "unload" ? "تفريغ" : "تحويل"}</td>
-                    <td style={{ ...td, fontSize: f(11) }}>{m.other || "—"}</td>
-                    <td style={{ ...tdStart, fontSize: f(11) }}>{m.items}</td>
-                    <td style={{ ...td, fontWeight: 800 }}>{m.qty > 0 ? ltr(`+${n(m.qty)}`) : n(m.qty)}</td>
-                    <td style={{ ...td, color: C.muted, fontSize: f(10) }}>{m.id}</td>
+                {r.stock.rows.map((x, i) => (
+                  <tr key={x.label} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
+                    <td style={{ ...tdStart, fontWeight: 800 }}>{x.label}</td>
+                    <td style={td}>{n(x.load)}</td>
+                    <td style={{ ...td, color: x.sold ? C.green : C.muted, fontWeight: 700 }}>{n(x.sold)}</td>
+                    {hasUnload && <td style={td}>{x.unload ? n(x.unload) : dash}</td>}
+                    <td style={{ ...td, fontWeight: 900 }}>{n(x.count)}</td>
                   </tr>
                 ))}
+                <tr style={totalRow} data-row>
+                  <td style={{ ...tdStart, fontWeight: 900 }}>الإجمالي</td>
+                  <td style={{ ...td, fontWeight: 900 }}>{n(r.stock.total.load)}</td>
+                  <td style={{ ...td, fontWeight: 900, color: C.green }}>{n(r.stock.total.sold)}</td>
+                  {hasUnload && <td style={{ ...td, fontWeight: 900 }}>{n(r.stock.total.unload)}</td>}
+                  <td style={{ ...td, fontWeight: 900, color: C.orange }}>{n(r.stock.total.count)}</td>
+                </tr>
               </tbody>
             </table>
           )}
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: f(5), marginTop: f(5), fontSize: f(12) }} data-row>
-            <span style={{ fontWeight: 900 }}>رصيد العربية آخر اليوم:</span>
-            {r.truck.stock === null ? (
-              <span style={{ color: C.muted }}>مش متاح</span>
-            ) : r.truck.stock.length === 0 ? (
-              <span style={{ color: C.muted }}>فاضية</span>
-            ) : (
-              <>
-                {r.truck.stock.map((x) => (
-                  <span key={x.name} style={{ border: `1px solid ${C.line}`, background: C.card, borderRadius: "999px", padding: `0 ${f(8)}`, fontWeight: 700 }}>
-                    {x.name} <b>{n(x.qty)}</b>
-                  </span>
-                ))}
-                <span style={{ fontWeight: 900, color: C.orange }}>= {n(r.truck.stockTotal ?? 0)}</span>
-              </>
-            )}
-          </div>
         </>
       )}
 
-      {r.notes.length > 0 && <p style={{ fontSize: f(10.5), color: C.red, marginTop: f(6) }}>⚠ {r.notes.join(" · ")}</p>}
+      {/* 4. 👥 العملاء: البيع وتحته التحصيلات - customers: sales, then the collections */}
+      {section("👥 العملاء", `${t.invoices} فاتورة${cols.length ? ` · ${cols.length} تحصيل` : ""}`)}
+      {r.rows.length === 0 ? (
+        <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>مفيش بيع ولا تحصيل اليوم ده</p>
+      ) : (
+        <table style={table}>
+          <thead>
+            <tr>
+              {["العميل", "الأصناف", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
+                <th key={h} style={th}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sales.map((x, i) => (
+              <tr key={x.id} style={{ background: x.kind === "return" ? "#fff1f1" : x.addOnOf ? "#fff7ed" : i % 2 ? C.zebra : "#fff" }} data-row>
+                <td style={{ ...tdStart, fontWeight: 800 }}>
+                  {x.addOnOf && <span style={{ color: C.orange, fontWeight: 900 }}>↳ </span>}
+                  {toEnglishDigits(x.customer)}
+                  {x.kind === "return" && <span style={{ color: C.red, fontWeight: 900 }}> (مرتجع)</span>}
+                </td>
+                <td style={{ ...tdStart, fontSize: f(11.5) }}>{x.items ?? dash}</td>
+                <td style={{ ...td, fontWeight: 800 }}>{x.packets === null ? dash : n(x.packets)}</td>
+                <td style={{ ...td, fontWeight: 800 }}>{x.amount === null ? dash : n(x.amount)}</td>
+                <td style={{ ...tdStart, fontSize: f(11.5), color: x.paid ? C.green : C.muted, fontWeight: 700 }}>{x.payText}</td>
+                <td style={{ ...td, color: x.credit ? C.red : C.muted, fontWeight: x.credit ? 800 : 400 }}>{x.credit ? n(x.credit) : dash}</td>
+                <td style={{ ...td, fontWeight: 700 }}>{x.debtAfter === null ? dash : n(x.debtAfter)}</td>
+              </tr>
+            ))}
+            {cols.map((x) => (
+              <tr key={x.id} style={{ background: "#effaf3" }} data-row>
+                <td style={{ ...tdStart, fontWeight: 800 }}>
+                  <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span> {toEnglishDigits(x.customer)}
+                </td>
+                <td style={td}>{dash}</td>
+                <td style={td}>{dash}</td>
+                <td style={td}>{dash}</td>
+                <td style={{ ...tdStart, fontSize: f(11.5), color: C.green, fontWeight: 800 }}>
+                  {x.payText}
+                  {x.discount > 0 && <div style={{ color: C.amber }}>+ خصم تسوية {n(x.discount)}</div>}
+                </td>
+                <td style={td}>{dash}</td>
+                <td style={{ ...td, fontWeight: 700, whiteSpace: "nowrap" }}>
+                  {x.debtBefore === null ? "—" : n(x.debtBefore)} ← <b>{x.debtAfter === null ? "—" : n(x.debtAfter)}</b>
+                </td>
+              </tr>
+            ))}
+            <tr style={totalRow} data-row>
+              <td style={{ ...tdStart, fontWeight: 900 }} colSpan={2}>
+                الإجمالي
+              </td>
+              <td style={{ ...td, fontWeight: 900 }}>{n(t.packets)}</td>
+              <td style={{ ...td, fontWeight: 900 }}>{n(t.amount)}</td>
+              <td style={{ ...tdStart, fontWeight: 900, color: C.green }}>
+                {n(t.paid)}
+                {t.collections > 0 && <span style={{ fontSize: f(10.5), color: C.muted, fontWeight: 700 }}> (منه تحصيل {n(t.collections)})</span>}
+              </td>
+              <td style={{ ...td, fontWeight: 900, color: C.red }}>{n(t.credit)}</td>
+              <td style={td} />
+            </tr>
+          </tbody>
+        </table>
+      )}
 
-      {/* ز. الإجمالي + التوقيعات - totals + signatures */}
+      {r.notes.length > 0 && <p style={{ fontSize: f(10.5), color: C.red, marginTop: f(6) }}>⚠ {r.notes.join(" · ")}</p>}
       <div style={{ flex: 1, minHeight: f(8) }} />
-      <div data-row style={{ marginTop: f(10), borderTop: `2px solid ${C.text}`, paddingTop: f(5), fontSize: f(12.5), fontWeight: 800, display: "flex", flexWrap: "wrap", gap: `0 ${f(14)}` }}>
-        <span>الإجمالي:</span>
-        <span>{s.invoices} فاتورة</span>
-        <span>{n(s.packets)} باكت</span>
-        <span>مبيعات {n(s.amount)} ج.م</span>
-        <span>خصم {n(s.discount)}</span>
-        <span style={{ color: C.green }}>دخل {n(s.moneyIn)}</span>
-        <span style={{ color: C.red }}>آجل {n(s.remaining)}</span>
-        <span>تحصيل {n(s.collections.amount)}</span>
-      </div>
-      <div data-row style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: f(24), marginTop: f(10) }}>
-        {["توقيع المندوب", "توقيع المحاسب"].map((label) => (
-          <div key={label} style={{ border: `1px solid ${C.muted}`, borderRadius: f(8), height: f(64), padding: `${f(4)} ${f(10)}`, fontSize: f(12), fontWeight: 800, color: C.muted }}>
-            {label}
-          </div>
-        ))}
-      </div>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: f(9.5), color: C.muted, marginTop: f(6) }}>
         <span>لوحة متابعة الصفوة — تقرير يومي</span>
-        <span>{r.rep.name} · {dmy(r.date)}</span>
+        <span>
+          {r.rep.name} · {dmy(r.date)}
+        </span>
       </div>
     </div>
   );

@@ -1,26 +1,29 @@
-// 🖨️ تقرير يوم المندوب (قراية بس من ERPNext و Neon، مفيش أي كتابة)
-// أرقام اليوم (الباكت / المبلغ / الخصم / العملاء / الأصناف) من نفس repDetails بتاع لوحة التفاصيل، فبيطابقوا صف اليوم بالظبط
-// (الفواتير الملغية مش داخلة). الدفع من Payment Entries يوم الفاتورة، التحصيلات من سجل التحصيل، التحويل الآجل من سجله،
-// والعربية من Stock Entries اليوم + رصيد المخزن آخر اليوم (Stock Ledger Entry)
-// A rep's daily report (read only from ERPNext and Neon, no writes at all). The day's numbers (packets / amount /
-// discount / customers / products) come from the details panel's own repDetails, so they equal the day row exactly
-// (cancelled invoices excluded). Payments = the invoice-day Payment Entries, collections = the collection log, later
-// transfers = their log, the truck = the day's Stock Entries + the van's balance at the end of the day (Stock Ledger)
+// 🖨️ تقرير يوم المندوب (قراية بس من ERPNext و Neon، مفيش أي كتابة). صفحة واحدة بالترتيب ده بالظبط:
+// 1) الهيدر  2) 💰 الفلوس: نقدي معاه (بيع + تحصيل) / فودافون كاش (وكل محفظة) / انستاباي / آجل النهارده
+// 3) 📦 الباكتات والجرد لكل صنف: الحمولة (رصيد العربية أول اليوم + التحميل) | المباع | (التفريغ) | الجرد
+// 4) 👥 العملاء: كل بيعة سطر، وتحتها التحصيلات "💵 تحصيل" في نفس الجدول، بمديونية العميل بعد كل سطر
+// الفواتير من نفس repDetails بتاع لوحة التفاصيل (الملغية مش داخلة)، الدفع من Payment Entries يوم الفاتورة (المعتمدة بس)،
+// التحصيلات من سجل التحصيل بعد فحص ERPNext (الملغي مش داخل)، والعربية من Stock Ledger Entries
+// A rep's daily report (read only from ERPNext and Neon, no writes). One page, exactly this order: header; money (cash on
+// him = sales + collections / Vodafone Cash with each wallet / InstaPay / today's credit); packets and stock count per type
+// (load = the van's stock at the start of the day + loads | sold | (unloads) | count); customers (one row per sale, then the
+// collections in the same table, with the customer's debt after each row). Invoices from the details panel's repDetails
+// (cancelled excluded), payments = submitted invoice-day PEs, collections = the log after the ERPNext check (gone ones
+// excluded), the truck = Stock Ledger Entries
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
-import { findRep, repDetails } from "./sales";
-import { catalog, collectionRow, METHOD_LABEL, paymentSetup, TRANSFER_MARK } from "./rep-sales";
-import { collectionStoreAvailable, listCollections } from "./rep-collections";
-import { transferLeft, transfersOfInvoices } from "./rep-transfers";
+import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonLabels, repDetails } from "./sales";
+import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK } from "./rep-sales";
+import { collectionStoreAvailable } from "./rep-collections";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { adjustments, applyToCredit, type InvoiceAdjustment } from "./invoice-edit-store";
 import { addonOriginalOf } from "./invoice-addons";
-import { customerRows } from "./customers";
-import type { DayReport, DayReportCollection, DayReportInvoice, DayReportMoney, DayReportStockMove } from "./day-report-types";
+import type { DayReport, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
 
 const money = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const qtyText = (n: number) => String(Math.round(n * 1000) / 1000);
+const qty = (n: number) => Math.round(n * 1000) / 1000;
+const fmt = (n: number) => money(n).toLocaleString("en-US");
 
 async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   const { message } = await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body });
@@ -40,15 +43,34 @@ function checkDate(date: string, today: string) {
   if (date < `${Number(today.slice(0, 4)) - 1}-01-01`) throw new DayReportError("التقرير متاح من يناير السنة اللي فاتت بس");
 }
 
-// اسم طريقة الدفع من حساب الـ Payment Entry (نفس قاعدة تطبيق المناديب) - the method from the PE's account (the rep app's rule)
+// ===== الطريقة - the method =====
+type Kind = "cash" | "vodafone" | "instapay" | "other";
+type Pay = { kind: Kind; wallet: string | null; amount: number };
 type Setup = Awaited<ReturnType<typeof paymentSetup>> | null;
-function methodOf(setup: Setup, account: string | null, mode: string | null): { key: string; kind: DayReportMoney["kind"] } {
+// من حساب الـ Payment Entry (نفس قاعدة تطبيق المناديب) - from the PE's account (the rep app's rule)
+function methodOf(setup: Setup, account: string | null, mode: string | null): { kind: Kind; wallet: string | null } {
   const number = setup && account ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined;
   const w = number ? dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number) : undefined;
-  if (w) return w.kind === "bank" ? { key: `${METHOD_LABEL.instapay} — ${w.label}`, kind: "instapay" } : { key: `${METHOD_LABEL.vodafone} — ${w.label}`, kind: "vodafone" };
-  return mode ? { key: METHOD_LABEL.cash, kind: "cash" } : { key: "دفعة", kind: "other" };
+  if (w) return { kind: w.kind === "bank" ? "instapay" : "vodafone", wallet: w.label };
+  return mode ? { kind: "cash", wallet: null } : { kind: "other", wallet: null };
+}
+// "كاش زياد عوض" ← "زياد"، "كاش أ. حمادة" ← "أ. حمادة"، "كاش الحاج أشرف" ← "الحاج أشرف" - a wallet's short owner name
+function walletShort(label: string): string {
+  const words = label.replace(/^(كاش|محفظة|انستاباي)\s+/, "").trim().split(/\s+/);
+  return /^(أ\.|ا\.|الحاج|الحاجة|م\.|د\.)$/.test(words[0] ?? "") ? words.slice(0, 2).join(" ") : words[0] ?? label;
+}
+// "5,000 فودافون (زياد) + 4,300 نقدي" - grouped by method + wallet
+function payText(pays: Pay[]): string {
+  const g = new Map<string, number>();
+  for (const p of pays) {
+    if (!(p.amount > 0.004)) continue;
+    const k = p.kind === "cash" ? "نقدي" : p.kind === "vodafone" ? `فودافون (${walletShort(p.wallet ?? "")})` : p.kind === "instapay" ? "انستاباي" : "دفعة";
+    g.set(k, money((g.get(k) ?? 0) + p.amount));
+  }
+  return Array.from(g, ([k, a]) => `${fmt(a)} ${k}`).join(" + ");
 }
 
+// ===== 📦 العربية - the truck =====
 // رصيد مخزن العربية آخر اليوم: آخر حركة لكل صنف لحد اليوم ده (زي تقرير Stock Balance) - the van's balance at the day's end
 async function stockAt(warehouse: string, date: string): Promise<Map<string, number>> {
   const base = [["warehouse", "=", warehouse], ["is_cancelled", "=", 0], ["posting_date", "<=", date]];
@@ -76,55 +98,53 @@ async function stockAt(warehouse: string, date: string): Promise<Map<string, num
   return out;
 }
 
-// تحميل / تفريغ العربية في اليوم (Stock Entries معتمدة) - the day's van loads / unloads (submitted Stock Entries)
-async function stockMoves(warehouse: string, date: string, nameOf: (code: string) => string): Promise<DayReportStockMove[]> {
-  const D = "`tabStock Entry Detail`";
-  const fields = ["name", "posting_time", `${D}.item_code as item_code`, `${D}.transfer_qty as qty`, `${D}.s_warehouse as s`, `${D}.t_warehouse as t`];
-  const base = [["docstatus", "=", 1], ["posting_date", "=", date]];
-  const [ins, outs] = await Promise.all([
-    list<{ name: string; posting_time: string; item_code: string; qty: number; s: string | null; t: string | null }>({ doctype: "Stock Entry", filters: [...base, ["Stock Entry Detail", "t_warehouse", "=", warehouse]], fields }),
-    list<{ name: string; posting_time: string; item_code: string; qty: number; s: string | null; t: string | null }>({ doctype: "Stock Entry", filters: [...base, ["Stock Entry Detail", "s_warehouse", "=", warehouse]], fields }),
-  ]);
-  const byName = new Map<string, { time: string; into: Map<string, number>; out: Map<string, number>; others: Set<string> }>();
-  const add = (r: (typeof ins)[number]) => {
-    const e = byName.get(r.name) ?? { time: String(r.posting_time ?? "").slice(0, 5), into: new Map(), out: new Map(), others: new Set<string>() };
-    byName.set(r.name, e);
-    // نفس السطر ممكن يرجع في الطلبين لو المخزنين نفس العربية - the same line may come twice if both sides are the van
-    if (r.t === warehouse && r.s !== warehouse) {
-      e.into.set(r.item_code, (e.into.get(r.item_code) ?? 0) + num(r.qty));
-      if (r.s) e.others.add(r.s);
-    } else if (r.s === warehouse && r.t !== warehouse) {
-      e.out.set(r.item_code, (e.out.get(r.item_code) ?? 0) + num(r.qty));
-      if (r.t) e.others.add(r.t);
-    }
-  };
-  // الطلب التاني بيرجع نفس السطور لو الاتنين اتطابقوا: نشيل التكرار بمفتاح السطر - dedupe lines that match both queries
-  const seen = new Set<string>();
-  for (const r of [...ins, ...outs]) {
-    const k = `${r.name}|${r.item_code}|${r.s}|${r.t}|${r.qty}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    add(r);
-  }
-  const short = (w: string) => w.replace(/\s*-\s*AC$/, "");
-  const text = (m: Map<string, number>) => Array.from(m, ([code, q]) => `${nameOf(code)} ${qtyText(q)}`).join(" · ");
-  const sum = (m: Map<string, number>) => Array.from(m.values()).reduce((s, q) => s + q, 0);
-  const moves: DayReportStockMove[] = [];
-  byName.forEach((e, id) => {
-    const into = sum(e.into);
-    const out = sum(e.out);
-    if (!into && !out) return;
-    const kind = into && !out ? "load" : out && !into ? "unload" : "other";
-    moves.push({
-      id,
-      time: e.time,
-      kind,
-      other: Array.from(e.others).map(short).join(" / "),
-      items: kind === "unload" ? text(e.out) : kind === "load" ? text(e.into) : `داخل: ${text(e.into)} — خارج: ${text(e.out)}`,
-      qty: Math.round((into - out) * 1000) / 1000,
-    });
+// حركات اليوم في العربية لكل صنف (بيع / مرتجع / تحميل / تفريغ) - the day's moves per item (sale / return / load / unload)
+async function dayFlows(warehouse: string, date: string) {
+  const rows = await list<{ item_code: string; voucher_type: string; q: number }>({
+    doctype: "Stock Ledger Entry",
+    filters: [["warehouse", "=", warehouse], ["is_cancelled", "=", 0], ["posting_date", "=", date]],
+    fields: ["item_code", "voucher_type", "actual_qty as q"],
   });
-  return moves.sort((a, b) => a.time.localeCompare(b.time));
+  const out = new Map<string, { load: number; unload: number; sold: number }>();
+  for (const r of rows) {
+    const f = out.get(r.item_code) ?? { load: 0, unload: 0, sold: 0 };
+    const q = num(r.q);
+    if (r.voucher_type === "Sales Invoice" || r.voucher_type === "Delivery Note") f.sold -= q; // المرتجع بيقلل المباع - a return lowers sold
+    else if (q > 0) f.load += q;
+    else f.unload -= q;
+    out.set(r.item_code, f);
+  }
+  return out;
+}
+
+// الصنف ← اسم العمود (نفس أعمدة لوحة التفاصيل، والأصناف التانية باسمها) - item → column label (the panel's columns; others by name)
+function labeler() {
+  const products = productOfItem();
+  const cartons = cartonOfItem();
+  const regular = regularLabels();
+  const carton = cartonLabels();
+  const extra = new Map(dashboardConfig.prices.products.filter((p) => !products.has(p.itemCode)).map((p) => [p.itemCode, p.name.replace(/^كرتونة فحم /, "")]));
+  const order = [...regular, ...carton];
+  return {
+    order,
+    of(code: string, q: number): { label: string; value: number } {
+      const c = cartons.get(code);
+      if (c !== undefined) return { label: carton[c], value: q };
+      const i = products.get(code);
+      if (i !== undefined) return { label: regular[i], value: packetsOf(code, q) };
+      return { label: extra.get(code) ?? code, value: q };
+    },
+  };
+}
+
+async function repPhone(employee: string | undefined): Promise<string | null> {
+  if (!employee) return null;
+  try {
+    const { message } = await erpPost<{ message: { cell_number?: string | null } | null }>("/api/method/frappe.client.get_value", { doctype: "Employee", filters: { name: employee }, fieldname: ["cell_number"] });
+    return message?.cell_number?.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function repDayReport(repRaw: string, date: string): Promise<DayReport> {
@@ -135,17 +155,14 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const factory = rep.warehouse === dashboardConfig.sales.factory.warehouse;
   const notes: string[] = [];
 
-  // 1) أرقام اليوم من لوحة التفاصيل نفسها - the day's numbers from the details panel itself
+  // 1) فواتير اليوم من لوحة التفاصيل نفسها (الملغية مش داخلة) - the day's invoices from the details panel (no cancelled)
   const details = await repDetails(rep.warehouse, date.slice(0, 7));
   if (!details) throw new DayReportError("المندوب مش موجود", 404);
   const day = details.days.find((d) => d.date === date) ?? null;
   const ids = day ? day.invoices.map((i) => i.id) : [];
 
-  // 2) تفاصيل الفواتير: الوقت والدفع والملاحظات - the invoices' time, payments and remarks
   const PER = "`tabPayment Entry Reference`";
-  const items = catalog();
-  const nameOf = (code: string) => items.find((c) => c.code === code)?.name ?? code;
-  const [heads, pays, setup, transfers, cols, custs, moves, stock, changes, adjs] = await Promise.all([
+  const [heads, pays, setup, cols, closing, flows, changes, adjs, phone] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number }>({
           doctype: "Sales Invoice",
@@ -162,189 +179,200 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         })
       : Promise.resolve([]),
     paymentSetup().catch(() => null),
-    transfersOfInvoices(ids).catch(() => {
-      notes.push("سجل التحويل الآجل مش متاح دلوقتي");
-      return new Map();
-    }),
-    collectionStoreAvailable()
-      ? listCollections(rep.id, date, date).catch(() => null)
-      : Promise.resolve(null),
-    customerRows()
-      .then(({ rows }) => new Map(rows.map((r) => [r.id, r.area])))
-      .catch(() => new Map<string, string | null>()),
-    factory ? Promise.resolve(null) : stockMoves(rep.warehouse, date, nameOf).catch(() => {
-      notes.push("حركات العربية مش متاحة دلوقتي");
-      return null;
-    }),
+    // 💵 التحصيلات بعد فحص ERPNext (الملغية / الممسوحة مش داخلة) - collections after the ERPNext check (gone ones excluded)
+    collectionStoreAvailable() ? listLiveCollections(rep.id, date, date).catch(() => null) : Promise.resolve(null),
     factory ? Promise.resolve(null) : stockAt(rep.warehouse, date).catch(() => null),
-    // ✏️ تغييرات طريقة الدفع من الإدارة - the admin's payment-method changes
+    factory ? Promise.resolve(null) : dayFlows(rep.warehouse, date).catch(() => null),
     changesOfInvoices(ids).catch(() => {
       notes.push("سجل تغيير طريقة الدفع مش متاح دلوقتي");
       return new Map();
     }),
-    // ✏️ تعديلات الفواتير: مدفوع ← آجل بيشيل من الدفع (الخصم جوه أرقام الفاتورة، والمرتجع صف لوحده)
-    // invoice edits: paid → credit comes off the payments (the discount is inside the invoice numbers; a return is its own row)
     adjustments(ids).catch(() => {
       notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
       return new Map<string, InvoiceAdjustment>();
     }),
+    repPhone((rep as { employee?: string }).employee),
   ]);
-  let changedAny = false;
-  if (cols === null) notes.push("سجل التحصيلات مش متاح دلوقتي");
+  if (cols === null && collectionStoreAvailable()) notes.push("سجل التحصيلات مش متاح دلوقتي");
 
-  const head = new Map(heads.map((h) => [h.name, h]));
-  const money_: Map<string, DayReportMoney> = new Map();
-  const addMoney = (key: string, kind: DayReportMoney["kind"], part: "sales" | "collections", amount: number) => {
-    if (!amount) return;
-    const m = money_.get(key) ?? { key, kind, sales: 0, collections: 0, total: 0 };
-    m[part] = money(m[part] + amount);
-    m.total = money(m.sales + m.collections);
-    money_.set(key, m);
+  // 💰 الفلوس - the money
+  const m: DayReportMoney = { cash: 0, vodafone: { total: 0, wallets: [] }, instapay: 0, credit: 0, other: 0 };
+  const wallets = new Map<string, number>();
+  const addMoney = (p: Pay) => {
+    if (!p.amount) return;
+    if (p.kind === "cash") m.cash = money(m.cash + p.amount);
+    else if (p.kind === "vodafone") {
+      m.vodafone.total = money(m.vodafone.total + p.amount);
+      wallets.set(p.wallet ?? "—", money((wallets.get(p.wallet ?? "—") ?? 0) + p.amount));
+    } else if (p.kind === "instapay") m.instapay = money(m.instapay + p.amount);
+    else m.other = money(m.other + p.amount);
   };
 
-  // كل فاتورة: المدفوع يوم الفاتورة بس (التحويل الآجل اللي اتأكد بعدين ليه سطر لوحده) - paid on the day only
-  const invoices: DayReportInvoice[] = (day?.invoices ?? []).map((inv) => {
+  // 👥 البيع - the sales
+  const head = new Map(heads.map((h) => [h.name, h]));
+  const sales: (DayReportRow & { cust: string })[] = (day?.invoices ?? []).map((inv) => {
     const h = head.get(inv.id);
     const own = pays
       .filter((p) => p.ref === inv.id && String(p.posting_date).slice(0, 10) === date && !TRANSFER_MARK.test(p.remarks ?? ""))
-      .map((p) => ({ id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, changed: false }));
-    // الطريقة الجديدة بعد تغيير الإدارة (الجزء اللي اتنقل بيتحسب على الحساب الجديد) - the new method after an admin change
-    const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => ({ ...base, changed: true })), adjs.get(inv.id));
-    const changed = mine.some((p) => p.changed) || !!adjs.get(inv.id)?.edited || !!inv.discountEdit;
-    if (changed) changedAny = true;
-    const methods = new Map<string, number>();
-    for (const p of mine) {
-      const m = methodOf(setup, p.account, p.mode);
-      const amount = money(num(p.amount));
-      methods.set(m.key, money((methods.get(m.key) ?? 0) + amount));
-      addMoney(m.key, m.kind, "sales", amount);
-    }
-    // فاتورة POS (من ERPNext على طول) - a POS invoice entered in ERPNext directly
-    if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) {
-      methods.set(METHOD_LABEL.cash, money((methods.get(METHOD_LABEL.cash) ?? 0) + num(h.paid_amount)));
-      addMoney(METHOD_LABEL.cash, "cash", "sales", money(num(h.paid_amount)));
-    }
-    const paid = money(Array.from(methods.values()).reduce((s, a) => s + a, 0));
-    const remaining = inv.isReturn ? 0 : money(Math.max(0, inv.amount - paid));
-    const t = transfers.get(inv.id);
-    const transfer = t && t.status !== "void" && t.status !== "rejected" ? { expected: money(t.expected), approved: money(t.received), pending: transferLeft(t) } : null;
-    const names = Array.from(methods.keys());
-    const method = (inv.isReturn ? "مرتجع" : [...names, ...(remaining > 0 ? [transfer && transfer.pending > 0 ? "⏳ تحويل آجل" : "آجل"] : [])].join(" + ") || "—") + (changed ? " ✏️" : "");
-    const columns = details.columns
+      .map((p) => ({ id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment }));
+    const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => base), adjs.get(inv.id));
+    const list: Pay[] = mine.map((p) => ({ ...methodOf(setup, p.account, p.mode), amount: money(num(p.amount)) }));
+    if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) list.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)) });
+    list.forEach(addMoney);
+    const paid = money(list.reduce((s, p) => s + p.amount, 0));
+    const credit = inv.isReturn ? 0 : money(Math.max(0, inv.amount - paid));
+    const items = details.columns
       .map((label, i) => [label, inv.columns[i] ?? 0] as const)
       .filter(([, v]) => v)
-      .map(([label, v]) => `${label} ${qtyText(Math.abs(v))}`)
+      .map(([label, v]) => `${label} ${qty(Math.abs(v))}`)
       .join(" · ");
     return {
+      kind: inv.isReturn ? "return" : "sale",
       id: inv.id,
       time: String(h?.posting_time ?? inv.creation.slice(11, 16)).slice(0, 5),
       customer: inv.customer,
-      area: (h && custs.get(h.customer)) || null,
-      items: columns,
+      cust: h?.customer ?? inv.customer,
+      items: items || null,
       packets: inv.packets,
-      total: inv.amount,
-      discount: inv.discount ?? 0,
+      amount: inv.amount,
       paid,
-      remaining,
-      method,
-      transfer,
-      isReturn: inv.isReturn,
+      payText: inv.isReturn ? "مرتجع" : payText(list) || "—",
+      discount: 0,
+      credit,
+      debtBefore: null,
+      debtAfter: null,
       addOnOf: addonOriginalOf(h?.remarks ?? null),
     };
   });
+  m.credit = money(sales.filter((s) => s.kind === "sale").reduce((a, s) => a + (s.credit ?? 0), 0));
   // بالوقت، والإضافة تحت الأصلية على طول - by time, each add-on right under its original
-  invoices.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
-  const present = new Set(invoices.map((i) => i.id));
-  const ordered: DayReportInvoice[] = [];
-  for (const inv of invoices) {
-    if (inv.addOnOf && present.has(inv.addOnOf)) continue;
-    ordered.push(inv, ...invoices.filter((x) => x.addOnOf === inv.id));
+  sales.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  const present = new Set(sales.map((i) => i.id));
+  const orderedSales: typeof sales = [];
+  for (const s of sales) {
+    if (s.addOnOf && present.has(s.addOnOf)) continue;
+    orderedSales.push(s, ...sales.filter((x) => x.addOnOf === s.id));
   }
 
-  // التحصيلات (فلوس من غير بيع) - collections (money without a sale)
-  const collections: DayReportCollection[] | null = cols
-    ? cols
-        .map((c) => collectionRow(c))
-        .filter((r) => r.status !== "posting" || r.amount > 0)
-        .map((r) => {
-          const c = cols.find((x) => x.id === r.id)!;
-          for (const p of c.parts) {
-            if (p.state !== "posted") continue;
-            addMoney(p.method === "cash" ? METHOD_LABEL.cash : p.targetLabel, p.method, "collections", money(p.amount));
-          }
-          return {
-            receiptNo: r.receiptNo,
-            time: r.time,
-            customer: r.customerName,
-            amount: r.amount,
-            method: Array.from(new Set(c.parts.filter((p) => p.state === "posted").map((p) => (p.method === "cash" ? METHOD_LABEL.cash : p.targetLabel)))).join(" + ") || "—",
-            // ✂️ كل طريقة بمبلغها (التقسيم) - every method with its amount (a split)
-            parts: c.parts.filter((p) => p.state === "posted").map((p) => ({ label: p.method === "cash" ? METHOD_LABEL.cash : p.targetLabel, amount: money(p.amount) })),
-            before: c.balanceBefore,
-            after: r.after ?? c.balanceAfter,
-            failed: r.failed,
-          };
+  // 💵 التحصيلات - the collections
+  const { collectionEditsOf } = await import("./collection-edits");
+  const edits = cols ? await collectionEditsOf(cols.map((c) => c.receiptNo)) : new Map();
+  const collections: (DayReportRow & { cust: string })[] = (cols ?? [])
+    .map((c) => ({ c, r: collectionRow(c, undefined, edits.get(c.receiptNo) ?? []) }))
+    .filter(({ r }) => r.amount > 0)
+    .map(({ c, r }) => {
+      const list: Pay[] = c.parts
+        .filter((p) => p.state === "posted" && p.amount > 0)
+        .map((p) => ({ kind: p.method, wallet: p.method === "cash" ? null : p.targetLabel.split(" — ").slice(1).join(" — ") || null, amount: money(p.amount) }));
+      list.forEach(addMoney);
+      return {
+        kind: "collection" as const,
+        id: r.receiptNo,
+        time: r.time,
+        customer: r.customerName,
+        cust: c.customer,
+        items: null,
+        packets: null,
+        amount: null,
+        paid: r.amount,
+        payText: payText(list) || "—",
+        discount: r.discount ?? 0,
+        credit: null,
+        debtBefore: null,
+        debtAfter: null,
+        addOnOf: null,
+      };
+    })
+    .sort((a, b) => a.time.localeCompare(b.time));
+  m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
+  if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);
+
+  // 📒 مديونية العميل بعد كل سطر: رصيده آخر اليوم (GL) ونرجع بالعكس بالوقت - each row's debt after: the end-of-day GL balance, walked back by time
+  const custs = Array.from(new Set([...sales, ...collections].map((r) => r.cust)));
+  try {
+    const gl = custs.length
+      ? await list<{ party: string; d: number; c: number }>({
+          doctype: "GL Entry",
+          filters: [["party_type", "=", "Customer"], ["party", "in", custs], ["is_cancelled", "=", 0], ["posting_date", "<=", date], ["company", "=", dashboardConfig.sales.repApp.company]],
+          fields: ["party", "sum(debit) as d", "sum(credit) as c"],
+          group_by: "party",
         })
-        .sort((a, b) => a.time.localeCompare(b.time))
-    : null;
+      : [];
+    const end = new Map(gl.map((g) => [g.party, money(num(g.d) - num(g.c))]));
+    const byTime = [...sales, ...collections].sort((a, b) => b.time.localeCompare(a.time) || (a.kind === "collection" ? -1 : 1));
+    const running = new Map<string, number>();
+    for (const r of byTime) {
+      const after = running.has(r.cust) ? running.get(r.cust)! : end.get(r.cust) ?? 0;
+      const delta = r.kind === "collection" ? -(r.paid + r.discount) : (r.amount ?? 0) - r.paid;
+      r.debtAfter = money(after);
+      r.debtBefore = money(after - delta);
+      running.set(r.cust, r.debtBefore);
+    }
+  } catch {
+    notes.push("مديونية العملاء مش متاحة دلوقتي");
+  }
 
-  const sales = invoices.filter((i) => !i.isReturn);
-  const tr = invoices.reduce(
-    (s, i) => (i.transfer ? { expected: s.expected + i.transfer.expected, approved: s.approved + i.transfer.approved, pending: s.pending + i.transfer.pending, count: s.count + 1 } : s),
-    { expected: 0, approved: 0, pending: 0, count: 0 }
-  );
-  const order: Record<DayReportMoney["kind"], number> = { cash: 0, vodafone: 1, instapay: 2, other: 3 };
-  const moneyRows = Array.from(money_.values()).sort((a, b) => order[a.kind] - order[b.kind] || a.key.localeCompare(b.key, "ar"));
-  const colTotal = money((collections ?? []).reduce((s, c) => s + c.amount, 0));
-  const cashWithRep = money(moneyRows.filter((m) => m.kind === "cash").reduce((s, m) => s + m.total, 0));
-
-  const truckStock = stock
-    ? Array.from(stock, ([code, qty]) => ({ code, name: nameOf(code), qty: Math.round(qty * 1000) / 1000 }))
-        .filter((s) => s.qty !== 0)
+  // 📦 الباكتات والجرد - packets and stock count
+  let stock: DayReport["stock"] = null;
+  if (!factory) {
+    if (closing === null || flows === null) notes.push("جرد العربية مش متاح دلوقتي");
+    else {
+      const lab = labeler();
+      const byLabel = new Map<string, DayReportStockRow>();
+      const codes = new Set([...Array.from(closing.keys()), ...Array.from(flows.keys())]);
+      for (const code of Array.from(codes)) {
+        const f = flows.get(code) ?? { load: 0, unload: 0, sold: 0 };
+        const end = closing.get(code) ?? 0;
+        const start = end - f.load + f.unload + f.sold;
+        const conv = (q: number) => lab.of(code, q).value;
+        const { label } = lab.of(code, 0);
+        const row = byLabel.get(label) ?? { label, load: 0, sold: 0, unload: 0, count: 0 };
+        row.load = qty(row.load + conv(start + f.load));
+        row.sold = qty(row.sold + conv(f.sold));
+        row.unload = qty(row.unload + conv(f.unload));
+        row.count = qty(row.count + conv(end));
+        byLabel.set(label, row);
+      }
+      const rows = Array.from(byLabel.values())
+        .filter((r) => r.load || r.sold || r.unload || r.count)
         .sort((a, b) => {
-          const ia = items.findIndex((c) => c.code === a.code);
-          const ib = items.findIndex((c) => c.code === b.code);
-          return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.name.localeCompare(b.name, "ar");
-        })
-        .map(({ name, qty }) => ({ name, qty }))
-    : null;
-  if (!factory && stock === null) notes.push("رصيد العربية آخر اليوم مش متاح دلوقتي");
-  if (changedAny) notes.push("✏️ = طريقة الدفع اتغيرت بواسطة الإدارة (الأرقام بالطريقة الجديدة)");
+          const ia = lab.order.indexOf(a.label);
+          const ib = lab.order.indexOf(b.label);
+          return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.label.localeCompare(b.label, "ar");
+        });
+      const sum = (k: keyof Omit<DayReportStockRow, "label">) => qty(rows.reduce((s, r) => s + r[k], 0));
+      stock = { rows, total: { load: sum("load"), sold: sum("sold"), unload: sum("unload"), count: sum("count") } };
+      // البيع في العربية لازم يساوي باكتات الفواتير (لو لأ: فواتير من غير تحديث مخزن) - the van's sold must equal the invoices' packets
+      const invoicePackets = qty(sales.reduce((s, r) => s + (r.packets ?? 0), 0));
+      if (Math.abs(stock.total.sold - invoicePackets) > 0.5) notes.push(`⚠️ المباع من مخزن العربية (${fmt(stock.total.sold)}) مش زي باكتات الفواتير (${fmt(invoicePackets)})`);
+    }
+  }
 
+  const strip = ({ cust: _c, ...r }: DayReportRow & { cust: string }): DayReportRow => (void _c, r);
+  const live = sales.filter((s) => s.kind === "sale");
   return {
     rep: {
       id: rep.id,
       name: rep.name,
       van: rep.van,
       line: dashboardConfig.customers.routes.find((r) => r.repId === rep.id)?.name ?? "",
+      phone,
       factory,
     },
     date,
     generatedAt: new Date().toISOString(),
-    summary: {
-      packets: day?.packets ?? 0,
-      amount: day?.amount ?? 0,
-      discount: day?.discount ?? 0,
-      customers: day?.customers ?? 0,
-      invoices: sales.length,
-      returns: invoices.length - sales.length,
-      moneyIn: money(moneyRows.reduce((s, m) => s + m.total, 0) + tr.approved),
-      remaining: money(sales.reduce((s, i) => s + i.remaining, 0)),
-      collections: { count: (collections ?? []).filter((c) => c.amount > 0).length, amount: colTotal },
-      cashWithRep,
+    money: m,
+    stock,
+    rows: [...orderedSales.map(strip), ...collections.map(strip)],
+    totals: {
+      packets: qty(sales.reduce((s, r) => s + (r.packets ?? 0), 0)),
+      amount: money(sales.reduce((s, r) => s + (r.amount ?? 0), 0)),
+      paid: money([...sales, ...collections].reduce((s, r) => s + r.paid, 0)),
+      credit: m.credit,
+      collections: money(collections.reduce((s, r) => s + r.paid, 0)),
+      collectionsCount: collections.length,
+      invoices: live.length,
     },
-    columns: details.columns.map((label, i) => ({ label, value: day?.columns[i] ?? 0 })).filter((c) => c.value),
-    invoices: ordered,
-    collections,
-    money: moneyRows,
-    transfers: { expected: money(tr.expected), approved: money(tr.approved), pending: money(tr.pending), count: tr.count },
-    truck: factory
-      ? null
-      : {
-          moves: moves ?? [],
-          stock: truckStock,
-          stockTotal: truckStock ? Math.round(truckStock.reduce((s, x) => s + x.qty, 0) * 1000) / 1000 : null,
-        },
     notes,
   };
 }

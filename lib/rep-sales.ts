@@ -9,7 +9,7 @@ import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStat
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import {
-  collectionByUuid, collectionStoreAvailable, finishCollection, getCollection, listCollections, lockCollection, saveCollectionParts,
+  collectionByUuid, collectionStoreAvailable, finishCollection, getCollection, listCollections, lockCollection, markCollectionCancelled, saveCollectionParts,
   type CollectionMethod, type CollectionPart, type RepCollection,
 } from "./rep-collections";
 import { redis, redisSettings } from "./redis";
@@ -1852,6 +1852,7 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     await settleDiscount(rep, existing);
     return { receipt: await collectionReceiptFull(existing), existing: true, docs: await collectionDocs(existing) };
   }
+  if (existing?.status === "cancelled") throw new RepError("🚫 التحصيل ده اتلغى — اعمل تحصيل جديد", 409);
   if (existing?.status === "posting" && Date.now() - Date.parse(existing.updatedAt) < 90_000) throw new RepError("التحصيل ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
 
   const customer = existing?.customer ?? (typeof body.customer === "string" ? body.customer.trim() : "");
@@ -1953,6 +1954,72 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
   return { receipt: await collectionReceiptFull(saved), existing: false, docs: await collectionDocs(saved) };
 }
 
+// 🔎 التحصيلات بعد فحص ERPNext: الـ Payment Entry اللي اتلغى / اتمسح مبيتحسبش (الجزء بيبقى صفر)، والتحصيل اللي كل
+// أجزائه راحت = اتلغى: بيتشال من كل القوايم والأرقام والتقارير، ويتعلم "cancelled" في Neon (مش بيتمسح) + سطر في سجل
+// العمليات "اتلغت في ERPNext". الفحص متخزن دقيقة (lib/erp-alive). ERPNext مردش = محدش بيتشال
+// Collections after an ERPNext check: a cancelled / deleted PE doesn't count (the part becomes zero); a collection whose
+// parts are all gone = cancelled: dropped from every list, number and report, marked "cancelled" in Neon (never deleted)
+// + an admin-log line "اتلغت في ERPNext". The check is cached a minute (lib/erp-alive). No answer = nothing dropped
+export async function liveCollections(cols: RepCollection[]): Promise<RepCollection[]> {
+  const { docStates, isGone } = await import("./erp-alive");
+  const open = cols.filter((c) => c.status !== "cancelled");
+  const pes = open.flatMap((c) => c.parts.filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string));
+  const states = pes.length ? await docStates("Payment Entry", pes) : new Map();
+  const out: RepCollection[] = [];
+  for (const c of open) {
+    let goneAny = false;
+    const parts = c.parts.map((p) => {
+      const st = p.state === "posted" && p.pe ? states.get(p.pe) : undefined;
+      if (!isGone(st)) return p;
+      goneAny = true;
+      return { ...p, amount: 0, gone: st as "cancelled" | "deleted" };
+    });
+    if (!goneAny) {
+      out.push(c);
+      continue;
+    }
+    const posted = parts.filter((p) => p.state === "posted");
+    if (posted.length && posted.every((p) => p.gone)) {
+      void collectionGone(c);
+      continue;
+    }
+    out.push({ ...c, parts, amount: money(posted.reduce((s, p) => s + p.amount, 0)) });
+  }
+  return out;
+}
+// مرة واحدة: Neon ← cancelled + سطر في سجل العمليات - once: Neon → cancelled + one admin-log line
+async function collectionGone(c: RepCollection) {
+  try {
+    if (!(await markCollectionCancelled(c.id, "اتلغت في ERPNext"))) return;
+    const { logOperation } = await import("./ops-log");
+    const docs = c.parts.filter((p) => p.pe).map((p) => ({ doctype: "Payment Entry", name: p.pe as string }));
+    await logOperation({
+      actor: "ERPNext",
+      actorKind: "device",
+      source: "dashboard",
+      action: "collection_gone",
+      status: "ok",
+      summary: `💵 التحصيل ${c.receiptNo} (${c.customerName}، ${c.amount.toLocaleString("en-US")} ج.م، ${c.repName}) اتلغت في ERPNext — اتشال من كل الأرقام`,
+      amount: c.amount,
+      invoice: c.receiptNo,
+      docs,
+    });
+  } catch (e) {
+    console.error(`[rep] collection ${c.receiptNo} gone mark failed:`, e instanceof Error ? e.message : e);
+  }
+}
+// تحصيل واحد بعد الفحص (الملغي = خطأ) - one collection after the check (a cancelled one = an error)
+export async function liveOne(c: RepCollection): Promise<RepCollection> {
+  const [live] = c.status === "cancelled" ? [] : await liveCollections([c]);
+  if (!live) throw new RepError(`🚫 التحصيل ${c.receiptNo} اتلغى`, 410);
+  return live;
+}
+// تحصيلات فترة بعد الفحص - a period's collections after the check
+export async function listLiveCollections(repId: string | null, from: string, to: string): Promise<RepCollection[] | null> {
+  const cols = await listCollections(repId, from, to);
+  return cols ? liveCollections(cols) : null;
+}
+
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
 export function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null, edits?: EditRow[]): RepCollectionRow {
   const { date, time } = cairoParts(c.createdAt);
@@ -2011,27 +2078,27 @@ export async function repCollections(rep: RepConfig, monthRaw?: string | null) {
   const month = monthRaw ? collectionRange("month", monthRaw) : null;
   if (!collectionStoreAvailable()) return { available: false, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]), month: month?.month ?? null };
   const { from, to } = month ?? collectionRange("today");
-  const rows = await rowsOf((await listCollections(rep.id, from, to)) ?? []);
+  const rows = await rowsOf((await listLiveCollections(rep.id, from, to)) ?? []);
   return { available: true, collections: rows, totals: totalsOfCollections(rows), month: month?.month ?? null };
 }
 // إيصال لإعادة الطباعة (بتاعه بس) - a receipt to reprint (his only)
 export async function repCollectionReceipt(rep: RepConfig, id: number): Promise<RepReceipt> {
   const c = await getCollection(id);
   if (!c || c.repId !== rep.id) throw new RepError("الإيصال ده مش موجود", 404);
-  return collectionReceiptFull(c, true);
+  return collectionReceiptFull(await liveOne(c), true);
 }
 // الداشبورد: إيصال تحصيل (للطباعة / الصورة) - the dashboard: a collection receipt (print / image)
 export async function dashboardCollectionReceipt(id: number): Promise<RepReceipt> {
   const c = await getCollection(id);
   if (!c) throw new RepError("الإيصال ده مش موجود", 404);
-  return collectionReceiptFull(c, true);
+  return collectionReceiptFull(await liveOne(c), true);
 }
 // 💵 ملخص الشهر + النهارده لكل مندوب (كروت المناديب + الإجمالي فوق) - this month + today per rep (the rep cards + the total)
 export async function collectionsSummary() {
   const today = erpToday();
   const empty = { available: false, month: today.slice(0, 7), byRep: {} as Record<string, { month: number; monthCount: number; today: number; todayCount: number }>, total: { month: 0, count: 0, today: 0 } };
   if (!collectionStoreAvailable()) return empty;
-  const rows = ((await listCollections(null, `${today.slice(0, 7)}-01`, today)) ?? []).map((c) => collectionRow(c));
+  const rows = ((await listLiveCollections(null, `${today.slice(0, 7)}-01`, today)) ?? []).map((c) => collectionRow(c));
   const out = { ...empty, available: true };
   for (const r of rows) {
     if (r.amount <= 0) continue;
@@ -2058,7 +2125,7 @@ export async function dashboardCollections(repId: string | null, rangeRaw: unkno
     erpDocUrl("Payment Entry", "x");
     peUrl = (name) => erpDocUrl("Payment Entry", name);
   } catch {}
-  const rows = await rowsOf((await listCollections(repId, from, to)) ?? [], peUrl);
+  const rows = await rowsOf((await listLiveCollections(repId, from, to)) ?? [], peUrl);
   const byRep: Record<string, { count: number; amount: number }> = {};
   for (const r of rows) {
     if (r.amount <= 0) continue;

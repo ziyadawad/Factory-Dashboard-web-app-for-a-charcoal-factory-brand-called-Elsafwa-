@@ -163,7 +163,18 @@ export async function editsOfInvoices(invoices: string[]): Promise<Map<string, E
   const sql = await editsDb();
   if (!sql) return out;
   const rows = (await sql.query(`SELECT * FROM ${EDITS_TABLE} WHERE invoice = ANY($1::text[]) ORDER BY id`, [invoices])) as Record<string, unknown>[];
-  for (const r of rows.map(toEdit)) out.set(r.invoice, [...(out.get(r.invoice) ?? []), r]);
+  const list = rows.map(toEdit);
+  // 🔎 تعديل كل مستنداته اتلغت / اتمسحت في ERPNext = مبيتحسبش (ولا بيطبق) - an edit whose documents are all gone doesn't count
+  const done = list.filter((e) => e.status === "done" && e.docs.length);
+  if (done.length) {
+    const { docStates, isGone } = await import("./erp-alive");
+    const byType = new Map<string, string[]>();
+    for (const d of done.flatMap((e) => e.docs)) byType.set(d.doctype, [...(byType.get(d.doctype) ?? []), d.name]);
+    const states = new Map<string, ReturnType<typeof isGone>>();
+    for (const [doctype, names] of Array.from(byType)) (await docStates(doctype, names)).forEach((v, k) => states.set(`${doctype}|${k}`, isGone(v)));
+    for (const e of done) if (e.docs.every((d) => states.get(`${d.doctype}|${d.name}`))) Object.assign(e, { status: "failed", error: "🚫 اتلغت في ERPNext" });
+  }
+  for (const r of list) out.set(r.invoice, [...(out.get(r.invoice) ?? []), r]);
   return out;
 }
 

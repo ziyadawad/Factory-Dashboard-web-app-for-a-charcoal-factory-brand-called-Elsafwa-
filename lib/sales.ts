@@ -65,7 +65,7 @@ export function productOfItem(): Map<string, number> {
 }
 
 // كل صنف كرتونة ← رقمه في sales.cartons (النوع "كامل") - carton item code -> index in sales.cartons
-function cartonOfItem(): Map<string, number> {
+export function cartonOfItem(): Map<string, number> {
   const map = new Map<string, number>();
   sales.cartons.forEach((carton, index) => {
     const field = dashboardConfig.erp.stock.packaged[carton.stockName]?.["كامل"];

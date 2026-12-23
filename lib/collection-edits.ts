@@ -12,7 +12,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpEditJournal, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError, salesErpAuth } from "./erp";
 import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import {
-  assertNotMainTreasury, collectionPayment, customerBalance, erpReasonAr, forgetRepLists, openInvoicesOf, payTargets, peByMarker, receivableAccount, RepError,
+  assertNotMainTreasury, collectionPayment, customerBalance, erpReasonAr, forgetRepLists, liveOne, openInvoicesOf, payTargets, peByMarker, receivableAccount, RepError,
 } from "./rep-sales";
 import { getCollection, updateCollectionAfterEdit, type CollectionMethod, type CollectionPart, type RepCollection } from "./rep-collections";
 import { EDITS_TABLE, editsDb, editsOfInvoices, KIND_TEXT, publicEdit, toEdit, type EditRow, type EditTotals, type InvoiceEdit } from "./invoice-edit-store";
@@ -105,8 +105,9 @@ export async function planCollectionEdit(body: ColEditRequest, actor: ColActor):
   if (!KINDS.includes(kind)) throw new RepError("نوع التعديل غلط");
   const id = Number(body.collection);
   if (!Number.isInteger(id) || id <= 0) throw new RepError("التحصيل مش موجود");
-  const c = await getCollection(id);
-  if (!c) throw new RepError("التحصيل مش موجود", 404);
+  const raw = await getCollection(id);
+  if (!raw) throw new RepError("التحصيل مش موجود", 404);
+  const c = await liveOne(raw);
   // المندوب: خصم التسوية على تحصيله هو بس (مع التحصيل) - a rep: the settlement discount on his own collection only
   if (actor.rep && (kind !== "col_discount" || c.repId !== actor.rep.id)) throw new RepError("التعديل ده من الإدارة بس", 403);
   if (c.status === "posting") throw new RepError("التحصيل لسه بيتسجل — استنى ثواني", 409);

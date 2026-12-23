@@ -195,7 +195,15 @@ export async function changesOfInvoices(invoices: string[]): Promise<Map<string,
   if (!invoices.length || !paymentChangesAvailable()) return out;
   const sql = await db();
   const rows = (await sql.query(`SELECT * FROM ${CHANGES_TABLE} WHERE invoice = ANY($1::text[]) ORDER BY id`, [invoices])) as Record<string, unknown>[];
-  for (const r of rows.map(toChange)) out.set(r.invoice, [...(out.get(r.invoice) ?? []), r]);
+  const list = rows.map(toChange);
+  // 🔎 التحويل الداخلي اتلغى / اتمسح في ERPNext = التغيير مبيتطبقش - the Internal Transfer gone in ERPNext = not applied
+  const pes = list.filter((c) => c.status === "done" && c.pe).map((c) => c.pe as string);
+  if (pes.length) {
+    const { docStates, isGone } = await import("./erp-alive");
+    const states = await docStates("Payment Entry", pes);
+    for (const c of list) if (c.status === "done" && c.pe && isGone(states.get(c.pe))) Object.assign(c, { status: "failed", error: "🚫 اتلغت في ERPNext" });
+  }
+  for (const r of list) out.set(r.invoice, [...(out.get(r.invoice) ?? []), r]);
   return out;
 }
 

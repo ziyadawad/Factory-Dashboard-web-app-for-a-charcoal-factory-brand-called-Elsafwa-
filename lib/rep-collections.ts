@@ -24,8 +24,11 @@ export interface CollectionPart {
   reduced?: number; // ✏️ اتشال منه بقيد (تعديل المبلغ بالنقص) - taken off it by a JE (amount lowered)
   edit?: number; // التعديل اللي عمل الجزء ده - the edit that made this part
   applied?: number[]; // التعديلات اللي اتطبقت عليه (عشان الإعادة متطبقهاش مرتين) - edits applied to it (a retry never applies twice)
+  gone?: "cancelled" | "deleted"; // 🚫 الـ Payment Entry اتلغى / اتمسح في ERPNext (وقت القراية، مش متخزن) - the PE is gone in ERPNext (on read, not stored)
 }
-export type CollectionStatus = "posting" | "posted" | "partial" | "failed";
+// cancelled = اتلغى (من 🗑️ حذف، أو الـ Payment Entry اتلغى في ERPNext): الصف بيفضل للسجل ومش بيدخل أي رقم
+// cancelled = cancelled (🗑️ delete, or its PE was cancelled in ERPNext): the row stays for the log and counts nowhere
+export type CollectionStatus = "posting" | "posted" | "partial" | "failed" | "cancelled";
 export interface RepCollection {
   id: number;
   receiptNo: string;
@@ -94,7 +97,7 @@ export const collectionStoreAvailable = () => basketDatabaseUrl() !== null;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const receiptNoOf = (id: number) => `COL-${String(id).padStart(5, "0")}`;
-const STATUSES: CollectionStatus[] = ["posting", "posted", "partial", "failed"];
+const STATUSES: CollectionStatus[] = ["posting", "posted", "partial", "failed", "cancelled"];
 const toCollection = (r: Record<string, unknown>): RepCollection => ({
   id: Number(r.id),
   receiptNo: receiptNoOf(Number(r.id)),
@@ -196,4 +199,16 @@ export async function updateCollectionAfterEdit(id: number, patch: { parts?: Col
      WHERE id = $1`,
     [id, patch.parts ? JSON.stringify(patch.parts) : null, patch.amount === undefined ? null : r2(patch.amount), r2(patch.balanceDelta ?? 0)]
   );
+}
+
+// 🚫 التحصيل اتلغى (عمره ما بيتمسح: بيفضل للسجل). مرة واحدة بس (true = اتعلم دلوقتي) - mark a collection cancelled (never
+// deleted: kept for the log). Only once (true = marked now)
+export async function markCollectionCancelled(id: number, reason: string): Promise<boolean> {
+  const sql = await db();
+  if (!sql) return false;
+  const rows = (await sql.query(
+    `UPDATE rep_collections SET status = 'cancelled', error = $2, updated_at = now() WHERE id = $1 AND status <> 'cancelled' RETURNING id`,
+    [id, reason.slice(0, 300)]
+  )) as Record<string, unknown>[];
+  return rows.length > 0;
 }

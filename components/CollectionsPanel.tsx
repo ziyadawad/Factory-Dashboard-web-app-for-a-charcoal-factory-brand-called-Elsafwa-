@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatTime12, toEnglishDigits } from "@/lib/format";
-import { useCanMoney } from "@/lib/share-context";
+import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
 
@@ -239,6 +239,134 @@ function EditDialog({ c, onClose, onDone }: { c: RepCollectionRow; onClose: () =
   );
 }
 
+// ===== 🗑️ حذف تحصيل (الأدمن بس): معاينة الأثر ← "تأكيد" ← إلغاء في ERPNext - delete (admin only): impact → "تأكيد" → cancel =====
+type DelPreview = {
+  receiptNo: string;
+  customer: string;
+  rep: string;
+  amount: number;
+  docs: { doctype: string; name: string; url: string; role: string; amount: number | null; canCancel: boolean }[];
+  invoices: { name: string; amount: number; url: string }[];
+  accounts: { account: string; amount: number }[];
+  warnings: string[];
+  canDelete: boolean;
+};
+function DeleteDialog({ c, onClose, onDone }: { c: RepCollectionRow; onClose: () => void; onDone: () => void }) {
+  const [preview, setPreview] = useState<DelPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState("");
+  const [done, setDone] = useState<string | null>(null);
+  const post = (body: Record<string, unknown>) =>
+    fetch("/api/sales/collection-delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: c.id, ...body }) }).then(async (res) => {
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+      return json;
+    });
+  useEffect(() => {
+    post({ action: "preview" })
+      .then((j) => setPreview(j.preview))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.id]);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const j = await post({ action: "delete", confirm });
+      setDone(`✅ اتلغى في ERPNext: ${(j.cancelled ?? []).join("، ")}`);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 below-hdr z-[70] flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label="حذف التحصيل">
+      <div className="flex max-h-full w-full max-w-[640px] flex-col gap-3 overflow-auto rounded-2xl border border-statusRed/50 bg-card p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <h3 className="flex-1 text-[21px] font-extrabold text-white">
+            🗑️ حذف التحصيل <span dir="ltr" className="font-numbers text-gray-400">{c.receiptNo}</span>
+          </h3>
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder p-2 text-gray-300 hover:text-white">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <p className="text-[15px] text-gray-300">
+          {toEnglishDigits(c.customerName)} · <b className="font-numbers text-statusGreen">{money(c.amount)}</b> ج.م · {toEnglishDigits(c.repName)}
+        </p>
+        {!preview && !error && <p className="text-gray-400">بيحضّر المعاينة…</p>}
+        {preview && (
+          <div className="flex flex-col gap-2 text-[15px]">
+            <div className="rounded-xl border border-cardBorder bg-background/50 p-3">
+              <p className="mb-1 font-extrabold text-white">هيتلغي في ERPNext (بالترتيب):</p>
+              {preview.docs.map((d) => (
+                <p key={d.name} className="flex flex-wrap items-center gap-2">
+                  <a href={d.url} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-sky-300 hover:underline">
+                    {d.name} ↗
+                  </a>
+                  <span className="text-gray-300">{toEnglishDigits(d.role)}</span>
+                  {d.amount !== null && <span className="font-numbers text-gray-400">{money(d.amount)}</span>}
+                  {!d.canCancel && <span className="font-bold text-statusRed">مش بيتلغي</span>}
+                </p>
+              ))}
+            </div>
+            {preview.invoices.length > 0 && (
+              <div className="rounded-xl border border-cardBorder bg-background/50 p-3">
+                <p className="mb-1 font-extrabold text-white">فواتير هترجع مش مدفوعة:</p>
+                {preview.invoices.map((i) => (
+                  <p key={i.name}>
+                    <a href={i.url} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-sky-300 hover:underline">
+                      {i.name} ↗
+                    </a>{" "}
+                    <span className="font-numbers text-statusAmber">+{money(i.amount)}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+            {preview.accounts.length > 0 && (
+              <div className="rounded-xl border border-cardBorder bg-background/50 p-3">
+                <p className="mb-1 font-extrabold text-white">الفلوس هتطلع من:</p>
+                {preview.accounts.map((a) => (
+                  <p key={a.account}>
+                    {toEnglishDigits(a.account)} <b className="font-numbers text-statusRed">−{money(a.amount)}</b>
+                  </p>
+                ))}
+              </div>
+            )}
+            {preview.warnings.map((w, i) => (
+              <p key={i} className="font-bold text-statusAmber">
+                {toEnglishDigits(w)}
+              </p>
+            ))}
+          </div>
+        )}
+        {error && <p className="font-bold text-statusRed">{error}</p>}
+        {done && <p className="font-bold text-statusGreen">{done}</p>}
+        {preview?.canDelete && !done && (
+          <div className="flex flex-col gap-2">
+            <label className="text-[14px] text-gray-400">
+              اكتب <b className="text-white">تأكيد</b> عشان تحذف
+            </label>
+            <input value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="تأكيد الحذف" className="h-11 rounded-xl border border-cardBorder bg-background/70 px-3 text-[17px] text-white outline-none focus:border-statusRed" />
+          </div>
+        )}
+        <div className="flex gap-2">
+          {preview?.canDelete && !done && (
+            <button type="button" disabled={busy || confirm.trim() !== "تأكيد"} onClick={run} className="h-12 flex-1 rounded-xl bg-statusRed text-[17px] font-extrabold text-white disabled:opacity-50">
+              {busy ? "…" : "🗑️ حذف (إلغاء في ERPNext)"}
+            </button>
+          )}
+          <button type="button" onClick={onClose} className="h-12 rounded-xl border border-cardBorder px-5 text-[16px] font-bold text-gray-300">
+            {done ? "قفل" : "رجوع"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ===== ⬇️ الصفحة البيضا للصورة / PDF (ستايل inline زي التقرير اليومي) - the white page for the image / PDF =====
 function PrintPage({ rows, title, sub, methods, total, count, discount, pageRef }: { rows: RepCollectionRow[]; title: string; sub: string; methods: [string, number][]; total: number; count: number; discount: number; pageRef: React.Ref<HTMLDivElement> }) {
   const td: React.CSSProperties = { fontSize: 12, padding: "3px 5px", borderBottom: "1px solid #e2ddd5", textAlign: "center", verticalAlign: "middle", lineHeight: 1.35 };
@@ -313,6 +441,10 @@ function groupByDay(rows: RepCollectionRow[]): [string, RepCollectionRow[]][] {
 
 export default function CollectionsPanel({ repId, repName, onClose }: { repId: string; repName?: string; onClose: () => void }) {
   const canMoney = useCanMoney();
+  const viewer = useViewer();
+  const share = useShareScope();
+  const isAdmin = viewer.admin && !share;
+  const [deleting, setDeleting] = useState<RepCollectionRow | null>(null);
   const [range, setRange] = useState<Range>("today");
   const [month, setMonth] = useState(() => cairoToday().slice(0, 7));
   const [day, setDay] = useState(() => cairoToday());
@@ -342,10 +474,10 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
     };
   }, [query, tick]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !editing && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !editing && !deleting && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, editing]);
+  }, [onClose, editing, deleting]);
   const shown = data?.q === query ? data : null;
   const rows = useMemo(() => (shown?.collections ?? []).filter((r) => r.amount > 0 || r.failed > 0), [shown]);
   const methods = useMemo(() => {
@@ -527,6 +659,11 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                               ✏️ التعديلات ({c.edits!.length})
                             </button>
                           )}
+                          {isAdmin && c.amount > 0 && (
+                            <button type="button" onClick={() => setDeleting(c)} className="whitespace-nowrap rounded-full border border-statusRed/60 bg-statusRed/10 px-2.5 text-[13px] font-extrabold text-statusRed hover:bg-statusRed/20">
+                              🗑️ حذف
+                            </button>
+                          )}
                           {canMoney && c.amount > 0 && (
                             <button type="button" onClick={() => setEditing(c)} className="whitespace-nowrap rounded-full border border-brandOrange/60 bg-brandOrange/10 px-2.5 text-[13px] font-extrabold text-brandOrange hover:bg-brandOrange/20">
                               ✏️ تعديل
@@ -574,6 +711,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
       <div aria-hidden style={{ position: "fixed", left: -10000, top: 0 }}>
         <PrintPage rows={rows} title={title} sub={periodText} methods={methods} total={total} count={count} discount={discount} pageRef={pageRef} />
       </div>
+      {deleting && <DeleteDialog c={deleting} onClose={() => setDeleting(null)} onDone={() => setTick((t) => t + 1)} />}
       {editing && <EditDialog c={editing} onClose={() => setEditing(null)} onDone={() => setTick((t) => t + 1)} />}
     </div>
   );
