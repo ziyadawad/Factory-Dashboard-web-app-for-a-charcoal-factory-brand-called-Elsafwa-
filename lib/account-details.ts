@@ -7,6 +7,7 @@ import { erpBalanceOn, erpPost, erpToday } from "./erp";
 import { advanceDues } from "./advance-due";
 import { AccountDetails, AccountMonth, AccountMove, AdvanceSummary, MoveOut } from "./types";
 import { aliasText } from "./rep-alias";
+import { correctionsOf } from "./treasury-corrections";
 
 
 const CACHE_MS = 30_000;
@@ -365,10 +366,12 @@ async function load(accountNumber: string, month: string | null, today: string):
   ]);
   if (typeof balance !== "number" || typeof opening !== "number") throw new Error(`${account}: balance is not a number`);
 
-  const [names, outgoing, tagged] = await Promise.all([
+  const [names, outgoing, tagged, fixes] = await Promise.all([
     fullNames(Array.from(new Set([...rows, ...lastRows].map((r) => r.owner).filter(Boolean)))),
     describeOutgoing(account, rows),
     tagLines(rows),
+    // ↩️ أزواج التصحيح على الحساب ده - the correction pairs on this account
+    correctionsOf(account).catch(() => new Map<string, NonNullable<AccountMove["correction"]>>()),
   ]);
   const nameOf = (owner: string) => names.get(owner) ?? owner;
 
@@ -428,13 +431,16 @@ async function load(accountNumber: string, month: string | null, today: string):
       owner: nameOf(row.owner),
       out: outgoing.get(row.name) ?? null,
       ...tagOf(row, outgoing.get(row.name) ?? null, tagged),
+      correction: fixes.get(row.voucher_no) ?? null,
     };
   });
+  // الوارد / المنصرف من غير أزواج التصحيح (الرصيد زي ما هو) - in / out without the correction pairs (the balance as is)
+  const real = moves.filter((m) => !m.correction);
   if (to === today && Math.abs(running - money(balance)) > 0.01) {
     console.warn(`[erp] account details ${accountNumber}: running balance ${running} != GL balance ${balance}`);
   }
 
-  const todays = moves.filter((m) => m.postingDate === today);
+  const todays = real.filter((m) => m.postingDate === today);
   const last = lastRows[0];
   return {
     accountNumber,
@@ -448,8 +454,8 @@ async function load(accountNumber: string, month: string | null, today: string):
     balance: money(balance),
     openingBalance: money(opening),
     closingBalance: running,
-    totalIn: money(moves.reduce((sum, m) => sum + m.debit, 0)),
-    totalOut: money(moves.reduce((sum, m) => sum + m.credit, 0)),
+    totalIn: money(real.reduce((sum, m) => sum + m.debit, 0)),
+    totalOut: money(real.reduce((sum, m) => sum + m.credit, 0)),
     incomingToday: money(todays.reduce((sum, m) => sum + m.debit, 0)),
     outgoingToday: money(todays.reduce((sum, m) => sum + m.credit, 0)),
     movesToday: todays.length,

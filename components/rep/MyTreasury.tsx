@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RepTreasury } from "@/lib/rep-treasury";
 import { formatTime12 } from "@/lib/format";
 import { money, repFetch, RepFetchError } from "./api";
+import { LedgerSheet } from "../TreasuryLedger";
+import type { RepLedger } from "@/lib/rep-ledger";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
 const KIND: Record<string, string> = { sale: "🧾 بيع نقدي", collection: "💵 تحصيل نقدي", settlement: "📤 تصفير", change: "✏️ تغيير طريقة دفع (الإدارة)", in: "⬅️ تحويل داخل", out: "➡️ خارج" };
@@ -58,6 +60,7 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
   const lock = useRef(false); // ضغطتين ورا بعض = طلب واحد - two quick taps = one request
   const [msg, setMsg] = useState<string | null>(null);
   const [movesOpen, setMovesOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false); // 📒 الكشف بالأيام - the ledger by day
 
   if (!data) {
     return (
@@ -157,6 +160,12 @@ export function TreasuryCard({ data, error, onReload }: { data: RepTreasury | nu
           "—"
         )}
       </p>
+      <button type="button" onClick={() => setLedgerOpen(true)} className="h-11 rounded-xl border border-statusGreen/50 text-[15px] font-bold text-statusGreen">
+        📒 تفاصيل الخزنة (بالأيام)
+      </button>
+      {ledgerOpen && (
+        <LedgerSheet title="كشف خزنتي" onClose={() => setLedgerOpen(false)} load={(r) => repFetch<RepLedger>(`/api/rep/treasury/ledger?range=${r}`, { timeoutMs: 25_000 })} />
+      )}
       {data.request && status && (
         <div className={`rounded-xl border px-3 py-2 text-[14px] ${status[1]}`}>
           <p className="font-extrabold">

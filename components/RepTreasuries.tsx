@@ -6,12 +6,37 @@
 // Reps' cash boxes on the dashboard: the balance line on a rep card (+ a red dot when a settlement request waits), the
 // «📤 طلبات التصفير» chip and list (confirm / reject with a reason), a settlement without a request, and the «خزن المناديب»
 // section on the main treasury. Confirming = ONE Internal Transfer (the server prevents repeats). Share links: view only
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
 import { useShareScope } from "@/lib/share-context";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
+import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
+import { LedgerSheet, SettleSummary } from "./TreasuryLedger";
+
+const loadLedger = async (rep: string, range: LedgerRange): Promise<RepLedger> => {
+  const res = await fetch(`/api/sales/treasuries/ledger?rep=${encodeURIComponent(rep)}&range=${range}`, { cache: "no-store" });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+  return json as RepLedger;
+};
+// 📒 كشف خزنة مندوب (من أي مكان في الداشبورد) - a rep's cash ledger (from anywhere on the dashboard)
+export function RepLedgerSheet({ repId, repName, onClose, range = "today" }: { repId: string; repName: string; onClose: () => void; range?: LedgerRange }) {
+  return <LedgerSheet title={`كشف خزنة ${toEnglishDigits(repName)}`} initialRange={range} onClose={onClose} load={(r) => loadLedger(repId, r)} />;
+}
+// ملخص من آخر تصفير (للتأكيد وانت فاهم) - the summary since the last settlement (to confirm with full knowledge)
+function useSettleLedger(repId: string) {
+  const [l, setL] = useState<RepLedger | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadLedger(repId, "settle").then((d) => live && setL(d)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [repId]);
+  return l;
+}
 
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
@@ -28,7 +53,7 @@ async function settle(body: Record<string, unknown>): Promise<Settlement> {
 }
 
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
-export function TreasuryBox({ balance, pending, fontSize, numberSize, onSettle }: { balance: number | null; pending: boolean; fontSize: number; numberSize: number; onSettle?: () => void }) {
+export function TreasuryBox({ balance, pending, fontSize, numberSize, onSettle, onDetails }: { balance: number | null; pending: boolean; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void }) {
   return (
     <div
       data-fit-line
@@ -45,6 +70,18 @@ export function TreasuryBox({ balance, pending, fontSize, numberSize, onSettle }
         {balance === null ? <span className="text-gray-500">—</span> : <span className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }}>{money(balance)}</span>}{" "}
         <span className="text-gray-400">ج.م</span>
       </span>
+      {onDetails && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDetails();
+          }}
+          className={`${onSettle ? "" : "ms-auto "}rounded-full border border-cardBorder px-2.5 font-bold text-gray-300 hover:text-white`}
+        >
+          📒 تفاصيل
+        </button>
+      )}
       {onSettle && (
         <button
           type="button"
@@ -117,6 +154,7 @@ function PendingRow({ s, balance, canSettle, onDone }: { s: Settlement; balance:
     }
   };
   const diff = balance !== null && Math.abs(balance - s.requested) > 0.009;
+  const [summary, setSummary] = useState(false);
   return (
     <li className="rounded-2xl border border-statusAmber/50 bg-statusAmber/[0.06] p-4 flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -134,6 +172,10 @@ function PendingRow({ s, balance, canSettle, onDone }: { s: Settlement; balance:
         {s.balanceAtRequest !== null && <span className="text-[14px] text-gray-500">وقت الطلب كان {money(s.balanceAtRequest)}</span>}
       </div>
       {s.note && <p className="text-[15px] text-gray-300">📝 {s.note}</p>}
+      <button type="button" onClick={() => setSummary((v) => !v)} className="self-start text-[15px] font-bold text-gray-300 hover:text-white">
+        📊 الرصيد متكوّن من إيه (من آخر تصفير) {summary ? "▲" : "▼"}
+      </button>
+      {summary && <PendingSummary repId={s.repId} repName={s.repName} />}
       {s.error && <p className="text-[14px] text-statusRed">آخر محاولة: {s.error}</p>}
       {canSettle && reject === null && (
         <div className="flex flex-wrap gap-2">
@@ -237,7 +279,20 @@ export function SettlementsPanel({ data, onClose, onChanged }: { data: Treasurie
 }
 
 // ===== تصفير / استلام نقدية من غير طلب - a settlement without a request =====
+function PendingSummary({ repId, repName }: { repId: string; repName: string }) {
+  const l = useSettleLedger(repId);
+  const [details, setDetails] = useState(false);
+  return (
+    <>
+      <SettleSummary l={l} onDetails={() => setDetails(true)} />
+      {details && <RepLedgerSheet repId={repId} repName={repName} range="settle" onClose={() => setDetails(false)} />}
+    </>
+  );
+}
+
 export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repId: string; repName: string; balance: number | null; onClose: () => void; onDone: () => void }) {
+  const ledger = useSettleLedger(repId);
+  const [details, setDetails] = useState(false);
   const [amount, setAmount] = useState(balance !== null && balance > 0 ? String(balance) : "");
   const [note, setNote] = useState("");
   const [key] = useState(newKey); // نفس المفتاح لحد ما الشيت يتقفل: الضغطتين = تحويل واحد - same key until closed: two clicks = one transfer
@@ -286,6 +341,9 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <p className="text-[17px] text-gray-300">
               رصيد خزنته دلوقتي: <b className="font-numbers text-[22px] text-statusGreen">{balance === null ? "—" : money(balance)}</b> ج.م
             </p>
+            {/* الرصيد متكوّن من إيه قبل ما تأكد - what the balance is made of, before confirming */}
+            <SettleSummary l={ledger} onDetails={() => setDetails(true)} />
+            {details && <RepLedgerSheet repId={repId} repName={repName} range="settle" onClose={() => setDetails(false)} />}
             <label className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3 focus-within:border-brandOrange">
               <span className="text-[16px] text-gray-400">المبلغ اللي استلمته</span>
               <input
@@ -315,6 +373,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
 
 // ===== الخزينة الرئيسية: «خزن المناديب» - the main treasury: the reps' boxes =====
 export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | undefined; error?: unknown }) {
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
   return (
     <div className="rounded-2xl border border-cardBorder bg-card p-4 flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-3">
@@ -329,7 +388,13 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
       ) : (
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
           {data.reps.map((r) => (
-            <div key={r.repId} className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2">
+            <button
+              key={r.repId}
+              type="button"
+              onClick={() => setOpen({ id: r.repId, name: r.repName })}
+              title="📒 تفاصيل الخزنة بالأيام"
+              className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-start hover:border-statusGreen/60"
+            >
               <p className="flex items-center gap-2 text-[16px] font-bold text-gray-200">
                 {toEnglishDigits(r.repName)}
                 {r.pending && <span className="h-2.5 w-2.5 rounded-full bg-statusRed" aria-label="طلب تصفير مستني" />}
@@ -338,10 +403,12 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
               <p className="truncate text-[12px] text-gray-500" title={r.account ?? r.problem ?? ""}>
                 {r.account ?? r.problem}
               </p>
-            </div>
+              <p className="text-[13px] font-bold text-statusGreen">📒 تفاصيل</p>
+            </button>
           ))}
         </div>
       )}
+      {open && <RepLedgerSheet repId={open.id} repName={open.name} onClose={() => setOpen(null)} />}
     </div>
   );
 }

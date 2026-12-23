@@ -176,6 +176,9 @@ export interface AccountMove {
   // فلوس صدقات: المستند فيه سطر على حساب الصدقات؛ out / in = نصيب الصدقات بس من الحركة (مطالبة فيها بنود تانية بتتحسب بجزء الصدقات)
   // Charity money: the voucher has a charity-account line; out / in = the charity part only (a mixed claim counts its charity line)
   charity: { out: number; in: number } | null;
+  // ↩️ زوج تصحيح (حركة غلط + تحويلها لخزنة المندوب): سطر باهت واحد ومش بيتحسب في الوارد / المنصرف
+  // A correction pair (a wrong entry + its transfer to the rep's box): one faded line, not counted in / out
+  correction?: { pair: string; role: "wrong" | "fix"; rep: string; amount: number; date: string; other: string } | null;
 }
 
 // منصرف: لمين وليه (من الطرف التاني في نفس المستند) - an outgoing move: who it was for and why (the voucher's other side)

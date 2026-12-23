@@ -208,10 +208,13 @@ async function peByKey(key: string): Promise<string | null> {
 }
 // allowed = الحسابات المسموحة (افتراضي: الخزينة الرئيسية + خزن المناديب؛ تغيير طريقة الدفع بيزود المحافظ)
 // allowed = the permitted accounts (default: the main treasury + the reps' boxes; a payment-method change adds the wallets)
-export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[] }): Promise<string> {
+export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[]; factoryCash?: boolean }): Promise<string> {
   const found = await peByKey(p.key);
   if (found) return found;
   const { main, reps } = await treasuryAccounts();
+  // 🔒 الدخول للخزينة الرئيسية من الداشبورد = تصفير بس (والتصحيح بيطلع منها). نقدي المصنع بس هو اللي يدخلها من تغيير طريقة دفع
+  // Into the main treasury from the dashboard = settlements only (corrections go out of it); only factory cash may enter by a method change
+  if (p.to === main.account && !/^settle-/.test(p.key) && !p.factoryCash) throw new RepError("🔒 مينفعش تدخل فلوس الخزينة الرئيسية من هنا — التصفير بس");
   const allowed = p.allowed ?? [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
   const today = erpToday();
   const currency = (await list<{ name: string; account_currency: string }>({ doctype: "Account", filters: [["name", "in", [p.from, p.to]]], fields: ["name", "account_currency"] })).reduce(

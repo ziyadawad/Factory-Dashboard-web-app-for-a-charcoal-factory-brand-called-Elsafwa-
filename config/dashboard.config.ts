@@ -1489,6 +1489,11 @@ export const dashboardConfig = {
       // طريقة الدفع للكاش لو المندوب ملوش خزنة ("Cash" متقفلة في ERPNext، فالخزينة = نفس حساب 1110)
       // The cash Mode of Payment for a rep without his own cash box ("Cash" is disabled in ERPNext; الخزينة = account 1110)
       modeOfPayment: "الخزينة",
+      // 💼 بداية النظام: أول يوم نقدي تطبيق المناديب دخل خزنة مندوب (ACC-PAY-2026-11813). اللي كان في الخزنة قبله =
+      // "رصيد سابق قبل النظام" في كشف الخزنة
+      // The system's start: the first day rep-app cash went into a rep's box (ACC-PAY-2026-11813). Whatever was in the box
+      // before = "رصيد سابق قبل النظام" on the ledger
+      treasuryStart: "2026-12-07",
       // أصناف التطبيق = prices.products بأقسامها (prices.sections) — مفيش شكاير - the app items = prices.products by section; no sacks
       // طرق الدفع: كاش = خزنة المندوب، فودافون كاش = محافظ الكاش (wallets.accounts اللي kind "cash")، انستاباي = حسابات
       // البنك (kind "bank"). كل محفظة / حساب بيتربط بالـ Mode of Payment اللي حسابه الافتراضي في الشركة هو نفس الحساب

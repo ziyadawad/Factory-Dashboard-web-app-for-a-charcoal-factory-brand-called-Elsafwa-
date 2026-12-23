@@ -23,6 +23,7 @@ import {
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stockMinimums } from "@/config/stock-min";
 import { ErpError, erpBalanceOn, erpGet, erpPost, erpToday } from "./erp";
+import { correctionsOf } from "./treasury-corrections";
 import { toEnglishDigits } from "./format";
 import { distributorsSection, salesRepsSection } from "./sales";
 import { walletsSection } from "./wallets";
@@ -548,7 +549,25 @@ function todayTotals() {
           ["is_cancelled", "=", 0],
         ]),
         fields: JSON.stringify(["sum(debit) as debit", "sum(credit) as credit"]),
-      }).then(({ data }) => ({ debit: data[0]?.debit ?? 0, credit: data[0]?.credit ?? 0 }));
+      }).then(async ({ data }) => {
+        let debit = data[0]?.debit ?? 0;
+        let credit = data[0]?.credit ?? 0;
+        // ↩️ أزواج التصحيح (حركة غلط + تحويلها لخزنة المندوب) مش بتتحسب في وارد / منصرف اليوم
+        // correction pairs (a wrong entry + its transfer to the rep's box) don't count in today's in / out
+        const fixes = await correctionsOf(account).catch(() => new Map());
+        if (fixes.size) {
+          const { data: rows } = await erpGet<{ data: { debit: number; credit: number }[] }>("/api/resource/GL Entry", {
+            filters: JSON.stringify([["account", "=", account], ["posting_date", "=", erpToday()], ["is_cancelled", "=", 0], ["voucher_no", "in", Array.from(fixes.keys())]]),
+            fields: JSON.stringify(["debit", "credit"]),
+            limit_page_length: "0",
+          });
+          for (const r of rows) {
+            debit -= Number(r.debit) || 0;
+            credit -= Number(r.credit) || 0;
+          }
+        }
+        return { debit, credit };
+      });
       requests.set(account, request);
     }
     return request;

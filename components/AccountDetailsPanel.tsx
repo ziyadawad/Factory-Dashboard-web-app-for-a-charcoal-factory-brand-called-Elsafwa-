@@ -189,6 +189,37 @@ function PartyCell({ move }: { move: AccountMove }) {
 }
 
 // صف حركة (والضغط عليه يفتح البيان كامل) - one movement row (click expands the full remarks)
+// ↩️ زوج تصحيح في سطر باهت واحد (الضغط بيفتح الحركتين) - a correction pair as one faded line (a click shows both moves)
+function CorrectionRow({ moves, erpUrl, showPostingDate, columns, open, onToggle }: { moves: AccountMove[]; erpUrl: string; showPostingDate: boolean; columns: number; open: boolean; onToggle: () => void }) {
+  const c = moves[0].correction!;
+  const [openId, setOpenId] = useState<string | null>(null);
+  return (
+    <>
+      <tr onClick={onToggle} className="cursor-pointer opacity-55 hover:opacity-80" title="حركة غلط وتصحيحها — مش محسوبين في الوارد / المنصرف">
+        <td colSpan={columns} className="px-4 py-1 border-b border-cardBorder/60 text-gray-300 italic">
+          ↩️ تصحيح — اتنقل لخزنة {c.rep} · <span dir="ltr" className="font-numbers not-italic">{new Intl.NumberFormat("en-US").format(c.amount)}</span> ج.م ·{" "}
+          <span dir="ltr" className="font-numbers not-italic">
+            {[...moves].sort((x, y) => (x.correction!.role === "wrong" ? -1 : 1) - (y.correction!.role === "wrong" ? -1 : 1)).map((m) => m.voucherNo).join(" → ")}
+          </span>{" "}
+          {open ? "▲" : "▼"}
+        </td>
+      </tr>
+      {open &&
+        moves.map((m) => (
+          <tr key={m.id} className="opacity-55">
+            <td colSpan={columns} className="p-0">
+              <table className="w-full border-separate border-spacing-0">
+                <tbody>
+                  <MoveRow move={m} erpUrl={erpUrl} open={openId === m.id} onToggle={() => setOpenId(openId === m.id ? null : m.id)} showPostingDate={showPostingDate} columns={columns} />
+                </tbody>
+              </table>
+            </td>
+          </tr>
+        ))}
+    </>
+  );
+}
+
 function MoveRow({
   move,
   erpUrl,
@@ -350,6 +381,8 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
   const [openId, setOpenId] = useState<string | null>(null);
   // تاب "⚠ عمليات مكررة" (الخزنة بس) - the duplicates tab (treasury only)
   const [showDups, setShowDups] = useState(false);
+  // ↩️ التصحيحات مستخبية افتراضيًا - corrections hidden by default
+  const [showFixes, setShowFixes] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 🔍 نتيجة بحث مفتوحة = شاشة التحليل مكان الحركات (Esc / الخمول يرجّع للحركات الأول) - an open search result = the
   // analysis view instead of the movements (Esc / idle goes back to the movements first)
@@ -381,16 +414,23 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
             : data.monthStart;
     const byDay = new Map<string, AccountMove[]>();
     for (const move of data.moves) byDay.set(move.postingDate, [...(byDay.get(move.postingDate) ?? []), move]);
-    const result: { date: string; moves: AccountMove[]; incoming: number; outgoing: number; balance: number }[] = [];
+    // زوج التصحيح بيظهر مرة واحدة في يوم التصحيح (أو يوم الحركة الغلط لو التصحيح برّه المدة)
+    // a correction pair shows once, on the correction's day (or the wrong entry's day if the correction is out of range)
+    const pairs = new Map<string, AccountMove[]>();
+    for (const m of data.moves) if (m.correction) pairs.set(m.correction.pair, [...(pairs.get(m.correction.pair) ?? []), m]);
+    const anchorOf = (list: AccountMove[]) => (list.find((m) => m.correction!.role === "fix") ?? list[0]).postingDate;
+    const result: { date: string; moves: AccountMove[]; fixes: AccountMove[][]; incoming: number; outgoing: number; balance: number }[] = [];
     for (let date = data.to; date >= start; date = addDays(date, -1)) {
       const all = byDay.get(date) ?? [];
       // الفلتر بيخفي اللي مش منه، ومجاميع اليوم من الفلتر بس، والرصيد من كل الحركات
       // The filter hides the rest; the day totals use only the filtered moves; the balance uses every move
-      const moves = all.filter((m) => matches(m, filter));
-      if ((months || filter !== "all") && moves.length === 0) continue;
+      const moves = all.filter((m) => !m.correction && matches(m, filter));
+      const fixes = showFixes && filter === "all" ? Array.from(pairs.values()).filter((list) => anchorOf(list) === date) : [];
+      if ((months || filter !== "all") && moves.length === 0 && fixes.length === 0) continue;
       result.push({
         date,
         moves,
+        fixes,
         // صدقات: نصيب الصدقات بس - charity: only the charity part
         incoming: sum(moves, (m) => (filter === "charity" ? m.charity?.in ?? 0 : m.debit)),
         outgoing: sum(moves, (m) => (filter === "charity" ? m.charity?.out ?? 0 : m.credit)),
@@ -398,7 +438,8 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
       });
     }
     return result;
-  }, [data, range, months, filter]);
+  }, [data, range, months, filter, showFixes]);
+  const fixCount = useMemo(() => new Set((data?.moves ?? []).filter((m) => m.correction).map((m) => m.correction!.pair)).size, [data]);
 
   // حركات الفلتر في المدة اللي ظاهرة (لملخص سلف / صدقات) - the filtered moves in the shown period (for the summaries)
   const filteredMoves = useMemo(() => days.flatMap((d) => d.moves), [days]);
@@ -567,6 +608,17 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                   {x.label}
                 </button>
               ))}
+              {fixCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={showFixes}
+                  onClick={() => setShowFixes((v) => !v)}
+                  className={`shrink-0 rounded-xl border px-4 py-1.5 font-semibold whitespace-nowrap ${showFixes ? "border-gray-400 bg-white/10 text-white" : "border-cardBorder bg-background/70 text-gray-400 hover:border-gray-500"}`}
+                  title="حركات اتسجلت غلط واتصححت (مش محسوبة في الوارد / المنصرف)"
+                >
+                  ↩️ {showFixes ? "إخفاء التصحيحات" : "إظهار التصحيحات"} ({fixCount})
+                </button>
+              )}
               <TreasurySearchBox onPick={setPicked} />
             </div>
           </div>
@@ -632,7 +684,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
               </thead>
               <tbody>
                 {days.map((day) =>
-                  day.moves.length === 0 ? (
+                  day.moves.length === 0 && day.fixes.length === 0 ? (
                     <tr key={day.date}>
                       <td colSpan={columns} className="px-4 border-b border-cardBorder/60 text-gray-500 bg-background/30 leading-[1.9]">
                         {formatDayName(day.date)} — لا توجد حركات
@@ -672,6 +724,17 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                           onToggle={() => setOpenId(openId === move.id ? null : move.id)}
                           showPostingDate={!months}
                           columns={columns}
+                        />
+                      ))}
+                      {day.fixes.map((list) => (
+                        <CorrectionRow
+                          key={list[0].correction!.pair}
+                          moves={list}
+                          erpUrl={data.erpUrl}
+                          showPostingDate={!months}
+                          columns={columns}
+                          open={openId === `fix:${list[0].correction!.pair}`}
+                          onToggle={() => setOpenId(openId === `fix:${list[0].correction!.pair}` ? null : `fix:${list[0].correction!.pair}`)}
                         />
                       ))}
                     </Fragment>

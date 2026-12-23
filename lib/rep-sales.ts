@@ -662,12 +662,17 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
 
   const cashMode = rep.modeOfPayment || app.modeOfPayment;
   const cashAccount = rep.cashAccount || accountOf(cashMode);
+  // 🔒 نقدي المندوب عمره ما يدخل الخزينة الرئيسية (المصنع بس بيستلم فيها) - a rep's cash never goes into the main treasury
+  const mainAccount = accountOf(app.modeOfPayment);
+  const intoMain = !isFactory(rep) && !!cashAccount && cashAccount === mainAccount;
   const cash: RepPayTarget = {
     id: "rep",
     label: cashMode,
     mode: enabled.has(cashMode) ? cashMode : null,
     account: cashAccount,
-    problem: !enabled.has(cashMode)
+    problem: intoMain
+      ? MAIN_REFUSED
+      : !enabled.has(cashMode)
       ? `طريقة الدفع "${cashMode}" مش موجودة أو متقفلة في ERPNext`
       : !cashAccount
         ? `طريقة الدفع "${cashMode}" ملهاش Default Account لشركة ${app.company}`
@@ -696,6 +701,16 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
     ? [wallet(insta)]
     : [{ id: app.instapayAccount, label: "انستاباي", mode: null, account: null, problem: `حساب انستاباي ${app.instapayAccount} مش في wallets.accounts` }];
   return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay };
+}
+
+export const MAIN_REFUSED = "🔒 خزنة المندوب مش متظبطة: النقدي كان هيدخل الخزينة الرئيسية — مينفعش. كلّم الإدارة";
+// آخر حماية قبل أي Payment Entry: نقدي مندوب ← الخزينة الرئيسية = مرفوض (المصنع بس). المحافظ وانستاباي ليهم حساباتهم
+// The last check before any Payment Entry: a rep's money into the main treasury = refused (the factory only)
+export async function assertNotMainTreasury(rep: RepConfig, account: string | null | undefined): Promise<void> {
+  if (isFactory(rep) || !account) return;
+  const { modes } = await paymentSetup();
+  const main = modes.find((m) => m.name === app.modeOfPayment && m.company === app.company)?.default_account ?? null;
+  if (main && account === main) throw new RepError(MAIN_REFUSED, 400);
 }
 
 export const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
@@ -976,6 +991,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     const amount = money(Math.min(part.amount, left));
     if (amount <= 0) break;
     try {
+      await assertNotMainTreasury(rep, part.target.account);
       await paymentForInvoice(auth, {
         invoice: name,
         amount,
@@ -1581,6 +1597,7 @@ export async function approveTransfer(id: number, amountRaw: unknown): Promise<R
       const targets = await payTargets(rep);
       const target = sub.method === "instapay" ? targets.instapay[0] : targets.vodafone.find((w) => w.id === sub.target);
       if (!target || target.problem) throw new RepError(`مينفعش تستلم على "${sub.targetLabel}": ${target?.problem ?? "المحفظة مش موجودة"}`);
+      await assertNotMainTreasury(rep, target.account);
       peName = await paymentForInvoice(auth, {
         invoice: t.invoice,
         amount,
@@ -1829,6 +1846,7 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     try {
       const marker = `[rep-collection:${uuid}:${i + 1}]`;
       const target: RepPayTarget = { id: part.target ?? "rep", label: part.targetLabel, mode: part.mode, account: part.account, problem: null };
+      await assertNotMainTreasury(rep, target.account);
       const pe =
         (await peByMarker(marker)) ??
         (await collectionPayment(auth, {

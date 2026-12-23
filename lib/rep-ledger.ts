@@ -1,0 +1,181 @@
+// 📒 كشف خزنة المندوب (النقدي بس) متقسم بالأيام: رصيد أول اليوم، كل نقدي دخل (الوقت، العميل، الفاتورة / التحصيل، المبلغ)،
+// التصحيحات اللي دخلت، التصفير اللي طلع، تغيير طريقة الدفع، وأي حركة تانية، ورصيد آخر اليوم. فوق: "رصيد سابق قبل النظام"
+// (اللي كان في الخزنة قبل repApp.treasuryStart). الفترة: النهارده / امبارح / الأسبوع / الشهر / من آخر تصفير. قراية بس من GL
+// A rep's cash ledger grouped by day: the day's opening balance, every cash in (time, customer, invoice / collection no.,
+// amount), corrections in, settlements out, payment-method changes and any other move, and the day's closing balance. On top:
+// "رصيد سابق قبل النظام" (what was in the box before repApp.treasuryStart). Range: today / yesterday / week / month / since
+// the last settlement. Read-only from the GL
+import { dashboardConfig } from "@/config/dashboard.config";
+import { erpBalanceOn, erpDocUrl, erpPost, erpToday } from "./erp";
+import { RepConfig } from "./rep-auth";
+import { RepError } from "./rep-sales";
+import { accountBalances, treasuryAccounts } from "./rep-treasury";
+
+export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
+export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "in" | "out";
+export interface LedgerEntry {
+  time: string; // HH:MM
+  kind: LedgerKind;
+  party: string; // العميل / الحساب التاني - the customer / the other account
+  ref: string; // الفاتورة / التحصيل / المستند - invoice / collection / document no.
+  pe: string;
+  peUrl: string | null;
+  amount: number; // + داخل / − خارج - + in / − out
+  note: string;
+}
+export interface LedgerDay {
+  date: string;
+  opening: number;
+  entries: LedgerEntry[];
+  in: number;
+  out: number;
+  closing: number;
+}
+export interface RepLedger {
+  rep: { id: string; name: string };
+  account: string;
+  range: LedgerRange;
+  from: string;
+  to: string;
+  start: string; // بداية النظام - the system's start
+  preSystem: number; // رصيد سابق قبل النظام - the balance before the system
+  sinceStart: number; // حركة من بداية النظام لحد دلوقتي - net movement since the start
+  balance: number; // الرصيد دلوقتي (كل الـ GL، زي الكارت) - the balance now (the whole GL, like the card)
+  future: number; // حركات بتاريخ بعد النهارده (جوه الرصيد) - entries dated after today (inside the balance)
+  opening: number; // رصيد أول الفترة (أو بعد آخر تصفير) - the period's opening (or right after the last settlement)
+  closing: number;
+  totals: Record<LedgerKind, number>;
+  days: LedgerDay[];
+  lastSettlement: { date: string; amount: number; pe: string } | null;
+  generatedAt: string;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const shortAcc = (a: string) => a.replace(/^\d+\s*-\s*/, "").replace(/\s*-\s*[^-]+$/, "").trim();
+export const treasuryStart = () => (dashboardConfig.sales.repApp as { treasuryStart?: string }).treasuryStart ?? "2026-12-07";
+
+async function list<T>(body: Record<string, unknown>): Promise<T[]> {
+  const { message } = await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body });
+  return message ?? [];
+}
+
+type Gl = { voucher_type: string; voucher_no: string; debit: number; credit: number; party: string | null; against: string | null; posting_date: string; creation: string; remarks: string | null };
+type Pe = { name: string; payment_type: string; reference_no: string | null; party_name: string | null; paid_from: string; paid_to: string; remarks: string | null };
+
+export const LEDGER_RANGES: LedgerRange[] = ["today", "yesterday", "week", "month", "settle"];
+
+export async function repLedger(rep: RepConfig, rangeRaw: unknown): Promise<RepLedger> {
+  const range: LedgerRange = LEDGER_RANGES.includes(rangeRaw as LedgerRange) ? (rangeRaw as LedgerRange) : "today";
+  const { main, reps } = await treasuryAccounts();
+  const box = reps.find((r) => r.repId === rep.id);
+  if (!box?.account) throw new RepError(box?.problem ?? "المندوب ملوش خزنة", 404);
+  const account = box.account;
+  const today = erpToday();
+  const start = treasuryStart();
+
+  // آخر تصفير (تحويل من خزنته للخزينة الرئيسية) - the last settlement (a transfer from his box to the main treasury)
+  const [last] = await list<{ name: string; posting_date: string; paid_amount: number }>({
+    doctype: "Payment Entry",
+    filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["paid_from", "=", account], ["paid_to", "=", main.account ?? ""]],
+    fields: ["name", "posting_date", "paid_amount"],
+    order_by: "posting_date desc, creation desc",
+    limit_page_length: 1,
+  });
+  const lastSettlement = last ? { date: String(last.posting_date).slice(0, 10), amount: r2(num(last.paid_amount)), pe: last.name } : null;
+  const from =
+    range === "today" ? today : range === "yesterday" ? addDays(today, -1) : range === "week" ? addDays(today, -6) : range === "month" ? `${today.slice(0, 7)}-01` : lastSettlement?.date ?? start;
+  const to = range === "yesterday" ? addDays(today, -1) : today;
+
+  const [rows, openingRaw, preSystem, upToToday, all] = await Promise.all([
+    list<Gl>({
+      doctype: "GL Entry",
+      filters: [["account", "=", account], ["is_cancelled", "=", 0], ["posting_date", ">=", from], ["posting_date", "<=", to]],
+      fields: ["voucher_type", "voucher_no", "debit", "credit", "party", "against", "posting_date", "creation", "remarks"],
+      order_by: "posting_date asc, creation asc",
+    }),
+    erpBalanceOn(account, addDays(from, -1)),
+    erpBalanceOn(account, addDays(start, -1)),
+    erpBalanceOn(account, today),
+    accountBalances([account]).then((m) => m.get(account) ?? 0),
+  ]);
+  const balance = r2(num(all));
+  const peNames = Array.from(new Set(rows.filter((r) => r.voucher_type === "Payment Entry").map((r) => r.voucher_no)));
+  const PER = "`tabPayment Entry Reference`";
+  const [pes, refs] = peNames.length
+    ? await Promise.all([
+        list<Pe>({ doctype: "Payment Entry", filters: [["name", "in", peNames]], fields: ["name", "payment_type", "reference_no", "party_name", "paid_from", "paid_to", "remarks"] }),
+        list<{ name: string; inv: string }>({ doctype: "Payment Entry", filters: [["name", "in", peNames], ["Payment Entry Reference", "reference_doctype", "=", "Sales Invoice"]], fields: ["name", `${PER}.reference_name as inv`] }),
+      ])
+    : [[], []];
+  const peOf = new Map(pes.map((p) => [p.name, p]));
+  const invOf = new Map<string, string[]>();
+  for (const r of refs) if (r.inv) invOf.set(r.name, [...(invOf.get(r.name) ?? []), r.inv]);
+
+  const entry = (g: Gl): LedgerEntry => {
+    const amount = r2(num(g.debit) - num(g.credit));
+    const p = peOf.get(g.voucher_no);
+    const raw = String(p?.reference_no ?? "").trim();
+    const key = /^\d{0,2}$/.test(raw) ? "" : raw; // "00" / "0" = مرجع فاضي - an empty reference
+    const base = { time: String(g.creation).slice(11, 16), pe: g.voucher_no, peUrl: erpDocUrl(g.voucher_type, g.voucher_no), amount, note: "" };
+    if (p?.payment_type === "Receive") {
+      if (/^COL-/.test(key)) return { ...base, kind: "collection", party: p.party_name ?? "", ref: key };
+      return { ...base, kind: "sale", party: p.party_name ?? "", ref: (invOf.get(p.name) ?? []).join("، ") || key };
+    }
+    if (p?.payment_type === "Internal Transfer") {
+      if (/^fix-/.test(key)) return { ...base, kind: "fix", party: "تصحيح من الخزينة الرئيسية", ref: key.slice(4), note: "نقدي اتسجل في الخزينة الرئيسية بالغلط" };
+      if (/^paychg-/.test(key)) return { ...base, kind: "change", party: shortAcc(amount > 0 ? p.paid_from : p.paid_to), ref: /فاتورة (\S+)/.exec(p.remarks ?? "")?.[1] ?? key, note: "تغيير طريقة دفع (الإدارة)" };
+      if (amount < 0 && p.paid_to === main.account) return { ...base, kind: "settlement", party: "الخزينة الرئيسية", ref: key, note: "" };
+      return { ...base, kind: amount > 0 ? "in" : "out", party: shortAcc(amount > 0 ? p.paid_from : p.paid_to), ref: key, note: (p.remarks ?? "").split("\n")[0].slice(0, 120) };
+    }
+    return { ...base, kind: amount > 0 ? "in" : "out", party: g.party || shortAcc(g.against ?? ""), ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].slice(0, 120) };
+  };
+
+  let list_ = rows;
+  let opening = r2(num(openingRaw));
+  // من آخر تصفير: اللي قبله (وهو نفسه) جوه الرصيد الافتتاحي - since the last settlement: it and what came before are the opening
+  if (range === "settle" && lastSettlement) {
+    const cut = rows.findIndex((g) => g.voucher_no === lastSettlement.pe);
+    if (cut >= 0) {
+      opening = r2(rows.slice(0, cut + 1).reduce((s, g) => s + num(g.debit) - num(g.credit), opening));
+      list_ = rows.slice(cut + 1);
+    }
+  }
+  const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, in: 0, out: 0 };
+  const days: LedgerDay[] = [];
+  let running = opening;
+  for (const g of list_) {
+    const date = String(g.posting_date).slice(0, 10);
+    let day = days[days.length - 1];
+    if (!day || day.date !== date) {
+      day = { date, opening: running, entries: [], in: 0, out: 0, closing: running };
+      days.push(day);
+    }
+    const e = entry(g);
+    day.entries.push(e);
+    if (e.amount >= 0) day.in = r2(day.in + e.amount);
+    else day.out = r2(day.out - e.amount);
+    running = r2(running + e.amount);
+    day.closing = running;
+    totals[e.kind] = r2(totals[e.kind] + e.amount);
+  }
+  return {
+    rep: { id: rep.id, name: rep.name },
+    account,
+    range,
+    from,
+    to,
+    start,
+    preSystem: r2(num(preSystem)),
+    sinceStart: r2(balance - num(preSystem)),
+    balance,
+    future: r2(balance - num(upToToday)),
+    opening,
+    closing: running,
+    totals,
+    days,
+    lastSettlement,
+    generatedAt: new Date().toISOString(),
+  };
+}

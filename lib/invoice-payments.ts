@@ -367,6 +367,7 @@ async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
       amount: row.amount,
       remarks: `تغيير طريقة دفع فاتورة ${row.invoice}: ${row.fromLabel} -> ${row.toLabel}`,
       allowed,
+      factoryCash: row.toKind === "cash" && row.toAccount === (await treasuryAccounts()).main.account,
     });
     const rows = (await sql.query(`UPDATE invoice_payment_changes SET status = 'done', pe = $2, error = NULL, done_at = now(), locked_until = NULL WHERE id = $1 RETURNING *`, [row.id, pe])) as Record<string, unknown>[];
     return publicChange(toChange(rows[0]));
@@ -411,6 +412,8 @@ export async function planChange(body: ChangeRequest): Promise<{ data: InvoicePa
     }
   }
   if (from.account === to.account) throw new RepError("الفلوس في الحساب ده أصلاً — اختار طريقة تانية");
+  // 🔒 نقدي مندوب عمره ما يدخل الخزينة الرئيسية (المصنع بس) - a rep's cash never goes into the main treasury (the factory only)
+  if (to.account === data.main.account && !data.rep?.factory) throw new RepError("🔒 نقدي المندوب مينفعش يدخل الخزينة الرئيسية — خزنته بس");
   const oldLabel = lineText(line);
   return { data, line, amount, from, to, remarks: `تغيير طريقة دفع فاتورة ${invoice}: ${oldLabel} -> ${to.label}` };
 }
