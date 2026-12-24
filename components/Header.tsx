@@ -10,6 +10,16 @@ import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
 import UserChip from "./UserChip";
 
+// 🪙 اللوجو المجسّم: 16 طبقة من نفس الصورة كل 0.5px (≈7.5px سُمك، من غير فراغات بينها حتى على الريتنا)، الوش اللي قدام
+// واللي ورا في الطرفين والطبقات اللي في النص أغمق شوية = الحرف - the 3D logo: 16 layers of the same image every 0.5px
+// (≈7.5px thick, no gaps even on retina), front and back faces at the ends and the middle layers a bit darker = the edge
+const LOGO_LAYERS = 16;
+const LOGO_STEP = 0.5;
+const LOGO_HALF = ((LOGO_LAYERS - 1) * LOGO_STEP) / 2;
+const LOGO_EDGE = Array.from({ length: LOGO_LAYERS - 2 }, (_, i) => +(LOGO_HALF - (i + 1) * LOGO_STEP).toFixed(2));
+// أغمق في النص وأفتح ناحية الوشين - darkest in the middle, lighter toward the faces
+const LOGO_EDGE_LIGHT = LOGO_EDGE.map((z) => +(0.42 + 0.28 * (Math.abs(z) / LOGO_HALF)).toFixed(2));
+
 interface HeaderProps {
   // false بس لو جلب البيانات فشل - false only when the data fetch failed
   isConnected: boolean;
@@ -212,8 +222,13 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    // 🪙 اللوجو بيقف لما التاب يستخبى - the logo pauses while the tab is hidden
+    const markHidden = () => document.documentElement.classList.toggle("tab-hidden", document.hidden);
+    markHidden();
+    document.addEventListener("visibilitychange", markHidden);
 
     return () => {
+      document.removeEventListener("visibilitychange", markHidden);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (wakeLock) {
         wakeLock.release();
@@ -310,10 +325,26 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             أكبر 15% من غير ما يزود ارتفاع الهيدر
             The logo turns around its vertical axis (3D) on every page: two faces (front and back) so the back shows the
             logo itself, not a mirror; 15% bigger without adding header height */}
+        {/* 🪙 سُمك حقيقي: نسخ من نفس الصورة ورا بعض على محور Z (الوسطانية أغمق = حرف مجسّم)، فلما يبقى بالجنب بيبان قرص
+            مصمت مش بيختفي - real thickness: copies of the same image stacked along Z (the middle ones darker = an extruded
+            edge), so edge-on it reads as a solid badge instead of vanishing */}
         <span className="home-logo-stage relative shrink-0" style={{ width: sizes.logoHeight, height: sizes.logoHeight }}>
-          <span className="home-logo">
-            <img src="/logo.png" alt="الصفوة" className="home-logo-face" />
-            <img src="/logo.png" alt="" aria-hidden className="home-logo-face home-logo-back" />
+          <span className="home-logo-tilt">
+            <span className="home-logo">
+              {LOGO_EDGE.map((z, i) => (
+                <img
+                  key={i}
+                  src="/logo.png"
+                  alt=""
+                  aria-hidden
+                  draggable={false}
+                  className="home-logo-layer"
+                  style={{ transform: `translateZ(${z}px)`, filter: `brightness(${LOGO_EDGE_LIGHT[i]})` }}
+                />
+              ))}
+              <img src="/logo.png" alt="" aria-hidden draggable={false} className="home-logo-face home-logo-back" style={{ transform: `translateZ(${-LOGO_HALF}px) rotateY(180deg)` }} />
+              <img src="/logo.png" alt="الصفوة" draggable={false} className="home-logo-face" style={{ transform: `translateZ(${LOGO_HALF}px)` }} />
+            </span>
           </span>
         </span>
         <div>

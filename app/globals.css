@@ -1184,26 +1184,46 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   perspective: 420px;
   display: inline-block;
 }
-.home-logo {
+/* ميلة خفيفة لقدام عشان السُمك يبان - a light forward tilt so the depth shows */
+.home-logo-tilt {
   position: absolute;
   inset: -7.5%; /* 15% أكبر من مكانه من غير ما يكبّر الهيدر - 15% bigger than its slot without growing the header */
   transform-style: preserve-3d;
-  animation: home-spin-y 8s linear infinite;
+  -webkit-transform-style: preserve-3d;
+  transform: rotateX(8deg);
+}
+.home-logo {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  animation: home-spin-y 6s linear infinite;
   will-change: transform;
 }
-.home-logo-face {
+.tab-hidden .home-logo {
+  animation-play-state: paused;
+}
+.home-logo-face,
+.home-logo-layer {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  opacity: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+/* الطبقات اللي في النص: بتبان من الناحيتين (ده الحرف) - the middle layers show from both sides (that is the edge) */
+.home-logo-layer {
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+}
+/* الوشين: كل واحد بيبان من ناحيته بس، بنور برتقالي خفيف - the two faces: each shows only from its own side, with a soft orange glow */
+.home-logo-face {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   filter: brightness(1.08) saturate(1.25) drop-shadow(0 0 5px rgba(255, 140, 30, 0.75)) drop-shadow(0 0 12px rgba(255, 110, 0, 0.35));
-}
-.home-logo-back {
-  transform: rotateY(180deg);
 }
 @keyframes home-spin-y {
   from { transform: rotateY(0deg); }
@@ -2357,6 +2377,9 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   }
   .mc-ring-arc {
     transition: none;
+  }
+  .home-logo-tilt {
+    transform: none;
   }
   .lt-tile {
     animation: none;
