@@ -488,7 +488,10 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
 // «توريد نقدية يوم <YYYY-MM-DD> - <المندوب> - [<اليوزر>]» + الملاحظة: اليوم في الملاحظة نفسها، فـ ERPNext لوحده بيكفي يعرف التوريد تبع أنهي يوم
 // The day is in the remark itself, so ERPNext alone tells which day a deposit closes (Neon is only a cache)
 const settleRemarks = (repName: string, by = "", note = "", day: string | null = null) =>
-  day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`;
+  // ↩️ for_day = ret:<القيد>@<التاريخ> = توريد مبلغ راجع من التسوية - a return's deposit
+  day && /^ret:[^@]+@\d{4}-\d{2}-\d{2}$/.test(day)
+    ? `توريد مبلغ راجع من التسوية ${day.split("@")[1]} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`
+    : day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
 // day: 📅 التوريد ده لليوم النقدي ده (من شاشة التوريد) - this deposit is for this cash day (from the deposit sheet)
@@ -500,13 +503,14 @@ function depositDate(raw: unknown, day: string | null): string | undefined {
   if (day && raw < day) throw new RepError(`📅 تاريخ التوريد مينفعش يبقى قبل يوم ${day} اللي بيتورّد`);
   return raw;
 }
-export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown }, by: string): Promise<Settlement> {
+export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown; ret?: { je: string; date: string } }, by: string): Promise<Settlement> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
   if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.key) ? body.key : null;
   if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
+  const ret = body.ret ? `ret:${body.ret.je}@${body.ret.date}` : null; // ↩️ داخلي بس (من daysSettlement) - internal only
   const day0 = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
-  const date = depositDate(body.date, day0);
+  const date = depositDate(body.date, day0 ?? body.ret?.date ?? null);
   // 🧯 Neon واقف؟ التوريد بيتعمل في ERPNext على طول (المفتاح بيمنع التكرار) - Neon down? the deposit goes straight to ERPNext (the key prevents duplicates)
   let sql: Awaited<ReturnType<typeof db>> | null = null;
   let again: Settlement | null = null;
@@ -515,7 +519,7 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     again = await byKey(key);
   } catch (e) {
     if (!isNeonError(e)) throw e;
-    return erpOnlySettlement(rep, key, body, by, day0, date);
+    return erpOnlySettlement(rep, key, body, by, ret ?? day0, date);
   }
   if (again) {
     if (again.status === "approved" || again.status === "failed") return again;
@@ -531,8 +535,8 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
   const amount = cleanAmount(body.amount);
   const balance = (await accountBalances([mine.account])).get(mine.account) ?? 0;
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
-  const day = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
-  if (day && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
+  const day = ret ?? (typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null);
+  if (day && !ret && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
   let rows: Record<string, unknown>[];
   try {
     rows = (await sql.query(
@@ -542,7 +546,7 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     )) as Record<string, unknown>[];
   } catch (e) {
     if (!isNeonError(e)) throw e;
-    return erpOnlySettlement(rep, key, body, by, day0, date);
+    return erpOnlySettlement(rep, key, body, by, ret ?? day0, date);
   }
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
   return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day), rep.modeOfPayment || app.modeOfPayment, date);
@@ -556,7 +560,7 @@ async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: u
   if (!mine.account || !main.account) throw new RepError(mine.problem ?? "الخزينة الرئيسية مش متظبطة");
   const amount = cleanAmount(body.amount);
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
-  if (day && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
+  if (day && !day.startsWith("ret:") && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
   const found = await peByKey(erpSettleKey(key));
   const balance = found ? null : (await accountBalances([mine.account])).get(mine.account) ?? 0;
   if (balance !== null && amount > balance + 0.009) throw new RepError(`الخزنة فيها ${balance.toLocaleString("en-US")} بس`);
@@ -578,7 +582,7 @@ async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: u
 // ⬇️ ورّد الأيام المعلّمة: تحويل داخلي واحد لكل يوم (ملاحظة «توريد نقدية يوم …»)، فكل يوم يتقفل لوحده. مفتاح كل يوم = مفتاح
 // الشاشة + اليوم: الضغطتين = نفس التحويلات. Deposit the checked days: ONE Internal Transfer per day, so each day closes on its
 // own. Each day's key = the sheet's key + the day: two clicks = the same transfers
-export async function daysSettlement(body: { rep?: unknown; days?: unknown; note?: unknown; key?: unknown; date?: unknown }, by: string): Promise<{ settlements: Settlement[]; failed: { day: string; error: string }[] }> {
+export async function daysSettlement(body: { rep?: unknown; days?: unknown; returns?: unknown; note?: unknown; key?: unknown; date?: unknown }, by: string): Promise<{ settlements: Settlement[]; failed: { day: string; error: string }[] }> {
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,50}$/.test(body.key) ? body.key : null;
   if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
   const raw = Array.isArray(body.days) ? (body.days as { date?: unknown; amount?: unknown }[]) : [];
@@ -586,7 +590,11 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; note
     .filter((d) => typeof d?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && Number(d.amount) > 0)
     .map((d) => ({ date: String(d.date), amount: r2(Number(d.amount)) }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  if (!days.length || new Set(days.map((d) => d.date)).size !== days.length || days.length > 62) throw new RepError("اختار يوم واحد على الأقل");
+  // ↩️ الراجع من التسوية المعلّم: [{ je, amount }] - the checked returns from the تسوية
+  const rets = (Array.isArray(body.returns) ? (body.returns as { je?: unknown; amount?: unknown }[]) : [])
+    .filter((r) => typeof r?.je === "string" && /^[A-Za-z0-9-]{4,40}$/.test(r.je) && Number(r.amount) > 0)
+    .map((r) => ({ je: String(r.je), amount: r2(Number(r.amount)) }));
+  if ((!days.length && !rets.length) || new Set(days.map((d) => d.date)).size !== days.length || new Set(rets.map((r) => r.je)).size !== rets.length || days.length + rets.length > 62) throw new RepError("اختار يوم واحد على الأقل");
   // 🛡️ قبل أي تحويل: الأيام من جديد (مش من الكاش). رصيد الخزنة ≠ مجموع الأيام = ممنوع خالص؛ يوم نقديه ≠ تقرير اليوم = ممنوع اليوم ده
   // Before any transfer: the days fresh (not cached). Box ≠ the open days = refused entirely; a day whose cash ≠ the report = that day refused
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
@@ -611,6 +619,18 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; note
       settlements.push(await directSettlement({ rep: body.rep, amount: d.amount, note: body.note, key: `${key}-${d.date.replace(/-/g, "")}`, day: d.date, date: body.date }, by));
     } catch (e) {
       failed.push({ day: d.date, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  for (const r of rets) {
+    const item = live.returns.find((x) => x.je === r.je);
+    if (!item || item.remaining < r.amount - 0.009) {
+      failed.push({ day: r.je, error: `المتبقي من الراجع ${r.je} ${(item?.remaining ?? 0).toLocaleString("en-US")} بس — اعمل refresh` });
+      continue;
+    }
+    try {
+      settlements.push(await directSettlement({ rep: body.rep, amount: r.amount, note: body.note, key: `${key}-r${r.je.replace(/[^A-Za-z0-9]/g, "")}`.slice(0, 64), date: body.date, ret: { je: item.je, date: item.date } }, by));
+    } catch (e) {
+      failed.push({ day: r.je, error: e instanceof Error ? e.message : String(e) });
     }
   }
   if (!settlements.length && failed.length) throw new RepError(failed[0].error);

@@ -37,6 +37,10 @@ export interface LedgerEntry {
   // 🧾 جزء من المستند اتحسب على التسوية (+ فلوس قديمة في توريد، − اتنقل) — المبلغ فوق من غيره - the part counted against the
   // تسوية (+ old money in a deposit, − moved); amount above is without it
   tasweya?: number;
+  // ↩️ فلوس راجعة من التسوية للخزنة (قيد tsw-ret) - money returned from the تسوية to the box
+  tasweyaReturn?: boolean;
+  // ملاحظة التوريد في ERPNext (مش بتظهر) — بتربطه باليوم / بالمبلغ الراجع - the deposit's ERPNext remark (hidden): links it
+  remark?: string;
 }
 export interface LedgerDay {
   date: string;
@@ -263,13 +267,13 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     if (p?.payment_type === "Internal Transfer") {
       if (/^fix-/.test(key)) return { ...base, kind: "fix", party: "تصحيح من الخزينة الرئيسية", ref: key.slice(4), note: "نقدي اتسجل في الخزينة الرئيسية بالغلط" };
       if (/^paychg-/.test(key)) return { ...base, kind: "change", party: shortAcc(amount > 0 ? p.paid_from : p.paid_to), ref: /فاتورة (\S+)/.exec(p.remarks ?? "")?.[1] ?? key, note: "تغيير طريقة دفع (الإدارة)" };
-      if (amount < 0 && p.paid_to === main.account) return { ...base, kind: "settlement", party: "الخزينة الرئيسية", ref: key, note: "" };
+      if (amount < 0 && p.paid_to === main.account) return { ...base, kind: "settlement", party: "الخزينة الرئيسية", ref: key, note: "", remark: (p.remarks ?? "").split("\n")[0].slice(0, 200) };
       return { ...base, kind: amount > 0 ? "in" : "out", party: shortAcc(amount > 0 ? p.paid_from : p.paid_to), ref: key, note: (p.remarks ?? "").split("\n")[0].slice(0, 120) };
     }
     // ✏️ قيد تعديل فاتورة (مدفوع ← آجل): الفلوس طلعت من الخزنة - an invoice-edit JE (paid → credit): money out of the box
     const tn = g.voucher_type === "Journal Entry" ? tasweyaNote(g.remarks) : null;
     if (tn?.kind === "opening") return { ...base, kind: "out", party: "🧾 التسوية", ref: g.voucher_no, note: "📦 اللي كان في الخزنة قبل البداية اتنقل للتسوية" };
-    if (tn?.kind === "return") return { ...base, kind: "in", party: "🧾 التسوية", ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].replace(/^Note:\s*/, "").slice(0, 120) };
+    if (tn?.kind === "return") return { ...base, kind: "in", tasweyaReturn: true, party: "🧾 التسوية", ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].replace(/^Note:\s*/, "").slice(0, 120) };
     const editInv = /تعديل فاتورة (\S+)/.exec(g.remarks ?? "")?.[1];
     const exp = g.voucher_type === "Journal Entry" ? expenseRemark(g.remarks) : null;
     if (exp) return { ...base, kind: "expense", party: exp.type, ref: exp.no || g.voucher_no, note: exp.late ? `${exp.reason} · ${exp.late}` : exp.reason };

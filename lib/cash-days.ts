@@ -36,12 +36,24 @@ export interface CashDay {
   report: number | null;
   mismatch: boolean;
 }
+// ↩️ مبلغ راجع من التسوية للخزنة: بند مفتوح لوحده (مش يوم) لحد ما يتورّد - money returned from the تسوية: its own open item
+export interface TasweyaReturnItem {
+  je: string; // قيد الرجوع - the return JE
+  date: string;
+  amount: number;
+  transferred: number;
+  remaining: number;
+  done: boolean;
+  transfers: CashDayTransfer[];
+}
 export interface RepCashDays {
   rep: { id: string; name: string };
   start: string;
   days: CashDay[]; // كل الأيام من البداية (الأقدم الأول) - every day since the start (oldest first)
   open: CashDay[]; // الأيام المفتوحة بس - open days only
-  openTotal: number; // = رصيد الخزنة - the box balance
+  returns: TasweyaReturnItem[]; // ↩️ الراجع من التسوية (كله) - returns from the تسوية (all)
+  openReturns: TasweyaReturnItem[]; // اللي لسه ماتورّدش - not deposited yet
+  openTotal: number; // = رصيد الخزنة (الأيام + الراجع من التسوية) - the box balance (days + returns)
   glBalance: number; // رصيد ERPNext (للمقارنة) - the ERPNext balance (to compare)
   extra: number; // توريد زيادة عن الأيام (مش متوزع) - transferred beyond all days (not assigned)
   // ⚠️ لينكات الأيام (Neon) مش متاحة: التوريدات اتوزعت بالملاحظة / على أقدم يوم - the day links (Neon) are unavailable
@@ -62,6 +74,11 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 export const DAY_REMARK = /توريد نقدية يوم (\d{4}-\d{2}-\d{2})/;
 export const dayRemark = (date: string, repName: string) => `توريد نقدية يوم ${date} - ${repName}`;
+// ↩️ «توريد مبلغ راجع من التسوية <YYYY-MM-DD> - <المندوب> - [<اليوزر>]»؛ اللينك في Neon: for_day = ret:<القيد>@<التاريخ>
+// The deposit of a return; the Neon link: for_day = ret:<JE>@<date>
+export const RETURN_REMARK = /توريد مبلغ راجع من التسوية (\d{4}-\d{2}-\d{2})/;
+export const returnLink = (je: string, date: string) => `ret:${je}@${date}`;
+const RETURN_LINK = /^ret:([^@]+)@(\d{4}-\d{2}-\d{2})$/;
 
 // كاش قصير عشان الكارت بيتحدّث كل شوية - a short cache: the card refreshes often
 const cache = new Map<string, { at: number; value: Promise<RepCashDays> }>();
@@ -92,6 +109,8 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
   const byDate = new Map(ledger.days.map((d) => [d.date, d]));
   const days: CashDay[] = [];
   const transfers: (CashDayTransfer & { day: string | null; order: string })[] = [];
+  const returns: TasweyaReturnItem[] = [];
+  const retTransfers: (CashDayTransfer & { je: string | null; retDate: string; order: string })[] = [];
   for (let d = start; d <= today; d = addDays(d, 1)) {
     const ld = byDate.get(d);
     let sales = 0;
@@ -101,10 +120,22 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     for (const e of ld?.entries ?? []) {
       if (e.kind === "settlement") {
         if (e.amount < 0) {
+          // ↩️ توريد مبلغ راجع من التسوية: تبع البند ده مش أي يوم - a return's deposit: belongs to that item, never a day
+          const link = links.get(e.pe);
+          const ret = link ? RETURN_LINK.exec(link) : null;
+          const retDate = ret?.[2] ?? (link ? null : RETURN_REMARK.exec(e.remark ?? "")?.[1] ?? null);
+          if (retDate) {
+            retTransfers.push({ pe: e.pe, amount: r2(-e.amount), date: e.date, linked: !!ret, je: ret?.[1] ?? null, retDate, order: e.enteredAt });
+            continue;
+          }
           // التوريد تبع أنهي يوم: اللينك، وإلا الملاحظة، وإلا بالترتيب - which day: the link, else the remark, else by order
-          const day = links.get(e.pe) ?? DAY_REMARK.exec(e.note)?.[1] ?? null;
+          const day = link ?? DAY_REMARK.exec(e.remark ?? e.note)?.[1] ?? null;
           transfers.push({ pe: e.pe, amount: r2(-e.amount), date: e.date, linked: !!day, day, order: e.enteredAt });
         }
+        continue;
+      }
+      if (e.tasweyaReturn && e.amount > 0) {
+        returns.push({ je: e.ref, date: d, amount: r2(e.amount), transferred: 0, remaining: r2(e.amount), done: false, transfers: [] });
         continue;
       }
       if (!DAY_CASH_KINDS.has(e.kind)) {
@@ -137,6 +168,23 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     }
     if (left > 0.009) extra = r2(extra + left);
   }
+  // ↩️ توريدات الراجع من التسوية: باللينك (القيد)، وإلا على أول راجع مفتوح بنفس التاريخ، والزيادة = extra
+  // Returns' deposits: by the link (the JE), else the first open return of that date; beyond = extra
+  for (const t of retTransfers.sort((a, b) => Number(!a.je) - Number(!b.je) || a.order.localeCompare(b.order))) {
+    let left = t.amount;
+    for (const r of returns.filter((x) => (t.je ? x.je === t.je : x.date === t.retDate))) {
+      if (left <= 0.009) break;
+      const take = Math.min(left, r.remaining);
+      if (take <= 0.009) continue;
+      r.transferred = r2(r.transferred + take);
+      r.remaining = r2(r.amount - r.transferred);
+      r.transfers.push({ pe: t.pe, amount: r2(take), date: t.date, linked: t.linked });
+      left = r2(left - take);
+    }
+    if (left > 0.009) extra = r2(extra + left);
+  }
+  for (const r of returns) r.done = r.remaining < 0.01;
+  const openReturns = returns.filter((r) => r.remaining >= 0.01);
   for (const d of days) d.done = Math.abs(d.remaining) < 0.01 && (d.cashIn !== 0 || d.transferred !== 0);
   const open = days.filter((d) => Math.abs(d.remaining) >= 0.01);
   // 🛡️ كل يوم مفتوح + آخر 3 أيام: نقدي اليوم لازم يساوي «تحصيل نقدي» في تقرير اليوم (نفس الحساب اللايف) - each open day + the last 3:
@@ -157,11 +205,12 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
       }
     })
   );
-  const openTotal = r2(open.reduce((s, d) => s + d.remaining, 0) - extra);
+  // 🛡️ الأيام المفتوحة + الراجع من التسوية اللي ماتورّدش = رصيد الخزنة - open days + open returns = the box balance
+  const openTotal = r2(open.reduce((s, d) => s + d.remaining, 0) + openReturns.reduce((s, r) => s + r.remaining, 0) - extra);
   const balanceOk = Math.abs(openTotal - ledger.balance) < 0.01;
   const bad = check.filter((d) => d.mismatch);
   const blocked = !balanceOk
-    ? `رصيد الخزنة في ERPNext (${ledger.balance.toLocaleString("en-US")}) مش زي مجموع الأيام المفتوحة (${openTotal.toLocaleString("en-US")}) — فيه قيد مش نقدي يوم على الخزنة (${days.filter((d) => Math.abs(d.other) >= 0.01).map((d) => `${d.date}: ${d.other.toLocaleString("en-US")}`).join("، ") || "قبل البداية"})`
+    ? `رصيد الخزنة في ERPNext (${ledger.balance.toLocaleString("en-US")}) مش زي مجموع الأيام المفتوحة${openReturns.length ? " والراجع من التسوية" : ""} (${openTotal.toLocaleString("en-US")}) — فيه قيد مش نقدي يوم على الخزنة (${days.filter((d) => Math.abs(d.other) >= 0.01).map((d) => `${d.date}: ${d.other.toLocaleString("en-US")}`).join("، ") || "قبل البداية"})`
     : null;
   if (bad.length) console.error(`[cash-days] ${rep.id}: day cash ≠ report on ${bad.map((d) => `${d.date} (${d.cashIn} vs ${d.report})`).join(", ")}`);
   return {
@@ -169,6 +218,8 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     start,
     days,
     open,
+    returns,
+    openReturns,
     openTotal,
     glBalance: ledger.balance,
     extra,
