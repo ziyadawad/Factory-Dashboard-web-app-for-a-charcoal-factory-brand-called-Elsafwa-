@@ -548,5 +548,60 @@ export function RepTreasuriesLive() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }, { refreshInterval: 60_000 });
-  return <RepTreasuriesSection data={data} error={error} />;
+  // ⏳ لو فيه دفعات مستنية بس بتظهر (غير كده القسم زي ما هو) - only when there are pending payments (else the section as it was)
+  const pending = useSWR<{ payments: PendingPay[] }>("/api/sales/pending-payments", getDays, { refreshInterval: 60_000 });
+  const list = pending.data?.payments ?? [];
+  if (!list.length) return <RepTreasuriesSection data={data} error={error} />;
+  return (
+    <div className="flex flex-col gap-2 min-w-0">
+      <RepTreasuriesSection data={data} error={error} />
+      <PendingPayments list={list} onDone={() => pending.mutate()} />
+    </div>
+  );
+}
+
+// ⏳ الدفعات المستنية بالأحمر: الفاتورة اتسجلت والدفعة وقعت (ERPNext مشغول) — بتتعاد لوحدها كل دقيقة، وزرار 🔄 يعيدها دلوقتي
+// Pending payments in red: the invoice saved and its payment failed (ERPNext busy) — retried every minute; 🔄 retries now
+type PendingPay = { invoice: string; marker: string; repId: string; amount: number; method: string; customer: string; date: string; lastError: string | null; lastTry: string | null };
+const METHOD_AR: Record<string, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
+function PendingPayments({ list, onDone }: { list: PendingPay[]; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const retry = async (invoice: string) => {
+    setBusy(invoice);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/sales/pending-payments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ invoice }) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(errText(json, res.status));
+      setMsg(`✅ ${invoice}: الدفعة اتسجلت`);
+      onDone();
+    } catch (e) {
+      setMsg(`${invoice}: ${e instanceof Error ? e.message : "حصلت مشكلة"}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="rounded-2xl border border-statusRed/60 bg-statusRed/10 px-3 py-2">
+      <p className="text-[16px] font-extrabold text-statusRed">⏳ دفعات مستنية ({list.length}) — الفاتورة اتسجلت والدفعة لسه، بتتعاد لوحدها كل دقيقة</p>
+      <div className="mt-1 flex flex-col gap-1">
+        {list.map((p) => (
+          <div key={p.marker} className="flex flex-wrap items-center gap-2 text-[14px]">
+            <span className="font-bold text-gray-200">{p.repId}</span>
+            <span dir="ltr" className="font-numbers text-gray-300">{p.invoice}</span>
+            <span className="text-gray-300">{toEnglishDigits(p.customer)}</span>
+            <span className="text-gray-400">{p.date}</span>
+            <b className="font-numbers text-statusRed">{money(p.amount)}</b>
+            <span className="text-gray-300">{METHOD_AR[p.method] ?? p.method}</span>
+            {p.lastError && <span className="truncate text-[12px] text-gray-400" title={p.lastError}>{p.lastError.slice(0, 80)}</span>}
+            <button type="button" disabled={busy !== null} onClick={() => retry(p.invoice)} className="rounded-full border border-statusRed/60 px-2.5 py-0.5 text-[13px] font-extrabold text-statusRed hover:bg-statusRed/15 disabled:opacity-60">
+              {busy === p.invoice ? "⏳…" : "🔄 إعادة تسجيل الدفعة"}
+            </button>
+          </div>
+        ))}
+      </div>
+      {msg && <p className="mt-1 text-[13px] font-bold text-gray-200">{msg}</p>}
+    </div>
+  );
 }

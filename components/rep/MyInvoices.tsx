@@ -208,9 +208,17 @@ function Totals({ t, title }: { t: RepListTotals; title?: string }) {
 }
 
 // ⏳ التحويل الآجل لوحده والآجل العادي لوحده - the later transfer apart from plain credit
-const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; amount: number }[]; remaining: number; transfer?: number }) =>
-  parts.length === 0 && remaining <= 0 ? null : (
+// ⏳ الدفعة المستنية (ERPNext كان مشغول) لوحدها بالأحمر — مش آجل - the pending payment apart, in red — not credit
+const PayChips = ({ parts, remaining: rem, transfer = 0, pending = 0 }: { parts: { text: string; amount: number }[]; remaining: number; transfer?: number; pending?: number }) => {
+  const wait = Math.min(pending, rem);
+  const remaining = rem - wait;
+  return parts.length === 0 && rem <= 0 ? null : (
     <div className="flex flex-wrap gap-1">
+      {wait > 0 && (
+        <span className="rounded-md bg-statusRed/15 px-1.5 py-0.5 text-[12px] font-bold text-statusRed">
+          ⏳ دفعة مستنية <span className="font-numbers">{money(wait)}</span>
+        </span>
+      )}
       {parts.map((p, i) => (
         <span key={i} className="rounded-md bg-statusGreen/10 px-1.5 py-0.5 text-[12px] font-bold text-statusGreen">
           {p.text} <span className="font-numbers">{money(p.amount)}</span>
@@ -228,6 +236,34 @@ const PayChips = ({ parts, remaining, transfer = 0 }: { parts: { text: string; a
       )}
     </div>
   );
+};
+
+// 🔄 إعادة تسجيل الدفعة المستنية (بالعلامة، فعمرها ما تتسجل مرتين) - retry the pending payment (by its marker, never twice)
+function RetryPayment({ invoice, onDone }: { invoice: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await repFetch("/api/rep/pending-payments", { json: { invoice }, timeoutMs: 55_000 });
+      setMsg("✅ الدفعة اتسجلت");
+      onDone();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1 px-3 pb-3">
+      <button type="button" onClick={go} disabled={busy} className="h-11 rounded-xl border border-statusRed/60 bg-statusRed/10 text-[15px] font-extrabold text-statusRed disabled:opacity-60">
+        {busy ? "⏳ بيسجل…" : "🔄 إعادة تسجيل الدفعة"}
+      </button>
+      {msg && <p className="text-center text-[13px] font-bold text-gray-300">{msg}</p>}
+    </div>
+  );
+}
 
 // فاتورة متسجلة: الضغط بيفتح الأزرار (📄 التفاصيل / 🖨️ طباعة / تعديل / طلب إلغاء). مفيش إلغاء من التطبيق
 // A saved invoice: tapping opens its buttons (details / print / edit / request a cancel). Never cancelled here
@@ -293,7 +329,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
           <span className="flex-1" />
           <b className="font-numbers text-[19px] text-white">{money(inv.total)}</b>
         </span>
-        <PayChips parts={inv.payments} remaining={inv.remaining} transfer={inv.transfer ?? 0} />
+        <PayChips parts={inv.payments} remaining={inv.remaining} transfer={inv.transfer ?? 0} pending={inv.pendingPay ?? 0} />
         {/* حالة طلب الإلغاء (من الداشبورد) - the cancel request status (decided on the dashboard) */}
         {inv.cancelStatus && (
           <span
@@ -310,6 +346,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
         )}
         {inv.editRequested && <span className="text-[12px] font-bold text-statusAmber">طلب التعديل اتبعت</span>}
       </button>
+      {!inv.cancelled && (inv.pendingPay ?? 0) > 0 && <RetryPayment invoice={inv.name} onDone={onChanged} />}
       {open && !inv.cancelled && (
         <div className="flex flex-col gap-2 border-t border-white/5 p-3">
           <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
@@ -404,7 +441,7 @@ function PendingRow({
         <span className="flex-1" />
         <b className="font-numbers text-[19px] text-white">{money(q.receipt.total)}</b>
       </span>
-      <PayChips parts={q.receipt.payments ?? []} remaining={q.receipt.remaining} transfer={q.receipt.transfer ?? 0} />
+      <PayChips parts={(q.receipt.payments ?? []).filter((p) => !p.failed)} remaining={q.receipt.remaining} transfer={q.receipt.transfer ?? 0} pending={q.receipt.pendingPay ?? 0} />
       <p className={`rounded-lg px-2 py-1.5 text-[14px] font-bold ${failed ? "bg-statusRed/10 text-statusRed" : "bg-statusAmber/10 text-statusAmber"}`}>
         {failed ? `⚠ ${q.error ?? "ERPNext رفضها"}` : "📶 مستنية النت — هتتبعت لوحدها أول ما النت يرجع"}
       </p>

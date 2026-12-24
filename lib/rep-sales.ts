@@ -755,9 +755,55 @@ async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unkno
 // بإنشاء جديد بس — مفيش إلغاء / مسح / amend). بترجع اسمها
 // A NEW Payment Entry (Receive) against an invoice with the wallet's Mode of Payment and account, as the reps' ERPNext user
 // (the hard guard allows creating only — no cancel / delete / amend). Returns its name
+// 🔁 ERPNext مشغول مؤقتًا (deadlock / lock timeout / 5xx / مردش): بيتعاد. غير كده (رفض حقيقي) = مفيش إعادة
+// ERPNext busy for a moment (deadlock / lock timeout / 5xx / no answer): retried. Anything else (a real refusal) = no retry
+export function erpTransient(error: unknown): boolean {
+  if (error instanceof ErpUnavailableError) return true;
+  const m = error instanceof Error ? error.message : String(error);
+  return /QueryDeadlock|Deadlock found|Lock wait timeout|LockTimeout|QueryTimeout|TimestampMismatch|Document has been modified|HTTP (429|5\d\d)|request failed|no answer|not JSON/i.test(m);
+}
+const PAY_BACKOFF_MS = [500, 1200, 2500, 4000]; // 5 محاولات - 5 attempts
+// 🔑 علامة الدفعة في الملاحظات: الإعادة بتدور عليها الأول، فعمرها ما تعمل دفعتين - the payment's marker in its remarks: a retry
+// looks for it first, so it never makes two payments
+export const payMarker = (invoice: string, part: number) => `[rep-pay:${invoice}#${part}]`;
+
 export async function paymentForInvoice(
   auth: string,
-  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string }
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string; marker?: string; deadlineMs?: number }
+): Promise<string> {
+  if (!p.marker) return postPaymentOnce(auth, p);
+  const remarks = p.remarks.includes(p.marker) ? p.remarks : `${p.remarks} ${p.marker}`;
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await postPaymentOnce(auth, { ...p, remarks });
+    } catch (error) {
+      const wait = PAY_BACKOFF_MS[attempt];
+      const late = Date.now() - started + (wait ?? 0) > (p.deadlineMs ?? 15_000);
+      if (!erpTransient(error) || wait === undefined || late) throw error;
+      console.warn(`[rep] payment ${p.marker} busy (${error instanceof Error ? error.message.slice(0, 120) : error}) — retry ${attempt + 1}`);
+      await new Promise((r) => setTimeout(r, wait + Math.floor(Math.random() * 400)));
+      // الرد ضاع بس اتسجلت؟ - saved though the reply got lost?
+      const found = await paymentAlreadyMade(auth, p.invoice, p.target.account, p.amount, p.marker).catch(() => null);
+      if (found) return found;
+    }
+  }
+}
+// اتسجلت قبل كده؟ بالعلامة، أو دفعة على نفس الفاتورة بنفس الحساب والمبلغ (مش بتعتمد على الملاحظات لوحدها)
+// Already made? By the marker, or a payment on the same invoice to the same account for the same amount (not remarks alone)
+export async function paymentAlreadyMade(auth: string, invoice: string, account: string | null, amount: number, marker: string): Promise<string | null> {
+  const { message } = await erpPostAs<{ message: { name: string; remarks: string | null; paid_to: string; amount: number }[] }>(auth, "/api/method/frappe.client.get_list", {
+    doctype: "Payment Entry",
+    filters: [["docstatus", "!=", 2], ["Payment Entry Reference", "reference_name", "=", invoice]],
+    fields: ["name", "remarks", "paid_to", "`tabPayment Entry Reference`.allocated_amount as amount"],
+    limit_page_length: 0,
+  }, true);
+  const rows = message ?? [];
+  return (rows.find((r) => String(r.remarks ?? "").includes(marker)) ?? rows.find((r) => r.paid_to === account && Math.abs(num(r.amount) - amount) < 0.01))?.name ?? null;
+}
+async function postPaymentOnce(
+  auth: string,
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string; marker?: string }
 ): Promise<string> {
   const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
     auth,
@@ -775,6 +821,8 @@ export async function paymentForInvoice(
   pe.cost_center = app.costCenter;
   pe.branch = app.branch;
   pe.remarks = p.remarks;
+  // من غيرها ERPNext بيكتب ملاحظته ويمسح العلامة - without it ERPNext writes its own remark and drops the marker
+  if (p.marker) pe.custom_remarks = 1;
   pe.references = ((pe.references as Record<string, unknown>[]) ?? []).map((r) => ({ ...r, allocated_amount: p.amount }));
   pe.docstatus = 1;
   const { data } = await erpPostAs<{ data: Record<string, unknown> }>(auth, `/api/resource/${encodeURIComponent("Payment Entry")}`, pe);
@@ -1012,25 +1060,36 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   // ERPNext لازم يسجل نفس الأسعار اللي اتبعتت - ERPNext must have recorded the very rates it was sent
   const wrongPrice = Math.abs(num(inv.total) - subtotal) > 0.01;
   if (wrongPrice) console.error(`[rep] ${name}: ERPNext total ${num(inv.total)} ≠ priced ${subtotal}`);
-  for (const part of parts) {
+  let pending = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const partNo = i + 1;
     const amount = money(Math.min(part.amount, left));
     if (amount <= 0) break;
     try {
       await assertNotMainTreasury(rep, part.target.account);
+      // 🔁 ERPNext مشغول (deadlock …) = بيتعاد لوحده بالعلامة (مفيش دفعتين) - busy = retried by itself, with the marker (never twice)
       await paymentForInvoice(auth, {
         invoice: name,
         amount,
         target: part.target,
         ref: part.ref,
+        marker: payMarker(name, partNo),
+        deadlineMs: 12_000,
         remarks: `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`,
       });
       left = money(left - amount);
       partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [] });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      failures.push(erpReasonAr(msg));
-      partsDone.push({ text: part.text, amount, numbers: part.target.numbers ?? [], failed: true });
       console.error(`[rep] payment part for ${name} failed:`, msg);
+      // ⏳ لسه واقعة: بتستنى (مش آجل) وبتتعاد في الخلفية كل دقيقة - still failing: it waits (not credit), retried every minute
+      const kept = !(error instanceof RepError) && (await import("./pending-payments").then((m) => m.addPendingPayment(rep, { invoice: name, part: partNo, amount, method: part.method, target: part.target.id, ref: part.ref }, part.text, erpReasonAr(msg))).catch(() => false));
+      if (kept) {
+        pending = money(pending + amount);
+        left = money(left - amount);
+      } else failures.push(erpReasonAr(msg));
+      partsDone.push({ text: kept ? `⏳ ${part.text} — دفعة مستنية` : part.text, amount, numbers: part.target.numbers ?? [], failed: true });
     }
   }
   const paidDone = money(partsDone.filter((d) => !d.failed).reduce((t, d) => t + d.amount, 0));
@@ -1077,12 +1136,14 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
       paymentNumbers: partsDone.filter((d) => !d.failed).flatMap((d) => d.numbers ?? []),
       payments: partsDone,
       transfer,
+      ...(pending > 0 ? { pendingPay: pending } : {}),
       previousBalance,
-      newBalance: money(previousBalance + grand - paidDone),
+      newBalance: money(previousBalance + grand - paidDone - pending),
       companyName: app.companyName,
       thanks: app.thanks,
       paymentError: [
         wrongPrice && "السعر اتسجل مختلف في ERPNext — راجع الإجمالي وبلّغ الحسابات",
+        pending > 0 && `⏳ الدفعة (${pending.toLocaleString("en-US")}) مستنية — ERPNext كان مشغول، هتتسجل لوحدها خلال دقيقة (أو 🔄 إعادة تسجيل الدفعة من فواتيري). مش آجل`,
         paymentError &&
           (!partsDone.some((d) => d.failed)
           ? "الفاتورة اتسجلت بس التحويل الآجل ما اتسجلش في «تحويلات مستنية» — بلّغ الحسابات"
@@ -1359,6 +1420,14 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
     )
   );
   const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
+  // ⏳ الدفعات المستنية اللي لسه متسجلتش (العلامة مش في أي دفعة) — من الباقي، مش آجل - pending payments not yet posted
+  const { parsePending } = await import("./pending-payments");
+  const pendingOf = (name: string, docstatus: number, remaining: number) => {
+    if (docstatus !== 1 || remaining <= 0) return {};
+    const marks = pays.filter((p) => p.ref === name).map((p) => String(p.remarks ?? ""));
+    const sum = tags(name).map((t) => parsePending(t, name)).filter((x) => !!x && !marks.some((m) => m.includes(x.marker))).reduce((t, x) => t + x!.amount, 0);
+    return sum > 0 ? { pendingPay: money(Math.min(sum, remaining)) } : {};
+  };
   return rows.map((r) => {
     // بعد التعديلات: المرتجع بيطرح من الإجمالي والباكت، الخصم من الإجمالي - after edits: returns and discount
     const adj = adjs.get(r.name);
@@ -1381,6 +1450,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       cancelRequested: false, // من قاعدة بياناتنا (withCancelStatus) - from our database (withCancelStatus)
       cancelStatus: null,
       editRequested: tags(r.name).some((t) => t.includes(EDIT_TAG)),
+      ...pendingOf(r.name, Number(r.docstatus), remaining),
       addOnOf: addonOriginalOf(r.remarks),
     };
   });

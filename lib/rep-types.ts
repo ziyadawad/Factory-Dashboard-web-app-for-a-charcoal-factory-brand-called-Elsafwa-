@@ -159,6 +159,7 @@ export interface RepReceipt {
   paymentNumbers?: string[]; // أرقام فودافون كاش للمحفظة (سطر لوحده تحت الطريقة) - the wallet's numbers (own line)
   payments?: RepReceiptPayment[]; // كل جزء من الدفع لوحده - every payment part on its own line
   transfer?: number; // ⏳ تحويل آجل (من الباقي): بيتطبع لوحده غير الآجل - the later transfer (part of the remaining), printed apart
+  pendingPay?: number; // ⏳ دفعة مستنية (ERPNext كان مشغول، بتتعاد لوحدها) — مش آجل - a pending payment (retried by itself) — not credit
   previousBalance: number | null; // رصيد العميل قبل الفاتورة - before this invoice
   newBalance: number | null; // بعدها - after it
   balanceNote?: string; // "رصيد العميل الحالي" وقت إعادة الطباعة - on a reprint
@@ -238,6 +239,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   cancelStatus: "pending" | "approved" | "rejected" | null;
   payments: { text: string; amount: number }[];
   transfer?: number; // ⏳ تحويل آجل لسه موصلش (من الباقي) - a later transfer not yet confirmed (part of the remaining)
+  pendingPay?: number; // ⏳ دفعة مستنية (من الباقي، مش آجل) — زرار 🔄 إعادة تسجيل الدفعة - a pending payment (part of the remaining, not credit)
   editRequested: boolean;
   customer?: string; // id العميل في ERPNext - the ERPNext customer id
   addOnOf?: string | null; // ➕ إضافة على الفاتورة دي (بتظهر تحتها) - an add-on to this invoice (shown under it)

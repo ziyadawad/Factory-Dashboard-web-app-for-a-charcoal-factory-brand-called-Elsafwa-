@@ -131,8 +131,9 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
           </p>
         ))}
         {(r.transfer ?? 0) > 0 && row("⏳ تحويل آجل", fmt(r.transfer ?? 0), "text-sky-300")}
+        {(r.pendingPay ?? 0) > 0 && row("⏳ دفعة مستنية (مش آجل)", fmt(r.pendingPay ?? 0), "text-statusRed")}
         {(r.settlementDiscount ?? 0) > 0 && row("🏷️ خصم تسوية", `− ${fmt(r.settlementDiscount ?? 0)}`, "text-statusAmber")}
-        {r.kind !== "collection" && r.kind !== "expense" && row("الباقي (آجل)", fmt(r.remaining), r.remaining > 0 ? "text-statusAmber" : "text-statusGreen")}
+        {r.kind !== "collection" && r.kind !== "expense" && row("الباقي (آجل)", fmt(Math.max(0, r.remaining - (r.pendingPay ?? 0))), r.remaining - (r.pendingPay ?? 0) > 0.009 ? "text-statusAmber" : "text-statusGreen")}
         {r.previousBalance !== null && row(r.kind === "collection" ? "المديونية قبل" : r.kind === "expense" ? "خزنتك قبل" : "رصيد العميل قبل", fmt(r.previousBalance), "text-gray-200")}
         {r.newBalance !== null && row(r.kind === "collection" ? "الباقي بعد" : r.kind === "expense" ? "خزنتك بعد" : r.balanceNote ?? "رصيد العميل بعد", fmt(r.newBalance), "text-white")}
         {r.note && <p className="text-[14px] text-gray-300">{r.kind === "expense" ? "📝 السبب: " : "📝 "}{r.note}</p>}
