@@ -452,12 +452,16 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         (await list<{ cheque_no: string }>({ doctype: "Journal Entry", filters: [["docstatus", "=", 1], ["cheque_no", "in", orphans.map((o) => `tsw-mv-${o.name}`)]], fields: ["cheque_no"] }).catch(() => [])).map((j) => j.cheque_no.slice(7))
       )
     : new Set<string>();
-  for (const o of orphans) {
+  // 🧾 اللي اتنقل للتسوية مش بيظهر في التقرير خالص (ولا سطر ولا ملحوظة ولا إجمالي) — بيبان في شاشة «🧾 تسوية» بس.
+  // اللي لسه ما اتنقلش بيفضل بعلامة عشان حد ينقله - moved to the تسوية: not in the report at all (only the rep's تسوية
+  // screen); not moved yet: still flagged so someone moves it
+  const open = orphans.filter((o) => !movedKeys.has(o.name));
+  for (const o of open) {
     collections.push({
       kind: "collection",
       id: o.name,
       time: o.time,
-      customer: `${o.customerName} ⚠️ دفعة من غير فاتورة — ${movedKeys.has(o.name) ? "🧾 اتنقل للتسوية" : "⚠️ لازم تتنقل للتسوية"}`,
+      customer: `${o.customerName} ⚠️ دفعة من غير فاتورة — ⚠️ لازم تتنقل للتسوية`,
       cust: o.customer,
       items: null,
       packets: null,
@@ -472,9 +476,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       edited: null,
     });
   }
-  if (orphans.length) {
+  if (open.length) {
     collections.sort((a, b) => a.time.localeCompare(b.time));
-    notes.push(`${orphans.length} دفعة نقدي في خزنته من غير فاتورة (${orphans.map((o) => o.name).join("، ")}) — ${orphans.every((o) => movedKeys.has(o.name)) ? "اتنقلت للتسوية" : "لازم تتنقل للتسوية"}، ومش محسوبة في النقدي اللي المفروض معاه`);
+    notes.push(`${open.length} دفعة نقدي في خزنته من غير فاتورة (${open.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
   }
   m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
   if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);

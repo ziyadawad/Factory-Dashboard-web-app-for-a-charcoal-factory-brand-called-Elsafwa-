@@ -101,6 +101,13 @@ export function useCanMoveDates(): boolean {
   return !share && !viewer.legacy && (viewer.admin || viewer.all || !!viewer.scope?.pages.includes("sales"));
 }
 
+// 📥 تأكيد فلوس المحافظ من المناديب: أي حد عنده صفحة الخزن والمحافظ - confirming wallet receipts: anyone with the wallets page
+export function useCanConfirmWallets(): boolean {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  return !share && !viewer.legacy && (viewer.all || !!viewer.scope?.pages.includes("wallets"));
+}
+
 export const useShareScope = () => useContext(ShareScopeContext);
 
 // رابط داخلي: على لينك مشاركة بيفضل تحت /link/<اللينك>، وإلا زي ما هو - an internal link: kept under /link/<link> on a share link

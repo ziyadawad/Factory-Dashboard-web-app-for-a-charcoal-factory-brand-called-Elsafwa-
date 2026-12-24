@@ -577,3 +577,69 @@ export function SettleSummary({ l, onDetails }: { l: RepLedger | null; onDetails
     </div>
   );
 }
+
+// 📋 الكشف بالتفصيل (جوه شاشة التوريد): كل يوم من بداية النظام — أول اليوم، كل بيع / تحصيل نقدي (العميل · المستند · المبلغ)،
+// التصفير ومنه قد إيه فلوس قديمة اتحسبت على التسوية وقد إيه من نقدي الأيام دي، وآخر اليوم — عشان الرقم يبان جاي منين
+// The detailed statement inside the deposit sheet: every day since the start — opening, each cash sale / collection
+// (customer · document · amount), each deposit with its old-money (تسوية) part and its part from these days' cash, closing
+export function SettleBreakdown({ l, onFull }: { l: RepLedger | null; onFull?: () => void }) {
+  if (!l) return <p className="text-[14px] text-gray-500">جاري تحميل الكشف…</p>;
+  const time = (e: LedgerEntry) => (e.enteredAt.slice(0, 10) !== e.date ? `${dayName(e.enteredAt.slice(0, 10))} ${e.time}` : e.time);
+  return (
+    <div className="rounded-xl border border-cardBorder bg-background/60 p-3 text-[14px] flex flex-col gap-2">
+      <p className="text-gray-400">
+        من {dmy(l.from)}: {Math.abs(l.opening) < 0.005 ? "الخزنة بدأت من صفر (اللي قبلها في 🧾 التسوية)" : <>أول الفترة <b className="font-numbers text-white">{n(l.opening)}</b></>}
+      </p>
+      {l.days.map((d) => {
+        const sales = d.entries.filter((e) => e.kind === "sale").reduce((s, e) => s + e.amount, 0);
+        const cols = d.entries.filter((e) => e.kind === "collection").reduce((s, e) => s + e.amount, 0);
+        return (
+          <div key={d.date} className="flex flex-col gap-0.5 border-t border-cardBorder pt-1.5">
+            <p className="flex flex-wrap gap-x-3 font-bold text-white">
+              <span>{dayName(d.date)}</span>
+              <span className="font-normal text-gray-400">
+                أول اليوم <b className="font-numbers text-gray-200">{n(d.opening)}</b>
+              </span>
+            </p>
+            {d.entries.map((e, i) => {
+              const total = e.tasweya ? Math.abs(e.amount) + Math.abs(e.tasweya) : 0;
+              return (
+                <div key={`${e.pe}-${i}`} className="flex flex-wrap items-baseline gap-x-2 text-gray-300">
+                  <span className="w-[86px] shrink-0 font-numbers text-[12px] text-gray-500">{time(e)}</span>
+                  <span className="shrink-0">{KIND_LABEL[e.kind]}</span>
+                  <span className="min-w-0 truncate">{toEnglishDigits(e.party)}</span>
+                  <span className="font-numbers text-[12px] text-gray-500" dir="ltr">
+                    {e.ref || e.pe}
+                  </span>
+                  <span className={`ms-auto font-numbers font-bold ${e.amount < 0 ? "text-statusRed" : "text-statusGreen"}`}>{signed(e.amount)}</span>
+                  {e.tasweya && e.tasweya > 0 && e.amount < 0 && (
+                    <span className="basis-full ps-[94px] text-[12px] text-statusAmber">
+                      التصفير كله <b className="font-numbers">{n(total)}</b> ({e.pe}): <b className="font-numbers">{n(e.tasweya)}</b> فلوس قديمة ← 🧾 التسوية ·{" "}
+                      <b className="font-numbers">{n(-e.amount)}</b> من النقدي من {dmy(l.from)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            <p className="flex flex-wrap gap-x-3 text-[13px] text-gray-400">
+              {sales !== 0 && <span>بيع نقدي {n(sales)}</span>}
+              {cols !== 0 && <span>تحصيل نقدي {n(cols)}</span>}
+              <span className="ms-auto font-bold text-white">
+                آخر اليوم <b className="font-numbers text-statusGreen">{n(d.closing)}</b>
+              </span>
+            </p>
+          </div>
+        );
+      })}
+      <p className="border-t border-cardBorder pt-1 font-bold text-white">
+        = الرصيد دلوقتي: <span className="font-numbers text-[17px] text-statusGreen">{n(l.balance)}</span> ج.م
+        {Math.abs(l.erpClosing - l.closing) > 0.009 && <span className="text-[12px] font-normal text-statusAmber"> (ERPNext: {n(l.erpClosing)})</span>}
+      </p>
+      {onFull && (
+        <button type="button" onClick={onFull} className="self-start text-[13px] font-bold text-brandOrange hover:underline">
+          📒 افتح الكشف الكامل
+        </button>
+      )}
+    </div>
+  );
+}

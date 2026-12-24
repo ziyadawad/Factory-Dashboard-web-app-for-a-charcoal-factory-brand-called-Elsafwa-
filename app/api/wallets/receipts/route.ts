@@ -6,7 +6,7 @@ import { RepError } from "@/lib/rep-sales";
 import { viewerOf } from "@/lib/viewer";
 import { logged } from "@/lib/ops-log";
 import { confirmWalletReceipts, pendingByWallet, repWalletReceipts, walletReceiptDate, walletReceiptsDay } from "@/lib/wallet-receipts";
-import { isTreasurer } from "@/lib/wallet-holding";
+import { canConfirmWallets } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -33,21 +33,21 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ receipts: await withErpTimeout(25_000, () => repWalletReceipts(rep, from, to)) }, { headers: NO_STORE });
     }
     const viewer = shareScopeOf(request) ? null : viewerOf(request);
-    const day = await withErpTimeout(25_000, () => walletReceiptsDay(q.get("wallet") ?? "", q.get("date") ?? walletReceiptDate(), viewer && !viewer.legacy ? viewer.name : null));
+    const day = await withErpTimeout(25_000, () => walletReceiptsDay(q.get("wallet") ?? "", q.get("date") ?? walletReceiptDate(), !!viewer && canConfirmWallets(viewer)));
     return NextResponse.json(day, { headers: NO_STORE });
   } catch (e) {
     return fail(e);
   }
 }
 
-// ✅ POST { pes: [...] } — التأكيد (ziyad / hamada بس) = تحويل داخلي من «تحت التأكيد» للمحفظة لكل دفعة
-// Confirming (ziyad / hamada only) = one Internal Transfer holding → wallet per receipt
+// ✅ POST { pes: [...] } — التأكيد (أي حد عنده صفحة الخزن والمحافظ) = تحويل داخلي من «تحت التأكيد» للمحفظة لكل دفعة
+// Confirming (anyone with the wallets page) = one Internal Transfer holding → wallet per receipt
 async function postHandler(request: NextRequest) {
   if (shareScopeOf(request)) return NextResponse.json({ error: "التأكيد من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const viewer = viewerOf(request);
-  if (!viewer || viewer.legacy || !isTreasurer(viewer.name)) return NextResponse.json({ error: "🔒 التأكيد لـ ziyad و hamada بس" }, { status: 403, headers: NO_STORE });
+  if (!viewer || !canConfirmWallets(viewer)) return NextResponse.json({ error: "🔒 التأكيد لأصحاب صفحة الخزن والمحافظ بس" }, { status: 403, headers: NO_STORE });
   try {
     const body = (await request.json().catch(() => ({}))) as { pes?: unknown };
     const result = await withErpTimeout(55_000, () => confirmWalletReceipts(body.pes, viewer.name));

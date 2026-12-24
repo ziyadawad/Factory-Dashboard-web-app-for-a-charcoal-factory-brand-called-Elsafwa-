@@ -1,8 +1,8 @@
 "use client";
 
-// 📥 دخول من المناديب: فودافون كاش / انستاباي اللي المناديب استلموه مستني في «تحت التأكيد» لحد ما ziyad / hamada يأكدوا
+// 📥 دخول من المناديب: فودافون كاش / انستاباي اللي المناديب استلموه مستني في «تحت التأكيد» لحد ما حد عنده صفحة المحافظ يأكد
 // (تحويل داخلي للمحفظة). و💰 المعاملات النقدية لمندوب: خزنته (مبيعات / تحصيلات / مصروفات / توريد) + محافظه (مستني / اتأكد)
-// Rep wallet receipts wait in the holding account until ziyad / hamada confirm (an internal transfer into the wallet).
+// Rep wallet receipts wait in the holding account until a wallets-page user confirms (an internal transfer into the wallet).
 // And a rep's cash panel: his box (sales / collections / expenses / deposits) + his wallet receipts (pending / confirmed)
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
@@ -11,7 +11,7 @@ import { DayPick } from "./DatePick";
 import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
-import { useIsTreasurer } from "@/lib/share-context";
+import { useCanConfirmWallets } from "@/lib/share-context";
 import type { WalletReceipt, WalletReceiptsDay } from "@/lib/wallet-receipts";
 import type { RepLedger } from "@/lib/rep-ledger";
 
@@ -59,7 +59,7 @@ export function WalletInboxSheet({ wallet, label, initialDate, initialRep, onClo
   const [date, setDate] = useState(initialDate ?? cairoToday());
   const [rep, setRep] = useState<string | null>(initialRep ?? null);
   const { data, error, mutate, isLoading } = useSWR<WalletReceiptsDay>(`/api/wallets/receipts?wallet=${encodeURIComponent(wallet)}&date=${date}`, getJson);
-  const canConfirm = useIsTreasurer() && !!data?.canConfirm;
+  const canConfirm = useCanConfirmWallets() && !!data?.canConfirm;
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -97,7 +97,7 @@ export function WalletInboxSheet({ wallet, label, initialDate, initialRep, onClo
             لسه مستني (كل الأيام): <b className="font-numbers text-statusAmber">{data.pending.count}</b> · <b className="font-numbers text-statusAmber">{money(data.pending.amount)}</b> ج.م
           </span>
         )}
-        {!canConfirm && <span className="ms-auto text-[13px] text-gray-500">🔒 التأكيد لـ ziyad و hamada بس</span>}
+        {!canConfirm && <span className="ms-auto text-[13px] text-gray-500">🔒 التأكيد لأصحاب صفحة الخزن والمحافظ</span>}
       </div>
       {error ? (
         <p className="text-statusRed">{error instanceof Error ? error.message : "مش متاح"}</p>

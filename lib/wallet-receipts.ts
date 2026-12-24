@@ -11,7 +11,7 @@ import { cairoDateOf, cairoTimeOf } from "./cairo-day";
 import { erpDocUrl, erpOutcomeUnknown, erpPost, ErpUnavailableError } from "./erp";
 import { RepError, paymentSetup } from "./rep-sales";
 import { postTransfer } from "./rep-treasury";
-import { holdingAccounts, holdingOf, isTreasurer, walletConfig, walletOfHolding } from "./wallet-holding";
+import { holdingAccounts, holdingOf, walletConfig, walletOfHolding } from "./wallet-holding";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -213,7 +213,7 @@ export async function pendingByWallet(): Promise<Record<string, { count: number;
 }
 
 // 📥 محفظة × يوم: المناديب بمجاميعهم والدفعات - one wallet × one day: the reps with totals and the receipts
-export async function walletReceiptsDay(walletNumber: string, date: string, viewer: string | null): Promise<WalletReceiptsDay> {
+export async function walletReceiptsDay(walletNumber: string, date: string, canConfirm: boolean): Promise<WalletReceiptsDay> {
   const cfg = walletConfig(walletNumber);
   if (!cfg) throw new RepError("المحفظة مش موجودة", 404);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RepError("التاريخ غلط");
@@ -233,7 +233,7 @@ export async function walletReceiptsDay(walletNumber: string, date: string, view
     reps,
     receipts,
     pending: { count: open.length, amount: r2(open.reduce((s, r) => s + num(r.paid_amount), 0)) },
-    canConfirm: isTreasurer(viewer),
+    canConfirm,
   };
 }
 
@@ -243,10 +243,11 @@ export async function repWalletReceipts(repId: string, from: string, to: string)
   return (await toReceipts(rows)).filter((r) => r.rep?.id === repId);
 }
 
-// ✅ التأكيد (users.treasurers بس): لكل دفعة تحويل داخلي من «تحت التأكيد» للمحفظة، مرة واحدة بس
-// Confirming (users.treasurers only): per receipt an Internal Transfer holding → wallet, once only
+// ✅ التأكيد (أي حد عنده صفحة الخزن والمحافظ): لكل دفعة تحويل داخلي من «تحت التأكيد» للمحفظة، مرة واحدة بس
+// Confirming (anyone with the wallets page): per receipt an Internal Transfer holding → wallet, once only
 export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promise<{ done: { pe: string; transfer: string }[]; failed: { pe: string; error: string }[] }> {
-  if (!isTreasurer(by)) throw new RepError("🔒 التأكيد لـ ziyad و hamada بس", 403);
+  // الصلاحية (صفحة الخزن والمحافظ) بيفحصها الـ route + الـ middleware - the permission is checked by the route + middleware
+  if (!by) throw new RepError("🔒 التأكيد من الدخول الرئيسي بس", 403);
   const pes = Array.isArray(pesRaw) ? Array.from(new Set(pesRaw.filter((p): p is string => typeof p === "string" && /^[A-Za-z0-9-]{4,60}$/.test(p)))).slice(0, 200) : [];
   if (!pes.length) throw new RepError("مفيش دفعات");
   const sql = await db();

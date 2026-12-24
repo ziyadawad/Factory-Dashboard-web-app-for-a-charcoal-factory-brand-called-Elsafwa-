@@ -14,7 +14,7 @@ import { useCanDeposit } from "@/lib/share-context";
 import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
-import { LedgerSheet, ledgerQs, SettleSummary, type LedgerQuery } from "./TreasuryLedger";
+import { LedgerSheet, ledgerQs, SettleBreakdown, SettleSummary, type LedgerQuery } from "./TreasuryLedger";
 
 const loadLedger = async (rep: string, q: LedgerQuery): Promise<RepLedger> => {
   const res = await fetch(`/api/sales/treasuries/ledger?rep=${encodeURIComponent(rep)}&${ledgerQs(q)}`, { cache: "no-store" });
@@ -205,6 +205,18 @@ function ExpensesDown({ repId, list, reload, onDone }: { repId: string; list: Pe
 export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repId: string; repName: string; balance: number | null; onClose: () => void; onDone: () => void }) {
   const ledger = useSettleLedger(repId);
   const [details, setDetails] = useState(false);
+  // 📋 الكشف بالتفصيل جوه الشاشة: من بداية النظام لحد النهارده - the detailed statement inline: from the start to today
+  const [breakdown, setBreakdown] = useState(false);
+  const [full, setFull] = useState<RepLedger | null>(null);
+  useEffect(() => {
+    if (!breakdown || full || !ledger) return;
+    let live = true;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+    loadLedger(repId, { from: ledger.start, to: today }).then((d) => live && setFull(d)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [breakdown, full, ledger, repId]);
   const [pending, setPending] = useState<PendingList | null | undefined>(undefined);
   const [pendingTick, setPendingTick] = useState(0);
   useEffect(() => {
@@ -278,7 +290,8 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             </p>
             <h3 className="text-[18px] font-extrabold text-white">⬇️ وارد</h3>
             {/* الرصيد متكوّن من إيه قبل ما تأكد - what the balance is made of, before confirming */}
-            <SettleSummary l={ledger} onDetails={() => setDetails(true)} />
+            <SettleSummary l={ledger} onDetails={() => setBreakdown((b) => !b)} />
+            {breakdown && <SettleBreakdown l={full} onFull={() => setDetails(true)} />}
             {details && <RepLedgerSheet repId={repId} repName={repName} range="settle" onClose={() => setDetails(false)} />}
             <label className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/70 px-3 focus-within:border-brandOrange">
               <span className="text-[16px] text-gray-400">المبلغ</span>

@@ -34,6 +34,9 @@ export interface LedgerEntry {
   balanceAfter: number; // الرصيد بعدها - the balance after it
   docs: { doctype: string; name: string; url: string | null }[]; // مستندات ERPNext (الفاتورة + الدفعة) - the ERPNext documents
   open: { doctype: string; name: string } | { expense: number } | null; // تفاصيلنا لما تدوس على السطر - our details on a click
+  // 🧾 جزء من المستند اتحسب على التسوية (+ فلوس قديمة في توريد، − اتنقل) — المبلغ فوق من غيره - the part counted against the
+  // تسوية (+ old money in a deposit, − moved); amount above is without it
+  tasweya?: number;
 }
 export interface LedgerDay {
   date: string;
@@ -253,7 +256,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     const fPart = folded.get(g.voucher_no);
     const tswNote = fPart ? `🧾 ${Math.abs(fPart).toLocaleString("en-US")} منه ${fPart > 0 ? "فلوس قديمة اتحسبت على التسوية" : "اتنقل للتسوية"}` : "";
     const baseNote = orphan ? `⚠️ دفعة من غير فاتورة${e.note ? ` · ${e.note}` : ""}` : e.note;
-    const out = { ...e, docs, correction, late, open, note: [baseNote, tswNote].filter(Boolean).join(" · ") };
+    const out = { ...e, docs, correction, late, open, note: [baseNote, tswNote].filter(Boolean).join(" · "), ...(fPart ? { tasweya: fPart } : {}) };
     return moved ? { ...out, note: `${out.note}${moved}`.replace(/^ · /, "") } : out;
   };
   const entryOf = (g: Gl, p: Pe | undefined, key: string, base: Omit<LedgerEntry, "kind" | "party" | "ref">, amount: number): LedgerEntry => {
