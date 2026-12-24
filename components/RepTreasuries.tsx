@@ -15,6 +15,7 @@ import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { CashDay, RepCashDays } from "@/lib/cash-days";
+import type { BoxDiffStatement } from "@/lib/box-diffs";
 import { LedgerSheet, ledgerQs, SettleBreakdown, type LedgerQuery } from "./TreasuryLedger";
 
 const loadLedger = async (rep: string, q: LedgerQuery): Promise<RepLedger> => {
@@ -536,7 +537,110 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
           ))}
         </div>
       )}
+      <BoxDiffChip />
       {open && <RepLedgerSheet repId={open.id} repName={open.name} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+// ===== ⏳ فروقات تحت المراجعة (قراية بس، مفيش أي زرار بيسجل) - differences under review (read-only, no posting button) =====
+function BoxDiffChip() {
+  const { data } = useSWR<BoxDiffStatement>("/api/sales/treasuries/box-diffs", getDays, { refreshInterval: 300_000 });
+  const [open, setOpen] = useState(false);
+  if (!data?.available) return null;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        title="⏳ فروقات خزن المناديب — تحت المراجعة (اضغط للكشف)"
+        className="group shrink-0 flex items-center gap-1 rounded-full border border-statusAmber/50 bg-statusAmber/10 px-2 py-0.5 whitespace-nowrap leading-[1.6] hover:bg-statusAmber/20"
+      >
+        <span className="text-[13px] font-bold text-statusAmber">⏳ فروقات تحت المراجعة</span>
+        <span className="font-numbers text-[15px] font-extrabold text-statusAmber">{money(Math.abs(data.balance))}</span>
+        <span aria-hidden className="text-[13px] font-extrabold text-gray-500 group-hover:text-white">‹</span>
+      </button>
+      {open && <BoxDiffSheet data={data} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+function BoxDiffSheet({ data, onClose }: { data: BoxDiffStatement; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const dmy = (d: string) => d.split("-").reverse().join("/");
+  return (
+    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="فروقات تحت المراجعة">
+      <div className="w-full max-w-[1000px] max-h-full overflow-hidden rounded-2xl border border-cardBorder bg-card flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-center gap-3 border-b border-cardBorder p-4">
+          <h2 className="flex-1 min-w-0 text-[22px] font-extrabold text-white">⏳ فروقات خزن المناديب — تحت المراجعة</h2>
+          <span className="rounded-xl border border-statusAmber/40 bg-statusAmber/10 px-3 py-1 text-[16px] text-gray-300">
+            الرصيد: <b className="font-numbers text-[22px] text-statusAmber">{money(data.balance)}</b> ج.م
+          </span>
+          <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder bg-background/70 p-2 text-gray-300 hover:text-white">
+            <X size={22} />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3">
+          <p className="text-[14px] text-gray-400">
+            فلوس الخزن دي ظاهرة في دفاترها ومش موجودة فعلا (اتوردت من خزنة تانية). قراية بس — مفيش حاجة بتتسجل من هنا.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {data.byBox.map((b) => (
+              <span key={b.label} className="rounded-full border border-cardBorder bg-background/60 px-3 py-1 text-[15px] text-gray-200">
+                {toEnglishDigits(b.label)} · <b className="font-numbers text-statusAmber">{money(b.amount)}</b>
+              </span>
+            ))}
+          </div>
+          <table className="w-full text-[15px]">
+            <thead>
+              <tr className="border-b border-cardBorder text-[13px] text-gray-400">
+                <th className="py-2 px-2 text-start font-semibold">التاريخ</th>
+                <th className="py-2 px-2 text-start font-semibold">المستند الأصلي</th>
+                <th className="py-2 px-2 text-start font-semibold">الخزنة اللي يخصها</th>
+                <th className="py-2 px-2 text-start font-semibold">السبب</th>
+                <th className="py-2 px-2 text-end font-semibold">المبلغ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.lines.map((l, i) => (
+                <tr key={i} className="border-b border-cardBorder/60 align-top">
+                  <td className="py-2 px-2 whitespace-nowrap font-numbers text-gray-300">
+                    {dmy(l.date)}
+                    <span className="block text-[12px]" dir="ltr">
+                      {l.je.url ? (
+                        <a href={l.je.url} target="_blank" rel="noreferrer" className="text-gray-500 hover:underline">
+                          {l.je.name}
+                        </a>
+                      ) : (
+                        l.je.name
+                      )}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 whitespace-nowrap" dir="ltr">
+                    {l.doc ? (
+                      l.doc.url ? (
+                        <a href={l.doc.url} target="_blank" rel="noreferrer" className="font-numbers text-sky-300 hover:underline">
+                          {l.doc.name} ↗
+                        </a>
+                      ) : (
+                        l.doc.name
+                      )
+                    ) : (
+                      <span className="text-gray-600">—</span>
+                    )}
+                  </td>
+                  <td className={`py-2 px-2 font-bold ${l.box.old ? "text-gray-400" : "text-white"}`}>{toEnglishDigits(l.box.label)}</td>
+                  <td className="py-2 px-2 text-gray-300">{l.reason}</td>
+                  <td className="py-2 px-2 text-end font-numbers font-extrabold text-statusAmber whitespace-nowrap">{money(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
