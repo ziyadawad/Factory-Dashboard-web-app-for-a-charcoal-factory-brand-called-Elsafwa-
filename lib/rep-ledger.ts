@@ -5,13 +5,13 @@
 // amount), corrections in, settlements out, payment-method changes and any other move, and the day's closing balance. On top:
 // "رصيد سابق قبل النظام" (what was in the box before repApp.treasuryStart). Range: today / yesterday / week / month / since
 // the last settlement. Read-only from the GL
+import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpDocUrl, erpPost, erpToday } from "./erp";
 import { RepConfig } from "./rep-auth";
 import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
 import { accountBalances, expenseRemark, splitNote, treasuryAccounts } from "./rep-treasury";
-import { fullNames } from "./account-details";
 import { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } from "./correction-days";
 import { foldMap, tasweyaNote } from "./rep-tasweya";
 
@@ -176,15 +176,11 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     if (o) Object.assign(g, { owner: o.owner, creation: o.creation });
   }
   const owners = Array.from(new Set(rowsAll.map((g) => g.owner).filter(Boolean)));
-  const names = await fullNames(owners.filter((o) => !/^(sales|dashboard)@/.test(o))).catch(() => new Map<string, string>());
-  const byOf = (g: Gl, remarks: string) => {
-    if (/^sales@/.test(g.owner)) return rep.name;
-    if (/^dashboard@/.test(g.owner)) {
-      const who = /\(([^()\n]{2,40})\)\s*(?:—|$)/.exec(remarks)?.[1] ?? /— ([A-Za-z][\w.]{1,30})$/.exec(remarks.split("\n")[0])?.[1];
-      return who ? `الداشبورد (${who})` : "الداشبورد";
-    }
-    return names.get(g.owner) ?? g.owner.replace(/@.*/, "");
-  };
+  // 👤 سجّلها: «Sales App · المندوب» / «Dashboard · aya» / اسم يوزر ERPNext - recorded by
+  const actors = await docActors(
+    rowsAll.map((g) => ({ name: g.voucher_no, owner: g.owner, remarks: peOf.get(g.voucher_no)?.remarks ?? g.remarks, rep: rep.name }))
+  ).catch(() => new Map<string, string>());
+  const byOf = (g: Gl) => actors.get(g.voucher_no) ?? (owners.includes(g.owner) ? g.owner.replace(/@.*/, "") : "");
   const url = (doctype: string, name: string) => (forRep ? null : erpDocUrl(doctype, name));
   const invOf = new Map<string, string[]>();
   for (const r of refs) if (r.inv) invOf.set(r.name, [...(invOf.get(r.name) ?? []), r.inv]);
@@ -236,7 +232,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
       enteredAt,
       late: false,
       correction: fixed,
-      by: byOf(g, p?.remarks ?? g.remarks ?? ""),
+      by: byOf(g),
       balanceAfter: 0,
       docs: [{ doctype: g.voucher_type, name: g.voucher_no, url: url(g.voucher_type, g.voucher_no) }],
       open: forRep ? null : ({ doctype: g.voucher_type, name: g.voucher_no } as LedgerEntry["open"]),

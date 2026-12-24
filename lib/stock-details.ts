@@ -2,9 +2,9 @@
 // Stock item details (page 2): balance per warehouse, the month's movements (Stock Ledger Entry) and a month summary
 // بتتجاب بس لما اللوحة تتفتح، كاش 60 ثانية، قراية بس من ERPNext
 // Fetched only when a panel opens, 60 s cache, read-only from ERPNext
+import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
-import { fullNames } from "./account-details";
 import { ConfigErpStockItem, StockCategory, StockDetails, StockGroup, StockMove } from "./types";
 import { retailItemName, retailKind } from "./retail-names";
 
@@ -290,10 +290,9 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
   // ترتيب ERPNext (وقت الحركة ثم وقت التسجيل) للرصيد بعد كل حركة - ERPNext order for the running balance
   rows.sort((a, b) => String(a.posting_datetime).localeCompare(String(b.posting_datetime)) || a.creation.localeCompare(b.creation));
 
-  const [info, names] = await Promise.all([
-    voucherInfo(rows),
-    fullNames(Array.from(new Set(rows.map((r) => r.owner).filter(Boolean)))),
-  ]);
+  const info = await voucherInfo(rows);
+  // 👤 سجّلها: «Dashboard · aya» / «Sales App · المندوب» / اسم يوزر ERPNext - recorded by
+  const names = await docActors(rows.map((r) => ({ name: r.voucher_no, owner: r.owner, remarks: info.get(`${r.voucher_type}\u0000${r.voucher_no}`)?.remarks ?? null })));
   const vans = new Map(dashboardConfig.sales.reps.map((rep) => [rep.warehouse, rep]));
 
   // الرصيد الماشي: بيبدأ من رصيد أول الشهر، وكل حركة = فرق qty_after_transaction في مخزنها (التسوية بتسجل actual_qty = 0)
@@ -339,7 +338,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
       voucherLabel: voucher?.label ?? "",
       party: voucher?.party ?? "",
       van: van ? van.van : excluded.includes(row.warehouse) && !inRetail ? row.warehouse.replace(/^مخزن\s*/, "").replace(/\s*-\s*AC$/, "") : "",
-      owner: names.get(row.owner) ?? row.owner,
+      owner: names.get(row.voucher_no) ?? row.owner,
       remarks: voucher?.remarks ?? "",
     };
   });

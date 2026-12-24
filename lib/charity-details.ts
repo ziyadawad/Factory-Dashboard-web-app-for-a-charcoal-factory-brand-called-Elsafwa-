@@ -2,9 +2,9 @@
 // Charity fund details (clicking a fund card, or the month / today spending boxes on the charity page)
 // بتتجاب بس لما اللوحة تتفتح، كاش 30 ثانية، قراية بس من ERPNext
 // Fetched only when a panel opens, 30 s cache, read-only from ERPNext
+import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpToday } from "./erp";
-import { fullNames } from "./account-details";
 import { charityDuplicates, charityRowUrl, loadCharityRaw, sourceOf, unfundedCharity } from "./charity-auto";
 import { CharityDetailOp, CharityDetails, CharityDuplicatePair } from "./types";
 
@@ -44,7 +44,7 @@ async function loadAll(): Promise<Loaded> {
     const rows = await loadCharityRaw("asc");
     // المتسجلة مرتين: اليدوية بتظهر بس مش بتتحسب في الرصيد - recorded twice: the manual copy shows but is not counted
     const dups = charityDuplicates(rows);
-    const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
+    const names = await docActors(rows.map((r) => ({ name: String(r.name), owner: r.owner ?? "", remarks: (r.details ?? "").trim() }))); // 👤 سجّلها
     const known = new Set(funds);
     const balances = new Map<string, number>();
     let total = 0;
@@ -69,7 +69,7 @@ async function loadAll(): Promise<Loaded> {
         id, fund, date, type, amount: money(amount),
         balanceAfter: money(balances.get(fund) ?? 0), totalAfter: money(total),
         beneficiary: (r.beneficiary ?? "").trim(), details: (r.details ?? "").trim(),
-        owner: names.get(r.owner ?? "") ?? r.owner ?? "",
+        owner: names.get(String(r.name)) ?? r.owner ?? "",
         creation: creation.slice(0, 16), lateDays: date ? Math.max(0, dayDiff(date, creation.slice(0, 10))) : 0,
         url: charityRowUrl(r),
         source: sourceOf(r),

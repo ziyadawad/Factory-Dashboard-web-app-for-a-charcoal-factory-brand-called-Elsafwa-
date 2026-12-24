@@ -1,10 +1,10 @@
 // المبيعات: صفحة مبيعات المناديب وصفحة الموزعين - sales: the reps page and the distributors page
 // قراية بس من ERPNext (Sales Invoice المعتمدة) - read-only from ERPNext (submitted Sales Invoices)
+import { docActors } from "./doc-actor";
 import { discountDeltasBetween, editsOfInvoices, type EditRow } from "./invoice-edit-store";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { isMonth, monthBoundsOf } from "./month";
-import { fullNames } from "./account-details";
 import { aliasText } from "./rep-alias";
 import { packetErrors } from "./factory-split";
 import { customerStore } from "./customer-store";
@@ -904,7 +904,7 @@ function detailsFrom(
     const creation = String(row.creation ?? "").slice(0, 16);
     return {
       creation,
-      owner: names.get(row.owner ?? "") ?? row.owner ?? "",
+      owner: names.get(row.name) ?? names.get(row.owner ?? "") ?? row.owner ?? "",
       lateDays: creation ? Math.max(0, dayDiff(date, creation.slice(0, 10))) : 0,
     };
   };
@@ -1176,7 +1176,7 @@ export async function repDetails(warehouseOrName: string, month?: string | null,
         : undefined,
     ]);
     // الأسامي الكاملة لمين سجّل الفواتير - full names of whoever entered the invoices
-    const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
+    const names = await docActors(rows.map((r) => ({ name: r.name, owner: r.owner ?? "", remarks: (r as { remarks?: string | null }).remarks ?? null, rep: rep.name }))); // 👤 «Sales App · المندوب» / «Dashboard · aya» / اسم يوزر ERPNext
     const [edits, toolReturns] = await Promise.all([
       discountEditsOf(rows.map((r) => r.name)),
       loadToolReturns(rows).catch((error) => {
@@ -1298,7 +1298,7 @@ export async function repYearDays(warehouseOrName: string, year: number): Promis
       loadDetailRows(rep.warehouse, `${year}-01-01`, to),
       repMonths(rep.warehouse, today).catch(() => [today.slice(0, 7)]),
     ]);
-    const names = await fullNames(Array.from(new Set(rows.map((r) => r.owner ?? "").filter(Boolean))));
+    const names = await docActors(rows.map((r) => ({ name: r.name, owner: r.owner ?? "", remarks: (r as { remarks?: string | null }).remarks ?? null, rep: rep.name }))); // 👤 «Sales App · المندوب» / «Dashboard · aya» / اسم يوزر ERPNext
     // "month" هنا = السنة ("2026") فكل أيام السنة بتدخل - "month" here is the year, so every day of the year is kept
     const [edits, toolReturns] = await Promise.all([discountEditsOf(rows.map((r) => r.name)), loadToolReturns(rows).catch(() => [] as DetailRow[])]);
     return detailsFrom(rep, rows, String(year), today, null, names, months, edits, toolReturns);

@@ -13,6 +13,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpInternalTransfer, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
 import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import { payTargets, RepError } from "./rep-sales";
+import { stripActor } from "./actor-context";
 
 const app = dashboardConfig.sales.repApp;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -284,7 +285,7 @@ export const splitNote = (remarks: string) => {
 // 💸 قيد صرف من التطبيق (الملاحظة في ERPNext): النوع والسبب - an app expense JE (its remark): the type and reason
 // late: «📅 متأخر — اتسجلت يوم …» (السطر التاني) لو الصرف اتسجل بتاريخ قبل يوم التسجيل - set when backdated (2nd line)
 export function expenseRemark(remarks: string | null | undefined): { type: string; reason: string; no: string; late: string | null } | null {
-  const text = (remarks ?? "").split("\n")[0];
+  const text = stripActor((remarks ?? "").split("\n")[0]);
   const late = /📅 متأخر[^\n]*/.exec(remarks ?? "")?.[0] ?? null;
   if (/^تصحيح صرف - /.test(text)) return { type: "✏️ تصحيح صرف", reason: /(EXP-\d+)/.exec(text)?.[1] ?? "", no: /(EXP-\d+)/.exec(text)?.[1] ?? "", late: null };
   const m = /^صرف - .*? - (.+?) - (.*) - (EXP-\d+)\s*$/.exec(text);

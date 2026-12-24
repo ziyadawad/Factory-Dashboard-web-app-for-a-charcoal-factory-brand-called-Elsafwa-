@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { stampDoc } from "./actor-context";
 import { cairoToday } from "./cairo-day";
 import { mainTreasuryAccount } from "./wallet-holding";
 import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
@@ -762,6 +763,16 @@ async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOver
       sentBody = JSON.parse(init.body);
     } catch {
       sentBody = null;
+    }
+  }
+  // 👤 مستند جديد: بيتختم باللي عمله (بعد الأقفال، فالأقفال بتفحص الجسم الأصلي) - a NEW document is stamped with who made it
+  // (after the locks, so they check the original body)
+  const create = (init.method ?? "GET").toUpperCase() === "POST" ? /^\/api\/resource\/([^/]+)$/.exec(path.split("?")[0]) : null;
+  if (create && sentBody && !Array.isArray(sentBody)) {
+    const stamped = stampDoc(decodeURIComponent(create[1]), sentBody);
+    if (stamped !== sentBody) {
+      sentBody = stamped;
+      init = { ...init, body: JSON.stringify(stamped) };
     }
   }
   if (translate) {

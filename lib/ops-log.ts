@@ -16,6 +16,7 @@ import { erpDocUrl } from "./erp";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OP_LABELS } from "./ops-labels";
 import { cairoBounds } from "./cairo-day";
+import { runAsActor } from "./actor-context";
 export { OP_LABELS };
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device";
@@ -341,8 +342,10 @@ export function logged<C>(handler: (request: NextRequest, context: C) => Promise
       }
     }
     let response: Response;
+    // 👤 كل مستند ERPNext جديد في الطلب ده بيتختم باللي عمله - every new ERPNext document in this request is stamped with who did it
+    const who = whoOf(request, path, body);
     try {
-      response = await handler(request, context);
+      response = await runAsActor({ user: who.actor, kind: who.actorKind }, () => handler(request, context));
     } catch (error) {
       if (!isPreview(body)) await record(request, path, method, body, null, 500);
       throw error;

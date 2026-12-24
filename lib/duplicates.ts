@@ -1,12 +1,12 @@
 // فحص العمليات المكررة الموجودة فعلا في ERPNext (قراية بس، آخر 60 يوم)، بنفس قواعد سكريبتات منع التكرار
 // Suspected duplicates already in ERPNext (read-only, last 60 days), same rules as the duplicate-guard client scripts
 // money = الخزنة (سندات، قيود، فواتير، مطالبات، صدقات، تسويات مرتب)، stock = المخازن (أذون، فواتير مبيعات، طرحات)
+import { docActors } from "./doc-actor";
 import { formatTime12 } from "./format";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { isRemovedBatchId } from "./batches";
 import { erpDocUrl, erpGet, erpPost, erpToday } from "./erp";
 import { compareView, differences, fingerprint } from "./dup-fingerprint";
-import { fullNames } from "./account-details";
 import { doctypeInfo } from "./production";
 import { DuplicatesReport, SuspectedDuplicate } from "./types";
 
@@ -320,7 +320,7 @@ export async function duplicatesReport(scope: "money" | "stock"): Promise<Duplic
       }
     }
 
-    const names = await fullNames(Array.from(new Set(verified.flatMap((f) => f.group.map((c) => c.doc.owner)).filter(Boolean))));
+    const names = await docActors(verified.flatMap((f) => f.group.map((c) => ({ name: String(c.doc.name), owner: String(c.doc.owner ?? ""), remarks: str(c.doc.remarks ?? c.doc.user_remark ?? "") })))); // 👤 سجّلها
     const items: SuspectedDuplicate[] = verified.map(({ rule, group, docs }) => {
       const sorted = [...group].sort((a, b) => str(a.doc.creation).localeCompare(str(b.doc.creation)));
       const statuses = sorted.map((c) => Number(c.doc.docstatus) || 0);
@@ -338,7 +338,7 @@ export async function duplicatesReport(scope: "money" | "stock"): Promise<Duplic
         docs: sorted.map((c) => ({
           name: String(c.doc.name),
           url: erpDocUrl(rule.doctype, String(c.doc.name)),
-          owner: names.get(c.doc.owner) ?? c.doc.owner,
+          owner: names.get(String(c.doc.name)) ?? c.doc.owner,
           creation: str(c.doc.creation).slice(0, 16),
           docstatus: Number(c.doc.docstatus) || 0,
           compare: compareView(rule.doctype, docs.get(String(c.doc.name)) ?? {}),

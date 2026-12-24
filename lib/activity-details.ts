@@ -4,9 +4,10 @@
 // The answer is ready-made text (fields and tables) the panel shows as is. Salary adjustments: no amount ever
 // leaves the server.
 
+import { docActors } from "./doc-actor";
 import { adjustments, remainingAfter, totalAfter, type InvoiceAdjustment } from "./invoice-edit-store";
 import { erpDocUrl, erpGet, erpPost } from "./erp";
-import { fullNames, shortAccount } from "./account-details";
+import { shortAccount } from "./account-details";
 import { advanceDues, AdvanceRef } from "./advance-due";
 import { packetsOf, productOfItem } from "./sales";
 import { ActivityDetails, ActivityDetailsTable } from "./types";
@@ -380,7 +381,7 @@ async function load(doctype: string, name: string): Promise<ActivityDetails> {
   const owner = str(doc?.owner ?? body.owner);
   const creation = stamp(doc?.creation ?? body.creation);
   const [names, due] = await Promise.all([
-    fullNames(owner ? [owner] : []),
+    docActors(owner ? [{ name, owner, remarks: str(doc?.remarks ?? doc?.user_remark ?? "") }] : []), // 👤 سجّلها
     body.advance
       ? advanceDues([body.advance])
           .then((m) => m.get(body.advance!.key) ?? null)
@@ -396,7 +397,7 @@ async function load(doctype: string, name: string): Promise<ActivityDetails> {
     name,
     postingDate: body.postingDate,
     postingTime: body.postingTime,
-    owner: names.get(owner) ?? owner,
+    owner: names.get(name) ?? owner,
     creation,
     lateDays: body.postingDate && creation ? Math.max(0, dayDiff(body.postingDate, creation)) : 0,
     erpUrl: erpDocUrl(doctype, name),

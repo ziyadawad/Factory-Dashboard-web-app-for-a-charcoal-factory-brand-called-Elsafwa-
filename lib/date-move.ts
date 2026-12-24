@@ -16,6 +16,7 @@ import { expenseById, expenseByJe, moveExpenseDay, setExpenseMoving, type RepExp
 import { treasuryAccounts } from "./rep-treasury";
 import { mainTreasuryAccount } from "./wallet-holding";
 import { correctionInvoice, invoiceDates } from "./correction-days";
+import { stripActor } from "./actor-context";
 
 export class MoveError extends Error {
   constructor(message: string, public status = 400) {
@@ -259,7 +260,7 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
         const pe = await erpGetRaw("Payment Entry", r.name);
         const refs = ((pe.references as Doc[]) ?? []);
         const onlyThis = refs.length > 0 && refs.every((x) => x.reference_doctype === "Sales Invoice" && x.reference_name === target.name);
-        const isCollection = /^COL-/.test(String(pe.reference_no ?? "")) || /\[rep-collection:|^تحصيل - /.test(String(pe.remarks ?? ""));
+        const isCollection = /^COL-/.test(String(pe.reference_no ?? "")) || /\[rep-collection:|^تحصيل - /.test(stripActor(String(pe.remarks ?? "")));
         if (!onlyThis || isCollection) problems.push(`الدفعة ${r.name} نازلة على فواتير تانية / تحصيل — مينفعش تتنقل مع الفاتورة`);
         else if (String(pe.posting_date ?? "").slice(0, 10) !== day) problems.push(`الدفعة ${r.name} اتسجلت يوم ${dmy(String(pe.posting_date).slice(0, 10))} (مش يوم الفاتورة) — مينفعش تتنقل مع الفاتورة`);
         else {

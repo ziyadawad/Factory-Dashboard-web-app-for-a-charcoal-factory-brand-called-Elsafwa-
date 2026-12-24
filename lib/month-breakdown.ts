@@ -8,6 +8,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { isRemovedBatchId } from "./batches";
 import { erpPost, erpToday } from "./erp";
+import { stripActor } from "./actor-context";
 import { isMonth } from "./month";
 import { periods } from "./month-summary";
 import { doctypeInfo } from "./production";
@@ -39,7 +40,7 @@ async function inChunks<T>(names: string[], run: (chunk: string[]) => Promise<T[
 const shortAccount = (a: string) => a.replace(/^\s*\d+\s*-\s*/, "").replace(/\s*-\s*AC\s*$/i, "").trim() || a;
 const shortWarehouse = (w: string) => w.replace(/\s*-\s*AC\s*$/i, "").trim() || w;
 const clean = (s: unknown) =>
-  String(s ?? "")
+  stripActor(String(s ?? ""))
     .replace(/<[^>]+>/g, " ")
     .replace(/\bNo Remarks\b/gi, "")
     .replace(/\s+/g, " ")

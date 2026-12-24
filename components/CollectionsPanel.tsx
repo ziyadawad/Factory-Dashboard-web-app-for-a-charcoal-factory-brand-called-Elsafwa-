@@ -8,6 +8,7 @@
 // A rep's collections: quick filters + a month + a day; a summary (total, count, per method, settlement discounts); grouped
 // by day with day totals; each one with all its details and edit log. Image / PDF like the daily report. Edits for ALL users
 // only (server-enforced, logged). Cancelling only from the admin log
+import { opActorLabel } from "@/lib/actor-label";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { DateButton } from "./DatePick";
@@ -681,7 +682,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                                 </span>{" "}
                                 <span className="text-gray-200">{toEnglishDigits(e.summary)}</span>
                                 <span className="block text-gray-500">
-                                  {e.byRole === "rep" ? "المندوب" : "الإدارة"} {toEnglishDigits(e.by)} ·{" "}
+                                  {opActorLabel(toEnglishDigits(e.by), e.byRole === "rep" ? "rep" : "user")} ·{" "}
                                   {new Date(e.at).toLocaleString("en-GB", { timeZone: "Africa/Cairo", hour12: true, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
                                 </span>
                                 {e.docs.map((d) =>

@@ -296,6 +296,12 @@ export const dashboardConfig = {
   // ============================================================
 
   erp: {
+    // 👤 حقل Data في ERPNext بيتملي باليوزر في كل مستند من الداشبورد / التطبيقات (Payment Entry / Journal Entry / Stock Entry /
+    // Sales Invoice). null = لسه مش متعمل (يوزر الداشبورد مالوش صلاحية Customize Form) — بعد ما يتعمل اكتب اسمه هنا (مثلا
+    // "app_user"). الملاحظة بتبدأ بـ «[اليوزر]» في الحالتين. A Data field in ERPNext filled with the username on every
+    // document the apps create; null = not created yet (the dashboard user can't Customize Form) — set its fieldname here once
+    // it exists. The remark starts with «[username]» either way
+    appUserField: null as string | null,
     // كل 60 ثانية الشاشة بتجيب البيانات الجديدة من غير ما الصفحة تعمل reload (الشاشة الكاملة بتفضل شغالة)
     // والتاب المستخبي أو صفحة مش ظاهرة (IT / الإنتاج) مبيسألش خالص - a hidden tab or an off-screen page never polls
     // Every 60 s the screen fetches fresh data without reloading the page (fullscreen stays on)

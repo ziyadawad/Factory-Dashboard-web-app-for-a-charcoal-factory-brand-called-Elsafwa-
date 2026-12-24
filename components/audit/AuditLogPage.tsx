@@ -9,6 +9,7 @@
 // (the scale, the operator's logins) are hidden by default, and repeats (same person + same type on a day) collapse
 // into one expandable row. Day separators with their totals. ✏️ opens the matching correction tool, 🗑️ deletes an app
 // record (Neon) or cancels the document in ERPNext after a preview and typing "تأكيد" — only where they make sense
+import { opActorLabel } from "@/lib/actor-label";
 import { DateMoveButton, type MoveTargetInput } from "@/components/DateMoveDialog";
 import { Fragment, useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
@@ -220,7 +221,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         <td className="px-2 py-1.5 align-top">
           <span className="flex items-center gap-1 font-bold text-white break-words" title={src?.label ?? row.source}>
             <span aria-label={src?.label ?? row.source}>{src?.icon ?? "⚙️"}</span>
-            <span className="min-w-0 truncate">{row.actor}</span>
+            <span className="min-w-0 truncate">{opActorLabel(row.actor, row.actorKind)}</span>
           </span>
         </td>
         <td className="px-2 py-1.5 align-top">
@@ -324,7 +325,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
           <td className="px-2 py-1.5 align-top">
             <span className="flex items-center gap-1 font-bold text-white" title={src?.label ?? first.source}>
               <span>{src?.icon ?? "⚙️"}</span>
-              <span className="min-w-0 truncate">{first.actor}</span>
+              <span className="min-w-0 truncate">{opActorLabel(first.actor, first.actorKind)}</span>
             </span>
           </td>
           <td className="px-2 py-1.5 align-top whitespace-nowrap">

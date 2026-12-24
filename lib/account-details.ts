@@ -2,6 +2,7 @@
 // Account details (the treasury on the main page, the wallets on the wallets page): GL Entries of the account by its number
 // بتتجاب بس لما اللوحة تتفتح، كاش 30 ثانية، قراية بس من ERPNext
 // Fetched only when a panel opens, 30 s cache, read-only from ERPNext
+import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpPost, erpToday } from "./erp";
 import { advanceDues } from "./advance-due";
@@ -367,13 +368,14 @@ async function load(accountNumber: string, month: string | null, today: string):
   if (typeof balance !== "number" || typeof opening !== "number") throw new Error(`${account}: balance is not a number`);
 
   const [names, outgoing, tagged, fixes] = await Promise.all([
-    fullNames(Array.from(new Set([...rows, ...lastRows].map((r) => r.owner).filter(Boolean)))),
+    // 👤 سجّلها: «Dashboard · aya» / «Sales App · المندوب» / اسم يوزر ERPNext - recorded by
+    docActors([...rows, ...lastRows].map((r) => ({ name: r.voucher_no, owner: r.owner, remarks: r.remarks }))),
     describeOutgoing(account, rows),
     tagLines(rows),
     // ↩️ أزواج التصحيح على الحساب ده - the correction pairs on this account
     correctionsOf(account).catch(() => new Map<string, NonNullable<AccountMove["correction"]>>()),
   ]);
-  const nameOf = (owner: string) => names.get(owner) ?? owner;
+  const nameOf = (row: { voucher_no: string; owner: string }) => names.get(row.voucher_no) ?? row.owner;
 
   // ميعاد استحقاق كل سلفة (قرض بجدوله لو مسموح، وإلا قاعدة المرتب) - each advance's due date (loan schedule if readable, else the salary rule)
   const advanceRows = rows.filter((r) => outgoing.get(r.name)?.kind === "سلفة" && outgoing.get(r.name)?.employee);
@@ -428,7 +430,7 @@ async function load(accountNumber: string, month: string | null, today: string):
       remarks: (row.remarks || "").trim(),
       voucherType: row.voucher_type,
       voucherNo: row.voucher_no,
-      owner: nameOf(row.owner),
+      owner: nameOf(row),
       out: outgoing.get(row.name) ?? null,
       ...tagOf(row, outgoing.get(row.name) ?? null, tagged),
       correction: fixes.get(row.voucher_no) ?? null,
@@ -460,7 +462,7 @@ async function load(accountNumber: string, month: string | null, today: string):
     outgoingToday: money(todays.reduce((sum, m) => sum + m.credit, 0)),
     movesToday: todays.length,
     lastEntry: last
-      ? { creation: String(last.creation).slice(0, 16), createdAt: cairoEpoch(last.creation), owner: nameOf(last.owner) }
+      ? { creation: String(last.creation).slice(0, 16), createdAt: cairoEpoch(last.creation), owner: nameOf(last) }
       : null,
     erpUrl: (process.env.FACTORY_API_URL ?? "").replace(/\/+$/, ""),
     advances: advanceSummary(moves, monthStart),

@@ -13,9 +13,10 @@
 // share of the voucher's cash movement in the chosen scope (this account only, or every money account: an internal
 // transfer then nets to zero and is dropped). A 13-month index is built once and cached for 10 minutes (served stale
 // while it refreshes in the background); an older range gets its own cached index
+import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
-import { accountName, fullNames, shortAccount } from "./account-details";
+import { accountName, shortAccount } from "./account-details";
 import { vehicleOf } from "./month-breakdown";
 import { aliasText } from "./rep-alias";
 import {
@@ -620,8 +621,9 @@ export async function analyze(params: {
   entries.sort((a, b) => b.date.localeCompare(a.date) || b.voucherNo.localeCompare(a.voucherNo) || a.id.localeCompare(b.id));
   const truncated = entries.length > MAX_ENTRIES;
   const shown = entries.slice(0, MAX_ENTRIES);
-  const names = await fullNames(Array.from(new Set(shown.map((e) => e.owner).filter(Boolean))));
-  for (const e of shown) e.owner = names.get(e.owner) ?? e.owner;
+  // 👤 سجّلها: «Dashboard · aya» / «Sales App · المندوب» / اسم يوزر ERPNext - recorded by
+  const names = await docActors(shown.map((e) => ({ name: e.voucherNo, owner: e.owner, remarks: `${e.desc ?? ""}` })));
+  for (const e of shown) e.owner = names.get(e.voucherNo) ?? e.owner;
 
   const data: SearchAnalysis = {
     kind,
