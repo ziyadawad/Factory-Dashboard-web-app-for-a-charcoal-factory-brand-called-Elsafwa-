@@ -7,6 +7,7 @@ import { RepError } from "@/lib/rep-sales";
 import { daysSettlement, directSettlement } from "@/lib/rep-treasury";
 import { forgetCashDays } from "@/lib/cash-days";
 import { logged } from "@/lib/ops-log";
+import { failResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -35,9 +36,7 @@ async function postHandler(request: NextRequest) {
     const settlement = await withErpTimeout(20_000, () => (body.action === "direct" ? directSettlement(body, by) : Promise.reject(new RepError("طلب غلط"))));
     return NextResponse.json({ settlement }, { headers: NO_STORE });
   } catch (e) {
-    if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
-    console.error("[treasury] settle failed:", e instanceof Error ? e.message : e);
-    return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
+    return failResponse(e, "treasury-settle");
   }
 }
 

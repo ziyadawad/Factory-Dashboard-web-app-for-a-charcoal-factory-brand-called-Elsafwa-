@@ -3,7 +3,7 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { withErpTimeout } from "@/lib/erp";
-import { RepError } from "@/lib/rep-sales";
+import { failResponse } from "@/lib/api-error";
 import { pendingExpenses, postExpensesDown } from "@/lib/rep-expenses";
 import { logged } from "@/lib/ops-log";
 
@@ -29,8 +29,7 @@ export async function GET(request: NextRequest) {
   try {
     return NextResponse.json(await pendingExpenses(request.nextUrl.searchParams.get("rep") ?? ""), { headers: NO_STORE });
   } catch (e) {
-    if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
-    return NextResponse.json({ error: "حصلت مشكلة — جرب تاني" }, { status: 502, headers: NO_STORE });
+    return failResponse(e, "expenses-down");
   }
 }
 
@@ -49,9 +48,7 @@ async function postHandler(request: NextRequest) {
     };
     return NextResponse.json({ ...out, edit, ok: out.failed.length === 0 }, { status: out.posted.length || !out.failed.length ? 200 : 409, headers: NO_STORE });
   } catch (e) {
-    if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
-    console.error("[expenses] down failed:", e instanceof Error ? e.message : e);
-    return NextResponse.json({ error: "ERPNext مش بيرد — جرب تاني بعد شوية" }, { status: 502, headers: NO_STORE });
+    return failResponse(e, "expenses-down");
   }
 }
 

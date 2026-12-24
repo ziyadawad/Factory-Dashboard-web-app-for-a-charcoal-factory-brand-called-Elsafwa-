@@ -137,6 +137,11 @@ export async function postTasweyaJe(p: { key: string; treasury: string; tasweya:
   if (found) return { name: found, created: false };
   const amount = r2(Math.abs(p.toTasweya));
   if (!(amount > 0)) throw new RepError("المبلغ صفر");
+  // 🧾 التسوية عمرها ما تبقى بالسالب: الخارج منها ميزيدش عن اللي فيها - the تسوية never goes negative: what leaves ≤ what it holds
+  if (p.toTasweya < 0) {
+    const held = r2(num(await erpBalanceOn(p.tasweya, erpToday())));
+    if (amount > held + 0.009) throw new RepError(`التسوية فيها ${held.toLocaleString("en-US")} بس — مينفعش يطلع منها ${amount.toLocaleString("en-US")}`);
+  }
   const line = (account: string, debit: number, credit: number) => ({ account, debit_in_account_currency: debit, credit_in_account_currency: credit, cost_center: app.costCenter, branch: app.branch });
   const name = await erpTasweyaJournal(
     { treasury: p.treasury, tasweya: p.tasweya },

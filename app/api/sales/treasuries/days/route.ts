@@ -4,7 +4,7 @@ import { viewerAuthError } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { isFactory, repById } from "@/lib/rep-auth";
-import { RepError } from "@/lib/rep-sales";
+import { failResponse } from "@/lib/api-error";
 import { repCashDaysCached } from "@/lib/cash-days";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +30,6 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json({ reps: out }, { headers: NO_STORE });
   } catch (e) {
-    if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
-    console.error("[treasury] days failed:", e instanceof Error ? e.message : e);
-    return NextResponse.json({ error: "ERPNext مش بيرد — جرب تاني بعد شوية" }, { status: 502, headers: NO_STORE });
+    return failResponse(e, "treasury-days");
   }
 }

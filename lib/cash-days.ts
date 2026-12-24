@@ -12,6 +12,7 @@ import { addDays } from "./cairo-day";
 import type { RepConfig } from "./rep-auth";
 import { repLedger, treasuryStart } from "./rep-ledger";
 import { settlementDays } from "./rep-treasury";
+import { failureOf } from "./api-error";
 
 export interface CashDayTransfer {
   pe: string;
@@ -37,6 +38,8 @@ export interface RepCashDays {
   openTotal: number; // = رصيد الخزنة - the box balance
   glBalance: number; // رصيد ERPNext (للمقارنة) - the ERPNext balance (to compare)
   extra: number; // توريد زيادة عن الأيام (مش متوزع) - transferred beyond all days (not assigned)
+  // ⚠️ لينكات الأيام (Neon) مش متاحة: التوريدات اتوزعت بالملاحظة / على أقدم يوم - the day links (Neon) are unavailable
+  warning: { error: string; code: string } | null;
   generatedAt: string;
 }
 
@@ -59,7 +62,16 @@ export const forgetCashDays = (repId: string) => cache.delete(repId);
 export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
   const start = treasuryStart();
   const today = erpToday();
-  const [ledger, links] = await Promise.all([repLedger(rep, null, { from: start, to: today }), settlementDays(rep.id)]);
+  let warning: RepCashDays["warning"] = null;
+  const [ledger, links] = await Promise.all([
+    repLedger(rep, null, { from: start, to: today }),
+    // Neon واقف؟ الأيام بتتحسب برضه من ERPNext (اللينكات بالملاحظة / الترتيب) - Neon down? the days still come from ERPNext
+    settlementDays(rep.id).catch((e) => {
+      const f = failureOf(e);
+      warning = { error: `لينكات التوريد بالأيام مش متاحة (${f.error}) — التوريدات اتوزعت على أقدم يوم مفتوح`, code: f.code };
+      return new Map<string, string>();
+    }),
+  ]);
   // كل يوم من البداية لحد النهارده (حتى اللي مفيهوش حركة) - every day from the start to today (even with no movement)
   const byDate = new Map(ledger.days.map((d) => [d.date, d]));
   const days: CashDay[] = [];
@@ -114,6 +126,7 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     openTotal: r2(open.reduce((s, d) => s + d.remaining, 0) - extra),
     glBalance: ledger.balance,
     extra,
+    warning,
     generatedAt: new Date().toISOString(),
   };
 }

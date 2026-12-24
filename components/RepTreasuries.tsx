@@ -121,11 +121,13 @@ type PendingList = { expenses: RepExpenseRow[]; total: number };
 async function loadPending(rep: string): Promise<PendingList> {
   const res = await fetch(`/api/sales/expenses/down?rep=${encodeURIComponent(rep)}`, { cache: "no-store" });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(errText(json, res.status));
   return json as PendingList;
 }
 const dmOf = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
-function ExpensesDown({ repId, list, reload, onDone }: { repId: string; list: PendingList | null | undefined; reload: () => void; onDone: () => void }) {
+// 🧯 «السبب (الكود)» من رد الـ API - "reason (code)" from an API reply
+const errText = (json: { error?: string; code?: string }, status: number) => `${json.error ?? `HTTP ${status}`}${json.code ? ` (${json.code})` : ` (HTTP_${status})`}`;
+function ExpensesDown({ repId, list, error, reload, onDone }: { repId: string; list: PendingList | null | undefined; error?: string | null; reload: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState<number | "all" | null>(null);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const lock = useRef(false);
@@ -151,7 +153,7 @@ function ExpensesDown({ repId, list, reload, onDone }: { repId: string; list: Pe
     }
   };
   if (list === undefined) return <p className="text-[15px] text-gray-400">بيجيب الصرف…</p>;
-  if (list === null) return <p className="text-[15px] text-statusRed">الصرف مش متاح دلوقتي</p>;
+  if (list === null) return <p className="text-[15px] font-bold text-statusRed">⚠️ الصرف مش متاح: {error ?? "سبب مش معروف (UNKNOWN)"}</p>;
   return (
     <div className="flex flex-col gap-2">
       {list.expenses.length === 0 ? (
@@ -207,12 +209,13 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
     };
   }, [breakdown, full, days.data, repId]);
   const [pending, setPending] = useState<PendingList | null | undefined>(undefined);
+  const [pendingErr, setPendingErr] = useState<string | null>(null);
   const [pendingTick, setPendingTick] = useState(0);
   useEffect(() => {
     let live = true;
     loadPending(repId)
-      .then((d) => live && setPending(d))
-      .catch(() => live && setPending(null));
+      .then((d) => live && (setPending(d), setPendingErr(null)))
+      .catch((e) => live && (setPending(null), setPendingErr(e instanceof Error ? e.message : String(e))));
     return () => {
       live = false;
     };
@@ -261,7 +264,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
     try {
       const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "days", rep: repId, days: plan, note, key }) });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(errText(json, res.status));
       setDone({ settlements: json.settlements ?? [], failed: json.failed ?? [] });
       void mutate(daysKey(repId));
       void mutate(DAYS_ALL);
@@ -300,7 +303,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             {pendingTotal > 0 && (
               <>
                 <h3 className="border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
-                <ExpensesDown repId={repId} list={pending} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
+                <ExpensesDown repId={repId} list={pending} error={pendingErr} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
               </>
             )}
             <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder py-2 text-[17px] font-bold text-gray-200">
@@ -320,11 +323,14 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             </p>
             <h3 className="text-[18px] font-extrabold text-white">⬇️ وارد — الأيام المفتوحة</h3>
             {days.error ? (
-              <p className="text-[15px] font-bold text-statusRed">الأيام مش متاحة دلوقتي — جرب تاني</p>
+              <p className="text-[15px] font-bold text-statusRed">⚠️ الأيام مش متاحة: {days.error instanceof Error ? days.error.message : String(days.error)}</p>
             ) : !days.data ? (
               <p className="text-[14px] text-gray-500">جاري تحميل الأيام…</p>
             ) : (
-              <DaysTable data={days.data} rows={days.data.open} checked={new Set(checked.map((d) => d.date))} onToggle={toggle} />
+              <>
+                {days.data.warning && <p className="rounded-lg bg-statusAmber/10 px-3 py-2 text-[14px] font-bold text-statusAmber">⚠️ {days.data.warning.error} ({days.data.warning.code})</p>}
+                <DaysTable data={days.data} rows={days.data.open} checked={new Set(checked.map((d) => d.date))} onToggle={toggle} />
+              </>
             )}
             {days.data && openDays.length > 0 && (
               <>
@@ -362,7 +368,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             {breakdown && <SettleBreakdown l={full} onFull={() => setDetails(true)} />}
             {details && <RepLedgerSheet repId={repId} repName={repName} range="month" onClose={() => setDetails(false)} />}
             <h3 className="mt-1 border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
-            <ExpensesDown repId={repId} list={pending} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
+            <ExpensesDown repId={repId} list={pending} error={pendingErr} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
           </>
         )}
       </div>
@@ -376,7 +382,7 @@ const daysKey = (repId: string) => `/api/sales/treasuries/days?rep=${encodeURICo
 const getDays = async (url: string) => {
   const res = await fetch(url, { cache: "no-store" });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(errText(json, res.status));
   return json;
 };
 const WEEK = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
@@ -427,7 +433,7 @@ function DaysTable({ data, rows, checked, onToggle }: { data: RepCashDays; rows:
 export function OpenDaysPanel({ repId }: { repId: string }) {
   const { data, error } = useSWR<RepCashDays>(daysKey(repId), getDays);
   const [all, setAll] = useState(false);
-  if (error) return <p className="text-[14px] text-statusRed">📅 الأيام مش متاحة دلوقتي</p>;
+  if (error) return <p className="text-[14px] font-bold text-statusRed">📅 الأيام مش متاحة: {error instanceof Error ? error.message : String(error)}</p>;
   if (!data) return <p className="text-[14px] text-gray-500">📅 جاري تحميل الأيام…</p>;
   const rows = all ? data.days.filter((d) => d.cashIn !== 0 || d.transferred !== 0).slice().reverse() : data.open;
   return (
