@@ -234,6 +234,18 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
       stopped = true;
     };
   }, [query, tick]);
+  // 🔄 كل 30 ثانية والشيت مفتوح (والتاب ظاهر)، وأول ما التاب يرجع يظهر: اللي اتعمل من ثواني يبان من غير قفل وفتح
+  // Every 30 s while the sheet is open (and the tab visible), and as soon as the tab shows again: what was made seconds ago
+  // appears without closing and reopening
+  useEffect(() => {
+    const bump = () => document.visibilityState === "visible" && setTick((t) => t + 1);
+    const id = window.setInterval(bump, 30_000);
+    document.addEventListener("visibilitychange", bump);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", bump);
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;

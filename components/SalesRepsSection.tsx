@@ -60,7 +60,7 @@ const between = (t: number): Sizes => {
   // number a bit bigger than the TV's (up to 68) so it carries the ring's visual weight
   out.donutSize = 104;
   out.donutThickness = 12;
-  out.donutPercentFontSize = 26;
+  out.donutPercentFontSize = 29; // النسبة جوه الدايرة أكبر شوية (الدايرة نفسها زي ما هي) - the % a bit bigger (the ring itself unchanged)
   out.donutLabelFontSize = 11;
   out.monthNumberFontSize = Math.round((LAPTOP.monthNumberFontSize + (68 - LAPTOP.monthNumberFontSize) * t) * 2) / 2;
   out.lastDayNumberFontSize = Math.min(out.lastDayNumberFontSize as number, 28);
@@ -72,6 +72,13 @@ const between = (t: number): Sizes => {
 const LAPTOP_RING: Sizes = { ...LAPTOP, cardGap: 5, donutSize: 72, donutThickness: 9, donutPercentFontSize: 19, donutLabelFontSize: 9 };
 const CARD_SIZES: Sizes[] = [NORMAL, between(1), between(0.75), between(0.5), between(0.25), LAPTOP, LAPTOP_RING, { ...LAPTOP, ...TIGHT }, { ...LAPTOP, ...TIGHT, ...MINI }];
 const LAPTOP_LEVEL = CARD_SIZES.indexOf(LAPTOP);
+// 🖥️ درجات ملء الشاشة / الشباك الكبير: "مبيعات الشهر" ورقمها و"باكت" أكبر بشوية وسطر العنوان أقل ارتفاع، فالبلوك على قد الدايرة
+// (104) وفي نصها بالطول — الدايرة نفسها بنفس مقاسها ومكانها
+// The fullscreen / big-window steps: "مبيعات الشهر", its number and "باكت" a bit bigger and the label line shorter, so the
+// block stays the ring's height (104) and centred on it — the ring keeps its size and place
+const BIG_STEPS = new Set<Sizes>(CARD_SIZES.slice(1, LAPTOP_LEVEL));
+const BIG_LABEL = 1.16;
+const BIG_NUMBER = 1.12;
 const SMALL_LEVEL = CARD_SIZES.indexOf(LAPTOP_RING) + 1; // tight وبعدها - tight and below
 // كل حاجة في الكارت واخدة مكانها (بالطول وبالعرض)؟ - does everything in the card have its room (height and width)?
 // على اللابتوب (أقل من SAME_SIZE_BELOW عرض) الـ 4 كروت بياخدوا نفس الدرجة، والتلفزيون كل كارت لوحده (رقم كبير ميصغرش عشان شارة في كارت تاني)
@@ -353,6 +360,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${tasweya ?? ""}|${narrow}|${iconsAt !== null}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
+  const big = BIG_STEPS.has(sizes);
   const small = level >= SMALL_LEVEL;
   // آخر يوم بيع في سطر واحد (زي الدرجات الصغيرة) من درجة الدايرة الأصغر - the last selling day on one line (as on the small steps) from the smaller-ring step
   const oneLineDay = level >= SMALL_LEVEL - 1;
@@ -526,16 +534,16 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           {/* مبيعات الشهر ودايرة التارجت وآخر يوم بيع - month packets, target ring and the last selling day */}
           <div ref={setMiddleEl} data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${small ? "gap-3" : "gap-4"}`}>
             <div data-fit-line className="flex-1 min-w-0">
-              <p className="text-gray-400 font-semibold leading-[1.5] whitespace-nowrap" style={{ fontSize: sizes.labelFontSize }}>
+              <p className="text-gray-400 font-semibold whitespace-nowrap" style={{ fontSize: big ? Math.round(sizes.labelFontSize * BIG_LABEL) : sizes.labelFontSize, lineHeight: big ? 1.2 : 1.5 }}>
                 مبيعات الشهر
               </p>
-              <p className="whitespace-nowrap" style={{ lineHeight: 1.1 }}>
+              <p className="whitespace-nowrap" style={{ lineHeight: big ? 1.05 : 1.1 }}>
                 <Num
                   value={rep.monthPackets}
                   className={`font-extrabold ${reached ? "text-statusGreen" : "text-white"}`}
-                  style={{ fontSize: sizes.monthNumberFontSize }}
+                  style={{ fontSize: big ? Math.round(sizes.monthNumberFontSize * BIG_NUMBER) : sizes.monthNumberFontSize }}
                 />{" "}
-                <span className="text-gray-400 font-semibold" style={{ fontSize: sizes.labelFontSize + 2 }}>
+                <span className="text-gray-400 font-semibold" style={{ fontSize: big ? Math.round((sizes.labelFontSize + 2) * BIG_LABEL) : sizes.labelFontSize + 2 }}>
                   باكت
                 </span>
               </p>
@@ -695,7 +703,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
-  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 30_000, true, { revalidateOnFocus: true });
   // 💸 مصروفات الشهر / النهارده لكل مندوب - this month's / today's expenses per rep
   const expenses = usePolling<CollectionsSummary>("/api/sales/expenses?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;

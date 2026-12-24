@@ -267,6 +267,12 @@ export async function liveExpenses(list: RepExpense[]): Promise<RepExpense[]> {
 }
 async function expenseGone(e: RepExpense) {
   try {
+    // 🔁 نتأكد من ERPNext على طول (من غير كاش) وإن الصف لسه زي ما هو قبل ما نعلّمه ملغي - re-check ERPNext (no cache) and the
+    // row itself before marking it cancelled
+    const now = await expenseById(e.id);
+    if (!now || now.status !== "posted" || !now.je || now.moving) return;
+    const { docStates, isGone } = await import("./erp-alive");
+    if (!isGone((await docStates("Journal Entry", [now.je], { fresh: true })).get(now.je))) return;
     if (!(await markCancelled(e.id))) return;
     const { logOperation } = await import("./ops-log");
     await logOperation({

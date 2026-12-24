@@ -2042,7 +2042,7 @@ async function collectionGone(c: RepCollection) {
     const now = await getCollection(c.id);
     const pes = (now?.parts ?? []).filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string);
     if (!now || now.status === "cancelled" || now.moving || !pes.length) return; // 📅 بيتنقل = مش ملغي - being moved = not cancelled
-    const states = await docStates("Payment Entry", pes);
+    const states = await docStates("Payment Entry", pes, { fresh: true }); // من ERPNext على طول (من غير كاش) - straight from ERPNext (no cache)
     if (!pes.every((pe) => isGone(states.get(pe)))) return;
     if (!(await markCollectionCancelled(c.id, "اتلغت في ERPNext"))) return;
     const { logOperation } = await import("./ops-log");
@@ -2140,7 +2140,11 @@ export async function collectionsSummary() {
   const empty = { available: false, month: today.slice(0, 7), byRep: {} as Record<string, { month: number; monthCount: number; today: number; todayCount: number }>, total: { month: 0, count: 0, today: 0 } };
   if (!collectionStoreAvailable()) return empty;
   const rows = ((await listLiveCollections(null, `${today.slice(0, 7)}-01`, today)) ?? []).map((c) => collectionRow(c));
-  const out = { ...empty, available: true };
+  return summarizeCollections(rows, today);
+}
+// العد نفسه (من غير قاعدة بيانات، عشان الفحص) - the counting itself (no database, for the check)
+export function summarizeCollections(rows: Pick<RepCollectionRow, "repId" | "amount" | "date">[], today: string) {
+  const out = { available: true, month: today.slice(0, 7), byRep: {} as Record<string, { month: number; monthCount: number; today: number; todayCount: number }>, total: { month: 0, count: 0, today: 0 } };
   for (const r of rows) {
     if (r.amount <= 0) continue;
     const b = (out.byRep[r.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0 });
