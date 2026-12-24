@@ -180,6 +180,12 @@ function guardWrite(path: string, init: RequestInit) {
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && jeChecked.has(String(body.cheque_no ?? "")) && editJeProblem(body) === null) return;
   // 💸 صرف مندوب (أو تصحيحه من الإدارة): Journal Entry جديد بس، من erpExpenseJournal بس - a rep expense (or its admin correction): a NEW JE, through erpExpenseJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && expenseChecked.has(String(body.cheque_no ?? "")) && expenseJeProblem(body) === null) return;
+  // 🧾 التسوية: قيد بين خزنة مندوب وحساب التسوية بتاعه بس (سطرين)، من erpTasweyaJournal بس - a JE between a rep's box and
+  // HIS تسوية account only (two lines), through erpTasweyaJournal only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && tasweyaChecked.has(String(body.cheque_no ?? "")) && tasweyaJeProblem(body) === null) return;
+  // 🧾 حساب "تسوية خزنة - <المندوب>" جديد تحت نفس مجموعة خزن المناديب، من erpCreateTasweyaAccount بس - a NEW
+  // "تسوية خزنة - <rep>" account under the reps' boxes group, through erpCreateTasweyaAccount only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && accountChecked.has(String(body.account_name ?? "")) && tasweyaAccountProblem(body) === null) return;
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
@@ -274,7 +280,7 @@ const internalChecked = new Set<string>(); // من erpInternalTransfer بس - th
 let internalAccounts: string[] = [];
 // settle = ⬆️ توريد للخزنة الرئيسية، paychg = تغيير طريقة دفع، wconf = 📥 تأكيد فلوس محفظة (تحت التأكيد ← المحفظة)
 // settle = a deposit into the main treasury, paychg = a payment-method change, wconf = a wallet receipt confirmed (holding → wallet)
-export const INTERNAL_KEY = /^(settle|paychg|wconf)-[A-Za-z0-9-]{4,80}$/;
+export const INTERNAL_KEY = /^(settle|paychg|wconf|tsw)-[A-Za-z0-9-]{4,80}$/;
 function internalProblem(body: Record<string, unknown>): string | null {
   if (body.amended_from || body.name) return "amend / اسم ممنوع";
   if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
@@ -488,6 +494,80 @@ export async function erpExpenseJournal(rules: ExpenseJeRules, doc: Record<strin
     throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
   } finally {
     expenseChecked.delete(key);
+  }
+}
+
+// ===== 🧾 التسوية: قيد جديد (معتمد) بين خزنة مندوب وحساب التسوية بتاعه - a NEW submitted JE between a rep's box and his تسوية =====
+// سطرين بالظبط: واحد على الخزنة وواحد على التسوية بتاعة نفس المندوب، متوازن، من غير عميل ولا ربط. المفتاح في cheque_no: tsw-…
+// Exactly two lines: one on the box, one on the same rep's تسوية; balanced; no party, no reference. The key in cheque_no: tsw-…
+export const TASWEYA_KEY = /^tsw-[A-Za-z0-9-]{4,80}$/;
+export type TasweyaJeRules = { treasury: string; tasweya: string };
+const tasweyaChecked = new Set<string>(); // من erpTasweyaJournal بس - through erpTasweyaJournal only
+let tasweyaRules: TasweyaJeRules | null = null;
+function tasweyaJeProblem(body: Record<string, unknown>): string | null {
+  const rules = tasweyaRules;
+  if (!rules || !rules.treasury || !rules.tasweya || rules.treasury === rules.tasweya) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  if (!TASWEYA_KEY.test(String(body.cheque_no ?? ""))) return "المفتاح غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (rows.length !== 2) return "لازم سطرين";
+  const accs = rows.map((r) => String(r.account ?? "")).sort();
+  if (accs.join("|") !== [rules.treasury, rules.tasweya].sort().join("|")) return "الحسابات مش مسموحة";
+  let dr = 0;
+  let cr = 0;
+  for (const r of rows) {
+    const d = Number(r.debit_in_account_currency ?? 0);
+    const c = Number(r.credit_in_account_currency ?? 0);
+    if (!Number.isFinite(d) || !Number.isFinite(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return "مبلغ سطر غلط";
+    if (r.party_type || r.party || r.reference_type || r.reference_name) return "سطر فيه عميل / ربط";
+    dr += d;
+    cr += c;
+  }
+  if (Math.abs(dr - cr) > 0.005 || dr <= 0 || dr > 10_000_000) return "القيد مش متوازن";
+  return null;
+}
+// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpTasweyaJournal(rules: TasweyaJeRules, doc: Record<string, unknown>): Promise<string> {
+  tasweyaRules = rules;
+  const problem = tasweyaJeProblem(doc);
+  const key = String(doc.cheque_no ?? "");
+  if (problem) throw new ErpWriteBlocked(`🔒 قيد التسوية ده مش مسموح: ${problem}`);
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
+  tasweyaChecked.add(key);
+  try {
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    tasweyaChecked.delete(key);
+  }
+}
+// حساب تسوية جديد: "تسوية خزنة - …"، مش مجموعة، Cash (عشان التوريد بـ Internal Transfer)، تحت مجموعة خزن المناديب بس
+// A new تسوية account: "تسوية خزنة - …", not a group, Cash (so a deposit can be an Internal Transfer), under the reps' boxes group only
+const accountChecked = new Set<string>(); // من erpCreateTasweyaAccount بس - through erpCreateTasweyaAccount only
+let tasweyaParent = "";
+function tasweyaAccountProblem(body: Record<string, unknown>): string | null {
+  if (!tasweyaParent || body.parent_account !== tasweyaParent) return "المجموعة غلط";
+  if (!/^تسوية خزنة - .{2,60}$/.test(String(body.account_name ?? ""))) return "الاسم غلط";
+  if (Number(body.is_group ?? 0) !== 0 || body.account_type !== "Cash" || body.root_type && body.root_type !== "Asset") return "النوع غلط";
+  if (body.name || body.disabled || body.freeze_account === "Yes") return "حقول ممنوعة";
+  return null;
+}
+export async function erpCreateTasweyaAccount(parent: string, doc: Record<string, unknown>): Promise<string> {
+  tasweyaParent = parent;
+  const problem = tasweyaAccountProblem(doc);
+  if (problem) throw new ErpWriteBlocked(`🔒 الحساب ده مش مسموح: ${problem}`);
+  const name = String(doc.account_name);
+  accountChecked.add(name);
+  try {
+    const made = await erpInsert<{ name: string }>("Account", doc);
+    return String(made.name);
+  } finally {
+    accountChecked.delete(name);
   }
 }
 

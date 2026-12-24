@@ -531,7 +531,14 @@ export function SettleSummary({ l, onDetails }: { l: RepLedger | null; onDetails
   return (
     <div className="rounded-xl border border-cardBorder bg-background/60 p-3 text-[14px] flex flex-col gap-1">
       <p className="text-gray-400">
-        رصيد سابق قبل النظام (قبل {dmy(l.start)}): <b className="font-numbers text-statusAmber">{n(l.preSystem)}</b>
+        {/* 🧾 الخزنة بدأت من صفر: اللي قبل البداية في التسوية - the box starts at zero: what came before is in the تسوية */}
+        {Math.abs(l.preSystem) < 0.005 ? (
+          <>الخزنة بدأت من صفر يوم {dmy(l.start)} — اللي كان قبلها في 🧾 التسوية</>
+        ) : (
+          <>
+            رصيد سابق قبل النظام (قبل {dmy(l.start)}): <b className="font-numbers text-statusAmber">{n(l.preSystem)}</b>
+          </>
+        )}
       </p>
       <p className="text-gray-300">
         {l.lastSettlement ? `بعد آخر تصفير (${dmy(l.lastSettlement.date)} — ${n(l.lastSettlement.amount)})` : "من بداية النظام"}: <b className="font-numbers text-white">{n(l.opening)}</b>

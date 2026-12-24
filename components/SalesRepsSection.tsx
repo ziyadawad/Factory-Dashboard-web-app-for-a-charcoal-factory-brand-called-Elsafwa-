@@ -24,6 +24,7 @@ import ExpensesPanel from "./ExpensesPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
 import { RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
+import { TasweyaBox, TasweyaSheet } from "./TasweyaSheet";
 import { RepCashSheet } from "./WalletInbox";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
@@ -43,6 +44,8 @@ type Sizes = typeof NORMAL;
 // stay as on the laptop (the ring then grows into what is left). A card takes the biggest step that fits = it scales with
 // the screen without overlap (like clamp(laptop, room, TV), measured from the real room)
 const LAPTOP: Sizes = { ...NORMAL, ...COMPACT };
+// 🟢 أكبر مقاس للدايرة وهي بتكبر في المساحة الفاضية (ملء الشاشة) - the largest the ring grows into free room (fullscreen)
+const RING_MAX = 110;
 const KEEP = new Set<keyof Sizes>(["cardGap", "debtBoxGap", "donutSize", "donutThickness", "donutPercentFontSize", "donutLabelFontSize"]);
 const between = (t: number): Sizes => {
   const out = { ...LAPTOP } as Record<string, unknown>;
@@ -52,19 +55,21 @@ const between = (t: number): Sizes => {
     const b = NORMAL[k] as number;
     out[k] = Math.round((a + (b - a) * t) * 2) / 2;
   }
-  // الدايرة 120 على الأقل في الدرجات دي (بتكبر لحد 140 في المساحة الفاضية): الكارت بياخد أكبر خط بيسيب لها مكانها
-  // The ring is at least 120 on these steps (it grows up to 140 into free room): the card takes the biggest text that leaves it its room
-  out.donutSize = 120;
-  out.donutThickness = 14;
-  out.donutPercentFontSize = 30;
-  out.donutLabelFontSize = 12;
+  // الدايرة 104 في الدرجات دي (بتكبر لحد RING_MAX في المساحة الفاضية)، ورقم مبيعات الشهر أكبر من التلفزيون شوية (لحد 68)
+  // عشان يبقى قد الدايرة في التقل - the ring is 104 on these steps (it grows up to RING_MAX into free room), and the month
+  // number a bit bigger than the TV's (up to 68) so it carries the ring's visual weight
+  out.donutSize = 104;
+  out.donutThickness = 12;
+  out.donutPercentFontSize = 26;
+  out.donutLabelFontSize = 11;
+  out.monthNumberFontSize = Math.round((LAPTOP.monthNumberFontSize + (68 - LAPTOP.monthNumberFontSize) * t) * 2) / 2;
   out.lastDayNumberFontSize = Math.min(out.lastDayNumberFontSize as number, 28);
   return out as Sizes;
 };
 // نفس اللابتوب بدايرة أساسها أصغر (بتكبر تاني في المساحة الفاضية): الدايرة هي أطول حاجة في الصف، فده بيخلي الكلام على مقاسه
 // قبل ما الخط يصغر - the laptop step with a smaller base ring (it still grows into free room): the ring is the tallest thing
 // in its row, so this keeps the text at its size before the font shrinks
-const LAPTOP_RING: Sizes = { ...LAPTOP, donutSize: 72, donutThickness: 9, donutPercentFontSize: 19, donutLabelFontSize: 9 };
+const LAPTOP_RING: Sizes = { ...LAPTOP, cardGap: 5, donutSize: 72, donutThickness: 9, donutPercentFontSize: 19, donutLabelFontSize: 9 };
 const CARD_SIZES: Sizes[] = [NORMAL, between(1), between(0.75), between(0.5), between(0.25), LAPTOP, LAPTOP_RING, { ...LAPTOP, ...TIGHT }, { ...LAPTOP, ...TIGHT, ...MINI }];
 const LAPTOP_LEVEL = CARD_SIZES.indexOf(LAPTOP);
 const SMALL_LEVEL = CARD_SIZES.indexOf(LAPTOP_RING) + 1; // tight وبعدها - tight and below
@@ -337,7 +342,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
@@ -345,7 +350,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const [narrow, setNarrow] = useState(false); // 💸 (تحت) - see below
   // 🏷️ الشارات بقت أيقونات (تحت): الكارت بيتقاس من تاني من أكبر درجة - the chips became icons (below): the card is measured again from the top step
   const [iconsAt, setIconsAt] = useState<number | null>(null);
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${narrow}|${iconsAt !== null}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${tasweya ?? ""}|${narrow}|${iconsAt !== null}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
   const small = level >= SMALL_LEVEL;
@@ -393,6 +398,14 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
     ro.observe(headEl);
     return () => ro.disconnect();
   }, [headEl, level, sig]);
+  // 💼 الخزنة + 🧾 التسوية: في سطر واحد لو فيه مكان، وإلا التسوية تحت - the box + the تسوية: one line when there is room, else below
+  const boxRow = () =>
+    treasury && (
+      <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
+        <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />
+        {onTasweya && tasweya !== undefined && <TasweyaBox balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
+      </div>
+    );
   const spentBox = (compact: boolean) => onSpent && spent !== undefined && <CollectionsBox expense compact={compact} sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
@@ -423,7 +436,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
         })
       );
       const byWidth = ringEl.offsetWidth + text.clientWidth - need - 8;
-      const size = Math.min(140, middleEl.clientHeight - 4, byWidth);
+      const size = Math.min(RING_MAX, middleEl.clientHeight - 4, byWidth);
       setRing({ level, size: size >= Math.max(96, sizes.donutSize + 4) ? Math.floor(size) : undefined });
     };
     measure();
@@ -502,7 +515,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
-          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />}
+          {boxRow()}
           {/* 💵 التحصيلات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - collections: month · today (the whole row opens the details) */}
           {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
           {/* 💸 مصروفات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - expenses: month · today (the whole row opens the details) */}
@@ -588,11 +601,20 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             {/* 💸 أصغر درجة: المصروفات مختصرة جنب العمولة في نفس السطر - the smallest step: expenses, compact, beside the commission */}
             {mini && narrow && spentBox(true)}
             {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
-            {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />}
+            {/* أصغر درجة وضيق: الخزنة و🧾 (مختصرة) والتحصيلات (مختصرة) جنب بعض زي الأول - the smallest narrow step: the box, 🧾
+                (compact) and collections (compact) side by side as before */}
+            {mini && narrow ? (
+              <>
+                {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
+                {treasury && onTasweya && tasweya !== undefined && <TasweyaBox compact balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
+              </>
+            ) : (
+              boxRow()
+            )}
             {/* 💵 التحصيلات + 💸 المصروفات: في سطر واحد لو فيه مكان (من غير ما الكارت يطول)، وإلا كل واحدة في سطر
                 Collections + expenses: one line when there is room (the card doesn't grow), else one each */}
             {mini && narrow ? (
-              onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />
+              onCollected && collected !== undefined && <CollectionsBox compact sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />
             ) : (
               <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
                 {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
@@ -640,6 +662,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 💼 خزن المناديب: لستة طلبات التصفير، وتصفير مندوب من غير طلب - the settlement requests list, and settling a rep without a request
   const [settleFor, setSettleFor] = useState<string | null>(null);
   const [ledgerFor, setLedgerFor] = useState<string | null>(null); // 📒 كشف خزنة مندوب - a rep's cash ledger
+  const [tasweyaFor, setTasweyaFor] = useState<string | null>(null); // 🧾 تسوية مندوب - a rep's تسوية
   const [cashFor, setCashFor] = useState<string | null>(null); // 💰 المعاملات النقدية - a rep's cash panel
   const canSettle = useCanSettle();
   const vanPending = useVanLoadPending(true);
@@ -658,8 +681,13 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setSettleFor(null);
     setLedgerFor(null);
     setCashFor(null);
+    setTasweyaFor(null);
   });
   const treasuries = usePolling<TreasuriesData>("/api/sales/treasuries", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  // 🧾 رصيد التسوية لكل مندوب - each rep's تسوية balance
+  const tasweyaBal = usePolling<{ balances: Record<string, number> }>("/api/sales/treasuries/tasweya", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const tasweyaOf = (repId: string | undefined): number | null | undefined =>
+    !repId || !dashboardConfig.sales.repApp.tasweya?.accounts[repId] ? undefined : tasweyaBal.data ? tasweyaBal.data.balances[repId] ?? 0 : null;
   const treasuryOf = (repId: string | undefined) => {
     const t = repId ? treasuries.data?.reps.find((r) => r.repId === repId) : undefined;
     return t && (t.account || t.balance !== null) ? { balance: t.balance } : undefined;
@@ -836,6 +864,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             onSettle={canSettle && REP_META.get(rep.name)?.id ? () => setSettleFor(REP_META.get(rep.name)!.id) : undefined}
             onTreasury={REP_META.get(rep.name)?.id ? () => setLedgerFor(REP_META.get(rep.name)!.id) : undefined}
             onCash={REP_META.get(rep.name)?.id ? () => setCashFor(REP_META.get(rep.name)!.id) : undefined}
+            tasweya={tasweyaOf(REP_META.get(rep.name)?.id)}
+            onTasweya={REP_META.get(rep.name)?.id ? () => setTasweyaFor(REP_META.get(rep.name)!.id) : undefined}
           />
         ))}
       </div>
@@ -853,6 +883,14 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       {expensesFor && <ExpensesPanel repId={expensesFor} repName={dashboardConfig.sales.reps.find((r) => r.id === expensesFor)?.name} onClose={() => setExpensesFor(null)} />}
       {collectionsFor && <CollectionsPanel repId={collectionsFor} repName={dashboardConfig.sales.reps.find((r) => r.id === collectionsFor)?.name} onClose={() => setCollectionsFor(null)} />}
       {cashFor && <RepCashSheet repId={cashFor} repName={dashboardConfig.sales.reps.find((r) => r.id === cashFor)?.name ?? cashFor} onClose={() => setCashFor(null)} />}
+      {tasweyaFor && (
+        <TasweyaSheet
+          repId={tasweyaFor}
+          repName={dashboardConfig.sales.reps.find((r) => r.id === tasweyaFor)?.name ?? tasweyaFor}
+          onClose={() => setTasweyaFor(null)}
+          onChanged={() => (tasweyaBal.mutate(), treasuries.mutate())}
+        />
+      )}
       {ledgerFor && <RepLedgerSheet repId={ledgerFor} repName={dashboardConfig.sales.reps.find((r) => r.id === ledgerFor)?.name ?? ledgerFor} onClose={() => setLedgerFor(null)} />}
       {settleFor && (
         <SettleSheet

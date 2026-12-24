@@ -226,6 +226,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return a === "preview" ? "other" : kind === "col_method" ? "collection_method" : kind === "col_amount" ? "collection_amount" : kind === "col_discount" ? "settlement_discount" : "other";
     case "/api/sales/treasuries/settle":
       return "settlement";
+    case "/api/sales/treasuries/tasweya":
+      return body?.action === "deposit" ? "tasweya_deposit" : body?.action === "return" ? "tasweya_return" : "other";
     case "/api/wallets/receipts":
       return "wallet_confirm";
     case "/api/sales/transfers":
@@ -267,6 +269,7 @@ const DOC_PATTERNS: [RegExp, string][] = [
   [/\bACC-SINV-(?:RET-)?\d{4}-\d{3,6}\b/g, "Sales Invoice"],
   [/\bACC-PAY-\d{4}-\d{3,6}\b/g, "Payment Entry"],
   [/\bACC-JV-\d{4}-\d{3,6}\b/g, "Journal Entry"],
+  [/(?<!ACC-)\bJV-\d{4}-\d{3,6}\b/g, "Journal Entry"],
   [/\bMAT-STE-\d{4}-\d{3,6}\b/g, "Stock Entry"],
   [/\bMAT-DN-\d{4}-\d{3,6}\b/g, "Delivery Note"],
 ];

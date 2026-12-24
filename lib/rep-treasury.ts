@@ -204,7 +204,10 @@ export async function postTransfer(p: { key: string; from: string; to: string; m
   // 🔒 الخزينة الرئيسية: الدخول ليها «⬆️ توريد» بس (من خزنة مندوب)، والخروج منها ممنوع على التطبيقات
   // The main treasury: in = a deposit only (from a rep's box); out = never from the apps
   if (p.from === main.account) throw new RepError("🔒 مفيش حاجة في التطبيقات بتطلع من الخزينة الرئيسية");
-  if (p.to === main.account && (!/^settle-/.test(p.key) || !reps.some((r) => r.account === p.from))) throw new RepError("🔒 الدخول للخزينة الرئيسية بـ «⬆️ توريد» من خزنة مندوب بس");
+  // 🧾 أو توريد من حساب التسوية بتاع مندوب (tsw-…) - or a deposit from a rep's تسوية account (tsw-…)
+  const tasweya = Object.values((app as { tasweya?: { accounts: Record<string, string> } }).tasweya?.accounts ?? {});
+  const okDeposit = (/^settle-/.test(p.key) && reps.some((r) => r.account === p.from)) || (/^tsw-dep-/.test(p.key) && tasweya.includes(p.from));
+  if (p.to === main.account && !okDeposit) throw new RepError("🔒 الدخول للخزينة الرئيسية بـ «⬆️ توريد» من خزنة مندوب (أو التسوية بتاعته) بس");
   const allowed = p.allowed ?? [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
   const today = erpToday();
   const currency = (await list<{ name: string; account_currency: string }>({ doctype: "Account", filters: [["name", "in", [p.from, p.to]]], fields: ["name", "account_currency"] })).reduce(
@@ -360,10 +363,15 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     const d = (inv ? invDay.get(inv) : undefined) ?? (pe && fixes.has(pe) ? peDay.get(fixes.get(pe)!) : undefined) ?? (pe && colOf.has(pe) ? colDay.get(colOf.get(pe)!) : undefined);
     return d && d < today ? d : null;
   };
+  // 🧾 التسوية: اللي اتنقل للتسوية بيتطوى جوه سطر المستند (اللي اتنقل كله مش بيبان) - the تسوية: moved parts fold into the doc's row
+  const { foldMap, tasweyaNote } = await import("./rep-tasweya");
+  const fold = foldMap(jes.map((j) => ({ voucher_type: "Journal Entry", voucher_no: j.voucher_no, debit: j.debit, credit: j.credit, remarks: j.remarks })));
+  const todayDocs = new Set([...ins, ...outs].map((p) => String(p.name)));
   const moves: TreasuryMove[] = [];
   const t = { ...empty };
   for (const p of ins) {
-    const amount = r2(num(p.paid_amount));
+    const amount = r2(num(p.paid_amount) + (fold.get(String(p.name))?.amount ?? 0));
+    if (Math.abs(amount) < 0.005) continue;
     const prior = earlier(corrInv({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? ""), name: String(p.name) }), String(p.name));
     if (prior) {
       const fix = fixes.has(String(p.name));
@@ -379,7 +387,8 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
     else t.other += amount;
   }
   for (const p of outs) {
-    const amount = r2(num(p.paid_amount));
+    const amount = r2(num(p.paid_amount) - (fold.get(String(p.name))?.amount ?? 0));
+    if (Math.abs(amount) < 0.005) continue;
     const prior = earlier(corrInv({ voucherType: "Payment Entry", paymentType: String(p.payment_type), referenceNo: String(p.reference_no ?? ""), remarks: String(p.remarks ?? ""), name: String(p.name) }), String(p.name));
     if (prior) {
       moves.push({ pe: String(p.name), time: String(p.creation).slice(11, 16), kind: "edit", party: String(p.party_name ?? p.paid_to ?? ""), amount: -amount, note: `✏️ تصحيح ${colOf.has(String(p.name)) ? "تحصيل" : "فاتورة"} يوم ${dm(prior)} — محسوب على يومه` });
@@ -393,6 +402,13 @@ export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
   }
   for (const j of jes) {
     const amount = r2(num(j.debit) - num(j.credit));
+    const tn = tasweyaNote(j.remarks);
+    if (tn && (tn.kind === "moved" || tn.kind === "oldOut") && todayDocs.has(tn.doc)) continue;
+    if (tn) {
+      moves.push({ pe: j.voucher_no, time: String(j.creation).slice(11, 16), kind: amount > 0 ? "in" : "out", party: "🧾 التسوية", amount, note: tn.kind === "return" ? "↩️ رجع من التسوية" : tn.kind === "opening" ? "📦 اتنقل للتسوية" : "🧾 التسوية" });
+      t.other += amount;
+      continue;
+    }
     const inv = /تعديل فاتورة (\S+)/.exec(j.remarks ?? "")?.[1];
     // 💸 صرف / تصحيح صرف: «صرف - المندوب - النوع - السبب - EXP-…» - an expense (or its correction)
     const exp = expenseRemark(j.remarks);

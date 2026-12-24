@@ -1156,6 +1156,12 @@ export const dashboardConfig = {
         "1118 - خزنة مصطفى الصافورى - AC",
         "1119 - كاش زياد عوض - AC",
         "1120 - كاش يوسف عاطف - AC",
+        // 🧾 التسوية بتاعة كل مندوب (فلوس قديمة / من غير فاتورة): النقل من الخزنة ليها وتوريدها مش وارد ولا منصرف
+        // Each rep's تسوية (old / no-invoice money): moving it from the box and depositing it is neither in nor out
+        "تسوية خزنة - كريم عوض - AC",
+        "تسوية خزنة - مصطفى اليمنى - AC",
+        "تسوية خزنة - ابراهيم وصفى - AC",
+        "تسوية خزنة - اسلام عوض - AC",
         // البنوك (انستاباي = 1202 / 1206) - the banks (InstaPay = 1202 / 1206)
         "1201 - 1013 الاستثمار العربي - AC",
         "1202 - الاهلى العائد اليومى - AC",
@@ -1547,11 +1553,30 @@ export const dashboardConfig = {
         "1120": "تحت التأكيد - كاش يوسف عاطف - AC",
         "1206": "تحت التأكيد - الاهلي بلاتنيوم - AC",
       } as Record<string, string>,
-      // 💼 بداية النظام: أول يوم نقدي تطبيق المناديب دخل خزنة مندوب (ACC-PAY-2026-11813). اللي كان في الخزنة قبله =
-      // "رصيد سابق قبل النظام" في كشف الخزنة
-      // The system's start: the first day rep-app cash went into a rep's box (ACC-PAY-2026-11813). Whatever was in the box
-      // before = "رصيد سابق قبل النظام" on the ledger
-      treasuryStart: "2026-12-07",
+      // 💼 بداية الخزنة: من اليوم ده الخزنة بدأت من صفر (اللي كان فيها قبله اتنقل للتسوية، tasweya تحت). كان 2026-12-07
+      // (أول نقدي من التطبيق، ACC-PAY-2026-11813)
+      // The box's start: from this day the box starts at zero (what was in it before moved to the تسوية, tasweya below).
+      // Was 2026-12-07 (the first app cash, ACC-PAY-2026-11813)
+      treasuryStart: "2026-12-22", // 🧾 الخزنة بدأت من صفر يوم ده (اللي قبله في التسوية) - the box starts from zero this day (what came before is in the تسوية)
+      // 🧾 التسوية: خزن المناديب بدأت من صفر يوم start (الثلاثاء 22/12/2026). اللي كان في الخزنة قبلها، وأي فلوس بعدها مش
+      // من فاتورة تطبيق ولا تحصيل (دفعة من غير فاتورة، تسوية يدوي، فلوس قبل النظام)، بتتنقل لحساب "تسوية خزنة - <المندوب>"
+      // (نفس مجموعة خزن المناديب) بقيد يومية. الخزنة فيها بس: نقدي فواتير التطبيق + التحصيل النقدي − التوريد − الصرف.
+      // من شاشة التسوية (users.treasurers بس): «⬆️ توريد للخزنة الرئيسية» أو «↩️ رجّعه لخزنة المندوب»
+      // The reps' boxes start from zero on start (Tue 22/12/2026). What was in a box before it, and any later money that is
+      // not from an app invoice or a collection (a payment with no invoice, a manual adjustment, pre-system money), moves to
+      // "تسوية خزنة - <rep>" (same group as the boxes) with a Journal Entry. A box holds only: app invoice cash + cash
+      // collections − deposits − expenses. From the تسوية screen (users.treasurers only): deposit to the main treasury or
+      // return to the rep's box
+      tasweya: {
+        start: "2026-12-22",
+        parent: "1100 - النقدية - AC",
+        accounts: {
+          karim: "تسوية خزنة - كريم عوض - AC",
+          mostafa: "تسوية خزنة - مصطفى اليمنى - AC",
+          ibrahim: "تسوية خزنة - ابراهيم وصفى - AC",
+          islam: "تسوية خزنة - اسلام عوض - AC",
+        } as Record<string, string>,
+      },
       // ✏️ تعديل فاتورة من التطبيق من غير موافقة: المندوب يعدّل فواتيره لحد كام يوم بعد تاريخ الفاتورة (0 = النهارده بس).
       // الدخول الرئيسي بيعدّل أي فاتورة. الخصم بيتسجل قيد على الحساب ده (Expense) - a rep edits his own invoices up to N days
       // after the invoice date (0 = today only); the main login edits any invoice. Discount JEs go to this account
