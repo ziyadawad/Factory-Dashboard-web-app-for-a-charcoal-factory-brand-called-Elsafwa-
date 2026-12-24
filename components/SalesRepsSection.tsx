@@ -10,7 +10,7 @@ import { OfflineBadge } from "./OfflineBadge";
 import RepDetailsPanel from "./RepDetailsPanel";
 import type { RepPanelPlace } from "@/lib/customer-link";
 import RepAvatar from "./RepAvatar";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { monthName, Num, Percent, noSideOverflow, ProductChips, SummaryStrip, useCompactRows, useFitLevel } from "./SalesCommon";
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
@@ -36,7 +36,38 @@ const jsonFetcher = async (url: string) => {
 const { compact: COMPACT, tight: TIGHT, mini: MINI, ...NORMAL } = dashboardConfig.sizes.salesPage;
 type Sizes = typeof NORMAL;
 // درجات مقاس الكارت: 0 = التلفزيون، 1 = لابتوب، 2 و3 = لسه مش مكفي - the card's size steps: 0 TV, 1 laptop, 2 and 3 when that still doesn't fit
-const CARD_SIZES: Sizes[] = [NORMAL, { ...NORMAL, ...COMPACT }, { ...NORMAL, ...COMPACT, ...TIGHT }, { ...NORMAL, ...COMPACT, ...TIGHT, ...MINI }];
+// 🔎 درجات بين اللابتوب والتلفزيون (ملء الشاشة / شباك كبير): الخط بيكبر لحد مقاسات التلفزيون بالتدريج، والمسافات والدايرة
+// الأساسية زي اللابتوب (الدايرة بتكبر بعد كده في المساحة اللي فاضلة). الكارت بياخد أكبر درجة بتكفي = بيكبر مع الشاشة من غير ما
+// حاجة تركب على حاجة (زي clamp(لابتوب، المساحة، تلفزيون) بس بيتقاس من المساحة الحقيقية)
+// Steps between laptop and TV (fullscreen / big windows): text grows gradually up to the TV sizes, gaps and the base ring
+// stay as on the laptop (the ring then grows into what is left). A card takes the biggest step that fits = it scales with
+// the screen without overlap (like clamp(laptop, room, TV), measured from the real room)
+const LAPTOP: Sizes = { ...NORMAL, ...COMPACT };
+const KEEP = new Set<keyof Sizes>(["cardGap", "debtBoxGap", "donutSize", "donutThickness", "donutPercentFontSize", "donutLabelFontSize"]);
+const between = (t: number): Sizes => {
+  const out = { ...LAPTOP } as Record<string, unknown>;
+  for (const k of Object.keys(COMPACT) as (keyof Sizes)[]) {
+    if (KEEP.has(k)) continue;
+    const a = LAPTOP[k] as number;
+    const b = NORMAL[k] as number;
+    out[k] = Math.round((a + (b - a) * t) * 2) / 2;
+  }
+  // الدايرة 120 على الأقل في الدرجات دي (بتكبر لحد 140 في المساحة الفاضية): الكارت بياخد أكبر خط بيسيب لها مكانها
+  // The ring is at least 120 on these steps (it grows up to 140 into free room): the card takes the biggest text that leaves it its room
+  out.donutSize = 120;
+  out.donutThickness = 14;
+  out.donutPercentFontSize = 30;
+  out.donutLabelFontSize = 12;
+  out.lastDayNumberFontSize = Math.min(out.lastDayNumberFontSize as number, 28);
+  return out as Sizes;
+};
+// نفس اللابتوب بدايرة أساسها أصغر (بتكبر تاني في المساحة الفاضية): الدايرة هي أطول حاجة في الصف، فده بيخلي الكلام على مقاسه
+// قبل ما الخط يصغر - the laptop step with a smaller base ring (it still grows into free room): the ring is the tallest thing
+// in its row, so this keeps the text at its size before the font shrinks
+const LAPTOP_RING: Sizes = { ...LAPTOP, donutSize: 72, donutThickness: 9, donutPercentFontSize: 19, donutLabelFontSize: 9 };
+const CARD_SIZES: Sizes[] = [NORMAL, between(1), between(0.75), between(0.5), between(0.25), LAPTOP, LAPTOP_RING, { ...LAPTOP, ...TIGHT }, { ...LAPTOP, ...TIGHT, ...MINI }];
+const LAPTOP_LEVEL = CARD_SIZES.indexOf(LAPTOP);
+const SMALL_LEVEL = CARD_SIZES.indexOf(LAPTOP_RING) + 1; // tight وبعدها - tight and below
 // كل حاجة في الكارت واخدة مكانها (بالطول وبالعرض)؟ - does everything in the card have its room (height and width)?
 // على اللابتوب (أقل من SAME_SIZE_BELOW عرض) الـ 4 كروت بياخدوا نفس الدرجة، والتلفزيون كل كارت لوحده (رقم كبير ميصغرش عشان شارة في كارت تاني)
 // On laptops (narrower than SAME_SIZE_BELOW) all 4 cards share one step; on the TV each card is on its own (a badge on one card never shrinks another's big number)
@@ -59,8 +90,17 @@ function naturalHeight(card: HTMLElement): number {
   }, 0);
   return body + gap * Math.max(0, kids.length - 1) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
 }
+// سطر الاسم نزل سطر تاني؟ - did the name row wrap to a second line?
+function headWraps(head: HTMLElement): boolean {
+  const kids = Array.from(head.children) as HTMLElement[];
+  return kids.length > 1 && kids.some((k) => k.offsetTop > kids[0].offsetTop + kids[0].offsetHeight / 2);
+}
 function cardFits(card: HTMLElement): boolean {
   const grid = card.parentElement;
+  // الشارات بالكلام لفّت في الدرجة دي: بنسجل العرض عشان الكارت يحولها أيقونات ويتقاس من تاني من فوق
+  // The labelled chips wrapped at this step: note the width so the card turns them into icons and measures again from the top
+  const head = card.querySelector<HTMLElement>('[data-head="labels"]');
+  if (head && headWraps(head)) card.dataset.headWrap = String(head.clientWidth);
   if (grid && naturalHeight(card) > (grid.clientHeight - (parseFloat(getComputedStyle(grid).rowGap) || 0)) / 2 + 1) return false;
   const middle = card.querySelector<HTMLElement>("[data-fit-middle]");
   if (middle && !noSideOverflow(middle)) return false;
@@ -303,10 +343,14 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
   // The card takes the biggest sizes at which nothing overlaps (laptops, a windowed browser, many badges)
   const [narrow, setNarrow] = useState(false); // 💸 (تحت) - see below
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${narrow}`;
+  // 🏷️ الشارات بقت أيقونات (تحت): الكارت بيتقاس من تاني من أكبر درجة - the chips became icons (below): the card is measured again from the top step
+  const [iconsAt, setIconsAt] = useState<number | null>(null);
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${narrow}|${iconsAt !== null}`;
   const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const sizes = CARD_SIZES[level];
-  const small = level >= 2;
+  const small = level >= SMALL_LEVEL;
+  // آخر يوم بيع في سطر واحد (زي الدرجات الصغيرة) من درجة الدايرة الأصغر - the last selling day on one line (as on the small steps) from the smaller-ring step
+  const oneLineDay = level >= SMALL_LEVEL - 1;
   // أصغر درجة (لابتوب قصير): الشارات أيقونة + رقم (الاسم كامل في التلميح) عشان سطر الشارات ميبقاش سطرين، ومسافة الكارت أقل
   // The smallest step (short laptop): badges as icon + number (full text in the tooltip) so the badge row stays one line; tighter padding
   const mini = level >= CARD_SIZES.length - 1;
@@ -327,6 +371,28 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
     ro.observe(cardEl);
     return () => ro.disconnect();
   }, [cardEl]);
+  // 🏷️ سطر الاسم: لو الشارات بالكلام هتنزل سطر تاني، بتبقى أيقونة بس (الاسم في التلميح). بنفتكر العرض اللي حصل عنده اللف
+  // عشان الكلام يرجع بس لما الكارت يوسع فعلا (من غير رعشة) - the name row: if the labelled chips would wrap to a second
+  // line they become icons (the name in the tooltip). The width where it wrapped is remembered so labels come back only
+  // when the card really gets wider (no flicker)
+  const [headEl, setHeadEl] = useState<HTMLDivElement | null>(null);
+  const iconsOnly = iconsAt !== null;
+  useLayoutEffect(() => {
+    if (!headEl) return;
+    const card = headEl.closest<HTMLElement>("[data-rep-grid] > *");
+    const check = () => {
+      const w = headEl.clientWidth;
+      // لفّت هنا أو في درجة أكبر اتجربت قبل كده - it wraps here, or did at a bigger step tried earlier
+      const noted = card?.dataset.headWrap;
+      if (card) delete card.dataset.headWrap;
+      const wrapped = headWraps(headEl) || noted !== undefined;
+      setIconsAt((at) => (at === null ? (wrapped ? Math.max(w, Number(noted) || 0) : null) : w > at + 24 ? null : at));
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(headEl);
+    return () => ro.disconnect();
+  }, [headEl, level, sig]);
   const spentBox = (compact: boolean) => onSpent && spent !== undefined && <CollectionsBox expense compact={compact} sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
@@ -346,9 +412,18 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
       const ringEl = middleEl.querySelector<HTMLElement>("[data-ring]");
       const text = middleEl.firstElementChild as HTMLElement | null;
       if (!ringEl || !text || (grid && grid.scrollHeight > grid.clientHeight + 1)) return setRing({ level });
-      const need = Math.max(0, ...(Array.from(text.children) as HTMLElement[]).map((c) => c.scrollWidth));
+      // عرض الكلام الفعلي (الفقرات block بتاخد العرض كله، فـ scrollWidth بتاعها = عرض الخانة) - the real text width
+      // (block paragraphs take the full width, so their scrollWidth = the box width)
+      const range = document.createRange();
+      const need = Math.max(
+        0,
+        ...(Array.from(text.children) as HTMLElement[]).map((c) => {
+          range.selectNodeContents(c);
+          return Math.ceil(range.getBoundingClientRect().width);
+        })
+      );
       const byWidth = ringEl.offsetWidth + text.clientWidth - need - 8;
-      const size = Math.min(130, middleEl.clientHeight - 4, byWidth);
+      const size = Math.min(140, middleEl.clientHeight - 4, byWidth);
       setRing({ level, size: size >= Math.max(96, sizes.donutSize + 4) ? Math.floor(size) : undefined });
     };
     measure();
@@ -370,7 +445,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
     >
       {/* الاسم والعربية والترتيب. لو الشارات مش واخدة في سطر بتنزل سطر تاني جوه الكارت (عمرها ما تطلع برّه)
           Name, van and rank. When the badges don't fit on one line they wrap to a second line inside the card (never outside) */}
-      <div data-fit-line className={`shrink-0 flex flex-wrap items-center min-w-0 ${small ? "gap-x-2 gap-y-1" : "gap-x-3 gap-y-2"}`}>
+      <div ref={setHeadEl} data-fit-line data-head={iconsOnly ? "icons" : "labels"} className={`shrink-0 flex flex-wrap items-center min-w-0 ${small ? "gap-x-2 gap-y-1" : "gap-x-3 gap-y-2"}`}>
         {REP_META.has(rep.name) && (
           <RepAvatar id={REP_META.get(rep.name)!.id} name={rep.name} color={REP_META.get(rep.name)!.color} size={sizes.avatarSize} />
         )}
@@ -388,7 +463,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             style={{ fontSize: sizes.vanFontSize }}
             title="خصومات الشهر على فواتير المندوب"
           >
-            🏷️ {!mini && "خصومات "}<Num value={Math.round(rep.monthDiscount ?? 0)} className="font-bold" />{!mini && " ج.م"}
+            🏷️ {!mini && !iconsOnly && "خصومات "}<Num value={Math.round(rep.monthDiscount ?? 0)} className="font-bold" />{!mini && " ج.م"}
           </span>
         )}
         {rep.isTop && (
@@ -399,17 +474,17 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
         )}
         <div className="ms-auto flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
           {/* 🗑️ طلبات إلغاء مستنية (الضغط بيفتح اللستة مش التفاصيل) - pending cancel requests (opens the list, not the details) */}
-          <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small} />
+          <CancelBadge count={cancelCount} onClick={onCancels} size={sizes.vanFontSize} short={small || iconsOnly} />
           {/* 💸 تحويلات آجلة المندوب قال وصلت - later transfers the rep reported as received */}
-          <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small} />
-          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} short={mini} />}
+          <TransfersBadge count={transferCount} onClick={onTransfers} size={sizes.vanFontSize} short={small || iconsOnly} />
+          {onVan && <VanLoadButton count={vanCount} onClick={onVan} size={sizes.vanFontSize} short={mini || iconsOnly} />}
           {reached && (
             <span
               className={`${pill} font-bold border-statusGreen/70 bg-statusGreen/20 text-statusGreen shadow-[0_0_14px_rgba(34,197,94,0.55)] animate-pulse-dot`}
               style={{ fontSize: sizes.vanFontSize + 1 }}
               title="وصل للتارجت"
             >
-              ✅{!mini && " وصل للتارجت"}
+              ✅{!mini && !iconsOnly && " وصل للتارجت"}
             </span>
           )}
           {offline && <OfflineBadge />}
@@ -427,7 +502,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
-          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
+          {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />}
           {/* 💵 التحصيلات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - collections: month · today (the whole row opens the details) */}
           {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
           {/* 💸 مصروفات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - expenses: month · today (the whole row opens the details) */}
@@ -456,7 +531,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             {/* آخر يوم بيع وتحته المديونية برّه - the last selling day, with the outstanding debt under it */}
             <div className="shrink-0 flex flex-col" style={{ gap: sizes.debtBoxGap }}>
               <div
-                className={`shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 ${small ? "flex items-center justify-between gap-3" : "py-1"}`}
+                className={`shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 ${oneLineDay ? "flex items-center justify-between gap-3" : "py-1"}`}
                 style={{ fontSize: sizes.infoFontSize }}
               >
                 <p className="flex items-center gap-1.5 text-gray-400 font-semibold whitespace-nowrap leading-[1.6]">
@@ -513,7 +588,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             {/* 💸 أصغر درجة: المصروفات مختصرة جنب العمولة في نفس السطر - the smallest step: expenses, compact, beside the commission */}
             {mini && narrow && spentBox(true)}
             {/* 💼 خزنة المندوب (رصيد لايف) - the rep's cash box (live balance) */}
-            {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
+            {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />}
             {/* 💵 التحصيلات + 💸 المصروفات: في سطر واحد لو فيه مكان (من غير ما الكارت يطول)، وإلا كل واحدة في سطر
                 Collections + expenses: one line when there is room (the card doesn't grow), else one each */}
             {mini && narrow ? (
@@ -621,8 +696,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // الشريط اللي فوق: بيقصر درجة درجة لحد ما كله يبان (العرض بس) - the top strip shortens step by step until all of it shows
   // 1 = كارت المصنع بالاسم والباكت، 2 = مسافات أقل، 3 = الشارات أيقونة وعدد، 4 = خط أصغر، 5 = من غير شريط النسبة (الرقم كفاية)
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
-  const { ref: stripRef, level: strip } = useFitLevel(
-    7,
+  // أول درجتين (كارت المصنع كامل / مختصر) كل واحدة بتتجرب الأول بأرقام أكبر شوية (ملء الشاشة / شباك كبير)، وبعدها نفس الدرجات القديمة
+  // The first two steps (factory chip full / short) are each tried first with slightly bigger numbers (fullscreen / big window), then the old steps
+  const { ref: stripRef, level: stripLevel } = useFitLevel(
+    9,
     `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}|${addons.data?.available}|${collections.data?.available}|${Math.round(collections.data?.total.month ?? 0)}`,
     (el) => noSideOverflow(el) && el.offsetHeight <= sizes.summaryHeight + 1
   );
@@ -630,7 +707,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     CARD_SIZES.length,
     `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(expenses.data?.byRep)}`,
     allCardsFit,
-    sizes === NORMAL ? 0 : 1
+    sizes === NORMAL ? 0 : LAPTOP_LEVEL
   );
   const setGrid = useCallback(
     (el: HTMLDivElement | null) => {
@@ -652,8 +729,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const percent = data.totalTarget > 0 ? Math.round((data.totalPackets / data.totalTarget) * 100) : 0;
   // المديونية رصيد لحد النهارده دايماً - the debt is always a balance as of today
   const pastMonth = (month ?? data.month) !== currentMonth();
+  const big = stripLevel <= 3 && stripLevel % 2 === 0;
+  const strip = stripLevel <= 3 ? stripLevel >> 1 : stripLevel - 2;
   const stripText = strip >= 6 ? "text-[13px]" : strip >= 4 ? "text-[15px]" : "text-lg";
-  const stripNumber = sizes.summaryNumberFontSize * (strip >= 6 ? 0.65 : strip >= 4 ? 0.8 : 1);
+  const stripNumber = sizes.summaryNumberFontSize * (strip >= 6 ? 0.65 : strip >= 4 ? 0.8 : big ? 1.12 : 1);
 
   return (
     // شباك قصير (≤ 700 بكسل طول): الشريط والمسافات أصغر شوية - a short window (≤ 700 px tall): a slightly lower strip and gaps
@@ -677,7 +756,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             {pastMonth && <span className="text-gray-500 text-sm font-semibold"> (حتى الآن)</span>}
           </p>
         )}
-        <div className={`flex-1 h-3 rounded-full ${strip >= 5 ? "hidden" : strip >= 2 ? "min-w-[60px]" : "min-w-[120px]"} bg-background border border-cardBorder overflow-hidden`}>
+        <div className={`flex-1 h-3 rounded-full ${strip >= 5 ? "hidden" : strip >= 2 ? "min-w-[60px]" : big ? "min-w-[60px]" : "min-w-[120px]"} bg-background border border-cardBorder overflow-hidden`}>
           <div
             className={`h-full rounded-full ${percent >= 100 ? "bg-statusGreen" : "bg-gradient-to-l from-brandYellow to-brandOrange"}`}
             style={{ width: `${Math.min(100, percent)}%` }}

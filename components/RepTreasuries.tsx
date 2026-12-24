@@ -52,7 +52,8 @@ async function settle(body: Record<string, unknown>): Promise<Settlement> {
 }
 
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
-export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails, onCash }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void }) {
+// cashLabel: فيه مكان = "💰 المعاملات النقدية"، ضيق = 💰 بس (والاسم في التلميح) - room = the full label, narrow = the icon (name in the tooltip)
+export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails, onCash, cashLabel = false }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void; cashLabel?: boolean }) {
   return (
     // الجزء الرئيسي (الاسم + الرصيد + ‹) زرار بيفتح الكشف، و💰 / ⬆️ توريد زراير جنبه (مش جواه)
     // The main part (label + balance + ‹) is a button that opens the statement; 💰 / ⬆️ deposit are buttons beside it (not inside)
@@ -99,9 +100,9 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
           }}
           title="💰 المعاملات النقدية"
           aria-label="المعاملات النقدية"
-          className={`${onSettle ? "" : "ms-auto "}rounded-full border border-cardBorder px-1.5 text-gray-300 hover:text-white`}
+          className={`${onSettle ? "" : "ms-auto "}shrink-0 rounded-full border border-cardBorder px-1.5 text-gray-300 hover:text-white whitespace-nowrap`}
         >
-          💰
+          💰{cashLabel && <span className="font-bold"> المعاملات النقدية</span>}
         </button>
       )}
       {onSettle && (
