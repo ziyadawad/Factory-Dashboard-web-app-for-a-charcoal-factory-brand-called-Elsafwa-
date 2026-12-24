@@ -188,6 +188,9 @@ export function TasweyaSheet({ repId, repName, onClose, onChanged }: { repId: st
           repName={name}
           action={action}
           balance={data.balance}
+          start={data.start}
+          // 🔘 مبلغ كل سطر في التسوية (اختصار) - each تسوية line's amount (a shortcut)
+          chips={data.entries.filter((e) => e.amount > 0 && e.kind !== "return").map((e) => ({ label: e.title.replace(/^\S+\s/, ""), amount: e.amount }))}
           onClose={() => setAction(null)}
           onDone={() => {
             mutate();
@@ -199,8 +202,11 @@ export function TasweyaSheet({ repId, repName, onClose, onChanged }: { repId: st
   );
 }
 
-function TasweyaActionSheet({ repId, repName, action, balance, onClose, onDone }: { repId: string; repName: string; action: Action; balance: number; onClose: () => void; onDone: () => void }) {
+const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+function TasweyaActionSheet({ repId, repName, action, balance, start, chips, onClose, onDone }: { repId: string; repName: string; action: Action; balance: number; start: string | null; chips: { label: string; amount: number }[]; onClose: () => void; onDone: () => void }) {
   const [amount, setAmount] = useState(balance > 0 ? String(balance) : "");
+  const [date, setDate] = useState(cairoToday);
+  const [confirm, setConfirm] = useState(false);
   const [note, setNote] = useState("");
   const [key] = useState(newKey); // نفس المفتاح لحد ما يتقفل: الضغطتين = مستند واحد - same key until closed: two clicks = one document
   const [busy, setBusy] = useState(false);
@@ -212,11 +218,13 @@ function TasweyaActionSheet({ repId, repName, action, balance, onClose, onDone }
   const deposit = action === "deposit";
   const go = async () => {
     if (lock.current || !(value > 0) || over) return;
+    // ✋ تأكيد قبل التسجيل - a confirm before posting
+    if (!confirm) return setConfirm(true);
     lock.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/sales/treasuries/tasweya", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rep: repId, action, amount: value, note, key }) });
+      const res = await fetch("/api/sales/treasuries/tasweya", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rep: repId, action, amount: value, note, key, date }) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
       setDone({ doc: String(json.doc ?? ""), amount: value });
@@ -257,13 +265,26 @@ function TasweyaActionSheet({ repId, repName, action, balance, onClose, onDone }
               <input
                 autoFocus
                 value={amount}
-                onChange={(e) => setAmount(e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^\d.]/g, "").slice(0, 10))}
+                onChange={(e) => (setConfirm(false), setAmount(e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^\d.]/g, "").slice(0, 10)))}
                 inputMode="decimal"
                 dir="ltr"
                 aria-label="المبلغ"
                 className="min-w-0 flex-1 bg-transparent py-2 font-numbers text-[26px] font-extrabold text-white outline-none"
               />
               <span className="text-gray-400">ج.م</span>
+            </label>
+            {chips.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {[{ label: "الكل", amount: balance }, ...chips].map((c, i) => (
+                  <button key={i} type="button" onClick={() => (setAmount(String(c.amount)), setConfirm(false))} className={`rounded-full border px-3 py-1 text-[14px] font-bold ${Number(amount) === c.amount ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}>
+                    {c.label} · <span className="font-numbers">{money(c.amount)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="flex items-center gap-2 text-[16px] text-gray-300">
+              📅 التاريخ
+              <input type="date" value={date} min={start ?? undefined} max={cairoToday()} onChange={(e) => (setDate(e.target.value), setConfirm(false))} className="rounded-xl border border-cardBorder bg-background/70 px-3 py-1.5 font-numbers text-white" />
             </label>
             {over && <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">المبلغ أكبر من رصيد التسوية</p>}
             <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 160))} placeholder={deposit ? "ملاحظة (اختياري)" : "ليه بيرجع؟ (مثلا: كانت من فاتورة بيع)"} className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
@@ -272,7 +293,7 @@ function TasweyaActionSheet({ repId, repName, action, balance, onClose, onDone }
             </p>
             {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
             <button type="button" disabled={busy || !(value > 0) || over} onClick={go} className={`rounded-xl py-3 text-[19px] font-extrabold text-white disabled:opacity-50 ${deposit ? "bg-statusGreen" : "bg-brandOrange"}`}>
-              {busy ? "بيتسجل…" : `${deposit ? "⬆️ ورّد" : "↩️ رجّع"} ${value > 0 ? money(value) : ""} ج.م`}
+              {busy ? "بيتسجل…" : confirm ? `✅ متأكد؟ ${deposit ? "ورّد" : "رجّع"} ${money(value)} ج.م يوم ${date.split("-").reverse().join("/")}` : `${deposit ? "⬆️ ورّد" : "↩️ رجّع"} ${value > 0 ? money(value) : ""} ج.م`}
             </button>
           </>
         )}

@@ -255,22 +255,58 @@ export async function tasweyaStatement(rep: RepConfig): Promise<TasweyaStatement
   // 📦 الرصيد الافتتاحي متفصّل (لايف من GL الخزنة): رصيد قبل اليوم + توريدات اليوم + نقدي فواتير اليوم (كل فاتورة) + الباقي.
   // المجموع = نفس القيد بالظبط، فمفيش حاجة بتتحسب مرتين - the opening broken down (live from the box's GL); the parts add up
   // to the very same entry, so nothing is counted twice
+  const remarksOf = new Map(rows.map((g) => [g.voucher_no, g.remarks]));
   const expanded: TasweyaEntry[] = [];
   let run2 = 0;
   for (const e of entries) {
-    const parts = e.kind === "opening" && treasury ? await openingParts(treasury, e.date, e.amount).catch(() => null) : null;
+    const parts = e.kind === "opening" && treasury ? await openingParts(treasury, e.date, e.amount, openingHints(remarksOf.get(e.je.name))).catch(() => null) : null;
     for (const part of parts ?? [{ title: e.title, amount: e.amount, items: undefined as TasweyaEntry["items"], note: e.note }]) {
       run2 = r2(run2 + part.amount);
       expanded.push({ ...e, title: part.title, note: part.note, amount: part.amount, items: part.items, balanceAfter: run2 });
     }
   }
-  return { ...base, available: true, balance: running, totals, entries: expanded };
+  return { ...base, available: true, balance: running, totals, entries: groupMoved(expanded) };
+}
+
+// 💵 الدفعات اللي اتنقلت في نفس اليوم (2 أو أكتر) = سطر واحد "دفعات بدون فاتورة <اليوم>" بتفاصيلها - same-day moved payments = one line
+function groupMoved(list: TasweyaEntry[]): TasweyaEntry[] {
+  const out: TasweyaEntry[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    let j = i;
+    while (j + 1 < list.length && list[j + 1].kind === "moved" && list[j + 1].date === e.date && list[j + 1].amount > 0) j++;
+    if (e.kind !== "moved" || e.amount <= 0 || j === i) {
+      out.push(e);
+      continue;
+    }
+    const group = list.slice(i, j + 1);
+    out.push({
+      ...group[group.length - 1],
+      title: `💵 دفعات بدون فاتورة ${dayAr(e.date)}`,
+      note: `${group.length} دفعة`,
+      amount: r2(group.reduce((t, x) => t + x.amount, 0)),
+      doc: null,
+      items: group.map((x) => ({ pe: x.doc?.name ?? x.je.name, peUrl: x.doc?.url ?? x.je.url, invoice: null, party: x.title.replace(/^🔀 اتنقل من الخزنة( — )?/, ""), amount: x.amount })),
+    });
+    i = j;
+  }
+  return out;
+}
+// 📌 سطور صريحة في ملاحظة الرصيد الافتتاحي: "• <العنوان> = <المبلغ>" - explicit lines in the opening's remark
+export const HINT_LINE = (title: string, amount: number) => `• ${title} = ${r2(amount)}`;
+function openingHints(remarks: string | null | undefined): { title: string; amount: number }[] {
+  const out: { title: string; amount: number }[] = [];
+  for (const l of String(remarks ?? "").split("\n")) {
+    const m = /^(?:Note:\s*)?•\s*(.+?)\s*=\s*(-?\d+(?:\.\d+)?)\s*$/.exec(l.trim());
+    if (m) out.push({ title: m[1], amount: Number(m[2]) });
+  }
+  return out;
 }
 
 const WEEK_AR = ["الحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
 const dayAr = (d: string) => `${WEEK_AR[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 // أجزاء الرصيد الافتتاحي ليوم day على الخزنة - the opening's parts for that day on the box
-async function openingParts(treasury: string, day: string, total: number): Promise<{ title: string; amount: number; note: string; items?: TasweyaEntry["items"] }[] | null> {
+async function openingParts(treasury: string, day: string, total: number, hints: { title: string; amount: number }[] = []): Promise<{ title: string; amount: number; note: string; items?: TasweyaEntry["items"] }[] | null> {
   const [before, rows] = await Promise.all([
     list<{ d: number; c: number }>({ doctype: "GL Entry", filters: [["account", "=", treasury], ["is_cancelled", "=", 0], ["posting_date", "<", day]], fields: ["sum(debit) as d", "sum(credit) as c"] }),
     list<{ voucher_type: string; voucher_no: string; debit: number; credit: number; against: string | null }>({
@@ -290,6 +326,15 @@ async function openingParts(treasury: string, day: string, total: number): Promi
   const sum = (l: { amount: number }[]) => r2(l.reduce((t, x) => t + x.amount, 0));
   const parts: { title: string; amount: number; note: string; items?: TasweyaEntry["items"] }[] = [];
   const prev = r2(num(before[0]?.d) - num(before[0]?.c));
+  // سطور صريحة (اتكتبت في القيد): بتحل محل "رصيد قبل اليوم" و"اتورّد اليوم" - explicit lines replace "before" and "deposited"
+  if (hints.length) {
+    if (invoiceIn.length) parts.push({ title: `💵 نقدي فواتير ${dayAr(day)}`, amount: sum(invoiceIn), note: `${invoiceIn.length} فاتورة`, items: invoiceIn });
+    if (otherIn.length) parts.push({ title: `💵 دخل من غير فاتورة يوم ${dayAr(day)}`, amount: sum(otherIn), note: "", items: otherIn });
+    for (const h of hints) parts.push({ title: h.title, amount: r2(h.amount), note: "" });
+    const rest = r2(total - sum(parts));
+    if (Math.abs(rest) >= 0.01) parts.push({ title: "± فرق تاني على الخزنة", amount: rest, note: `رصيد قبل ${dayAr(day)} ${prev.toLocaleString("en-US")} · اتورّد ${sum(out).toLocaleString("en-US")}` });
+    return parts;
+  }
   if (Math.abs(prev) >= 0.01) parts.push({ title: `📦 رصيد الخزنة قبل ${dayAr(day)}`, amount: prev, note: prev < 0 ? "بالسالب: اتورّد للخزينة الرئيسية قبل كده أكتر من النقدي المتسجل" : "" });
   if (out.length) parts.push({ title: `⬆️ اتورّد / خرج يوم ${dayAr(day)}`, amount: sum(out), note: "", items: out });
   if (otherIn.length) parts.push({ title: `💵 دخل من غير فاتورة يوم ${dayAr(day)}`, amount: sum(otherIn), note: "", items: otherIn });
@@ -306,7 +351,7 @@ const cleanAmount = (raw: unknown): number => {
   if (!Number.isFinite(v) || v <= 0) throw new RepError("اكتب مبلغ أكبر من صفر");
   return v;
 };
-export async function tasweyaAction(body: { rep?: unknown; action?: unknown; amount?: unknown; note?: unknown; key?: unknown }, by: string): Promise<{ doc: string; doctype: string; amount: number; rep: RepConfig; created: boolean }> {
+export async function tasweyaAction(body: { rep?: unknown; action?: unknown; amount?: unknown; note?: unknown; key?: unknown; date?: unknown }, by: string): Promise<{ doc: string; doctype: string; amount: number; rep: RepConfig; created: boolean }> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
   if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
   const action = body.action === "deposit" || body.action === "return" ? body.action : null;
@@ -326,7 +371,17 @@ export async function tasweyaAction(body: { rep?: unknown; action?: unknown; amo
     const again = action === "return" ? await jeByKey(fullKey) : null;
     if (!again) throw new RepError(`المبلغ أكبر من رصيد التسوية (${balance.toLocaleString("en-US")} ج.م)`);
   }
+  // 📅 التاريخ اللي اتختار (من بداية التسوية لحد النهارده)، والتسوية لازم يبقى فيها المبلغ يومها - the chosen date (start … today)
   const today = erpToday();
+  const wanted = typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : today;
+  if (wanted > today) throw new RepError("مينفعش تاريخ بعد النهارده");
+  const start = tasweyaStart();
+  if (start && wanted < start) throw new RepError(`التسوية بتبدأ ${dm(start)} — اختار يوم من بعدها`);
+  if (wanted !== today) {
+    const heldThen = r2(num(await erpBalanceOn(tasweya, wanted)));
+    const again = await jeByKey(fullKey);
+    if (!again && amount > heldThen + 0.005) throw new RepError(`التسوية كان فيها ${heldThen.toLocaleString("en-US")} بس يوم ${dm(wanted)}`);
+  }
   if (action === "deposit") {
     const pe = await postTransfer({
       key: fullKey,
@@ -334,12 +389,13 @@ export async function tasweyaAction(body: { rep?: unknown; action?: unknown; amo
       to: main.account,
       mode: dashboardConfig.sales.repApp.modeOfPayment,
       amount,
-      remarks: `⬆️ توريد من تسوية خزنة ${rep.name} للخزنة الرئيسية - ${today} (${by})${note ? ` — ${note}` : ""}`,
+      remarks: `⬆️ توريد من تسوية خزنة ${rep.name} للخزنة الرئيسية - ${wanted} (${by})${note ? ` — ${note}` : ""}`,
       allowed: [main.account, tasweya],
+      date: wanted,
     });
     return { doc: pe, doctype: "Payment Entry", amount, rep, created: true };
   }
-  const je = await postTasweyaJe({ key: fullKey, treasury, tasweya, date: today, toTasweya: -amount, remark: `↩️ رجع من التسوية لخزنة ${rep.name} (${by})${note ? ` — ${note}` : ""}` });
+  const je = await postTasweyaJe({ key: fullKey, treasury, tasweya, date: wanted, toTasweya: -amount, remark: `↩️ رجع من التسوية لخزنة ${rep.name} (${by})${note ? ` — ${note}` : ""}` });
   return { doc: je.name, doctype: "Journal Entry", amount, rep, created: je.created };
 }
 

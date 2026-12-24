@@ -187,6 +187,10 @@ function guardWrite(path: string, init: RequestInit) {
   // 🧾 حساب "تسوية خزنة - <المندوب>" جديد تحت نفس مجموعة خزن المناديب، من erpCreateTasweyaAccount بس - a NEW
   // "تسوية خزنة - <rep>" account under the reps' boxes group, through erpCreateTasweyaAccount only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && accountChecked.has(String(body.account_name ?? "")) && tasweyaAccountProblem(body) === null) return;
+  // 🔎 "فروقات خزن المناديب - تحت المراجعة" + قيد بينه وبين خزنة مندوب واحدة بس، من erpCreateBoxDiffAccount / erpBoxDiffJournal بس
+  // The box-differences holding account + a JE between it and ONE rep box only, through those two functions only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && diffAccountChecked && boxDiffAccountProblem(body) === null) return;
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && boxDiffChecked.has(String(body.cheque_no ?? "")) && boxDiffJeProblem(body) === null) return;
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
@@ -575,6 +579,76 @@ export async function erpCreateTasweyaAccount(parent: string, doc: Record<string
     return String(made.name);
   } finally {
     accountChecked.delete(name);
+  }
+}
+
+// ===== 🔎 فروقات خزن المناديب (تحت المراجعة) - the reps' box differences (under review) =====
+// حساب واحد بالاسم ده بالظبط (Asset، مش Cash ولا مجموعة، تحت مجموعة النقدية)، وقيود بينه وبين خزنة مندوب واحدة بس: كل سطر على
+// الخزنة أو الحساب ده، متوازن، من غير عميل ولا ربط، والخزينة الرئيسية ممنوعة. المفتاح في cheque_no: boxdiff-…
+// ONE account with exactly this name (Asset, not Cash nor a group, under the cash group) and JEs between it and ONE rep box
+// only: every line on the box or on it, balanced, no party nor link, never the main treasury. The key in cheque_no: boxdiff-…
+export const BOX_DIFF_ACCOUNT_NAME = "فروقات خزن المناديب - تحت المراجعة";
+export const BOX_DIFF_KEY = /^boxdiff-[A-Za-z0-9-]{4,80}$/;
+let diffAccountChecked = false;
+let diffParent = "";
+function boxDiffAccountProblem(body: Record<string, unknown>): string | null {
+  if (!diffParent || body.parent_account !== diffParent) return "المجموعة غلط";
+  if (body.account_name !== BOX_DIFF_ACCOUNT_NAME) return "الاسم غلط";
+  if (Number(body.is_group ?? 0) !== 0 || body.root_type !== "Asset" || (body.account_type && body.account_type !== "Temporary")) return "النوع غلط";
+  if (body.name || body.disabled || body.freeze_account === "Yes") return "حقول ممنوعة";
+  return null;
+}
+export async function erpCreateBoxDiffAccount(parent: string, doc: Record<string, unknown>): Promise<string> {
+  diffParent = parent;
+  const problem = boxDiffAccountProblem(doc);
+  if (problem) throw new ErpWriteBlocked(`🔒 الحساب ده مش مسموح: ${problem}`);
+  diffAccountChecked = true;
+  try {
+    const made = await erpInsert<{ name: string }>("Account", doc);
+    return String(made.name);
+  } finally {
+    diffAccountChecked = false;
+  }
+}
+export type BoxDiffRules = { box: string; diff: string };
+const boxDiffChecked = new Set<string>();
+let boxDiffRules: BoxDiffRules | null = null;
+function boxDiffJeProblem(body: Record<string, unknown>): string | null {
+  const rules = boxDiffRules;
+  if (!rules || !rules.box || !rules.diff || rules.box === rules.diff) return "مفيش قواعد";
+  if (rules.box === mainTreasuryAccount() || rules.diff === mainTreasuryAccount()) return "الخزينة الرئيسية ممنوعة";
+  if (!rules.diff.startsWith(BOX_DIFF_ACCOUNT_NAME)) return "حساب الفروقات غلط";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  if (!BOX_DIFF_KEY.test(String(body.cheque_no ?? ""))) return "المفتاح غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (rows.length < 2 || rows.length > 20) return "عدد السطور غلط";
+  let dr = 0;
+  let cr = 0;
+  for (const r of rows) {
+    if (r.account !== rules.box && r.account !== rules.diff) return "الحسابات مش مسموحة";
+    const d = Number(r.debit_in_account_currency ?? 0);
+    const c = Number(r.credit_in_account_currency ?? 0);
+    if (!Number.isFinite(d) || !Number.isFinite(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return "مبلغ سطر غلط";
+    if (r.party_type || r.party || r.reference_type || r.reference_name) return "سطر فيه عميل / ربط";
+    dr += d;
+    cr += c;
+  }
+  if (Math.abs(dr - cr) > 0.005 || dr <= 0 || dr > 10_000_000) return "القيد مش متوازن";
+  return null;
+}
+export async function erpBoxDiffJournal(rules: BoxDiffRules, doc: Record<string, unknown>): Promise<string> {
+  boxDiffRules = rules;
+  const problem = boxDiffJeProblem(doc);
+  if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
+  const key = String(doc.cheque_no);
+  boxDiffChecked.add(key);
+  try {
+    const made = await erpInsert<{ name: string }>("Journal Entry", doc);
+    return String(made.name);
+  } finally {
+    boxDiffChecked.delete(key);
   }
 }
 
