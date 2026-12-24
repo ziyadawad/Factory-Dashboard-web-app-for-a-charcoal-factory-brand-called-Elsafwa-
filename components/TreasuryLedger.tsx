@@ -264,7 +264,8 @@ export type LedgerQuery = { range: LedgerRange } | { from: string; to: string };
 export const ledgerQs = (q: LedgerQuery) => ("range" in q ? `range=${q.range}` : `from=${q.from}&to=${q.to}`);
 const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 
-export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { title: string; load: (q: LedgerQuery) => Promise<RepLedger>; onClose: () => void; initialRange?: LedgerRange }) {
+// header: 📅 الأيام المفتوحة فوق الكشف - the open days above the statement
+export function LedgerSheet({ title, load, onClose, initialRange = "today", header }: { title: string; load: (q: LedgerQuery) => Promise<RepLedger>; onClose: () => void; initialRange?: LedgerRange; header?: React.ReactNode }) {
   const [query, setQuery] = useState<LedgerQuery>({ range: initialRange });
   const [data, setData] = useState<RepLedger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -364,6 +365,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { 
           <p className="p-6 text-center text-gray-400">{error ?? "جاري التحميل من ERPNext…"}</p>
         ) : (
           <div className="min-h-0 flex-1 overflow-auto p-3 flex flex-col gap-3">
+            {header}
             <p className="text-[13px] text-gray-500">
               {toEnglishDigits(data.account)} · {periodText(data, custom)}
             </p>
@@ -530,49 +532,6 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { 
         <div onClick={(e) => e.stopPropagation()}>
           <ExpenseDetail id={expense} onClose={() => setExpense(null)} />
         </div>
-      )}
-    </div>
-  );
-}
-
-// ===== ملخص للتصفير: رصيد بعد آخر تصفير + نقدي كل يوم من ساعتها = الرصيد دلوقتي =====
-// The settlement summary: the balance after the last settlement + each day's cash since = the balance now
-export function SettleSummary({ l, onDetails }: { l: RepLedger | null; onDetails?: () => void }) {
-  if (!l) return <p className="text-[14px] text-gray-500">جاري تحميل الملخص…</p>;
-  return (
-    <div className="rounded-xl border border-cardBorder bg-background/60 p-3 text-[14px] flex flex-col gap-1">
-      <p className="text-gray-400">
-        {/* 🧾 الخزنة بدأت من صفر: اللي قبل البداية في التسوية - the box starts at zero: what came before is in the تسوية */}
-        {Math.abs(l.preSystem) < 0.005 ? (
-          <>الخزنة بدأت من صفر يوم {dmy(l.start)} — اللي كان قبلها في 🧾 التسوية</>
-        ) : (
-          <>
-            رصيد سابق قبل النظام (قبل {dmy(l.start)}): <b className="font-numbers text-statusAmber">{n(l.preSystem)}</b>
-          </>
-        )}
-      </p>
-      <p className="text-gray-300">
-        {l.lastSettlement ? `بعد آخر تصفير (${dmy(l.lastSettlement.date)} — ${n(l.lastSettlement.amount)})` : "من بداية النظام"}: <b className="font-numbers text-white">{n(l.opening)}</b>
-      </p>
-      {l.days.map((d) => (
-        <p key={d.date} className="flex flex-wrap gap-x-3 text-gray-300">
-          <span className="w-[92px] shrink-0 text-gray-400">{dayName(d.date)}</span>
-          {d.entries.some((e) => e.kind === "sale") && <span>بيع {n(d.entries.filter((e) => e.kind === "sale").reduce((s, e) => s + e.amount, 0))}</span>}
-          {d.entries.some((e) => e.kind === "collection") && <span>تحصيل {n(d.entries.filter((e) => e.kind === "collection").reduce((s, e) => s + e.amount, 0))}</span>}
-          {d.entries.some((e) => !["sale", "collection"].includes(e.kind)) && (
-            <span className="text-gray-400">تاني {signed(d.entries.filter((e) => !["sale", "collection"].includes(e.kind)).reduce((s, e) => s + e.amount, 0))}</span>
-          )}
-          <span className="ms-auto font-numbers font-bold text-statusGreen">{signed(d.closing - d.opening)}</span>
-        </p>
-      ))}
-      <p className="border-t border-cardBorder pt-1 font-bold text-white">
-        = الرصيد دلوقتي: <span className="font-numbers text-[17px] text-statusGreen">{n(l.balance)}</span> ج.م
-        {l.future !== 0 && <span className="text-[12px] font-normal text-statusAmber"> (منها {n(l.future)} بتاريخ لقدام)</span>}
-      </p>
-      {onDetails && (
-        <button type="button" onClick={onDetails} className="self-start font-bold text-brandOrange hover:underline">
-          📒 الكشف بالتفصيل
-        </button>
       )}
     </div>
   );

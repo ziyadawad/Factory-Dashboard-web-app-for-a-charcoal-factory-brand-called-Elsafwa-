@@ -14,6 +14,7 @@ import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { useCanConfirmWallets } from "@/lib/share-context";
 import type { WalletReceipt, WalletReceiptsDay } from "@/lib/wallet-receipts";
 import type { RepLedger } from "@/lib/rep-ledger";
+import { OpenDaysPanel } from "./RepTreasuries";
 
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
@@ -235,6 +236,8 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-3">
+        {/* 📅 الأيام المفتوحة - the open cash days */}
+        <OpenDaysPanel repId={repId} />
         {/* 💼 خزنته - his cash box */}
         <section className="rounded-xl border border-cardBorder bg-background/50 p-3">
           <h3 className="mb-1 text-[18px] font-extrabold text-white">💼 النقدي في خزنته</h3>

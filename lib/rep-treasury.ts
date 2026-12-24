@@ -85,6 +85,7 @@ export interface Settlement {
   decidedBy: string | null;
   createdAt: string;
   decidedAt: string | null;
+  forDay: string | null; // 📅 اليوم النقدي اللي التوريد ده تبعه - the cash day this deposit is for
 }
 
 const SCHEMA = [
@@ -113,6 +114,8 @@ const SCHEMA = [
   // قفل 60 ثانية وقت التسجيل: طلبين في نفس اللحظة عمرهم ما يعملوا تحويلين - a 60 s lease while posting: two
   // simultaneous requests never post twice
   `ALTER TABLE rep_treasury_settlements ADD COLUMN IF NOT EXISTS locked_until timestamptz`,
+  // 📅 التوريد تبع أنهي يوم نقدي - which cash day a deposit is for
+  `ALTER TABLE rep_treasury_settlements ADD COLUMN IF NOT EXISTS for_day text`,
   `CREATE UNIQUE INDEX IF NOT EXISTS rep_treasury_one_open ON rep_treasury_settlements (rep_id) WHERE kind = 'request' AND status IN ('pending', 'approving')`,
   // مفيش طلبات تصفير من المندوب خلاص: أي طلب مفتوح بيتقفل (مش بيتمسح) - no more rep requests: any open one is closed (never deleted)
   `UPDATE rep_treasury_settlements SET status = 'cancelled', reject_reason = 'اتلغى - التصفير من الإدارة بس', decided_by = 'النظام', decided_at = now()
@@ -167,7 +170,16 @@ const toSettlement = (r: Record<string, unknown>): Settlement => ({
   decidedBy: r.decided_by ? String(r.decided_by) : null,
   createdAt: new Date(String(r.created_at)).toISOString(),
   decidedAt: r.decided_at ? new Date(String(r.decided_at)).toISOString() : null,
+  forDay: r.for_day ? String(r.for_day) : null,
 });
+
+// 📅 التوريدات المتربطة بأيام: الدفعة ← اليوم - deposits linked to days: PE → day
+export async function settlementDays(repId: string): Promise<Map<string, string>> {
+  if (!treasuryStoreAvailable()) return new Map();
+  const sql = await db();
+  const rows = (await sql.query(`SELECT pe, for_day FROM rep_treasury_settlements WHERE rep_id = $1 AND status = 'approved' AND pe IS NOT NULL AND for_day IS NOT NULL`, [repId])) as Record<string, unknown>[];
+  return new Map(rows.map((r) => [String(r.pe), String(r.for_day)]));
+}
 
 async function byKey(key: string): Promise<Settlement | null> {
   const sql = await db();
@@ -461,10 +473,12 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
   };
 }
 
-const settleRemarks = (repName: string, by = "", note = "") => `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}`;
+const settleRemarks = (repName: string, by = "", note = "", day: string | null = null) =>
+  day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
-export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown }, by: string): Promise<Settlement> {
+// day: 📅 التوريد ده لليوم النقدي ده (من شاشة التوريد) - this deposit is for this cash day (from the deposit sheet)
+export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown }, by: string): Promise<Settlement> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
   if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.key) ? body.key : null;
@@ -477,7 +491,7 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     // approving from an unanswered try: finish it (looks the key up first), only when nobody is posting it right now
     const claimed = (await sql.query(`UPDATE rep_treasury_settlements SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'approving' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`, [again.id])) as Record<string, unknown>[];
     if (!claimed[0]) return (await byKey(key))!;
-    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName, by), rep.modeOfPayment || app.modeOfPayment);
+    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName, by, "", again.forDay), rep.modeOfPayment || app.modeOfPayment);
   }
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
@@ -485,13 +499,40 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
   const amount = cleanAmount(body.amount);
   const balance = (await accountBalances([mine.account])).get(mine.account) ?? 0;
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
+  const day = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
+  if (day && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
   const rows = (await sql.query(
-    `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by, locked_until)
-     VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '60 seconds') ON CONFLICT (key) DO NOTHING RETURNING *`,
-    [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by]
+    `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by, locked_until, for_day)
+     VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '60 seconds', $10) ON CONFLICT (key) DO NOTHING RETURNING *`,
+    [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by, day]
   )) as Record<string, unknown>[];
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
-  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note), rep.modeOfPayment || app.modeOfPayment);
+  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day), rep.modeOfPayment || app.modeOfPayment);
+}
+
+// ⬇️ ورّد الأيام المعلّمة: تحويل داخلي واحد لكل يوم (ملاحظة «توريد نقدية يوم …»)، فكل يوم يتقفل لوحده. مفتاح كل يوم = مفتاح
+// الشاشة + اليوم: الضغطتين = نفس التحويلات. Deposit the checked days: ONE Internal Transfer per day, so each day closes on its
+// own. Each day's key = the sheet's key + the day: two clicks = the same transfers
+export async function daysSettlement(body: { rep?: unknown; days?: unknown; note?: unknown; key?: unknown }, by: string): Promise<{ settlements: Settlement[]; failed: { day: string; error: string }[] }> {
+  const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,50}$/.test(body.key) ? body.key : null;
+  if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
+  const raw = Array.isArray(body.days) ? (body.days as { date?: unknown; amount?: unknown }[]) : [];
+  const days = raw
+    .filter((d) => typeof d?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && Number(d.amount) > 0)
+    .map((d) => ({ date: String(d.date), amount: r2(Number(d.amount)) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (!days.length || new Set(days.map((d) => d.date)).size !== days.length || days.length > 62) throw new RepError("اختار يوم واحد على الأقل");
+  const settlements: Settlement[] = [];
+  const failed: { day: string; error: string }[] = [];
+  for (const d of days) {
+    try {
+      settlements.push(await directSettlement({ rep: body.rep, amount: d.amount, note: body.note, key: `${key}-${d.date.replace(/-/g, "")}`, day: d.date }, by));
+    } catch (e) {
+      failed.push({ day: d.date, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  if (!settlements.length && failed.length) throw new RepError(failed[0].error);
+  return { settlements, failed };
 }
 
 // 🗑️ «تصحيح» النقدي اللي دخل الخزينة الرئيسية بالغلط (fix-…) اتشال: مفيش حاجة في التطبيقات بتطلع من الخزينة الرئيسية ولا بتدخلها

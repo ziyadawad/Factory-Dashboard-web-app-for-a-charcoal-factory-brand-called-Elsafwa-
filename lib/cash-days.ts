@@ -1,0 +1,119 @@
+// 📅 أيام النقدية: كل مندوب، كل يوم من بداية النظام (repApp.treasuryStart) = «يوم نقدي» لوحده. نقدي اليوم = نقدي البيع +
+// التحصيل النقدي (نفس "تحصيل نقدي" في تقرير اليوم، بالتصحيحات على يوم الفاتورة) من كشف الخزنة. اليوم بيفضل مفتوح لحد ما
+// يتورّد: كل توريد (Internal Transfer من الخزنة للخزينة الرئيسية) تبع اليوم / الأيام اللي اتعمل ليها — لينك في Neon (for_day)
+// أو ملاحظة «توريد نقدية يوم YYYY-MM-DD»، وإلا بيتوزع على أقدم يوم مفتوح. اللي قبل البداية (وتوريدات فلوس قديمة) في التسوية.
+// Cash days: per rep, every day since the system's start is its own cash day. Its cash = cash sales + cash collections
+// (the daily report's "تحصيل نقدي", corrections on the invoice's day) from the box ledger. A day stays open until it is
+// transferred: each transfer (box → main treasury) belongs to the day(s) it was made for — a Neon link (for_day) or the
+// remark «توريد نقدية يوم YYYY-MM-DD», else the oldest open day. Anything before the start (and old-money deposits) is in the
+// تسوية. Read only (ERPNext GL + Neon)
+import { erpToday } from "./erp";
+import { addDays } from "./cairo-day";
+import type { RepConfig } from "./rep-auth";
+import { repLedger, treasuryStart } from "./rep-ledger";
+import { settlementDays } from "./rep-treasury";
+
+export interface CashDayTransfer {
+  pe: string;
+  amount: number;
+  date: string; // تاريخ التحويل في ERPNext - the transfer's posting date
+  linked: boolean; // متربط باليوم صراحة (مش بالترتيب) - linked explicitly (not by order)
+}
+export interface CashDay {
+  date: string;
+  cashIn: number; // نقدي اليوم (بيع + تحصيل نقدي) - the day's cash (sales + cash collections)
+  sales: number;
+  collections: number;
+  transferred: number;
+  remaining: number;
+  done: boolean; // ✅ اتورّد - fully transferred
+  transfers: CashDayTransfer[];
+}
+export interface RepCashDays {
+  rep: { id: string; name: string };
+  start: string;
+  days: CashDay[]; // كل الأيام من البداية (الأقدم الأول) - every day since the start (oldest first)
+  open: CashDay[]; // الأيام المفتوحة بس - open days only
+  openTotal: number; // = رصيد الخزنة - the box balance
+  glBalance: number; // رصيد ERPNext (للمقارنة) - the ERPNext balance (to compare)
+  extra: number; // توريد زيادة عن الأيام (مش متوزع) - transferred beyond all days (not assigned)
+  generatedAt: string;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+export const DAY_REMARK = /توريد نقدية يوم (\d{4}-\d{2}-\d{2})/;
+export const dayRemark = (date: string, repName: string) => `توريد نقدية يوم ${date} - ${repName}`;
+
+// كاش قصير عشان الكارت بيتحدّث كل شوية - a short cache: the card refreshes often
+const cache = new Map<string, { at: number; value: Promise<RepCashDays> }>();
+export function repCashDaysCached(rep: RepConfig, maxAgeMs = 20_000): Promise<RepCashDays> {
+  const hit = cache.get(rep.id);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.value;
+  const value = repCashDays(rep);
+  cache.set(rep.id, { at: Date.now(), value });
+  value.catch(() => cache.delete(rep.id));
+  return value;
+}
+export const forgetCashDays = (repId: string) => cache.delete(repId);
+
+export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
+  const start = treasuryStart();
+  const today = erpToday();
+  const [ledger, links] = await Promise.all([repLedger(rep, null, { from: start, to: today }), settlementDays(rep.id)]);
+  // كل يوم من البداية لحد النهارده (حتى اللي مفيهوش حركة) - every day from the start to today (even with no movement)
+  const byDate = new Map(ledger.days.map((d) => [d.date, d]));
+  const days: CashDay[] = [];
+  const transfers: (CashDayTransfer & { day: string | null; order: string })[] = [];
+  for (let d = start; d <= today; d = addDays(d, 1)) {
+    const ld = byDate.get(d);
+    let sales = 0;
+    let collections = 0;
+    let cash = 0;
+    for (const e of ld?.entries ?? []) {
+      if (e.kind === "settlement") {
+        if (e.amount < 0) {
+          // التوريد تبع أنهي يوم: اللينك، وإلا الملاحظة، وإلا بالترتيب - which day: the link, else the remark, else by order
+          const day = links.get(e.pe) ?? DAY_REMARK.exec(e.note)?.[1] ?? null;
+          transfers.push({ pe: e.pe, amount: r2(-e.amount), date: e.date, linked: !!day, day, order: e.enteredAt });
+        }
+        continue;
+      }
+      cash += e.amount;
+      if (e.kind === "sale") sales += e.amount;
+      else if (e.kind === "collection") collections += e.amount;
+    }
+    days.push({ date: d, cashIn: r2(cash), sales: r2(sales), collections: r2(collections), transferred: 0, remaining: r2(cash), done: false, transfers: [] });
+  }
+  const dayOf = new Map(days.map((d) => [d.date, d]));
+  const put = (day: CashDay, t: CashDayTransfer, amount: number) => {
+    day.transferred = r2(day.transferred + amount);
+    day.remaining = r2(day.cashIn - day.transferred);
+    day.transfers.push({ ...t, amount: r2(amount) });
+  };
+  let extra = 0;
+  // الأول المتربطين، وبعدين الباقي بالترتيب على أقدم يوم مفتوح - linked ones first, then the rest in order on the oldest open day
+  for (const t of transfers.filter((x) => x.day && dayOf.has(x.day))) put(dayOf.get(t.day!)!, t, t.amount);
+  for (const t of transfers.filter((x) => !(x.day && dayOf.has(x.day))).sort((a, b) => a.order.localeCompare(b.order))) {
+    let left = t.amount;
+    for (const day of days) {
+      if (left <= 0.009) break;
+      if (day.remaining <= 0.009) continue;
+      const take = Math.min(left, day.remaining);
+      put(day, { ...t, linked: false }, take);
+      left = r2(left - take);
+    }
+    if (left > 0.009) extra = r2(extra + left);
+  }
+  for (const d of days) d.done = Math.abs(d.remaining) < 0.01 && (d.cashIn !== 0 || d.transferred !== 0);
+  const open = days.filter((d) => Math.abs(d.remaining) >= 0.01);
+  return {
+    rep: { id: rep.id, name: rep.name },
+    start,
+    days,
+    open,
+    openTotal: r2(open.reduce((s, d) => s + d.remaining, 0) - extra),
+    glBalance: ledger.balance,
+    extra,
+    generatedAt: new Date().toISOString(),
+  };
+}

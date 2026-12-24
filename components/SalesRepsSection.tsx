@@ -23,7 +23,7 @@ import CollectionsPanel, { type CollectionsSummary } from "./CollectionsPanel";
 import ExpensesPanel from "./ExpensesPanel";
 import AddonsPanel, { AddonsChip, type AddonsData } from "./AddonsPanel";
 import CommissionTable from "./CommissionTable";
-import { RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
+import { DAYS_ALL, RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
 import { TasweyaBox, TasweyaSheet } from "./TasweyaSheet";
 import { RepCashSheet } from "./WalletInbox";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
@@ -349,7 +349,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; openDays?: { count: number; total: number } | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
@@ -410,7 +410,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const boxRow = () =>
     treasury && (
       <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
-        <TreasuryBox balance={treasury.balance} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />
+        <TreasuryBox balance={treasury.balance} openDays={treasury.openDays} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />
         {onTasweya && tasweya !== undefined && <TasweyaBox balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
       </div>
     );
@@ -613,7 +613,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
                 (compact) and collections (compact) side by side as before */}
             {mini && narrow ? (
               <>
-                {treasury && <TreasuryBox balance={treasury.balance} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
+                {treasury && <TreasuryBox balance={treasury.balance} openDays={treasury.openDays} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
                 {treasury && onTasweya && tasweya !== undefined && <TasweyaBox compact balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
               </>
             ) : (
@@ -696,9 +696,12 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const tasweyaBal = usePolling<{ balances: Record<string, number> }>("/api/sales/treasuries/tasweya", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const tasweyaOf = (repId: string | undefined): number | null | undefined =>
     !repId || !dashboardConfig.sales.repApp.tasweya?.accounts[repId] ? undefined : tasweyaBal.data ? tasweyaBal.data.balances[repId] ?? 0 : null;
+  // 📅 الأيام المفتوحة لكل مندوب (رصيد الخزنة = مجموع المتبقي فيها) - each rep's open cash days (the box = their remaining sum)
+  const cashDays = usePolling<{ reps: Record<string, { count: number; total: number }> }>(DAYS_ALL, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const treasuryOf = (repId: string | undefined) => {
     const t = repId ? treasuries.data?.reps.find((r) => r.repId === repId) : undefined;
-    return t && (t.account || t.balance !== null) ? { balance: t.balance } : undefined;
+    const d = repId ? cashDays.data?.reps[repId] : undefined;
+    return t && (t.account || t.balance !== null) ? { balance: t.balance, openDays: d ? { count: d.count, total: d.total } : null } : undefined;
   };
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
@@ -909,6 +912,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           onDone={() => {
             void treasuries.mutate();
             void expenses.mutate();
+            void cashDays.mutate();
           }}
         />
       )}

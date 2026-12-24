@@ -4,11 +4,12 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
-import { directSettlement } from "@/lib/rep-treasury";
+import { daysSettlement, directSettlement } from "@/lib/rep-treasury";
+import { forgetCashDays } from "@/lib/cash-days";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 // ⬆️ توريد للخزنة الرئيسية (مستخدمين "ALL": ziyad / hamada / moaz / youssef / ashraf — مش لينك، ولا تطبيق المناديب، ولا شغل
 // أوتوماتيك): { action: "direct", rep, amount, key, note? } = Payment Entry واحد Internal Transfer من خزنة المندوب للخزينة الرئيسية
@@ -22,7 +23,15 @@ async function postHandler(request: NextRequest) {
   if (!viewer || viewer.legacy || !viewer.all) return NextResponse.json({ error: "🔒 التوريد للخزنة الرئيسية لمستخدمين الخزنة بس" }, { status: 403, headers: NO_STORE });
   const by = actorName(request);
   try {
-    const body = (await request.json().catch(() => ({}))) as { action?: unknown; rep?: unknown; amount?: unknown; key?: unknown; note?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { action?: unknown; rep?: unknown; amount?: unknown; key?: unknown; note?: unknown; days?: unknown };
+    if (typeof body.rep === "string") forgetCashDays(body.rep);
+    // 📅 { action: "days", rep, days: [{date, amount}], key, note? } = تحويل لكل يوم - one transfer per cash day
+    if (body.action === "days") {
+      const result = await withErpTimeout(55_000, () => daysSettlement(body, by));
+      if (typeof body.rep === "string") forgetCashDays(body.rep);
+      const amount = result.settlements.reduce((s, x) => s + (x.amount ?? 0), 0);
+      return NextResponse.json({ ...result, settlement: result.settlements[result.settlements.length - 1] ?? null, amount }, { headers: NO_STORE });
+    }
     const settlement = await withErpTimeout(20_000, () => (body.action === "direct" ? directSettlement(body, by) : Promise.reject(new RepError("طلب غلط"))));
     return NextResponse.json({ settlement }, { headers: NO_STORE });
   } catch (e) {

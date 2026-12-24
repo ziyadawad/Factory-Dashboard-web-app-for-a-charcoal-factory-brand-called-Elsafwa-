@@ -11,6 +11,8 @@ import { repLedger, treasuryStart } from "@/lib/rep-ledger";
 import { treasuryAccounts } from "@/lib/rep-treasury";
 import { erpPost, erpToday } from "@/lib/erp";
 import { addDays } from "@/lib/cairo-day";
+import { repCashDays } from "@/lib/cash-days";
+import { repById } from "@/lib/rep-auth";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 async function list<T>(body: Record<string, unknown>): Promise<T[]> {
@@ -28,6 +30,8 @@ export async function main() {
     const acc = reps.find((r) => r.repId === rep.id)?.account;
     if (!acc) continue;
     const led = await repLedger(rep, "month", { from, to });
+    // 📅 أيام النقدية: نقدي اليوم لازم = التقرير، والمتبقي = نقدي اليوم − اللي اتورّد - cash days: the day's cash = the report
+    const cd = await repCashDays(repById(rep.id)!);
     const gl = await list<{ posting_date: string; debit: number; credit: number; remarks: string | null; voucher_no: string; voucher_type: string }>({
       doctype: "GL Entry",
       filters: [["account", "=", acc], ["is_cancelled", "=", 0], ["posting_date", ">=", from], ["posting_date", "<=", to]],
@@ -41,10 +45,20 @@ export async function main() {
       const onDay = gl.filter((g) => String(g.posting_date).slice(0, 10) === d);
       const isTsw = (g: (typeof gl)[number]) => g.voucher_type === "Journal Entry" && /تسوية/.test(g.remarks ?? "");
       const glIn = r2(onDay.filter((g) => !isTsw(g)).reduce((s, g) => s + Number(g.debit || 0), 0) - onDay.filter(isTsw).reduce((s, g) => s + Number(g.credit || 0), 0));
-      const ok = Math.abs(report - ledgerIn) < 0.01 && Math.abs(ledgerIn - glIn) < 0.01;
+      const day = cd.days.find((x) => x.date === d);
+      const ok = Math.abs(report - ledgerIn) < 0.01 && Math.abs(ledgerIn - glIn) < 0.01 && Math.abs((day?.cashIn ?? 0) - report) < 0.01;
       if (!ok) bad++;
-      console.log(`${ok ? "OK  " : "FAIL"} ${rep.id.padEnd(8)} ${d}  التقرير ${report}  كشف الخزنة ${ledgerIn}  ERPNext ${glIn}`);
+      const status = !day || (day.cashIn === 0 && day.transferred === 0) ? "—" : day.done ? "✅ اتورّد" : day.transferred > 0 ? `متبقي ${day.remaining}` : "مفتوح";
+      console.log(`${ok ? "OK  " : "FAIL"} ${rep.id.padEnd(8)} ${d}  التقرير ${report}  كشف الخزنة ${ledgerIn}  ERPNext ${glIn}  يوم نقدي ${day?.cashIn ?? 0}  اتورّد ${day?.transferred ?? 0}  متبقي ${day?.remaining ?? 0}  ${status}`);
     }
+  }
+  for (const rep of dashboardConfig.sales.reps) {
+    const r = repById(rep.id);
+    if (!r || !reps.find((x) => x.repId === rep.id)?.account) continue;
+    const cd = await repCashDays(r);
+    const ok = Math.abs(cd.openTotal - cd.glBalance) < 0.01;
+    if (!ok) bad++;
+    console.log(`${ok ? "OK  " : "FAIL"} ${rep.id.padEnd(8)} أيام مفتوحة ${cd.open.length} · ${cd.openTotal}  رصيد ERPNext ${cd.glBalance}`);
   }
   console.log(bad ? `${bad} FAIL` : "ALL OK");
   if (bad) process.exitCode = 1;

@@ -41,7 +41,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     views: [],
     treasury: true,
     sections: ["treasury"],
-    apis: ["/api/account/details", "/api/account/search", "/api/activity", "/api/activity/details", "/api/duplicates", "/api/sales/treasuries", "/api/sales/treasuries/ledger"],
+    apis: ["/api/account/details", "/api/account/search", "/api/activity", "/api/activity/details", "/api/duplicates", "/api/sales/treasuries", "/api/sales/treasuries/ledger", "/api/sales/treasuries/days"],
   },
   wallets: {
     title: "انستا والمحافظ",
@@ -81,6 +81,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       "/api/sales/day-report",
       "/api/sales/treasuries",
       "/api/sales/treasuries/ledger",
+      "/api/sales/treasuries/days",
       "/api/wallets/receipts",
       "/api/sales/receipt",
       "/api/sales/transfers/*",
