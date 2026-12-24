@@ -58,6 +58,41 @@ function Cell({ value, strong = false, money = false, discount = 0 }: { value: n
   );
 }
 
+// 💵 / 💸 تحت مبلغ اليوم (أو إجمالي الشهر): التحصيلات والصرف بعددهم - under the day's (or month's) amount: collections
+// and expenses with their counts
+function ActivityLines({ collections, expenses, total = false }: { collections?: { amount: number; count: number }; expenses?: { amount: number; count: number }; total?: boolean }) {
+  return (
+    <>
+      {collections && collections.amount > 0 && (
+        <span className="block text-[12px] leading-[1.3] text-emerald-300 whitespace-nowrap" title={total ? "إجمالي التحصيلات (من غير بيع)" : "تحصيلات اليوم (من غير بيع)"}>
+          💵 {total ? "إجمالي التحصيلات" : "تحصيلات"}: <span dir="ltr" className="font-numbers">{formatNumber(Math.round(collections.amount))}</span> ({collections.count})
+        </span>
+      )}
+      {expenses && expenses.amount > 0 && (
+        <span className="block text-[12px] leading-[1.3] text-rose-300 whitespace-nowrap" title={total ? "إجمالي صرف المندوب" : "صرف المندوب اليوم"}>
+          💸 {total ? "إجمالي الصرف" : "صرف"}: <span dir="ltr" className="font-numbers">{formatNumber(Math.round(expenses.amount))}</span> ({expenses.count})
+        </span>
+      )}
+    </>
+  );
+}
+// مبلغ اليوم: يوم من غير بيع = 0 (مش "—") وتحته التحصيلات / الصرف - the day's amount: no sale = 0 (not "—"), with the lines
+function DayAmountCell({ day }: { day: RepDay }) {
+  return (
+    <td className={`px-2 text-center ${day.amount < 0 ? "text-statusRed" : day.amount ? "text-gray-100" : "text-gray-500"}`}>
+      <span dir="ltr" className="font-numbers tabular-nums whitespace-nowrap">
+        {formatNumber(Math.round(day.amount))}
+      </span>
+      {(day.discount ?? 0) > 0 && (
+        <span className="block text-[12px] leading-[1.3] text-sky-300 whitespace-nowrap" title="خصم على الفاتورة">
+          🏷️ خصم <span dir="ltr" className="font-numbers">{formatNumber(Math.round(day.discount ?? 0))}</span>
+        </span>
+      )}
+      <ActivityLines collections={day.collections} expenses={day.expenses} />
+    </td>
+  );
+}
+
 // "1,234 ج.م" - an amount in EGP
 function Money({ value, className = "" }: { value: number; className?: string }) {
   return (
@@ -786,7 +821,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                           <Cell key={i} value={value} />
                         ))}
                         <Cell value={day.packets} strong />
-                        <Cell value={day.amount} money discount={day.discount} />
+                        <DayAmountCell day={day} />
                         <Cell value={day.customers} />
                         <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0">
                           <div className="flex items-center gap-2">
@@ -808,7 +843,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                           </div>
                         </td>
                       </tr>
-                      {open && <DayCustomers invoices={day.invoices} onOpenInvoice={openInvoice} />}
+                      {open && day.invoices.length > 0 && <DayCustomers invoices={day.invoices} onOpenInvoice={openInvoice} />}
                     </Fragment>
                   );
                 })}
@@ -832,6 +867,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         🏷️ خصومات <Num value={Math.round(data.total.discount ?? 0)} />
                       </span>
                     )}
+                    <ActivityLines collections={data.total.collections} expenses={data.total.expenses} total />
                   </td>
                   <td className="px-2 text-center border-t-2 border-brandOrange/50">
                     <Num value={data.total.customers} className="text-gray-300" />

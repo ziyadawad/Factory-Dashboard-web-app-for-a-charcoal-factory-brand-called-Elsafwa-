@@ -247,7 +247,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         <table style={table}>
           <thead>
             <tr>
-              {["العميل", "الأصناف", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
+              {["العميل", "الأصناف", "السعر / الفئة", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
                 <th key={h} style={th}>
                   {h}
                 </th>
@@ -269,6 +269,8 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                   )}
                 </td>
                 <td style={{ ...tdStart, fontSize: f(11.5) }}>{x.items ?? dash}</td>
+                {/* 💲 السعر / الفئة - the price / tier */}
+                <td style={{ ...tdStart, fontSize: f(10.5), fontWeight: 700, color: x.price && /خاص/.test(x.price) ? C.amber : undefined }}>{x.price ?? dash}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{x.packets === null ? dash : n(x.packets)}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{x.amount === null ? dash : n(x.amount)}</td>
                 <td style={{ ...tdStart, fontSize: f(11.5), color: x.paid ? C.green : C.muted, fontWeight: 700 }}>{x.payText}</td>
@@ -284,6 +286,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
+                <td style={td}>{dash}</td>
                 <td style={{ ...tdStart, fontSize: f(11.5), color: C.green, fontWeight: 800 }}>
                   {x.payText}
                   {x.discount > 0 && <div style={{ color: C.amber }}>+ خصم تسوية {n(x.discount)}</div>}
@@ -295,7 +298,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
               </tr>
             ))}
             <tr style={totalRow} data-row>
-              <td style={{ ...tdStart, fontWeight: 900 }} colSpan={2}>
+              <td style={{ ...tdStart, fontWeight: 900 }} colSpan={3}>
                 الإجمالي
               </td>
               <td style={{ ...td, fontWeight: 900 }}>{n(t.packets)}</td>

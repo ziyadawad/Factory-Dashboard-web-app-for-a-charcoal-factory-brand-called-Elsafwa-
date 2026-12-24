@@ -51,6 +51,7 @@ export const OP_LABELS: Record<string, string> = {
   wa_send: "💬 رسالة واتساب",
   admin_cancel: "🛡️ إلغاء في ERPNext (الأدمن)",
   admin_delete: "🛡️ مسح سجل (الأدمن)",
+  date_move: "📅 تغيير تاريخ عملية (الأدمن)",
   other: "⚙️ عملية",
 };
 

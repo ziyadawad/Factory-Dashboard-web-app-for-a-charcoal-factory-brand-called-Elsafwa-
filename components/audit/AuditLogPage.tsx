@@ -9,6 +9,7 @@
 // (the scale, the operator's logins) are hidden by default, and repeats (same person + same type on a day) collapse
 // into one expandable row. Day separators with their totals. ✏️ opens the matching correction tool, 🗑️ deletes an app
 // record (Neon) or cancels the document in ERPNext after a preview and typing "تأكيد" — only where they make sense
+import { DateMoveButton, type MoveTargetInput } from "@/components/DateMoveDialog";
 import { Fragment, useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { DateButton, shortDate } from "../DatePick";
@@ -197,6 +198,19 @@ export default function AuditLogPage({ active }: { active: boolean }) {
     const canInvoice = useful && !!inv && INVOICE_ACTIONS.has(row.action) && /^ACC-SINV-/.test(inv);
     const cancelDocs = row.docs.filter((d) => d.doctype !== "Stock Entry" || row.action === "van_load_decision" || row.action === "van_load");
     const canDelete = useful && row.status === "ok" && row.action !== "admin_cancel" && row.action !== "admin_delete" && (!!row.target || cancelDocs.length > 0);
+    // 📅 تغيير تاريخ: فاتورة / تحصيل / صرف اتسجل - a date move: a recorded invoice / collection / expense
+    const peDoc = row.docs.find((d) => d.doctype === "Payment Entry");
+    const jeDoc = row.docs.find((d) => d.doctype === "Journal Entry");
+    const moveTarget: MoveTargetInput | null =
+      row.status !== "ok"
+        ? null
+        : (row.action === "invoice" || row.action === "add_on") && inv && /^ACC-SINV-/.test(inv)
+          ? { kind: "invoice", name: inv }
+          : row.action === "collection" && peDoc
+            ? { doctype: "Payment Entry", name: peDoc.name }
+            : row.action === "expense" && jeDoc
+              ? { doctype: "Journal Entry", name: jeDoc.name }
+              : null;
     const changes = changesOf(row);
     const amount = amountOf(row);
     const src = SOURCE_ICON[row.source];
@@ -265,6 +279,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
                 ✏️ تعديل
               </a>
             ) : null}
+            {moveTarget && <DateMoveButton target={moveTarget} compact className="!px-2 !py-1 !text-[13px]" />}
             {canDelete && (
               <button
                 type="button"

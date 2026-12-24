@@ -35,6 +35,7 @@ export interface DayReportRow {
   time: string; // HH:mm
   customer: string;
   items: string | null; // "صغير 1 · وسط 3 · كبير 14"
+  price?: string | null; // 💲 "505 · فئة 100-149" / "كبير 505 · جامبو 605" / "… · سعر خاص (خصم 200)" (بيع بس - sales only)
   packets: number | null;
   amount: number | null; // إجمالي الفاتورة - the invoice total
   paid: number; // المدفوع (بيع: كل اللي عليها دلوقتي، تحصيل: المبلغ) - paid (sale: everything on it now, collection: its amount)

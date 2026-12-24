@@ -32,6 +32,54 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   return message ?? [];
 }
 
+// 💲 السعر / الفئة لكل فاتورة: سعر الباكت اللي اتباع بيه وشريحته في نسخة أسعار يوم الفاتورة ("505 · فئة 100-149"، والكامل
+// "(فل)")؛ أكتر من سعر = كل صنف بسعره؛ السعر الثابت (3 كيلو / الكرتونة) زي ما هو؛ سعر مش من الشرايح أو خصم = "سعر خاص"
+// Price / tier per invoice: the packet rate used and its tier in the invoice day's price version ("505 · فئة 100-149",
+// full = "(فل)"); several prices = each item with its own; fixed prices as they are; a rate off the ladder or a discount = "سعر خاص"
+const itemLabel = (code: string) => code.replace(/^باكت\s+/, "").replace(/^كيس\s+/, "").replace(/\s*جازورينا$/, "").replace(/^كارتونة فحم مضغوط$/, "كرتونة").trim();
+function tierOf(tiers: { from: number; price: number }[], rate: number): string | null {
+  const sorted = [...tiers].sort((a, b) => a.from - b.from);
+  const i = sorted.findIndex((t) => Math.abs(t.price - rate) < 0.005);
+  if (i < 0) return null;
+  const next = sorted[i + 1];
+  // جوه عزل LTR عشان "100-149" و"150+" ميتقلبوش في العربي - inside an LTR isolate so ranges don't flip in RTL
+  return next ? `فئة \u2066${sorted[i].from}-${next.from - 1}\u2069` : `فئة \u2066${sorted[i].from}+\u2069`;
+}
+export function priceTierText(lines: { code: string; rate: number; qty?: number }[], discount: number, date: string, version: (date: string) => { tierGroups: { id: string; itemCodes: string[]; tiers: { from: number; price: number }[] }[]; fixed: Record<string, number> } | null): string | null {
+  const live = lines.filter((l) => l.rate > 0);
+  if (!live.length) return null;
+  const v = version(date);
+  // صنف واحد في السطر لكل نوع (أول سعر) - one entry per item type (its first rate)
+  const byItem = new Map<string, number>();
+  for (const l of live) if (!byItem.has(l.code)) byItem.set(l.code, l.rate);
+  const info = Array.from(byItem.entries()).map(([code, rate]) => {
+    const group = v?.tierGroups.find((g) => g.itemCodes.includes(code)) ?? null;
+    const fixed = v?.fixed[code];
+    const tier = group ? tierOf(group.tiers, rate) : null;
+    const special = v ? (group ? tier === null : fixed !== undefined && Math.abs(fixed - rate) > 0.005) : false;
+    return { code, rate, group, tier, special };
+  });
+  const rates = new Set(info.map((x) => x.rate));
+  const groups = new Set(info.map((x) => x.group?.id ?? `item:${x.code}`));
+  let text: string;
+  if (rates.size === 1 && groups.size === 1) {
+    const x = info[0];
+    text = x.group ? `${fmtRate(x.rate)} · ${x.tier ?? "سعر خاص"}${x.group.id === "full" ? " (فل)" : ""}` : `${itemLabel(x.code)} ${fmtRate(x.rate)}${x.special ? " · سعر خاص" : ""}`;
+  } else {
+    text = info.map((x) => `${itemLabel(x.code)} ${fmtRate(x.rate)}${x.special ? " (خاص)" : ""}`).join(" · ");
+    const tiers = Array.from(new Set(info.filter((x) => x.tier).map((x) => x.tier)));
+    if (tiers.length === 1) text += ` (${tiers[0]})`;
+  }
+  if (discount > 0.004) {
+    // سعر واحد: سعر الباكت الفعلي بعد الخصم - one rate: the actual packet price after the discount
+    const qty = live.reduce((s, l) => s + (l.qty ?? 0), 0);
+    const net = rates.size === 1 && qty > 0 ? Math.round(((info[0].rate * qty - discount) / qty) * 100) / 100 : null;
+    text += ` · سعر خاص${net !== null ? ` ${fmtRate(net)}` : ""} (خصم ${fmtRate(discount)})`;
+  }
+  return text;
+}
+const fmtRate = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
 export class DayReportError extends Error {
   constructor(message: string, public status = 400) {
     super(message);
@@ -202,6 +250,19 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
     return new Map<string, EditRow[]>();
   });
+  // 💲 أسعار أصناف الفواتير (للسعر / الفئة) - the invoices' item rates (for the price / tier column)
+  const ratesP = ids.length
+    ? list<{ name: string; item_code: string; rate: number; qty: number }>({
+        doctype: "Sales Invoice",
+        filters: [["name", "in", ids]],
+        fields: ["name", "`tabSales Invoice Item`.item_code as item_code", "`tabSales Invoice Item`.rate as rate", "`tabSales Invoice Item`.qty as qty"],
+        order_by: "`tabSales Invoice Item`.idx asc",
+      }).catch(() => {
+        notes.push("أسعار الأصناف مش متاحة دلوقتي");
+        return [];
+      })
+    : Promise.resolve([]);
+  const { priceVersionOn } = await import("./price-book");
   const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number }>({
@@ -283,6 +344,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     toolRets.set(r.return_against, [...(toolRets.get(r.return_against) ?? []), { name: r.name, amount: money(num(r.rounded_total) || num(r.grand_total)), date: String(r.posting_date).slice(0, 10) }]);
   }
   const cairoDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+  const rateLines = new Map<string, { code: string; rate: number; qty: number }[]>();
+  for (const r of await ratesP) rateLines.set(r.name, [...(rateLines.get(r.name) ?? []), { code: String(r.item_code ?? ""), rate: num(r.rate), qty: num(r.qty) }]);
   const corrDocs = new Set<string>(); // مستندات التصحيح اللي اتسجلت بعد اليوم (للمديونية) - corrections posted after the day (for the debt)
   const counted = new Map<string, number>(); // المدفوع المحسوب على اليوم لكل فاتورة - the paid counted on the day, per invoice
   const sales: (DayReportRow & { cust: string })[] = (day?.invoices ?? [])
@@ -348,6 +411,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         customer: inv.customer,
         cust: h?.customer ?? inv.customer,
         items: items || null,
+        price: inv.isReturn ? null : priceTierText(rateLines.get(inv.id) ?? [], money(num(h?.discount_amount) + (adjs.get(inv.id)?.discountDelta ?? 0)), date, priceVersionOn),
         packets: inv.packets,
         amount,
         paid,

@@ -254,6 +254,9 @@ export interface RepMonthInvoices {
   month: string; // YYYY-MM
   invoices: RepInvoiceRow[];
   totals: RepListTotals;
+  // 💵 / 💸 كل يوم فيه تحصيل / صرف (حتى من غير بيع) + إجمالي الشهر - every day with collections / expenses (even with no sale)
+  activity?: Record<string, { collections?: { amount: number; count: number }; expenses?: { amount: number; count: number } }>;
+  activityTotals?: { collections: { amount: number; count: number }; expenses: { amount: number; count: number } };
 }
 
 // 👤 بروفايلي: بيانات المندوب بس (من غير مرتبات) - My profile: only this rep's data (no salary)

@@ -16,6 +16,7 @@ import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { downloadPdf, downloadPng } from "./DayReport";
+import { DateMoveButton } from "./DateMoveDialog";
 
 type Range = "today" | "yesterday" | "week" | "month" | "day";
 type ExpensesData = {
@@ -423,6 +424,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
                               ✏️ تصحيح
                             </button>
                           )}
+                          {isAdmin && e.status === "posted" && <DateMoveButton target={{ kind: "expense", id: e.id }} className="rounded-full" />}
                         </span>
                       </td>
                     </tr>

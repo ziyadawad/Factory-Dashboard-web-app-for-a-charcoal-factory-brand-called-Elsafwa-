@@ -189,6 +189,9 @@ function guardWrite(path: string, init: RequestInit) {
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
+  // 📅 تغيير تاريخ عملية (الأدمن بس): نسخة amend من مستند اتلغى، بنفس الجسم بالظبط اللي erpAmendMoved جهّزه - a date move
+  // (admin only): the amend copy of a cancelled doc, exactly the body erpAmendMoved prepared
+  if (method === "POST" && resource && !resource[2] && amendOk(resource[1], body, init)) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -339,7 +342,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   const doctype = String(body.doctype ?? res?.[1] ?? "");
   const isTxn = TRANSACTION_DOCTYPES.includes(doctype) || TRANSACTION_DOCTYPES.includes(res?.[1] ?? "");
-  if (body.amended_from) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
+  if (body.amended_from && !(!salesUser && method === "POST" && res && !res[2] && amendOk(res[1], body, init))) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
   // 🔒 الخزينة الرئيسية: مفيش أي مستند من التطبيقات يلمسها، غير «⬆️ توريد» (Internal Transfer من خزنة مندوب ليها، مفتاحه
   // settle-…، من erpInternalTransfer بيوزر الداشبورد بس — والـ API بيسمح بيه لـ users.treasurers بس)
   // The main treasury: no app document may touch it, except a deposit (an Internal Transfer from a rep's box into it, key
@@ -903,6 +906,48 @@ export async function erpBalanceOn(account: string, date: string): Promise<numbe
   const balance = (row?.debit ?? 0) - (row?.credit ?? 0);
   if (!Number.isFinite(balance)) throw new ErpError(`${account}: balance is not a number`);
   return Math.round(balance * 100) / 100;
+}
+
+// ===== 📅 تغيير تاريخ عملية (الأدمن بس): إلغاء + amend لنفس المستند بتاريخ جديد - a date move (admin only) =====
+// الـ amend الوحيد في أبلكيشناتنا: المستند اللي اتلغى بـ erpAdminCancel بيرجع نسخة -1 بنفس كل حاجة غير التاريخ والملاحظة
+// (والربط بالنسخة الجديدة من الفاتورة). الجسم بيتحفظ هنا والقفلين بيقارنوه حرف بحرف، فأي تغيير تاني بيترفض
+// The only amend in our apps: a doc cancelled through erpAdminCancel comes back as its -1 copy with everything the same
+// except the date and the note (and links to the invoice's new copy). The body is stored here and both locks compare it
+// character for character, so any other change is refused
+const MOVE_DOCTYPES = new Set(["Sales Invoice", "Payment Entry", "Journal Entry"]);
+const amendChecked = new Map<string, string>(); // `${doctype}/${amended_from}` ← الجسم بالظبط - the exact body
+function amendOk(doctype: string, body: Record<string, unknown>, init: RequestInit): boolean {
+  const from = String(body.amended_from ?? "");
+  if (!MOVE_DOCTYPES.has(doctype) || !from || body.name || Number(body.docstatus) !== 1 || body.doctype !== doctype) return false;
+  const want = amendChecked.get(`${doctype}/${from}`);
+  return want !== undefined && typeof init.body === "string" && init.body === want;
+}
+// قراية مستند كامل بأكواد ERPNext نفسها (من غير ترجمة الأصناف) عشان النسخة تتبعت زي ما هي - read a whole doc with
+// ERPNext's own codes (no item translation) so the copy is sent exactly as it was
+export async function erpGetRaw<T = Record<string, unknown>>(doctype: string, name: string): Promise<T> {
+  const { baseUrl } = erpSettings();
+  const path = "/api/method/frappe.client.get";
+  const body = await erpAttempt<{ message: T }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) }, undefined, true);
+  return body.message;
+}
+export async function erpAmendMoved(doctype: string, doc: Record<string, unknown>): Promise<{ name: string; docstatus: number }> {
+  if (!MOVE_DOCTYPES.has(doctype)) throw new ErpWriteBlocked(`🔒 تغيير تاريخ ${doctype} مش مسموح`);
+  const from = String(doc.amended_from ?? "");
+  if (!/^[A-Za-z0-9-]{3,60}$/.test(from)) throw new ErpWriteBlocked("🔒 amend من غير المستند الأصلي");
+  if (doc.name || Number(doc.docstatus) !== 1 || doc.doctype !== doctype) throw new ErpWriteBlocked("🔒 النسخة لازم جديدة ومعتمدة");
+  const { baseUrl } = erpSettings();
+  const path = `/api/resource/${encodeURIComponent(doctype)}`;
+  const json = JSON.stringify(doc);
+  const key = `${doctype}/${from}`;
+  amendChecked.set(key, json);
+  try {
+    const out = await erpAttempt<{ data: { name: string; docstatus: number } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: json }, undefined, true);
+    return out.data;
+  } catch (error) {
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
+  } finally {
+    amendChecked.delete(key);
+  }
 }
 
 // ===== 🛡️ إلغاء مستند معتمد (صفحة الأدمن بس: سجل العمليات) - cancelling a submitted document (the admin page only) =====

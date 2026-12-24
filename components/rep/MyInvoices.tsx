@@ -811,6 +811,8 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
   const days = useMemo(() => {
     const map = new Map<string, RepInvoiceRow[]>();
     for (const inv of data?.invoices ?? []) map.set(inv.date, [...(map.get(inv.date) ?? []), inv]);
+    // 💵 / 💸 يوم فيه تحصيل أو صرف بس = يوم في القايمة كمان - a day with only collections / expenses is listed too
+    for (const date of Object.keys(data?.activity ?? {})) if (!map.has(date)) map.set(date, []);
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [data]);
   return (
@@ -823,11 +825,26 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
       </div>
       {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} />}
+      {data?.activityTotals && (data.activityTotals.collections.amount > 0 || data.activityTotals.expenses.amount > 0) && (
+        <p className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-card/60 px-3 py-2 text-[15px] font-bold">
+          {data.activityTotals.collections.amount > 0 && (
+            <span className="text-emerald-300">
+              💵 إجمالي التحصيلات: <b className="font-numbers">{money(data.activityTotals.collections.amount)}</b> ({data.activityTotals.collections.count})
+            </span>
+          )}
+          {data.activityTotals.expenses.amount > 0 && (
+            <span className="text-rose-300">
+              💸 إجمالي الصرف: <b className="font-numbers">{money(data.activityTotals.expenses.amount)}</b> ({data.activityTotals.expenses.count})
+            </span>
+          )}
+        </p>
+      )}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}
-      {data?.invoices.length === 0 && <p className="py-8 text-center text-gray-400">مفيش فواتير الشهر ده</p>}
+      {data?.invoices.length === 0 && days.length === 0 && <p className="py-8 text-center text-gray-400">مفيش فواتير الشهر ده</p>}
       {days.map(([date, list]) => {
         const live = list.filter((i) => !i.cancelled);
+        const act = data?.activity?.[date];
         return (
           <section key={date} className="flex flex-col gap-2">
             <div className="sticky top-0 z-10 -mx-1 flex items-baseline gap-2 rounded-xl bg-background/90 px-2 py-1.5 backdrop-blur md:top-[68px]">
@@ -838,6 +855,20 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
               <span className="flex-1" />
               <b className="font-numbers text-[17px] text-brandOrange">{money(Math.round(live.reduce((s, i) => s + i.total, 0) * 100) / 100)}</b>
             </div>
+            {act && (
+              <p className="-mt-1 flex flex-wrap gap-x-4 px-2 text-[14px] font-bold">
+                {act.collections && (
+                  <span className="text-emerald-300">
+                    💵 تحصيلات: <b className="font-numbers">{money(act.collections.amount)}</b> ({act.collections.count})
+                  </span>
+                )}
+                {act.expenses && (
+                  <span className="text-rose-300">
+                    💸 صرف: <b className="font-numbers">{money(act.expenses.amount)}</b> ({act.expenses.count})
+                  </span>
+                )}
+              </p>
+            )}
             {list.map((inv) => (
               <SavedRow key={inv.name} inv={inv} onChanged={load} onAddTo={onAddTo && !inv.cancelled && !inv.addOnOf ? () => onAddTo(inv) : undefined} />
             ))}

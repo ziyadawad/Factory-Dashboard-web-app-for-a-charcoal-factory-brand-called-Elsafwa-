@@ -1422,8 +1422,37 @@ export async function repMonth(rep: RepConfig, monthRaw: unknown): Promise<RepMo
   const today = erpToday();
   const month = typeof monthRaw === "string" && /^\d{4}-\d{2}$/.test(monthRaw) && monthRaw <= today.slice(0, 7) ? monthRaw : today.slice(0, 7);
   const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  const invoices = await withCancelStatus(await repInvoiceRows(rep, `${month}-01`, last < today ? last : today));
-  return { month, invoices, totals: totalsOfRows(invoices) };
+  const to = last < today ? last : today;
+  const [invoices, activity] = await Promise.all([withCancelStatus(await repInvoiceRows(rep, `${month}-01`, to)), dayActivity(rep, `${month}-01`, to)]);
+  return { month, invoices, totals: totalsOfRows(invoices), ...activity };
+}
+// 💵 / 💸 تحصيلاته وصرفه يوم بيوم (أيام من غير بيع كمان) + إجمالي الشهر. الفشل = من غيرهم - his collections and expenses
+// per day (days without a sale too) + the month's totals. A failure = without them
+async function dayActivity(rep: RepConfig, from: string, to: string): Promise<Pick<RepMonthInvoices, "activity" | "activityTotals">> {
+  try {
+    const { expensesBetween } = await import("./rep-expenses");
+    const [cols, exps] = await Promise.all([collectionStoreAvailable() ? listLiveCollections(rep.id, from, to) : Promise.resolve(null), expensesBetween(rep.id, from, to)]);
+    const activity: NonNullable<RepMonthInvoices["activity"]> = {};
+    const totals = { collections: { amount: 0, count: 0 }, expenses: { amount: 0, count: 0 } };
+    const add = (date: string, kind: "collections" | "expenses", amount: number) => {
+      if (amount <= 0) return;
+      const day = (activity[date] ??= {});
+      const x = (day[kind] ??= { amount: 0, count: 0 });
+      x.amount = money(x.amount + amount);
+      x.count += 1;
+      totals[kind].amount = money(totals[kind].amount + amount);
+      totals[kind].count += 1;
+    };
+    for (const c of cols ?? []) {
+      const row = collectionRow(c);
+      add(row.date, "collections", row.amount);
+    }
+    for (const e of exps) add(e.date, "expenses", e.amount);
+    return { activity, activityTotals: totals };
+  } catch (e) {
+    console.error("[rep] day activity failed:", e instanceof Error ? e.message : e);
+    return {};
+  }
 }
 
 // ✏️ طلب تعديل فاتورة متسجلة (التطبيق مش بيعدل ولا بيلغي فواتير متسجلة): تعليق على الفاتورة في ERPNext للحسابات
@@ -1792,7 +1821,8 @@ const afterOf = (c: RepCollection, discount: number) =>
 
 export function collectionReceipt(c: RepCollection, copy = false, discount = 0): RepReceipt {
   const rep = repById(c.repId);
-  const { date, time } = cairoParts(c.createdAt);
+  const { date: entered, time } = cairoParts(c.createdAt);
+  const date = c.movedDay ?? entered; // 📅 اتنقل = اليوم الجديد - moved = the new day
   const done = c.parts.filter((p) => p.state === "posted" && p.amount > 0);
   const paid = money(done.reduce((s, p) => s + p.amount, 0));
   const failed = c.parts.filter((p) => p.state === "failed" || p.state === "pending");
@@ -1984,7 +2014,8 @@ export async function liveCollections(cols: RepCollection[]): Promise<RepCollect
     let goneAny = false;
     const parts = c.parts.map((p) => {
       const st = p.state === "posted" && p.pe ? states.get(p.pe) : undefined;
-      if (!isGone(st)) return p;
+      // 📅 بيتنقل دلوقتي (إلغاء + amend): الدفعة القديمة اتلغت والجديدة جاية - being moved: the old PE is cancelled, the new one is coming
+      if (!isGone(st) || c.moving) return p;
       goneAny = true;
       return { ...p, amount: 0, gone: st as "cancelled" | "deleted" };
     });
@@ -2010,7 +2041,7 @@ async function collectionGone(c: RepCollection) {
     const { docStates, isGone } = await import("./erp-alive");
     const now = await getCollection(c.id);
     const pes = (now?.parts ?? []).filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string);
-    if (!now || now.status === "cancelled" || !pes.length) return;
+    if (!now || now.status === "cancelled" || now.moving || !pes.length) return; // 📅 بيتنقل = مش ملغي - being moved = not cancelled
     const states = await docStates("Payment Entry", pes);
     if (!pes.every((pe) => isGone(states.get(pe)))) return;
     if (!(await markCollectionCancelled(c.id, "اتلغت في ERPNext"))) return;
@@ -2045,7 +2076,8 @@ export async function listLiveCollections(repId: string | null, from: string, to
 
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
 export function collectionRow(c: RepCollection, peUrl?: (name: string) => string | null, edits?: EditRow[]): RepCollectionRow {
-  const { date, time } = cairoParts(c.createdAt);
+  const { date: entered, time } = cairoParts(c.createdAt);
+  const date = c.movedDay ?? entered; // 📅 اتنقل = اليوم الجديد - moved = the new day
   const parts = c.parts.map((p, index) => ({
     method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, index, target: p.target,
     ...(p.via ? { via: p.via } : {}), ...(p.reduced ? { reduced: p.reduced } : {}),

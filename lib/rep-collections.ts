@@ -7,7 +7,6 @@
 // retry looks the marker up first). A collection is always money received
 import { neon, NeonQueryFunction } from "@neondatabase/serverless";
 import { basketDatabaseUrl } from "./customer-store";
-import { cairoBounds } from "./cairo-day";
 
 export type CollectionMethod = "cash" | "vodafone" | "instapay";
 export interface CollectionPart {
@@ -50,6 +49,8 @@ export interface RepCollection {
   discountWanted: number; // 🏷️ خصم التسوية اللي المندوب طلبه مع التحصيل - the settlement discount the rep asked for with it
   createdAt: string; // ISO
   updatedAt: string; // ISO
+  movedDay?: string | null; // 📅 اليوم اللي اتنقل له (YYYY-MM-DD) - the day it was moved to
+  moving?: boolean; // 📅 بيتنقل دلوقتي - being moved right now
 }
 
 const SCHEMA = [
@@ -74,6 +75,10 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS rep_collections_customer ON rep_collections (customer)`,
   `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS discount_wanted numeric NOT NULL DEFAULT 0`,
   `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS area text NOT NULL DEFAULT ''`,
+  // 📅 اتنقل ليوم تاني (الأدمن: إلغاء + amend بتاريخ جديد)، فاضي = يوم التحصيل - moved to another day (admin), empty = its own day
+  `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS moved_day date`,
+  // 📅 بيتنقل دلوقتي: الدفعة القديمة ممكن تبان ملغية لثواني - being moved now: the old PE may look cancelled for seconds
+  `ALTER TABLE rep_collections ADD COLUMN IF NOT EXISTS moving_until timestamptz`,
 ];
 
 let client: NeonQueryFunction<false, false> | null = null;
@@ -97,6 +102,15 @@ async function db(): Promise<NeonQueryFunction<false, false> | null> {
 export const collectionStoreAvailable = () => basketDatabaseUrl() !== null;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+// عمود date بيرجع Date نص الليل بالتوقيت المحلي: من مكوّناته المحلية - a date column comes back as local midnight
+const dayOf = (v: unknown): string | null => {
+  if (!v) return null;
+  if (typeof v === "string") return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  return null;
+};
+// يوم التحصيل الفعلي في SQL (اتنقل = اليوم الجديد) - the collection's effective day in SQL (moved = the new day)
+const COL_DAY_SQL = `COALESCE(moved_day, (created_at AT TIME ZONE 'Africa/Cairo')::date)`;
 export const receiptNoOf = (id: number) => `COL-${String(id).padStart(5, "0")}`;
 const STATUSES: CollectionStatus[] = ["posting", "posted", "partial", "failed", "cancelled"];
 const toCollection = (r: Record<string, unknown>): RepCollection => ({
@@ -118,6 +132,8 @@ const toCollection = (r: Record<string, unknown>): RepCollection => ({
   discountWanted: r2(Number(r.discount_wanted ?? 0)),
   area: String(r.area ?? ""),
   createdAt: new Date(String(r.created_at)).toISOString(),
+  movedDay: dayOf(r.moved_day),
+  moving: !!r.moving_until && new Date(String(r.moving_until)).getTime() > Date.now(),
   updatedAt: new Date(String(r.updated_at ?? r.created_at)).toISOString(),
 });
 
@@ -178,16 +194,29 @@ export async function finishCollection(id: number, status: CollectionStatus, par
 export async function listCollections(repId: string | null, fromDay: string, toDay: string): Promise<RepCollection[] | null> {
   const sql = await db();
   if (!sql) return null;
-  const { start, end } = cairoBounds(fromDay, toDay);
+  // 📅 باليوم الفعلي (اللي اتنقل = يومه الجديد): نفس أيام القاهرة الكاملة - by the effective day (moved = its new day)
   const rows = (await sql.query(
     `SELECT * FROM rep_collections
      WHERE ($1::text IS NULL OR rep_id = $1)
-       AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
-     ORDER BY created_at DESC
+       AND ${COL_DAY_SQL} >= $2::date AND ${COL_DAY_SQL} <= $3::date
+     ORDER BY ${COL_DAY_SQL} DESC, created_at DESC
      LIMIT 2000`,
-    [repId, start, end]
+    [repId, fromDay, toDay]
   )) as Record<string, unknown>[];
   return rows.map(toCollection);
+}
+
+// 📅 تغيير التاريخ: علامة "بيتنقل" (دقيقتين) قبل الإلغاء، وبعد الـ amend الدفعات الجديدة واليوم الجديد - the date move: a
+// "moving" mark (two minutes) before the cancel; after the amend the new PEs and the new day
+export async function setCollectionMoving(id: number, on: boolean): Promise<void> {
+  const sql = await db();
+  if (!sql) return;
+  await sql.query(`UPDATE rep_collections SET moving_until = ${on ? "now() + interval '2 minutes'" : "NULL"} WHERE id = $1`, [id]);
+}
+export async function moveCollectionDay(id: number, parts: CollectionPart[], day: string): Promise<void> {
+  const sql = await db();
+  if (!sql) return;
+  await sql.query(`UPDATE rep_collections SET parts = $2::jsonb, moved_day = $3::date, moving_until = NULL, updated_at = now() WHERE id = $1`, [id, JSON.stringify(parts), day]);
 }
 
 // ✏️ بعد تعديل اتعمل (طريقة / مبلغ / خصم): الأجزاء والمبلغ والرصيد بعد - after a done edit: the parts, amount and balance after

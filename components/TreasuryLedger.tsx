@@ -17,6 +17,7 @@ import type { RepReceipt } from "@/lib/rep-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { downloadPdf, downloadPng, printNode } from "./DayReport";
 import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
+import { DateMoveButton, type MoveTargetInput } from "./DateMoveDialog";
 
 // تفاصيل المستند (الداشبورد بس — بتتحمل لما تتطلب) - document details (dashboard only — loaded on demand)
 const ActivityDetailsPanel = dynamic(() => import("./ActivityDetailsPanel"), { ssr: false });
@@ -70,6 +71,14 @@ const sum = (list: LedgerEntry[]) => Math.round(list.reduce((s, e) => s + e.amou
 const dm = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 const when = (e: LedgerEntry) => `${dm(e.date)} ${e.time ? formatTime12(e.time, true) : ""}`;
 // سحب الإدارة: مين عمله بدل "الخزينة الرئيسية" - a drawing: who did it instead of "the main treasury"
+// 📅 السطر ده ينفع يتنقل ليوم تاني؟ (بيع / تحصيل / صرف بس، مش تصحيح ولا توريد) - can this row move to another day?
+const moveTargetOf = (e: LedgerEntry): MoveTargetInput | null => {
+  if (e.correction) return null;
+  if (e.kind === "expense") return e.open && "expense" in e.open ? { kind: "expense", id: e.open.expense } : null;
+  if (e.kind !== "sale" && e.kind !== "collection") return null;
+  const doc = e.docs.find((x) => x.name === e.pe) ?? e.docs[0];
+  return doc && (doc.doctype === "Payment Entry" || doc.doctype === "Sales Invoice") ? { doctype: doc.doctype, name: doc.name } : null;
+};
 const partyOf = (e: LedgerEntry) => (e.kind === "settlement" ? `⬆️ للخزينة الرئيسية — ${e.by}` : e.party);
 
 type View = { type: TypeFilter; q: string; corrections: boolean };
@@ -465,6 +474,8 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { 
                             </td>
                             {!data.forRep && (
                               <td className="px-2 py-1.5">
+                                {/* 📅 تغيير التاريخ (الأدمن بس): بيع / تحصيل / صرف - a date move (admin only): sale / collection / expense */}
+                                {moveTargetOf(e) && <DateMoveButton target={moveTargetOf(e)!} compact className="float-end ms-1" />}
                                 {e.docs.map((x) =>
                                   x.url ? (
                                     <a key={x.name} href={x.url} target="_blank" rel="noreferrer" onClick={(ev) => ev.stopPropagation()} dir="ltr" className="block font-numbers text-[12px] text-sky-300 hover:underline">

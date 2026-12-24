@@ -76,6 +76,7 @@ export interface RepExpense {
   late: boolean; // 📅 متأخر: تاريخ الصرف قبل يوم التسجيل - backdated: before the entry day
   createdAt: string; // وقت التسجيل الحقيقي - the real entry time
   updatedAt: string;
+  moving?: boolean; // 📅 بيتنقل دلوقتي (الأدمن) - being moved right now (admin)
 }
 
 // ===== Neon =====
@@ -106,6 +107,8 @@ const SCHEMA = [
   // 📅 تاريخ الصرف (فاضي = يوم التسجيل في القاهرة) - the expense date (empty = the Cairo entry day)
   `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS expense_date date`,
   `CREATE INDEX IF NOT EXISTS rep_expenses_day ON rep_expenses ((COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)))`,
+  // 📅 بيتنقل دلوقتي (الأدمن: إلغاء + amend): القيد القديم ممكن يبان ملغي لثواني - being moved now: the old JE may look cancelled
+  `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS moving_until timestamptz`,
 ];
 // اليوم الفعلي للصرف في SQL - the expense's effective day in SQL
 const DAY_SQL = `COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)`;
@@ -170,6 +173,7 @@ function toExpense(r: Record<string, unknown>): RepExpense {
     error: r.error ? String(r.error) : null,
     fixes,
     seenAt: r.seen_at ? new Date(String(r.seen_at)).toISOString() : null,
+    moving: !!r.moving_until && new Date(String(r.moving_until)).getTime() > Date.now(),
     ...(() => {
       const createdAt = new Date(String(r.created_at)).toISOString();
       const entered = cairoDateOf(createdAt);
@@ -226,6 +230,23 @@ async function listBetween(repId: string | null, from: string, to: string): Prom
   return rows.map(toExpense);
 }
 
+// ===== 📅 تغيير التاريخ (الأدمن): علامة "بيتنقل" قبل الإلغاء، وبعد الـ amend القيد الجديد والتاريخ الجديد =====
+// The date move (admin): a "moving" mark before the cancel; after the amend the new JE and the new date
+export async function setExpenseMoving(id: number, on: boolean): Promise<void> {
+  await (await db()).query(`UPDATE ${TABLE} SET moving_until = ${on ? "now() + interval '2 minutes'" : "NULL"} WHERE id = $1`, [id]);
+}
+export async function moveExpenseDay(id: number, je: string, day: string): Promise<void> {
+  await (await db()).query(`UPDATE ${TABLE} SET je = $2, expense_date = $3::date, moving_until = NULL, updated_at = now() WHERE id = $1`, [id, je, day]);
+}
+export async function expenseById(id: number): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE id = $1`, [id])) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+export async function expenseByJe(je: string): Promise<RepExpense | null> {
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE je = $1 LIMIT 1`, [je])) as Record<string, unknown>[];
+  return rows[0] ? toExpense(rows[0]) : null;
+}
+
 // ===== 🔎 فحص ERPNext: القيد اتلغى = الصرف اتلغى (بيتشال من كل الأرقام + سطر في سجل العمليات) - the ERPNext check =====
 export async function liveExpenses(list: RepExpense[]): Promise<RepExpense[]> {
   const { docStates, isGone } = await import("./erp-alive");
@@ -234,7 +255,7 @@ export async function liveExpenses(list: RepExpense[]): Promise<RepExpense[]> {
   const states = jes.length ? await docStates("Journal Entry", jes) : new Map();
   const out: RepExpense[] = [];
   for (const e of open) {
-    if (e.status === "posted" && e.je && isGone(states.get(e.je))) {
+    if (e.status === "posted" && e.je && isGone(states.get(e.je)) && !e.moving) {
       void expenseGone(e);
       continue;
     }
@@ -574,6 +595,11 @@ export async function expensesSummary() {
 export async function expensesOfDay(repId: string, day: string): Promise<RepExpense[]> {
   if (!expenseStoreAvailable()) return [];
   return (await liveExpenses(await listBetween(repId, day, day))).filter(counts);
+}
+// 📋 المبيعات اليومية (لوحة المندوب): صرفه في فترة (المحسوب بس) - the rep panel's day list: his counted expenses in a period
+export async function expensesBetween(repId: string, from: string, to: string): Promise<RepExpense[]> {
+  if (!expenseStoreAvailable()) return [];
+  return (await liveExpenses(await listBetween(repId, from, to))).filter(counts);
 }
 export async function expensePhotoPath(id: number): Promise<string | null> {
   return (await getExpense(id))?.photo ?? null;

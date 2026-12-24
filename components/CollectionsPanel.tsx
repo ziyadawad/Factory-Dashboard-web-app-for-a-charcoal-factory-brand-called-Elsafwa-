@@ -17,6 +17,7 @@ import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
+import { DateMoveButton } from "./DateMoveDialog";
 
 type Range = "today" | "yesterday" | "week" | "month" | "day";
 export type CollectionsData = {
@@ -652,6 +653,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                               🗑️ حذف
                             </button>
                           )}
+                          {isAdmin && c.amount > 0 && c.status === "posted" && <DateMoveButton target={{ kind: "collection", id: c.id }} className="rounded-full" />}
                           {canMoney && c.amount > 0 && (
                             <button type="button" onClick={() => setEditing(c)} className="whitespace-nowrap rounded-full border border-brandOrange/60 bg-brandOrange/10 px-2.5 text-[13px] font-extrabold text-brandOrange hover:bg-brandOrange/20">
                               ✏️ تعديل

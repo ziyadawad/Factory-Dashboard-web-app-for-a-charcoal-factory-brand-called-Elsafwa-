@@ -40,6 +40,7 @@ const CATEGORY_OF: Record<string, OpCategory> = {
   order_cancel: "cancels",
   admin_cancel: "cancels",
   admin_delete: "cancels",
+  date_move: "edits",
   customer_delete: "cancels",
   login: "logins",
   login_fail: "logins",

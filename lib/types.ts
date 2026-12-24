@@ -574,6 +574,8 @@ export interface RepDay {
   discount?: number; // خصومات اليوم - the day's discounts
   customers: number;
   invoices: RepInvoice[];
+  collections?: { amount: number; count: number }; // 💵 تحصيلات اليوم (من غير بيع) - the day's collections (no sale)
+  expenses?: { amount: number; count: number }; // 💸 صرف اليوم - the day's expenses
 }
 
 export interface RepDetails {
@@ -585,7 +587,7 @@ export interface RepDetails {
   target: number;
   columns: string[];
   days: RepDay[]; // الأحدث فوق - newest first
-  total: { columns: number[]; packets: number; amount: number; customers: number; discount?: number };
+  total: { columns: number[]; packets: number; amount: number; customers: number; discount?: number; collections?: { amount: number; count: number }; expenses?: { amount: number; count: number } };
   debt: RepDebt | null; // null = طلب المديونية فشل - the debt request failed
   // أصناف /prices اللي مش مقاسات باكت (كرتونة الفحم المضغوط): عددها لوحدها، ومبلغ وعدد الفواتير اللي فيها هي بس
   // (مش داخلين في packets ولا columns ولا total، فأرقام الداشبورد زي ما هي)
