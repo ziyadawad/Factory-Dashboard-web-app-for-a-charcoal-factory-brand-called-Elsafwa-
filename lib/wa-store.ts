@@ -246,10 +246,18 @@ export async function ingest(body: unknown): Promise<IngestResult> {
   const b = body as Row;
   const rawGroups = Array.isArray(b.groups) ? b.groups.slice(0, 500) : Array.isArray(b.chats) ? b.chats.slice(0, 500) : [];
   const rawMessages = Array.isArray(b.messages) ? b.messages.slice(0, 1000) : [];
-  // 💓 نبضة فاضية {}: آخر مزامنة في الكاش بس، من غير Neon - an empty {} heartbeat: the last sync in the cache only, no Neon
-  if (!rawGroups.length && !rawMessages.length && sharedCache()) {
-    await touchSync(false);
-    return { groups: { received: 0, saved: 0 }, messages: { received: 0, saved: 0, rejected: 0 }, reasons: {} };
+  // 💓 نبضة فاضية {}: مع Runtime Cache = في الكاش بس؛ من غيره = في Neon مرة كل 50 دقيقة بالكتير (القراية متكيّشة)
+  // An empty {} heartbeat: with the Runtime Cache = the cache only; without it = Neon at most once every 50 min (the read is cached)
+  if (!rawGroups.length && !rawMessages.length) {
+    const empty = { groups: { received: 0, saved: 0 }, messages: { received: 0, saved: 0, rejected: 0 }, reasons: {} };
+    if (sharedCache()) {
+      await touchSync(false);
+      return empty;
+    }
+    const last = await lastSyncAt().catch(() => null);
+    if (last && Date.now() - Date.parse(last) < 50 * 60_000) return empty;
+    await touchSync(true);
+    return empty;
   }
 
   const groups = rawGroups.map(parseGroup).filter((g): g is NonNullable<ReturnType<typeof parseGroup>> => g !== null);

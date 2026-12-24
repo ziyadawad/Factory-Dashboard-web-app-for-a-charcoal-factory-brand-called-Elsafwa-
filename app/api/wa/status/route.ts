@@ -7,8 +7,7 @@ import { sectionOf } from "@/lib/wa-sections";
 
 export const dynamic = "force-dynamic";
 // مفيش كاش خالص - no cache at all
-export const fetchCache = "force-no-store";
-export const revalidate = 0;
+// 🐘 من غير fetchCache = "force-no-store": قراية Neon بتتكيّش (lib/neon-db) — force-dynamic بيفضل - so Neon reads can be cached; still force-dynamic
 
 // حالة الواتساب: عدد الجروبات / الرسايل / الملفات في Postgres، آخر رسالة وصلت، آخر مزامنة، وآخر طلب من الإيجنت
 // (اتبعت كام واتحفظ كام وليه اترفض). لكمبيوتر الـ IT (x-it-secret) أو للداشبورد بعد الدخول

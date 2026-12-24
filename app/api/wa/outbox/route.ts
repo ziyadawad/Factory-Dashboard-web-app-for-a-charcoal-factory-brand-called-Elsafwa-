@@ -4,8 +4,7 @@ import { agentAuthError, waErrorResponse } from "@/lib/wa-http";
 import { claimOutbox, reportOutbox } from "@/lib/wa-send";
 
 export const dynamic = "force-dynamic";
-export const fetchCache = "force-no-store";
-export const revalidate = 0;
+// 🐘 من غير fetchCache = "force-no-store": قراية Neon بتتكيّش (lib/neon-db) — force-dynamic بيفضل - so Neon reads can be cached; still force-dynamic
 
 // كمبيوتر الـ IT بس (x-it-secret): بيسأل كل 5 ثواني على الرسايل اللي مستنية (docs/whatsapp-agent.md)
 // The IT PC only (x-it-secret): polls every 5 s for pending messages (docs/whatsapp-agent.md)

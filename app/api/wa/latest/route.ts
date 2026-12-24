@@ -5,8 +5,7 @@ import { waErrorResponse } from "@/lib/wa-http";
 
 export const dynamic = "force-dynamic";
 // مفيش كاش خالص - no cache at all
-export const fetchCache = "force-no-store";
-export const revalidate = 0;
+// 🐘 من غير fetchCache = "force-no-store": قراية Neon بتتكيّش (lib/neon-db) — force-dynamic بيفضل - so Neon reads can be cached; still force-dynamic
 
 // سؤال صغير كل whatsapp.latestPollSeconds من أي صفحة (للداشبورد بعد الدخول بس): فيه رسايل جديدة من آخر مرة؟
 // ?since=<cursor اللي جه المرة اللي فاتت>. من غير since = الـ cursor بس (من غير تنبيه أول ما الصفحة تفتح)

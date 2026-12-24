@@ -5,8 +5,7 @@ import { waErrorResponse } from "@/lib/wa-http";
 
 export const dynamic = "force-dynamic";
 // مفيش كاش خالص - no cache at all
-export const fetchCache = "force-no-store";
-export const revalidate = 0;
+// 🐘 من غير fetchCache = "force-no-store": قراية Neon بتتكيّش (lib/neon-db) — force-dynamic بيفضل - so Neon reads can be cached; still force-dynamic
 
 // الرسايل الجديدة نفسها للـ spotlight (بيتنده بس لما /api/wa/latest يقول فيه جديد): ?since=ISO&groups=id1,id2
 // The new messages themselves for the spotlight (called only when /api/wa/latest reports something): ?since=ISO&groups=id1,id2

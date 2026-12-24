@@ -706,7 +706,9 @@ export const dashboardConfig = {
     retentionDays: { text: 90, media: 30 },
     gridRefreshSeconds: 30, // صفحة الجروبات بتسأل كل 30 ثانية (والصفحة ظاهرة بس) - the groups grid, only while visible
     chatRefreshSeconds: 10, // جوه الشات كل 10 ثواني (والشات مفتوح وظاهر بس) - inside a chat, only while open and visible
-    staleSyncMinutes: 5, // مفيش مزامنة من كمبيوتر الـ IT المدة دي = تحذير - no sync for this long = a warning
+    // 🐘 النبضة الفاضية بتتكتب في Neon مرة كل 50 دقيقة بالكتير (عشان Neon ينام) — الرسايل الجديدة بتحدّثها على طول
+    // The empty heartbeat reaches Neon at most every 50 min (so Neon can sleep) — new messages update it at once
+    staleSyncMinutes: 60, // مفيش مزامنة من كمبيوتر الـ IT المدة دي = تحذير - no sync for this long = a warning
     pageSize: 50, // كام رسالة في كل مرة (والأقدم بتتحمل وانت طالع لفوق) - messages per page (older ones load scrolling up)
     searchLimit: 100, // أكتر عدد نتايج للبحث - most search results
     maxUploadMB: 4, // أكبر ملف (حد Vercel 4.5 ميجا للطلب) - the largest file (Vercel allows 4.5 MB per request)

@@ -9,6 +9,7 @@
 // كل ده من غير ما الـ modules تتغير: نفس sql.query(text, params). NEON_CACHE=off يقفله. All without touching the modules; NEON_CACHE=off disables it
 import { neon as rawNeon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { getCache } from "@vercel/functions";
+import { revalidateTag, unstable_cache } from "next/cache";
 import { createHash } from "node:crypto";
 import { currentActor } from "./actor-context";
 
@@ -26,7 +27,12 @@ const TABLE = /\b(?:from|join|into|update|table|exists)\s+(?:only\s+)?"?([a-z_][
 // الكاش المشترك موجود فعلا؟ على Vercel من غير Runtime Cache الـ fallback بيبقى ذاكرة كل instance لوحده = مينفعش يتكيّش
 // Is the shared cache really there? On Vercel without the Runtime Cache the fallback is per-instance memory = no caching then
 export const sharedCache = () => !process.env.VERCEL || !!process.env.RUNTIME_CACHE_ENDPOINT;
-const off = () => process.env.NEON_CACHE === "off" || !sharedCache();
+// مفيش Runtime Cache؟ الـ Data Cache بتاع Next (unstable_cache + revalidateTag) — مشترك على Vercel، جوه الطلبات بس
+// No Runtime Cache? Next's Data Cache (unstable_cache + revalidateTag) — shared on Vercel, inside requests only
+const nextCache = () => !!process.env.VERCEL && !process.env.RUNTIME_CACHE_ENDPOINT;
+export const readCacheMode = () => (process.env.NEON_CACHE === "off" ? "off" : sharedCache() ? "runtime" : "next-data-cache");
+const off = () => process.env.NEON_CACHE === "off";
+const invariant = (e: unknown) => e instanceof Error && /Invariant|incrementalCache missing|static generation store missing/i.test(e.message);
 const tablesOf = (text: string) => Array.from(new Set(Array.from(text.matchAll(TABLE), (m) => m[1].toLowerCase()))).filter((t) => !["select", "set", "not", "lateral", "conflict"].includes(t));
 const tagOf = (db: string, table: string) => `neon:${db}:${table}`;
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 24);
@@ -97,7 +103,14 @@ async function flushQueue(db: string, direct: (text: string, params: unknown[]) 
     try {
       await direct(w.text, w.params);
       const tables = tablesOf(w.text);
-      if (tables.length) await getCache().expireTag(tables.map((t) => tagOf(db, t))).catch(() => undefined);
+      if (tables.length) {
+        if (nextCache())
+          for (const t of tables)
+            try {
+              revalidateTag(tagOf(db, t));
+            } catch {}
+        else await getCache().expireTag(tables.map((t) => tagOf(db, t))).catch(() => undefined);
+      }
       console.log(`[neon] replayed (${w.label})`);
     } catch (e) {
       const tries = w.tries + 1;
@@ -147,6 +160,7 @@ export function neon(url: string): Raw {
   const hit = async (text: string, params: unknown[] | undefined, opts: unknown) => {
     neonStats.db += 1;
     neonStats.lastDbAt = new Date().toISOString();
+    if (process.env.NEON_DEBUG === "1") console.log(`[neon] db: ${text.replace(/\s+/g, " ").slice(0, 70)}`);
     try {
       const out = await direct(text, params, opts);
       void flushQueue(db, (t, p) => direct(t, p, undefined)).catch(() => undefined);
@@ -163,6 +177,25 @@ export function neon(url: string): Raw {
     const cache = getCache();
     if (SCHEMA.test(text)) {
       const key = `neon:${db}:schema:${hash(text)}`;
+      if (nextCache() && !schemaDone.has(key)) {
+        try {
+          let ran = false;
+          await unstable_cache(
+            async () => {
+              ran = true;
+              await hit(text, params, opts);
+              return "1";
+            },
+            [key],
+            { revalidate: SCHEMA_TTL_S }
+          )();
+          schemaDone.add(key);
+          if (!ran) neonStats.schemaSkipped += 1;
+          return [];
+        } catch (e) {
+          if (!invariant(e)) throw e;
+        }
+      }
       if (schemaDone.has(key) || (await cache.get(key).catch(() => null))) {
         schemaDone.add(key);
         neonStats.schemaSkipped += 1;
@@ -182,11 +215,36 @@ export function neon(url: string): Raw {
         // حتى لو فشلت (ممكن تكون اتنفذت) - even on failure (it may have run)
         const now = Date.now();
         for (const t of tables) recentWrite.set(t, now);
-        if (tables.length) await cache.expireTag(tables.map((t) => tagOf(db, t))).catch(() => undefined);
+        if (tables.length) {
+          if (nextCache())
+            for (const t of tables)
+              try {
+                revalidateTag(tagOf(db, t));
+              } catch {}
+          else await cache.expireTag(tables.map((t) => tagOf(db, t))).catch(() => undefined);
+        }
       }
     }
     if (FRESH.test(text) || !tables.length || tables.some((t) => Date.now() - (recentWrite.get(t) ?? 0) < 10_000)) return hit(text, params, opts);
     const key = `neon:${db}:q:${hash(`${text}\u0000${encode(params ?? [])}`)}`;
+    if (nextCache()) {
+      let ran = false;
+      try {
+        const body = await unstable_cache(
+          async () => {
+            ran = true;
+            return encode(await hit(text, params, opts));
+          },
+          [key],
+          { tags: tables.map((t) => tagOf(db, t)), revalidate: READ_TTL_S }
+        )();
+        if (!ran) neonStats.cached += 1;
+        return decode(body);
+      } catch (e) {
+        if (!invariant(e)) throw e;
+        return hit(text, params, opts);
+      }
+    }
     const cached = await cache.get(key).catch(() => null);
     if (typeof cached === "string") {
       neonStats.cached += 1;

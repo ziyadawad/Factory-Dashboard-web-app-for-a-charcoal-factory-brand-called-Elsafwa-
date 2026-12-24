@@ -7,8 +7,7 @@ import { WaGroupsResponse } from "@/lib/types";
 export const dynamic = "force-dynamic";
 // مفيش كاش خالص: لا Next ولا CDN ولا المتصفح، فالصفحة والإيجنت شايفين نفس الـ Postgres دايما
 // No cache at all (Next, CDN or browser): the page and the agent always see the same Postgres
-export const fetchCache = "force-no-store";
-export const revalidate = 0;
+// 🐘 من غير fetchCache = "force-no-store": قراية Neon بتتكيّش (lib/neon-db) — force-dynamic بيفضل - so Neon reads can be cached; still force-dynamic
 
 // الجروبات (للداشبورد بعد الدخول بس). seen = "groupId~ISO,groupId~ISO" آخر زيارة لكل جروب من المتصفح
 // The groups (dashboard login only). seen = each group's last visit, from the browser
