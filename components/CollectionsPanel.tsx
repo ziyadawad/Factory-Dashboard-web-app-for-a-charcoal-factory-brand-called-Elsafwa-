@@ -20,6 +20,7 @@ import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
 import { DateMoveButton } from "./DateMoveDialog";
+import { ReceiptPrintButton } from "./ReceiptPrint";
 
 type Range = "today" | "yesterday" | "week" | "month" | "day";
 export type CollectionsData = {
@@ -615,6 +616,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                       <td className="rounded-s-xl px-2 py-2 font-numbers text-gray-300">
                         <span className="block whitespace-nowrap">{formatTime12(c.time, true)}</span>
                         <span dir="ltr" className="block text-[12px] text-gray-500">{c.receiptNo}</span>
+                        <ReceiptPrintButton url={`/api/sales/collections?receipt=${c.id}`} label="🖨️" className="mt-1 rounded-md border border-cardBorder px-1.5 text-[13px] text-gray-300 hover:text-white" />
                       </td>
                       <td className="px-2 py-2">
                         <span className="font-bold text-white">{toEnglishDigits(c.customerName)}</span>

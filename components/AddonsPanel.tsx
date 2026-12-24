@@ -185,6 +185,23 @@ function EditRow({ e, onDone }: { e: EditLogRow; onDone: () => void }) {
           {t(e.before.remaining).toLocaleString("en-US")} ← <b className="text-white">{t((e.after ?? e.before).remaining).toLocaleString("en-US")}</b>
         </p>
       )}
+      {e.details?.amend && (
+        // ✏️ تعديل / 🔗 دمج: الأصناف والدفعات قبل ← بعد - an edit / merge: items and payments before → after
+        <div className="grid gap-1 sm:grid-cols-2 font-numbers text-[13px] text-gray-300">
+          {(["before", "after"] as const).map((k) => (
+            <span key={k} className="rounded-lg border border-cardBorder bg-background/40 px-2 py-1">
+              <b className="text-gray-400">{k === "before" ? "قبل" : "بعد"}: </b>
+              {e.details.amend![k].map((l) => `${toEnglishDigits(l.name)} ${l.qty}×${l.rate}`).join(" · ")}
+            </span>
+          ))}
+          {e.details.amend.payments.length > 0 && (
+            <span className="sm:col-span-2">
+              💳 {e.details.amend.payments.map((p) => `${p.pe}: ${p.before.toLocaleString("en-US")} ← ${p.after.toLocaleString("en-US")}`).join(" · ")}
+              {e.details.amend.credit > 0 && <b className="text-statusGreen"> · رصيد للعميل {e.details.amend.credit.toLocaleString("en-US")}</b>}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex items-center gap-3">
         {seen ? (
           <span className="text-[14px] text-gray-400">

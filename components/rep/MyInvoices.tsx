@@ -16,6 +16,7 @@ import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
 import { InvoiceEditPanel, type EditSender } from "../InvoicePayments";
+import { AmendDialog } from "../InvoiceAmend";
 import type { InvoicePayments } from "@/lib/invoice-payments";
 import { connectForPrint, needsBluefy, printErrorText, PrintBusyError, printReceipt } from "@/lib/rep-print";
 
@@ -86,12 +87,14 @@ function PrintNoteLine({ k }: { k: string }) {
 
 // ✏️ تعديل فاتورتي (من غير موافقة، لحد editDays بعد تاريخها) - editing my invoice (no approval, up to editDays after its date)
 const repSender: EditSender = (body) => repFetch("/api/rep/invoice-edits", { json: body, timeoutMs: 45_000 });
+const repAmend = (body: Record<string, unknown>) => repFetch<Record<string, unknown>>("/api/rep/invoice-amend", { json: body, timeoutMs: 60_000 });
 
 // 💳 طريقة الدفع + ✏️ التعديل لما الفاتورة تتفتح - how it was paid + editing, when the invoice is opened
 function MyPayments({ name, onEdited, onAddItems, onEditable }: { name: string; onEdited: () => void; onAddItems?: () => void; onEditable?: (ok: boolean) => void }) {
   const [data, setData] = useState<InvoicePayments | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [amend, setAmend] = useState(false);
   useEffect(() => {
     let live = true;
     repFetch<InvoicePayments>(`/api/rep/invoice-payments?name=${encodeURIComponent(name)}`)
@@ -116,6 +119,7 @@ function MyPayments({ name, onEdited, onAddItems, onEditable }: { name: string; 
           rep
           compact
           onAddItems={onAddItems}
+          onAmend={() => setAmend(true)}
           onChanged={() => {
             setTick((t) => t + 1);
             onEdited();
@@ -123,6 +127,18 @@ function MyPayments({ name, onEdited, onAddItems, onEditable }: { name: string; 
         />
       ) : (
         <p className="text-[13px] text-gray-500">{error ?? "جاري التحميل…"}</p>
+      )}
+      {amend && data && (
+        <AmendDialog
+          invoice={name}
+          send={repAmend}
+          merge={data.returns.length > 0}
+          onClose={() => setAmend(false)}
+          onDone={() => {
+            setTick((t) => t + 1);
+            onEdited();
+          }}
+        />
       )}
     </div>
   );

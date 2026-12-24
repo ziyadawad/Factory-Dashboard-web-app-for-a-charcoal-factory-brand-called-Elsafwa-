@@ -20,6 +20,7 @@ import type { RepExpenseRow } from "@/lib/rep-expenses";
 const live = (e: Pick<RepExpenseRow, "status">) => e.status === "posted" || e.status === "pending";
 import { downloadPdf, downloadPng } from "./DayReport";
 import { DateMoveButton } from "./DateMoveDialog";
+import { ReceiptPrintButton } from "./ReceiptPrint";
 
 type Range = "today" | "yesterday" | "week" | "month" | "day";
 type ExpensesData = {
@@ -385,6 +386,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
                       <td className="rounded-s-xl px-2 py-2 font-numbers text-gray-300">
                         <span className="block whitespace-nowrap">{formatTime12(e.time, true)}</span>
                         <span dir="ltr" className="block text-[12px] text-gray-500">{e.receiptNo}</span>
+                        <ReceiptPrintButton url={`/api/sales/expenses?receipt=${e.id}`} label="🖨️" className="mt-1 rounded-md border border-cardBorder px-1.5 text-[13px] text-gray-300 hover:text-white" />
                       </td>
                       <td className="px-2 py-2">
                         <span className="font-bold text-white">{e.typeLabel}</span>

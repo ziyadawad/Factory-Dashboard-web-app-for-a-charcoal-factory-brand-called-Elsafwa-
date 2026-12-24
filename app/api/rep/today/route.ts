@@ -14,6 +14,8 @@ export async function GET(request: NextRequest) {
     // 🔄 الدفعات المستنية بتتعاد في الخلفية مع تحديث التطبيق (مرة في الدقيقة بالكتير، واحدة ورا التانية)
     // pending payments are retried in the background with the app's refresh (at most once a minute, one after another)
     waitUntil(import("@/lib/pending-payments").then((m) => m.retryPendingPayments()).catch((e) => console.error("[pending-pay] background:", e instanceof Error ? e.message : e)));
+    // 🗑️ اللي اتلغى / اتمسح في ERPNext بيتقفل في الأبلكيشن (كل 5 دقايق بالكتير) - gone in ERPNext = closed in the app (5 min at most)
+    waitUntil(import("@/lib/invoice-delete").then((m) => m.syncGoneInvoices()).catch((e) => console.error("[delete-sync] background:", e instanceof Error ? e.message : e)));
     return repJson(await repToday(rep));
   } catch (e) {
     return repErrorResponse(e, "today");

@@ -169,14 +169,19 @@ function Corrections({ invoice }: { invoice: string }) {
 // بتطبع ولا بتفتح البلوتوث لوحدها)، وزرار «🖨️ طباعة» تحت لو عايز
 // The receipt: "print" = prints over Bluetooth by itself (when a printer is connected); "details" = on screen only (never
 // prints or opens Bluetooth by itself), with an optional «🖨️ طباعة» at the bottom
-export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details = false, invoice = null }: {
+export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details = false, invoice = null, browserPrint = false }: {
   receipt: RepReceipt;
   autoPrint: boolean;
   onClose: () => void;
   onSettings: () => void;
   details?: boolean;
   invoice?: string | null; // للتفاصيل: سجل التعديلات - for details: the corrections history
+  browserPrint?: boolean; // الداشبورد: 58/80 مم + طباعة من المتصفح (وبلوتوث لو متوصلة) - the dashboard: 58/80mm + browser print
 }) {
+  const [paper, setPaper] = useState<PaperWidth | null>(null);
+  useEffect(() => {
+    if (browserPrint) setPaper(loadPaper());
+  }, [browserPrint]);
   const [preview, setPreview] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -191,7 +196,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
   useEffect(() => {
     let stopped = false;
     setPreview(null);
-    receiptPreview(receipt)
+    (paper ? receiptPreview(receipt, paper) : receiptPreview(receipt))
       .then((url) => !stopped && setPreview(url))
       .catch((e) => {
         console.error("[print] preview:", e);
@@ -200,7 +205,16 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
     return () => {
       stopped = true;
     };
-  }, [receipt]);
+  }, [receipt, paper]);
+  // 🖨️ طباعة من المتصفح: صورة الإيصال بعرض الورق - browser print: the receipt image at the paper width
+  const printInBrowser = () => {
+    if (!preview) return;
+    const mm = paper ?? 80;
+    const w = window.open("", "_blank", "width=420,height=700");
+    if (!w) return setError("المتصفح منع النافذة — اسمح بالـ popups");
+    w.document.write(`<!doctype html><html><head><title>${receipt.name}</title><style>@page{size:${mm}mm auto;margin:0}html,body{margin:0}img{width:${mm}mm;display:block}</style></head><body><img src="${preview}" onload="setTimeout(function(){window.print();window.close()},100)"></body></html>`);
+    w.document.close();
+  };
 
   const print = useCallback(async () => {
     if (busyRef.current) return; // ضغطة تانية وهي بتطبع = بتتجاهل - a second tap while printing is ignored
@@ -210,7 +224,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
     setNoPrinter(false);
     setStatus("بيطبع…");
     try {
-      const st = await printReceipt(receipt);
+      const st = await printReceipt(receipt, paper ?? undefined);
       setStatus(`✓ اتطبعت · ${st.seconds} ث · ${st.bytes.toLocaleString("en-US")} بايت`);
     } catch (e) {
       if (e instanceof PrintBusyError) return;
@@ -221,7 +235,7 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
       busyRef.current = false;
       setBusy(false);
     }
-  }, [receipt]);
+  }, [receipt, paper]);
 
   useEffect(() => {
     if (details || !autoPrint || autoPrinted.current || !loadPrinter() || needsBluefy()) return;
@@ -308,7 +322,32 @@ export function ReceiptSheet({ receipt, autoPrint, onClose, onSettings, details 
             <Bluetooth size={22} /> وصّل الطابعة واطبع
           </button>
         )}
-        {details ? (
+        {browserPrint ? (
+          // 🖥️ الداشبورد: عرض الورق + المتصفح + بلوتوث (Chrome) - the dashboard: paper width + browser + Bluetooth (Chrome)
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              {([58, 80] as PaperWidth[]).map((p) => (
+                <button key={p} type="button" onClick={() => (setPaper(p), savePaper(p))} className={`${btn} border ${paper === p ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-200"}`}>
+                  {p} مم
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={!preview} onClick={printInBrowser} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white disabled:opacity-50`}>
+                🖨️ طباعة من المتصفح
+              </button>
+              {bluetoothSupported() ? (
+                <button type="button" disabled={busy} onClick={printFromDetails} className={`${btn} bg-brandBlue text-white`}>
+                  {busy ? "بيطبع…" : "🔵 طابعة بلوتوث"}
+                </button>
+              ) : (
+                <button type="button" onClick={onClose} className={`${btn} bg-statusGreen/90 text-black`}>
+                  قفل
+                </button>
+              )}
+            </div>
+          </div>
+        ) : details ? (
           // 📄 التفاصيل: الطباعة اختيارية من هنا - the details: printing is optional from here
           <div className="grid grid-cols-2 gap-2">
             {bluefy ? (

@@ -11,7 +11,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpPost } from "./erp";
 
 // col_* = 💵 تعديلات التحصيل (invoice = رقم الإيصال COL-xxxxx) - collection edits (invoice = the receipt number)
-export type EditKind = "discount" | "return" | "method" | "to_credit" | "to_paid" | "col_method" | "col_amount" | "col_discount";
+export type EditKind = "discount" | "return" | "method" | "to_credit" | "to_paid" | "col_method" | "col_amount" | "col_discount" | "amend" | "merge";
 export type EditTotals = { total: number; discount: number; paid: number; remaining: number };
 export interface EditDoc {
   doctype: string;
@@ -26,6 +26,16 @@ export interface EditDetails {
   to?: string;
   unallocated?: number; // خصم زاد عن الباقي = رصيد للعميل - discount beyond the remaining = a customer credit
   request?: Record<string, unknown>; // الطلب نفسه (للإعادة) - the request itself (for a retry)
+  // ✏️ تعديل / 🔗 دمج: قبل ← بعد (الأصناف، الدفعات) - an edit / merge: before → after (items, payments)
+  amend?: {
+    before: { code: string; name: string; qty: number; rate: number }[];
+    after: { code: string; name: string; qty: number; rate: number }[];
+    payments: { pe: string; before: number; after: number }[];
+    credit: number;
+    extra: { method: string; amount: number; account: string | null } | null;
+    merged: { returns: string[]; addons: string[] };
+    date: { old: string; new: string };
+  };
 }
 export interface InvoiceEdit {
   id: number;
@@ -61,6 +71,8 @@ export const KIND_TEXT: Record<EditKind, string> = {
   col_method: "💵 تحصيل — طريقة الدفع",
   col_amount: "💵 تحصيل — تعديل المبلغ",
   col_discount: "🏷️ خصم تسوية",
+  amend: "✏️ تعديل الفاتورة",
+  merge: "🔗 دمج في فاتورة واحدة",
 };
 
 // اسم الجدول (الاختبارات بس بتغيّره عشان متلمسش الجدول الحقيقي) - the table name (only tests change it, to keep off the real one)

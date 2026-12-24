@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { decideCancelRequest, getCancelRequest, listCancelRequests } from "@/lib/cancel-requests";
-import { erpDocUrl, erpGet } from "@/lib/erp";
+import { erpDocUrl } from "@/lib/erp";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,10 @@ export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {
+    // 🔄 اللي اتلغت / اتمسحت في ERPNext بتتقفل الأول (كل 5 دقايق بالكتير) - those gone in ERPNext are closed first (every 5 min at most)
+    const { syncGoneInvoices } = await import("@/lib/invoice-delete");
+    const closed = await Promise.race([syncGoneInvoices(), new Promise<number>((r) => setTimeout(() => r(0), 8_000))]).catch(() => 0);
+    void closed;
     const list = await listCancelRequests();
     if (list === null) return NextResponse.json({ available: false, requests: [] }, { headers: NO_STORE });
     let erpUrl: (name: string) => string | null = () => null;
@@ -46,15 +50,13 @@ async function postHandler(request: NextRequest) {
     if (!req) return NextResponse.json({ error: "الطلب ده مش موجود" }, { status: 404, headers: NO_STORE });
     if (req.status !== "pending") return NextResponse.json({ error: "الطلب ده اتقرر فيه خلاص", request: req }, { status: 409, headers: NO_STORE });
     if (body.action === "approve") {
-      // لازم تكون اتلغت فعلا في ERPNext - it must really be cancelled in ERPNext
-      const res = await erpGet<{ message?: { docstatus?: number } }>("/api/method/frappe.client.get_value", {
-        doctype: "Sales Invoice",
-        filters: req.invoice,
-        fieldname: "docstatus",
-      });
-      if (Number(res.message?.docstatus) !== 2) {
+      // لازم تكون اتلغت فعلا في ERPNext — أو اتمسحت (مش موجودة = اتشالت) - it must be cancelled in ERPNext — or deleted (not found = gone)
+      const { docStates, isGone } = await import("@/lib/erp-alive");
+      const state = (await docStates("Sales Invoice", [req.invoice], { fresh: true })).get(req.invoice);
+      if (state === "unknown") return NextResponse.json({ error: "ERPNext مش بيرد — جرّب تاني بعد شوية" }, { status: 502, headers: NO_STORE });
+      if (!isGone(state)) {
         return NextResponse.json(
-          { error: "الفاتورة لسه متلغتش في ERPNext — الغيها هناك الأول (افتح في ERPNext) وبعدين اضغط اتلغت", notCancelled: true },
+          { error: "الفاتورة لسه موجودة في ERPNext — اضغط «🗑️ الغيها من الداشبورد» (بيلغي الدفعات الأول وبعدين الفاتورة)", notCancelled: true },
           { status: 409, headers: NO_STORE }
         );
       }

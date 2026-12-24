@@ -15,6 +15,10 @@ import type { EditPlan } from "@/lib/invoice-edits";
 import type { EditTotals } from "@/lib/invoice-edit-store";
 import { useCanMoney } from "@/lib/share-context";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
+import { AmendDialog, dashboardAmend, DeleteDialog } from "./InvoiceAmend";
+import { DateMoveButton } from "./DateMoveDialog";
+import { ReceiptPrintButton } from "./ReceiptPrint";
+import { cairoToday } from "@/lib/cairo-day";
 
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const day = (d: string) => (d ? `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}` : "");
@@ -539,7 +543,10 @@ function ToPaidForm({ data, send, onClose, onDone }: { data: Data; send: EditSen
 }
 
 // ===== لوحة التعديل (نفس الحاجة في الداشبورد والتطبيق) - the edit panel (same in dashboard and app) =====
-export function InvoiceEditPanel({ data, send, rep, compact, onChanged, onAddItems }: { data: Data; send?: EditSender; rep?: boolean; compact?: boolean; onChanged: () => void; onAddItems?: () => void }) {
+// onAmend = ✏️ تعديل الفاتورة (فاتورة واحدة) هو الطريق العادي؛ مرتجع / إضافة بيفضلوا لمرتجع حقيقي في يوم بعد يوم الفاتورة
+// onAmend = the invoice edit (one invoice) is the normal path; return / add-on stay for a real return on a later day
+export function InvoiceEditPanel({ data, send, rep, compact, onChanged, onAddItems, onAmend }: { data: Data; send?: EditSender; rep?: boolean; compact?: boolean; onChanged: () => void; onAddItems?: () => void; onAmend?: () => void }) {
+  const laterDay = !onAmend || cairoToday() > data.date;
   const [open, setOpen] = useState<null | { kind: "change"; line: PayLine } | { kind: "discount" | "return" | "paid" }>(null);
   const can = !!send && data.editable.ok;
   const done = () => {
@@ -556,7 +563,12 @@ export function InvoiceEditPanel({ data, send, rep, compact, onChanged, onAddIte
         onDiscount={can ? () => setOpen({ kind: "discount" }) : undefined}
         onToPaid={can && data.targets.length ? () => setOpen({ kind: "paid" }) : undefined}
       />
-      {can && (
+      {can && onAmend && (
+        <button type="button" onClick={onAmend} className="h-12 rounded-xl border border-brandOrange bg-brandOrange/15 px-3 font-extrabold text-brandOrange">
+          {data.returns.length ? "🔗 دمج في فاتورة واحدة" : "✏️ تعديل الفاتورة (أصناف · كميات · خصم · دفع)"}
+        </button>
+      )}
+      {can && laterDay && (
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setOpen({ kind: "return" })} className="h-11 flex-1 rounded-xl border border-statusRed/50 px-3 font-bold text-statusRed">
             ↩️ مرتجع (أصناف رجعت)
@@ -578,6 +590,37 @@ export function InvoiceEditPanel({ data, send, rep, compact, onChanged, onAddIte
   );
 }
 
+// ===== 🛠️ تحكم الداشبورد في أي فاتورة: تعديل · تاريخ · دمج · طباعة · حذف - dashboard control on any invoice =====
+function DashboardInvoiceTools({ invoice, data, onChanged }: { invoice: string; data: Data; onChanged: () => void }) {
+  const [open, setOpen] = useState<"amend" | "merge" | "delete" | null>(null);
+  const btn = "h-11 rounded-xl border px-3 font-bold text-[15px] flex items-center justify-center gap-1";
+  const mergeable = data.returns.length > 0;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
+        {mergeable ? (
+          <button type="button" onClick={() => setOpen("merge")} className={`${btn} border-brandOrange bg-brandOrange/15 text-brandOrange`}>
+            🔗 دمج في فاتورة واحدة
+          </button>
+        ) : (
+          <button type="button" onClick={() => setOpen("amend")} className={`${btn} border-brandOrange bg-brandOrange/15 text-brandOrange`}>
+            ✏️ تعديل
+          </button>
+        )}
+        <DateMoveButton target={{ kind: "invoice", name: invoice }} className={`${btn} border-cardBorder bg-background/60 text-gray-100`} />
+        <ReceiptPrintButton url={`/api/sales/receipt?name=${encodeURIComponent(invoice)}`} className={`${btn} border-cardBorder bg-background/60 text-gray-100 disabled:opacity-50`} />
+        <button type="button" onClick={() => setOpen("delete")} className={`${btn} border-statusRed/60 text-statusRed hover:bg-statusRed/10`}>
+          🗑️ حذف
+        </button>
+      </div>
+      {(open === "amend" || open === "merge") && (
+        <AmendDialog invoice={invoice} send={dashboardAmend} merge={open === "merge"} canDate canRate onClose={() => setOpen(null)} onDone={onChanged} />
+      )}
+      {open === "delete" && <DeleteDialog invoice={invoice} onClose={() => setOpen(null)} onDone={onChanged} />}
+    </div>
+  );
+}
+
 // ===== الصندوق في تفاصيل الفاتورة (الداشبورد) - the box in the invoice details (dashboard) =====
 export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
   const canMoney = useCanMoney();
@@ -589,7 +632,10 @@ export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
         <p className="text-gray-500">{error ? `مش قادر أجيب طريقة الدفع — ${error.message}` : "جاري التحميل..."}</p>
       ) : (
         // لينك المشاركة: عرض بس - share links: view only
-        <InvoiceEditPanel data={data} send={canMoney ? dashboardSender : undefined} onChanged={() => mutate()} />
+        <>
+          {canMoney && <DashboardInvoiceTools invoice={invoice} data={data} onChanged={() => mutate()} />}
+          <InvoiceEditPanel data={data} send={canMoney ? dashboardSender : undefined} onChanged={() => mutate()} />
+        </>
       )}
     </div>
   );

@@ -944,7 +944,8 @@ export async function erpGetRaw<T = Record<string, unknown>>(doctype: string, na
   const body = await erpAttempt<{ message: T }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) }, undefined, true);
   return body.message;
 }
-export async function erpAmendMoved(doctype: string, doc: Record<string, unknown>): Promise<{ name: string; docstatus: number }> {
+// translate = الأصناف بأكواد الأبلكيشن وبتتترجم لأكواد ERPNext (تعديل الفاتورة) - translate = app item codes, mapped to ERPNext's (an invoice edit)
+export async function erpAmendMoved(doctype: string, doc: Record<string, unknown>, translate = false): Promise<{ name: string; docstatus: number }> {
   if (!MOVE_DOCTYPES.has(doctype)) throw new ErpWriteBlocked(`🔒 تغيير تاريخ ${doctype} مش مسموح`);
   const from = String(doc.amended_from ?? "");
   if (!/^[A-Za-z0-9-]{3,60}$/.test(from)) throw new ErpWriteBlocked("🔒 amend من غير المستند الأصلي");
@@ -955,7 +956,7 @@ export async function erpAmendMoved(doctype: string, doc: Record<string, unknown
   const key = `${doctype}/${from}`;
   amendChecked.set(key, json);
   try {
-    const out = await erpAttempt<{ data: { name: string; docstatus: number } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: json }, undefined, true);
+    const out = await erpAttempt<{ data: { name: string; docstatus: number } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: json }, undefined, !translate);
     return out.data;
   } catch (error) {
     throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));

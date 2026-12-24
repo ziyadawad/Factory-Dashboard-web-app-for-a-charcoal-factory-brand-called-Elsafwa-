@@ -1,13 +1,14 @@
 "use client";
 
-// 🗑️ طلبات إلغاء فواتير المناديب (صفحة مبيعات المناديب). الداشبورد عمره ما بيلغي فاتورة: "افتح في ERPNext" والإلغاء
-// هناك بالإيد، وبعدين "✅ اتلغت" (السيرفر بيتأكد إن docstatus = 2 الأول) أو "❌ رفض"
-// Rep invoice cancel requests (the reps sales page). The dashboard never cancels: "افتح في ERPNext" and cancel there
-// by hand, then "✅ اتلغت" (the server first checks docstatus = 2) or "❌ رفض"
+// 🗑️ طلبات إلغاء فواتير المناديب (صفحة مبيعات المناديب). "🗑️ الغيها من الداشبورد" = حذف بيمشي ورا ERPNext (اتلغت /
+// اتمسحت = بتتشال على طول، موجودة = معاينة وإلغاء بالترتيب). "✅ اتلغت" (السيرفر بيتأكد إنها اتلغت / اتمسحت) أو "❌ رفض"
+// Rep invoice cancel requests. "🗑️ الغيها من الداشبورد" = a delete that follows ERPNext (gone = removed at once, still
+// there = preview + cancel in order). "✅ اتلغت" (the server checks it is cancelled / deleted) or "❌ رفض"
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import type { CancelRequest } from "@/lib/cancel-requests";
+import { DeleteDialog } from "./InvoiceAmend";
 
 export type CancelRequestRow = CancelRequest & { erpUrl: string | null };
 export type CancelRequestsData = { available: boolean; requests: CancelRequestRow[] };
@@ -40,6 +41,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmReject, setConfirmReject] = useState(false);
+  const [del, setDel] = useState(false);
   const decide = async (action: "approve" | "reject") => {
     setBusy(action);
     setError(null);
@@ -98,7 +100,10 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         {r.reason || <span className="text-gray-500">مكتبش سبب</span>}
       </p>
       {pending && (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button type="button" disabled={busy !== null} onClick={() => setDel(true)} className="h-12 rounded-xl bg-statusRed text-white text-[16px] font-extrabold disabled:opacity-50" title="بيسأل ERPNext: لو اتلغت / اتمسحت بتتشال على طول، لو لسه موجودة بيلغيها (الدفعات الأول)">
+            🗑️ الغيها من الداشبورد
+          </button>
           {r.erpUrl ? (
             <a href={r.erpUrl} target="_blank" rel="noopener noreferrer" className="h-12 rounded-xl border border-brandBlue/60 bg-brandBlue/10 text-sky-300 text-[16px] font-extrabold flex items-center justify-center hover:bg-brandBlue/20">
               افتح في ERPNext ↗
@@ -126,6 +131,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         </div>
       )}
       {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
+      {del && <DeleteDialog invoice={r.invoice} onClose={() => setDel(false)} onDone={onDone} />}
     </li>
   );
 }
@@ -168,7 +174,7 @@ export default function CancelRequestsPanel({ data, repId, repName, onClose, onC
           </button>
         </div>
         <p className="px-5 pt-3 text-[14px] text-gray-400">
-          الداشبورد مش بيلغي حاجة: افتح الفاتورة في ERPNext والغيها هناك، وبعدين اضغط &quot;✅ اتلغت&quot; (بنتأكد إنها اتلغت فعلا).
+          &quot;🗑️ الغيها من الداشبورد&quot; بيسأل ERPNext الأول: لو اتلغت أو اتمسحت هناك بتتشال على طول، لو لسه موجودة بيوريك الأثر ويلغيها (الدفعات الأول وبعدين الفاتورة). &quot;✅ اتلغت&quot; = اتلغت في ERPNext بالإيد.
         </p>
         <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
           {data && !data.available && <p className="text-center text-statusAmber text-lg py-6">قاعدة البيانات مش متوصلة (DATABASE_URL)</p>}

@@ -142,7 +142,7 @@ async function existingItems(codes: string[]): Promise<Set<string> | null> {
 
 const pricesCache = cached<Map<string, { rate: number; uom: string }>>(CACHE_MS);
 // يوزر الداشبورد مش بيقرا Item Price (403)، فالأسعار بيوزر المبيعات - the dashboard user can't read Item Price: sales user
-async function prices(codes: string[], fresh = false, date = erpToday()): Promise<Map<string, { rate: number; uom: string }>> {
+export async function prices(codes: string[], fresh = false, date = erpToday()): Promise<Map<string, { rate: number; uom: string }>> {
   const load = async () => {
     const rows = await listAs<{ item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null }>({
       doctype: "Item Price",
@@ -166,7 +166,7 @@ async function prices(codes: string[], fresh = false, date = erpToday()): Promis
   return fresh ? load() : pricesCache(codes.join("|"), load);
 }
 
-async function vanStock(warehouse: string, codes: string[]): Promise<Map<string, number>> {
+export async function vanStock(warehouse: string, codes: string[]): Promise<Map<string, number>> {
   const rows = await list<{ item_code: string; actual_qty: number }>({
     doctype: "Bin",
     filters: [["warehouse", "=", warehouse], ["item_code", "in", codes]],
