@@ -5,7 +5,7 @@
 // share links, website order requests — and login attempts. It only records and never blocks (a failed insert lets the
 // action go on). Append-only: rows are never edited or deleted (admin deletes / cancels are themselves new rows)
 import { NextRequest } from "next/server";
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { clientIp } from "./login-limit";
 import { shareScopeOf } from "./share";
@@ -16,7 +16,8 @@ import { erpDocUrl } from "./erp";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OP_LABELS } from "./ops-labels";
 import { cairoBounds } from "./cairo-day";
-import { runAsActor } from "./actor-context";
+import { runAsActor, type Actor } from "./actor-context";
+import { NEON_DOWN_NOTICE, queueWrite, softWrite } from "./neon-db";
 export { OP_LABELS };
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device";
@@ -134,12 +135,9 @@ export function redact(value: unknown, depth = 0): unknown {
 export async function logOperation(op: OpInput): Promise<void> {
   try {
     const work = (async () => {
-      const sql = await opsDb();
-      if (!sql) return;
-      await sql.query(
-        `INSERT INTO ${OPS_TABLE} (actor, actor_kind, source, action, status, http, method, path, summary, amount, qty, invoice, docs, before, after, request, target, flags, ip)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, $18::text[], $19)`,
-        [
+      const text = `INSERT INTO ${OPS_TABLE} (actor, actor_kind, source, action, status, http, method, path, summary, amount, qty, invoice, docs, before, after, request, target, flags, ip)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, $18::text[], $19)`;
+      const params = [
           clip(op.actor, 80) || "?",
           op.actorKind,
           op.source,
@@ -159,8 +157,15 @@ export async function logOperation(op: OpInput): Promise<void> {
           op.target ? JSON.stringify(op.target) : null,
           op.flags ?? [],
           clip(op.ip, 64),
-        ]
-      );
+        ];
+      // 🧯 Neon واقف: السطر بيستنى في الطابور (مبيضيعش) - Neon down: the row waits in the queue (never lost)
+      const sql = await opsDb().catch(async (e) => {
+        const url = basketDatabaseUrl();
+        if (url) await queueWrite(url, text, params, `ops_log ${op.action}`);
+        else throw e;
+        return null;
+      });
+      if (sql) await softWrite(sql, text, params, `ops_log ${op.action}`);
     })();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, 2500)))]).finally(() => clearTimeout(timer));
@@ -345,7 +350,17 @@ export function logged<C>(handler: (request: NextRequest, context: C) => Promise
     // 👤 كل مستند ERPNext جديد في الطلب ده بيتختم باللي عمله - every new ERPNext document in this request is stamped with who did it
     const who = whoOf(request, path, body);
     try {
-      response = await runAsActor({ user: who.actor, kind: who.actorKind }, () => handler(request, context));
+      const ctx: Actor = { user: who.actor, kind: who.actorKind };
+      response = await runAsActor(ctx, () => handler(request, context));
+      // 🧯 Neon واقف والعملية اتعملت في ERPNext: الرد بيقول كده - Neon down and the operation was done in ERPNext: the reply says so
+      if (ctx.neonQueued && (response.headers.get("content-type") ?? "").includes("json")) {
+        const data = obj(await response.clone().json().catch(() => null));
+        if (data) {
+          const headers = new Headers(response.headers);
+          headers.delete("content-length");
+          response = new Response(JSON.stringify({ ...data, neonNotice: NEON_DOWN_NOTICE }), { status: response.status, headers });
+        }
+      }
     } catch (error) {
       if (!isPreview(body)) await record(request, path, method, body, null, 500);
       throw error;
@@ -370,6 +385,9 @@ async function record(request: NextRequest, path: string, method: string, body: 
   const action = actionOf(path, method, body);
   const edit = obj(res?.edit) ?? obj(res?.change) ?? obj(res?.settlement);
   const failed = http >= 400 || res?.ok === false || (edit && (edit.status === "failed" || edit.status === "rejected"));
+  // 🐘 قراية الميزان اللي نجحت مش بتتسجل في Neon (الطرحة نفسها بتتسجل لما الأوبريتر يخرّجها) — الفاشلة بس
+  // A successful scale reading isn't written to Neon (the exit itself is logged when the operator posts it) — only failures
+  if (action === "scale" && !failed) return;
   const amount = num(edit?.amount) ?? num(body?.amount) ?? num(body?.discount) ?? num(res?.total) ?? num(body?.total) ?? null;
   const invoice = (typeof body?.invoice === "string" && body.invoice) || (typeof body?.name === "string" && /^ACC-SINV-/.test(body.name) && body.name) || (typeof edit?.invoice === "string" && edit.invoice) || null;
   await logOperation({

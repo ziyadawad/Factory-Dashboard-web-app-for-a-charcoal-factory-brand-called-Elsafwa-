@@ -469,7 +469,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
   // appears without closing and reopening
   useEffect(() => {
     const bump = () => document.visibilityState === "visible" && setTick((t) => t + 1);
-    const id = window.setInterval(bump, 30_000);
+    const id = window.setInterval(bump, 60_000);
     document.addEventListener("visibilitychange", bump);
     return () => {
       window.clearInterval(id);

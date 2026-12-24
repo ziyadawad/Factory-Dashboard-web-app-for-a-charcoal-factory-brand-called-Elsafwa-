@@ -125,6 +125,13 @@ async function loadPending(rep: string): Promise<PendingList> {
   return json as PendingList;
 }
 const dmOf = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+// 📅 يوم القاهرة + n يوم (YYYY-MM-DD) - Cairo's date + n days
+const cairoDay = (n: number) => {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 // 🧯 «السبب (الكود)» من رد الـ API - "reason (code)" from an API reply
 const errText = (json: { error?: string; code?: string }, status: number) => `${json.error ?? `HTTP ${status}`}${json.code ? ` (${json.code})` : ` (HTTP_${status})`}`;
 function ExpensesDown({ repId, list, error, reload, onDone }: { repId: string; list: PendingList | null | undefined; error?: string | null; reload: () => void; onDone: () => void }) {
@@ -229,11 +236,14 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
   const [amount, setAmount] = useState<string | null>(null); // null = مجموع المتعلّم - null = the checked sum
   const value = amount === null ? checkedSum : Number(amount);
   const [note, setNote] = useState("");
+  // 📅 تاريخ التوريد (posting_date في ERPNext): النهارده افتراضي، ومش قبل آخر يوم بيتورّد - the deposit date: today by default, never before the latest day deposited
+  const [date, setDate] = useState(() => cairoDay(0));
+  const [otherDay, setOtherDay] = useState(false);
   const [key] = useState(newKey); // نفس المفتاح لحد ما الشيت يتقفل: الضغطتين = نفس التحويلات - same key until closed: two clicks = the same transfers
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ settlements: Settlement[]; failed: { day: string; error: string }[] } | null>(null);
+  const [done, setDone] = useState<{ settlements: Settlement[]; failed: { day: string; error: string }[]; neonNotice?: string } | null>(null);
   // المبلغ أقل من المجموع: الأقدم بيتقفل الأول والأخير بياخد الباقي - less than the sum: the oldest close first, the last takes the rest
   const plan = (() => {
     let left = Math.round(value * 100) / 100;
@@ -247,6 +257,8 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
     return out;
   })();
   const over = value > checkedSum + 0.009;
+  const lastDay = plan.length ? plan[plan.length - 1].date : null;
+  const dateTooEarly = !!lastDay && date < lastDay;
   const toggle = (date: string) => {
     setUnchecked((u) => {
       const n = new Set(u);
@@ -257,15 +269,15 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
     setAmount(null);
   };
   const go = async () => {
-    if (lock.current || !(value > 0) || over || !plan.length) return;
+    if (lock.current || !(value > 0) || over || !plan.length || dateTooEarly) return;
     lock.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "days", rep: repId, days: plan, note, key }) });
+      const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "days", rep: repId, days: plan, note, key, date }) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(errText(json, res.status));
-      setDone({ settlements: json.settlements ?? [], failed: json.failed ?? [] });
+      setDone({ settlements: json.settlements ?? [], failed: json.failed ?? [], neonNotice: json.neonNotice });
       void mutate(daysKey(repId));
       void mutate(DAYS_ALL);
       onDone();
@@ -287,6 +299,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
         </div>
         {done ? (
           <div className="flex flex-col gap-3">
+            {done.neonNotice && <p className="rounded-lg bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">⚠️ {done.neonNotice}</p>}
             {done.settlements.map((x) => (
               <p key={x.key} className="text-[18px] font-extrabold text-statusGreen">
                 ✅ {x.forDay ? dayLabel(x.forDay) : ""}: <span className="font-numbers">{money(x.amount ?? x.requested)}</span> ج.م{" "}
@@ -352,11 +365,38 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
                     ⚠ أقل من المجموع: {plan.map((p) => `${dayLabel(p.date)} ${money(p.amount)}`).join(" · ")} — الباقي يفضل مفتوح
                   </p>
                 )}
-                <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} placeholder="ملاحظة (اختياري)" className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
+                <div className="flex flex-col gap-2">
+                  <span className="text-[15px] font-bold text-gray-300">📅 تاريخ التوريد</span>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { label: "النهارده", d: cairoDay(0) },
+                      { label: "امبارح", d: cairoDay(-1) },
+                      { label: "أول امبارح", d: cairoDay(-2) },
+                    ].map((o) => (
+                      <button
+                        key={o.label}
+                        type="button"
+                        disabled={!!lastDay && o.d < lastDay}
+                        onClick={() => (setDate(o.d), setOtherDay(false))}
+                        className={`rounded-xl border px-3 py-2 text-[15px] font-bold disabled:opacity-35 ${!otherDay && date === o.d ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/60 text-gray-300"}`}
+                      >
+                        {o.label} <span className="font-numbers text-[13px] text-gray-400">{o.d.slice(8, 10)}/{o.d.slice(5, 7)}</span>
+                      </button>
+                    ))}
+                    <button type="button" onClick={() => setOtherDay(true)} className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${otherDay ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/60 text-gray-300"}`}>
+                      يوم تاني
+                    </button>
+                    {otherDay && (
+                      <input type="date" value={date} min={lastDay ?? undefined} max={cairoDay(0)} onChange={(e) => e.target.value && setDate(e.target.value)} dir="ltr" aria-label="تاريخ التوريد" className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 font-numbers text-[15px] text-white outline-none focus:border-brandOrange" />
+                    )}
+                  </div>
+                  {dateTooEarly && <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[14px] font-bold text-statusRed">⚠ تاريخ التوريد مينفعش يبقى قبل {dayLabel(lastDay!)} (آخر يوم بيتورّد)</p>}
+                </div>
+                <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} placeholder="ملاحظة (اختياري) — بتتكتب في ملاحظة التحويل" className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
                 <p className="text-[13px] text-gray-500">بيتعمل Payment Entry (Internal Transfer) واحد لكل يوم: «توريد نقدية يوم …» من خزنة المندوب للخزينة الرئيسية، فكل يوم يتقفل لوحده</p>
                 {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
-                <button type="button" disabled={busy || !(value > 0) || over || !plan.length} onClick={go} className="rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
-                  {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${plan.length} ${plan.length === 1 ? "يوم" : "أيام"})`}
+                <button type="button" disabled={busy || !(value > 0) || over || !plan.length || dateTooEarly} onClick={go} className="rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
+                  {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${plan.length} ${plan.length === 1 ? "يوم" : "أيام"}) بتاريخ ${dayLabel(date)}`}
                 </button>
               </>
             )}

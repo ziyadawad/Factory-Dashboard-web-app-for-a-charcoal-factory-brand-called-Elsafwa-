@@ -5,7 +5,7 @@
 // method, the Payment Entry name, receipt number, time). Keyed by the phone's uuid: a retry never makes two. Each payment
 // part has its own state: posted = a Payment Entry was made, failed = not recorded, pending = ERPNext didn't answer (a
 // retry looks the marker up first). A collection is always money received
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 
 export type CollectionMethod = "cash" | "vodafone" | "instapay";

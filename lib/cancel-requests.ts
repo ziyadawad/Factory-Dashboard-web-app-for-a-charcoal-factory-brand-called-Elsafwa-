@@ -4,7 +4,7 @@
 // Rep invoice cancel requests: stored in our own database (Neon) only — nothing is written to ERPNext (no cancel,
 // comment or ToDo). Accounts cancel the invoice in ERPNext themselves, then mark the request approved from the
 // dashboard (after checking docstatus = 2) or rejected. One request per invoice.
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 
 export type CancelStatus = "pending" | "approved" | "rejected";

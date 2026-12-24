@@ -6,7 +6,7 @@
 // like credit (no fake payment). Here (Neon) the pending transfer is kept: the rep reports what arrived (+ a photo) →
 // "submitted_by_rep"; the dashboard ✅ = a NEW Payment Entry against the invoice (reps' ERPNext user), ❌ = back to the rep
 // with the reason. One row per invoice. received = confirmed so far (when below expected the rest stays pending).
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { isNeonError, neon, NeonQueryFunction, queueWrite } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 
 // void = الفاتورة اتلغت / اتمسحت في ERPNext (مفيش دفعة تتعمل عليها) - void = the invoice was cancelled / deleted in ERPNext
@@ -124,13 +124,22 @@ export const transferLeft = (t: Pick<RepTransfer, "expected" | "received" | "sta
 
 // تحويل جديد للفاتورة (لو موجود بيرجع زي ما هو: الإعادة مش بتكرر) - a new transfer (an existing one is returned as is)
 export async function addTransfer(t: { invoice: string; repId: string; repName: string; van: string; customer: string; expected: number; expectedMethod?: string | null; notes?: string }): Promise<RepTransfer | null> {
-  const sql = await db();
-  if (!sql) return null;
-  const rows = (await sql.query(
-    `INSERT INTO rep_transfers (invoice, rep_id, rep_name, van, customer, expected, expected_method, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (invoice) DO NOTHING RETURNING *`,
-    [t.invoice, t.repId, t.repName, t.van, t.customer, r2(t.expected), t.expectedMethod ?? null, t.notes ?? ""]
-  )) as Record<string, unknown>[];
+  const text = `INSERT INTO rep_transfers (invoice, rep_id, rep_name, van, customer, expected, expected_method, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (invoice) DO NOTHING RETURNING *`;
+  const params = [t.invoice, t.repId, t.repName, t.van, t.customer, r2(t.expected), t.expectedMethod ?? null, t.notes ?? ""];
+  let rows: Record<string, unknown>[];
+  try {
+    const sql = await db();
+    if (!sql) return null;
+    rows = (await sql.query(text, params)) as Record<string, unknown>[];
+  } catch (e) {
+    // 🧯 Neon واقف: الفاتورة في ERPNext، والتحويل المستني بيستنى في الطابور - Neon down: the invoice is in ERPNext; the pending transfer is queued
+    const url = basketDatabaseUrl();
+    if (!url || !isNeonError(e)) throw e;
+    await queueWrite(url, text, params, `transfer ${t.invoice}`);
+    const now = new Date().toISOString();
+    return toTransfer({ id: 0, invoice: t.invoice, rep_id: t.repId, rep_name: t.repName, van: t.van, customer: t.customer, expected: r2(t.expected), expected_method: t.expectedMethod ?? null, notes: t.notes ?? "", status: "pending", payments: [], received: 0, created_at: now, updated_at: now });
+  }
   if (rows[0]) return toTransfer(rows[0]);
   return transferByInvoice(t.invoice);
 }

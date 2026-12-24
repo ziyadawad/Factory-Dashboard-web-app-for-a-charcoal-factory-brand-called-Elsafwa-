@@ -4,7 +4,7 @@
 // "Add to an invoice": a saved invoice is never edited or cancelled, so an add-on = a NEW small Sales Invoice for the same
 // customer linked to the original (remarks "إضافة على فاتورة <original>" + this Neon row). This row is also the
 // dashboard's «✏️ التعديلات» log: seen_at = «تم الاطلاع». No approval is needed for the add
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { isNeonError, neon, NeonQueryFunction, queueWrite } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 
 export interface InvoiceAddon {
@@ -88,14 +88,20 @@ const toAddon = (r: Record<string, unknown>): InvoiceAddon => ({
 
 // بيتسجل مرة واحدة لكل فاتورة إضافة (الإعادة مش بتعمل صف تاني) - recorded once per add-on invoice (a retry adds no row)
 export async function recordAddon(a: Omit<InvoiceAddon, "id" | "createdAt" | "seenAt" | "seenBy">): Promise<void> {
-  const sql = await db();
-  if (!sql) return;
-  await sql.query(
-    `INSERT INTO rep_invoice_addons (addon, original, rep_id, rep_name, van, customer, customer_name, items, packets, amount)
+  const text = `INSERT INTO rep_invoice_addons (addon, original, rep_id, rep_name, van, customer, customer_name, items, packets, amount)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
-     ON CONFLICT (addon) DO NOTHING`,
-    [a.addon, a.original, a.repId, a.repName, a.van, a.customer, a.customerName, JSON.stringify(a.items), r2(a.packets), r2(a.amount)]
-  );
+     ON CONFLICT (addon) DO NOTHING`;
+  const params = [a.addon, a.original, a.repId, a.repName, a.van, a.customer, a.customerName, JSON.stringify(a.items), r2(a.packets), r2(a.amount)];
+  try {
+    const sql = await db();
+    if (!sql) return;
+    await sql.query(text, params);
+  } catch (e) {
+    // 🧯 Neon واقف: الفاتورة اتعملت في ERPNext، والصف بيستنى في الطابور - Neon down: the invoice exists in ERPNext; the row is queued
+    const url = basketDatabaseUrl();
+    if (!url || !isNeonError(e)) throw e;
+    await queueWrite(url, text, params, `addon ${a.addon}`);
+  }
 }
 
 // آخر الإضافات (الأحدث الأول): اللي لسه متشافتش كلها + آخر اللي اتشافت - the latest: every unseen one + the latest seen

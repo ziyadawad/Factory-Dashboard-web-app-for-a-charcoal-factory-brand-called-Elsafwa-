@@ -7,7 +7,7 @@
 // gets the new numbers. Checks first: same month (or an explicit OK), no other linked document, the customer's balance
 // unchanged, and the rep's box never negative on any day after the move. Any failed check = nothing is done and the reason
 // shows. The preview only reads
-import { neon } from "@neondatabase/serverless";
+import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpAdminCancel, erpAmendMoved, erpDocUrl, erpGetRaw, erpPost, erpToday } from "./erp";
 import { markGone } from "./erp-alive";

@@ -79,7 +79,8 @@ export function WalletInboxSheet({ wallet, label, initialDate, initialRep, onClo
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
       const done = (json.done ?? []).length;
       const failed = (json.failed ?? []) as { pe: string; error: string }[];
-      setMsg(failed.length ? { ok: false, text: `✅ ${done} اتأكدوا — ⚠ ${failed.length} لأ: ${failed.map((f) => `${f.pe}: ${f.error}`).join(" · ")}` } : { ok: true, text: `✅ ${done} اتأكدوا واتحولوا لـ ${label}` });
+      const neonNote = json.neonNotice ? ` · ⚠️ ${json.neonNotice}` : "";
+      setMsg(failed.length ? { ok: false, text: `✅ ${done} اتأكدوا — ⚠ ${failed.length} لأ: ${failed.map((f) => `${f.pe}: ${f.error}`).join(" · ")}${neonNote}` } : { ok: true, text: `✅ ${done} اتأكدوا واتحولوا لـ ${label}${neonNote}` });
       await mutate();
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "حصلت مشكلة" });

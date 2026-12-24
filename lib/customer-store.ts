@@ -2,7 +2,7 @@
 // مشتركة لكل اللي فاتحين الداشبورد. من غير imports بـ @/ عشان تتجرب لوحدها
 // The customers basket and the "reviewed" flag per route: in our Postgres (DATABASE_URL, the WhatsApp database),
 // not in ERPNext. Shared by every viewer. No "@/" imports so it can be tested alone
-import { neon } from "@neondatabase/serverless";
+import { neon } from "./neon-db";
 import type { BasketState } from "./customer-basket";
 
 export type Query = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;

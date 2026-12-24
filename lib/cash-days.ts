@@ -68,7 +68,7 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     // Neon واقف؟ الأيام بتتحسب برضه من ERPNext (اللينكات بالملاحظة / الترتيب) - Neon down? the days still come from ERPNext
     settlementDays(rep.id).catch((e) => {
       const f = failureOf(e);
-      warning = { error: `لينكات التوريد بالأيام مش متاحة (${f.error}) — التوريدات اتوزعت على أقدم يوم مفتوح`, code: f.code };
+      warning = { error: `لينكات التوريد في Neon مش متاحة (${f.error}) — الأيام من ملاحظة التوريد في ERPNext («توريد نقدية يوم …»)`, code: f.code };
       return new Map<string, string>();
     }),
   ]);

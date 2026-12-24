@@ -110,7 +110,7 @@ function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, strin
 export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: string; onClose: () => void; onChanged: () => void }) {
   const [source, setSource] = useState<string | null>(null);
   const url = `/api/sales/van-loads?rep=${encodeURIComponent(repId)}${source ? `&source=${encodeURIComponent(source)}` : ""}`;
-  const sheet = usePolling<Sheet>(url, jsonFetcher, 30_000, true, { revalidateOnFocus: true, keepPreviousData: true });
+  const sheet = usePolling<Sheet>(url, jsonFetcher, 60_000, true, { revalidateOnFocus: true, keepPreviousData: true });
   const data = sheet.data;
   const [kind, setKind] = useState<VanLoadKind>("load");
   const [qty, setQty] = useState<Record<string, number>>({});

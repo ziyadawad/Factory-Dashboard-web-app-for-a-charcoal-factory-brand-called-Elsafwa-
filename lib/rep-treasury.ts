@@ -7,7 +7,7 @@
 // Internal Transfer from the rep's box to the main treasury). Everything logged in Neon (rep_treasury_settlements): the
 // request, who confirmed, the Payment Entry, the amounts. The only ERPNext write: a NEW "Internal Transfer" Payment Entry
 // (erpInternalTransfer), its key in reference_no so a double click / a retry never makes two. Never cancels / edits / deletes
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { isNeonError, neon, NeonQueryFunction, queueWrite, softWrite } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpInternalTransfer, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
@@ -254,21 +254,32 @@ export async function postTransfer(p: { key: string; from: string; to: string; m
 
 // تنفيذ صف مقفول (approving): التحويل وبعدين approved. لو ERPNext مردش: الصف يفضل approving والمحاولة الجاية بتدوّر بالمفتاح
 // Run a locked (approving) row: the transfer, then approved. If ERPNext didn't answer: it stays approving and the next try looks the key up
-async function execute(row: Settlement, amount: number, by: string, remarks: string, mode: string): Promise<Settlement> {
+// 🔑 مفتاح ERPNext من مفتاح الشاشة (مش رقم صف Neon): الإعادة بتلاقي نفس التحويل، Neon شغال أو لأ
+// The ERPNext key comes from the sheet's key (not a Neon row id): a retry finds the same transfer, Neon up or not
+const erpSettleKey = (key: string) => `settle-${key}`;
+async function execute(row: Settlement, amount: number, by: string, remarks: string, mode: string, date?: string): Promise<Settlement> {
   const sql = await db();
-  const key = `settle-${String(row.id).padStart(6, "0")}`;
   try {
-    const pe = await postTransfer({ key, from: row.fromAccount, to: row.toAccount, mode, amount, remarks });
-    const rows = (await sql.query(
-      `UPDATE rep_treasury_settlements SET status = 'approved', amount = $2, pe = $3, decided_by = $4, decided_at = now(), error = NULL, locked_until = NULL WHERE id = $1 RETURNING *`,
-      [row.id, amount, pe, by]
-    )) as Record<string, unknown>[];
-    return toSettlement(rows[0]);
+    // صف قديم قبل المفتاح الجديد (settle-<رقم الصف>) - a row from before the new key (settle-<row id>)
+    const pe = (await peByKey(`settle-${String(row.id).padStart(6, "0")}`)) ?? (await postTransfer({ key: erpSettleKey(row.key), from: row.fromAccount, to: row.toAccount, mode, amount, remarks, date }));
+    // التحويل اتعمل: لو Neon وقع دلوقتي التحديث بيستنى في الطابور، والتوريد ناجح - the transfer exists: if Neon fails now the update is queued and the deposit still succeeds
+    const done = { ...row, status: "approved" as const, amount, pe, decidedBy: by, decidedAt: new Date().toISOString(), error: null };
+    try {
+      const rows = (await sql.query(
+        `UPDATE rep_treasury_settlements SET status = 'approved', amount = $2, pe = $3, decided_by = $4, decided_at = now(), error = NULL, locked_until = NULL WHERE id = $1 RETURNING *`,
+        [row.id, amount, pe, by]
+      )) as Record<string, unknown>[];
+      return rows[0] ? toSettlement(rows[0]) : done;
+    } catch (e) {
+      if (!isNeonError(e)) throw e;
+      await softWrite(sql, `UPDATE rep_treasury_settlements SET status = 'approved', amount = $2, pe = $3, decided_by = $4, decided_at = now(), error = NULL, locked_until = NULL WHERE key = $1`, [row.key, amount, pe, by], `settlement ${row.key}`);
+      return done;
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
     // مفيش رد: يفضل مقفول (approving) عشان محدش يعمله تاني لحد ما يتشاف - no answer: stays locked until looked up
-    await sql.query(`UPDATE rep_treasury_settlements SET status = $2, error = $3, locked_until = NULL WHERE id = $1`, [row.id, unknown ? "approving" : row.kind === "request" ? "pending" : "failed", message.slice(0, 500)]);
+    await sql.query(`UPDATE rep_treasury_settlements SET status = $2, error = $3, locked_until = NULL WHERE id = $1`, [row.id, unknown ? "approving" : row.kind === "request" ? "pending" : "failed", message.slice(0, 500)]).catch(() => undefined);
     throw new RepError(unknown ? "ERPNext مردش — اضغط تأكيد تاني (مش هيتعمل مرتين)" : `التحويل ما اتعملش: ${message}`, unknown ? 503 : 502);
   }
 }
@@ -474,25 +485,45 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
   };
 }
 
+// «توريد نقدية يوم <YYYY-MM-DD> - <المندوب> - [<اليوزر>]» + الملاحظة: اليوم في الملاحظة نفسها، فـ ERPNext لوحده بيكفي يعرف التوريد تبع أنهي يوم
+// The day is in the remark itself, so ERPNext alone tells which day a deposit closes (Neon is only a cache)
 const settleRemarks = (repName: string, by = "", note = "", day: string | null = null) =>
-  day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` (${by})` : ""}${note ? ` — ${note}` : ""}`;
+  day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
 // day: 📅 التوريد ده لليوم النقدي ده (من شاشة التوريد) - this deposit is for this cash day (from the deposit sheet)
-export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown }, by: string): Promise<Settlement> {
+// 📅 تاريخ التوريد (posting_date): من شاشة التوريد، مش قبل اليوم اللي بيتورّد ولا بعد النهارده - the deposit date: not before the day, not after today
+function depositDate(raw: unknown, day: string | null): string | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw new RepError("📅 تاريخ التوريد غلط");
+  if (raw > cairoDate()) throw new RepError("📅 تاريخ التوريد مينفعش يبقى بعد النهارده");
+  if (day && raw < day) throw new RepError(`📅 تاريخ التوريد مينفعش يبقى قبل يوم ${day} اللي بيتورّد`);
+  return raw;
+}
+export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown }, by: string): Promise<Settlement> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
   if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.key) ? body.key : null;
   if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
-  const sql = await db();
-  const again = await byKey(key);
+  const day0 = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
+  const date = depositDate(body.date, day0);
+  // 🧯 Neon واقف؟ التوريد بيتعمل في ERPNext على طول (المفتاح بيمنع التكرار) - Neon down? the deposit goes straight to ERPNext (the key prevents duplicates)
+  let sql: Awaited<ReturnType<typeof db>> | null = null;
+  let again: Settlement | null = null;
+  try {
+    sql = await db();
+    again = await byKey(key);
+  } catch (e) {
+    if (!isNeonError(e)) throw e;
+    return erpOnlySettlement(rep, key, body, by, day0, date);
+  }
   if (again) {
     if (again.status === "approved" || again.status === "failed") return again;
     // approving من محاولة مردتش: نكمّلها (بتدوّر بالمفتاح الأول)، بس لو محدش شغال عليها دلوقتي
     // approving from an unanswered try: finish it (looks the key up first), only when nobody is posting it right now
     const claimed = (await sql.query(`UPDATE rep_treasury_settlements SET locked_until = now() + interval '60 seconds' WHERE id = $1 AND status = 'approving' AND (locked_until IS NULL OR locked_until < now()) RETURNING *`, [again.id])) as Record<string, unknown>[];
     if (!claimed[0]) return (await byKey(key))!;
-    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName, by, "", again.forDay), rep.modeOfPayment || app.modeOfPayment);
+    return execute(toSettlement(claimed[0]), again.requested, by, settleRemarks(again.repName, by, "", again.forDay), rep.modeOfPayment || app.modeOfPayment, date);
   }
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
@@ -502,19 +533,52 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
   const day = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
   if (day && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
-  const rows = (await sql.query(
-    `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by, locked_until, for_day)
-     VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '60 seconds', $10) ON CONFLICT (key) DO NOTHING RETURNING *`,
-    [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by, day]
-  )) as Record<string, unknown>[];
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await sql.query(
+      `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, balance_at_request, note, created_by, locked_until, for_day)
+       VALUES ($1, 'direct', 'approving', $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '60 seconds', $10) ON CONFLICT (key) DO NOTHING RETURNING *`,
+      [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by, day]
+    )) as Record<string, unknown>[];
+  } catch (e) {
+    if (!isNeonError(e)) throw e;
+    return erpOnlySettlement(rep, key, body, by, day0, date);
+  }
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
-  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day), rep.modeOfPayment || app.modeOfPayment);
+  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day), rep.modeOfPayment || app.modeOfPayment, date);
+}
+
+// 🧯 التوريد من غير Neon: التحويل في ERPNext (بنفس المفتاح، فمفيش تكرار)، والصف بتاع Neon بيستنى في الطابور
+// A deposit without Neon: the transfer in ERPNext (same key, so no duplicate); the Neon row waits in the queue
+async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: unknown; note?: unknown }, by: string, day: string | null, date: string | undefined): Promise<Settlement> {
+  const { main, reps } = await treasuryAccounts();
+  const mine = reps.find((r) => r.repId === rep.id)!;
+  if (!mine.account || !main.account) throw new RepError(mine.problem ?? "الخزينة الرئيسية مش متظبطة");
+  const amount = cleanAmount(body.amount);
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
+  if (day && (day > cairoDate() || day < ((app as { treasuryStart?: string }).treasuryStart ?? "2026-12-07"))) throw new RepError("اليوم غلط");
+  const found = await peByKey(erpSettleKey(key));
+  const balance = found ? null : (await accountBalances([mine.account])).get(mine.account) ?? 0;
+  if (balance !== null && amount > balance + 0.009) throw new RepError(`الخزنة فيها ${balance.toLocaleString("en-US")} بس`);
+  const pe = found ?? (await postTransfer({ key: erpSettleKey(key), from: mine.account, to: main.account, mode: rep.modeOfPayment || app.modeOfPayment, amount, remarks: settleRemarks(rep.name, by, note, day), date }));
+  const url = basketDatabaseUrl();
+  if (url)
+    await queueWrite(
+      url,
+      `INSERT INTO rep_treasury_settlements (key, kind, status, rep_id, rep_name, from_account, to_account, requested, amount, balance_at_request, note, created_by, decided_by, decided_at, pe, for_day)
+       VALUES ($1, 'direct', 'approved', $2, $3, $4, $5, $6, $6, $7, $8, $9, $9, now(), $10, $11)
+       ON CONFLICT (key) DO UPDATE SET status = 'approved', amount = EXCLUDED.amount, pe = EXCLUDED.pe, decided_by = EXCLUDED.decided_by, decided_at = now(), error = NULL, locked_until = NULL`,
+      [key, rep.id, rep.name, mine.account, main.account, amount, balance, note, by, pe, day],
+      `settlement ${key}`
+    );
+  const now = new Date().toISOString();
+  return { id: 0, key, kind: "direct", status: "approved", repId: rep.id, repName: rep.name, fromAccount: mine.account, toAccount: main.account, requested: amount, balanceAtRequest: balance, amount, note, pe, rejectReason: null, error: null, createdBy: by, decidedBy: by, createdAt: now, decidedAt: now, forDay: day };
 }
 
 // ⬇️ ورّد الأيام المعلّمة: تحويل داخلي واحد لكل يوم (ملاحظة «توريد نقدية يوم …»)، فكل يوم يتقفل لوحده. مفتاح كل يوم = مفتاح
 // الشاشة + اليوم: الضغطتين = نفس التحويلات. Deposit the checked days: ONE Internal Transfer per day, so each day closes on its
 // own. Each day's key = the sheet's key + the day: two clicks = the same transfers
-export async function daysSettlement(body: { rep?: unknown; days?: unknown; note?: unknown; key?: unknown }, by: string): Promise<{ settlements: Settlement[]; failed: { day: string; error: string }[] }> {
+export async function daysSettlement(body: { rep?: unknown; days?: unknown; note?: unknown; key?: unknown; date?: unknown }, by: string): Promise<{ settlements: Settlement[]; failed: { day: string; error: string }[] }> {
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,50}$/.test(body.key) ? body.key : null;
   if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
   const raw = Array.isArray(body.days) ? (body.days as { date?: unknown; amount?: unknown }[]) : [];
@@ -527,7 +591,7 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; note
   const failed: { day: string; error: string }[] = [];
   for (const d of days) {
     try {
-      settlements.push(await directSettlement({ rep: body.rep, amount: d.amount, note: body.note, key: `${key}-${d.date.replace(/-/g, "")}`, day: d.date }, by));
+      settlements.push(await directSettlement({ rep: body.rep, amount: d.amount, note: body.note, key: `${key}-${d.date.replace(/-/g, "")}`, day: d.date, date: body.date }, by));
     } catch (e) {
       failed.push({ day: d.date, error: e instanceof Error ? e.message : String(e) });
     }

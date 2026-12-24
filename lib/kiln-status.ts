@@ -6,7 +6,7 @@
 // the activity feed. Protected by a manager PIN (KILN_PIN, checked on the server only) remembered 12h in an httpOnly
 // cookie holding an HMAC of the PIN (never the PIN itself)
 import { timingSafeEqual } from "node:crypto";
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { NextRequest, NextResponse } from "next/server";
 import { erpGet, erpPost } from "./erp";
 import { sessionMatches, signSession } from "./session";
@@ -127,11 +127,13 @@ export async function kilnLatestChanges(): Promise<Record<string, KilnStatusChan
 export async function kilnChangesSince(since: Date): Promise<KilnStatusChange[]> {
   const sql = await db();
   if (!sql) return [];
+  // 🐘 البداية متقربة لـ 15 دقيقة عشان نفس السؤال يتكيّش (Neon gateway)، والفلترة بالظبط هنا - rounded so the query is cacheable; exact filter here
+  const from = new Date(Math.floor(since.getTime() / 900_000) * 900_000);
   const rows = (await sql.query(
     `SELECT id, kiln, from_status, to_status, note, changed_by, at FROM kiln_status_log WHERE at >= $1 ORDER BY at DESC LIMIT 200`,
-    [since.toISOString()],
+    [from.toISOString()],
   )) as Record<string, unknown>[];
-  return rows.map(toChange);
+  return rows.map(toChange).filter((c) => new Date(c.at).getTime() >= since.getTime());
 }
 
 // ===== التغيير نفسه - the change itself =====

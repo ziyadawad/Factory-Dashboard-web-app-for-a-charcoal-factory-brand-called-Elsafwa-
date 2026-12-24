@@ -6,7 +6,7 @@
 // invoice (discount JE / return / internal transfer / credit JE / payment); the invoice itself is never cancelled or edited.
 // This row is also the dashboard's «✏️ التعديلات» log (seen_at = «تم الاطلاع»).
 // adjustments(): each invoice's right numbers after its edits (daily report, rep lists, receipts, totals), no double counting
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpPost } from "./erp";
 

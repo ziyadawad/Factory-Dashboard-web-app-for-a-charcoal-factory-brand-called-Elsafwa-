@@ -7,7 +7,9 @@
 // retentionDays.media are deleted (Blob also expires files by itself through ttlDays); the cleanup runs with the
 // sync, at most every 6 hours
 
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { getCache } from "@vercel/functions";
+import { sharedCache } from "./neon-db";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { del, get, put } from "@vercel/blob";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { WaGroup, WaMedia, WaMessage, WaMessageType, WaMessagesResponse, WaStatus } from "./types";
@@ -102,13 +104,20 @@ const str = (v: unknown, max: number): string => (typeof v === "string" || typeo
 const TYPES: WaMessageType[] = ["text", "image", "video", "audio", "voice", "document", "sticker", "system"];
 
 // ===== المزامنة من كمبيوتر الـ IT - the sync from the IT PC =====
-async function touchSync() {
-  await q(`INSERT INTO wa_meta (key, value) VALUES ('last_sync', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [new Date().toISOString()]);
+// 🐘 آخر مزامنة في Vercel Runtime Cache (النبضة الفاضية كل شوية مبتصحيش Neon)؛ في Neon لما حاجة اتحفظت بس
+// The last sync lives in the Vercel Runtime Cache (the frequent empty heartbeat never wakes Neon); in Neon only when something was saved
+const SYNC_KEY = "wa:last_sync";
+async function touchSync(toDb = true) {
+  const at = new Date().toISOString();
+  await getCache().set(SYNC_KEY, at, { ttl: 30 * 24 * 3600, name: "" }).catch(() => undefined);
+  if (toDb) await q(`INSERT INTO wa_meta (key, value) VALUES ('last_sync', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [at]);
 }
+const latestIso = (...v: unknown[]) => (v.filter((x): x is string => typeof x === "string" && !!x).sort().pop() ?? null);
 
 export async function lastSyncAt(): Promise<string | null> {
-  const rows = await q(`SELECT value FROM wa_meta WHERE key = 'last_sync'`);
-  return rows[0] ? String(rows[0].value) : null;
+  const fromCache = await getCache().get(SYNC_KEY).catch(() => null);
+  const rows = await q(`SELECT value FROM wa_meta WHERE key = 'last_sync'`).catch((e) => (fromCache ? [] : Promise.reject(e)));
+  return latestIso(fromCache, rows[0]?.value);
 }
 
 // ===== قراية شكل الإيجنت: بيقبل الشكل في docs/whatsapp-agent.md، وكمان الأشكال المشهورة من مكتبات الواتساب
@@ -237,6 +246,11 @@ export async function ingest(body: unknown): Promise<IngestResult> {
   const b = body as Row;
   const rawGroups = Array.isArray(b.groups) ? b.groups.slice(0, 500) : Array.isArray(b.chats) ? b.chats.slice(0, 500) : [];
   const rawMessages = Array.isArray(b.messages) ? b.messages.slice(0, 1000) : [];
+  // 💓 نبضة فاضية {}: آخر مزامنة في الكاش بس، من غير Neon - an empty {} heartbeat: the last sync in the cache only, no Neon
+  if (!rawGroups.length && !rawMessages.length && sharedCache()) {
+    await touchSync(false);
+    return { groups: { received: 0, saved: 0 }, messages: { received: 0, saved: 0, rejected: 0 }, reasons: {} };
+  }
 
   const groups = rawGroups.map(parseGroup).filter((g): g is NonNullable<ReturnType<typeof parseGroup>> => g !== null);
   const reasons: Record<string, number> = {};
@@ -439,7 +453,7 @@ export async function waStatus(): Promise<WaStatus> {
       mediaIdNotUploaded: Number(img.media_id_not_uploaded ?? 0),
       noMediaId: Number(img.no_media_id ?? 0),
     },
-    lastSyncAt: get("last_sync") ? String(get("last_sync")) : null,
+    lastSyncAt: latestIso(await getCache().get(SYNC_KEY).catch(() => null), get("last_sync")),
     lastIngest,
   };
 }

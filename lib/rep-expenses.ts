@@ -8,7 +8,7 @@
 // account / credit the rep's box) through erpExpenseJournal only, keyed exp-000123 in cheque_no so a retry never makes two.
 // The phone's uuid = the same expense. Cancelling: the admin log only; a type / amount correction: admin only, from the
 // dashboard = a NEW correcting JE (exp-000123-1) — never cancels or edits an existing one
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { put } from "@vercel/blob";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";

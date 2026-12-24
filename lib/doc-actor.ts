@@ -5,7 +5,7 @@
 // <rep>», the operator = «Operator · …», any other ERPNext user = their full name. The username comes from: the remark
 // stamp «[aya]» (from now on) ← our Neon records (wallet confirmations / deposits / expenses) ← the first successful operation
 // in the operations log naming the document ← old remark endings («— aya» / «(ziyad)») ← «؟». Read only
-import { neon } from "@neondatabase/serverless";
+import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { actorInRemark } from "./actor-context";
 import { fullNames } from "./account-details";
@@ -21,7 +21,7 @@ const clean = (s: string) => s.replace(/^مندوب\s+/, "").trim();
 // ملاحظات قديمة قبل الختم - old remark endings (before the stamp)
 function legacyUser(remarks: string): string | null {
   const first = remarks.split("\n")[0];
-  return /— ([A-Za-z][\w.]{1,30})\s*$/.exec(first)?.[1] ?? /\(([A-Za-z][\w.]{1,30})\)\s*(?:—|$)/.exec(first)?.[1] ?? /بواسطة ([A-Za-z][\w.]{1,30})/.exec(first)?.[1] ?? null;
+  return / - \[([A-Za-z][\w.]{1,30})\]/.exec(first)?.[1] ?? /— ([A-Za-z][\w.]{1,30})\s*$/.exec(first)?.[1] ?? /\(([A-Za-z][\w.]{1,30})\)\s*(?:—|$)/.exec(first)?.[1] ?? /بواسطة ([A-Za-z][\w.]{1,30})/.exec(first)?.[1] ?? null;
 }
 // المندوب من ملاحظة تطبيق المناديب («تطبيق المناديب — اسلام عوض (سوزوكي 3)») - the rep from a rep-app remark
 const repInRemark = (remarks: string) => /تطبيق المناديب — ([^(\n—]+?)\s*(?:\(|—|$)/.exec(remarks)?.[1]?.trim() ?? null;

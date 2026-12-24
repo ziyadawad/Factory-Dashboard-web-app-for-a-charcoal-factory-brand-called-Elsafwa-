@@ -3,7 +3,7 @@
 // The admin tools of the operations log: delete app records (Neon only) and cancel a submitted ERPNext document (after a
 // preview + typing "تأكيد"). The only place in our apps that cancels. Never a hard delete or an amend in ERPNext;
 // everything is recorded in the same log
-import { neon } from "@neondatabase/serverless";
+import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpAdminCancel, erpDocUrl, erpPost, TRANSACTION_DOCTYPES } from "./erp";
 import { deleteTransfer } from "./rep-transfers";

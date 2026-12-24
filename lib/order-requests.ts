@@ -2,7 +2,7 @@
 // السيرفر بيراجع كل خانة ويحسب الأسعار والإجمالي بنفسه. رقم الموبايل عمره ما بيتكتب في اللوج
 // Customer order requests from the prices page (/prices): the Neon table order_requests only — nothing is written to
 // ERPNext. The server checks every field and works out prices and the total itself. The phone number is never logged
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { hitLimit, peekLimit } from "./login-limit";

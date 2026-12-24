@@ -9,7 +9,7 @@
 // same records in place: never cancels / amends / deletes (erpEditKilnExit refuses anything but a draft); a removed
 // trolley gets weight 0 and batch_id REMOVED:<batch> and never counts; a new trolley is a new Kiln Exit with the same
 // batch_id. Every change is logged in Neon (kiln_exit_edit_log): who, when, old → new
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, ErpWriteBlocked, erpEditKilnExit, erpInsert, erpPost, erpToday } from "./erp";
 import { basketDatabaseUrl } from "./customer-store";

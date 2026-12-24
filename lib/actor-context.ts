@@ -6,7 +6,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device" | "script";
-export type Actor = { user: string; kind: ActorKind };
+// neonQueued: كتابة Neon اتحطت في الطابور خلال الطلب ده (Neon واقف) - a Neon write was queued during this request (Neon down)
+export type Actor = { user: string; kind: ActorKind; neonQueued?: boolean };
 const store = new AsyncLocalStorage<Actor>();
 export const runAsActor = <T>(actor: Actor, fn: () => T): T => store.run(actor, fn);
 export const currentActor = (): Actor | null => store.getStore() ?? null;
@@ -37,6 +38,7 @@ export function stampDoc(doctype: string, body: Record<string, unknown>, actor: 
   if (doctype === "Payment Entry" && !out.custom_remarks) return out;
   const current = typeof out[key] === "string" ? String(out[key]) : "";
   if (actorInRemark(current)) return out; // نسخة amend بتفضل بختمها - an amend copy keeps its stamp
+  if (current.includes(`[${actor.user}]`)) return out; // اليوزر مكتوب في الملاحظة نفسها (التوريد) - the username is already in the remark (a deposit)
   out[key] = current ? `[${actor.user}] ${current}` : `[${actor.user}]`;
   return out;
 }

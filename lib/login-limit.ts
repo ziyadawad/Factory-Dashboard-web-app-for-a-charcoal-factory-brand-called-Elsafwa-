@@ -2,7 +2,7 @@
 // instances share it (table login_attempts; in memory per instance when the database doesn't answer).
 // An attempt is counted BEFORE the PIN is checked, in one atomic statement, so parallel requests can't slip past the
 // limit; a correct login gives the count back. PINs are never stored or logged
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { NextRequest } from "next/server";
 import { basketDatabaseUrl } from "./customer-store";
 

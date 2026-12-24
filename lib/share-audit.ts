@@ -3,7 +3,7 @@
 // The share-link write log (Neon): every write (POST / PUT / DELETE) arriving through /link/<link> is logged BEFORE it
 // runs, with source "share:<scope>", the time, the path and a request summary. If logging fails the write does not run
 import { NextRequest, NextResponse } from "next/server";
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { shareScopeOf } from "./share";
 import { SHARE_PATH } from "./share-scopes";

@@ -4,7 +4,7 @@
 // Vodafone Cash / InstaPay received by reps goes into «تحت التأكيد - <wallet>» first; the office (users.treasurers only)
 // confirms each receipt (or "confirm all") = a NEW Internal Transfer holding → wallet, key wconf-<receipt> (once per
 // receipt, even on a double click). Who / when in Neon (wallet_confirmations); the truth from ERPNext
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { isNeonError, neon, NeonQueryFunction, queueWrite, softWrite } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { cairoDateOf, cairoTimeOf } from "./cairo-day";
@@ -250,8 +250,17 @@ export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promis
   if (!by) throw new RepError("🔒 التأكيد من الدخول الرئيسي بس", 403);
   const pes = Array.isArray(pesRaw) ? Array.from(new Set(pesRaw.filter((p): p is string => typeof p === "string" && /^[A-Za-z0-9-]{4,60}$/.test(p)))).slice(0, 200) : [];
   if (!pes.length) throw new RepError("مفيش دفعات");
-  const sql = await db();
-  if (!sql) throw new RepError("قاعدة البيانات مش متظبطة", 503);
+  // 🧯 Neon سجل بس: لو واقف التأكيد بيتعمل في ERPNext (المفتاح wconf-<الدفعة> بيمنع التكرار) والسجل بيستنى في الطابور
+  // Neon is only the log: when it's down the confirmation goes to ERPNext (the wconf-<PE> key prevents doubles) and the log is queued
+  const sql = await db().catch((e) => {
+    if (isNeonError(e)) return null;
+    throw e;
+  });
+  const url = basketDatabaseUrl();
+  const soft = async (text: string, params: unknown[], label: string) => {
+    if (sql) await softWrite(sql, text, params, label);
+    else if (url) await queueWrite(url, text, params, label);
+  };
   const rows = await list<PeRow & { docstatus: number }>({
     doctype: "Payment Entry",
     filters: [["name", "in", pes]],
@@ -270,10 +279,11 @@ export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promis
     }
     const amount = r2(num(r.paid_amount));
     const label = walletConfig(wallet)?.label ?? wallet;
-    await sql.query(
+    await soft(
       `INSERT INTO wallet_confirmations (pe, wallet, holding, amount, status, confirmed_by) VALUES ($1, $2, $3, $4, 'posting', $5)
        ON CONFLICT (pe) DO UPDATE SET confirmed_by = CASE WHEN wallet_confirmations.status = 'done' THEN wallet_confirmations.confirmed_by ELSE EXCLUDED.confirmed_by END`,
-      [pe, wallet, r.paid_to, amount, by]
+      [pe, wallet, r.paid_to, amount, by],
+      `wallet confirm ${pe}`
     );
     try {
       const transfer = await postTransfer({
@@ -285,12 +295,12 @@ export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promis
         remarks: `📥 تأكيد ${label}: ${str(r.party_name)} ${amount} ج.م (${pe}) — ${by}`,
         allowed: [r.paid_to, walletAccount],
       });
-      await sql.query(`UPDATE wallet_confirmations SET status = 'done', transfer_pe = $2, error = NULL, done_at = COALESCE(done_at, now()) WHERE pe = $1`, [pe, transfer]);
+      await soft(`UPDATE wallet_confirmations SET status = 'done', transfer_pe = $2, error = NULL, done_at = COALESCE(done_at, now()) WHERE pe = $1`, [pe, transfer], `wallet confirm ${pe} done`);
       done.push({ pe, transfer });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
-      await sql.query(`UPDATE wallet_confirmations SET status = $2, error = $3 WHERE pe = $1 AND status <> 'done'`, [pe, unknown ? "posting" : "failed", message.slice(0, 500)]);
+      await soft(`UPDATE wallet_confirmations SET status = $2, error = $3 WHERE pe = $1 AND status <> 'done'`, [pe, unknown ? "posting" : "failed", message.slice(0, 500)], `wallet confirm ${pe} failed`).catch(() => undefined);
       failed.push({ pe, error: unknown ? "ERPNext مردش — جرب تاني (مش هيتعمل مرتين)" : message });
     }
   }

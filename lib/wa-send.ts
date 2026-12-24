@@ -9,6 +9,8 @@
 // Wrong: passwordTries per IP = locked for passwordLockMinutes (in Postgres so every instance sees it).
 // Limits: one message per minSecondsBetween and perHour per hour (for the whole dashboard together)
 
+import { getCache } from "@vercel/functions";
+import { sharedCache } from "./neon-db";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -155,6 +157,7 @@ export async function queueMessage(input: { groupId: unknown; text: unknown; rep
     [groupId, groupName, text, replyId, reply?.sender ?? null, reply?.text ?? null, cfg.sendLabel]
   );
   const item = outboxItem(row);
+  await outboxFlag(true);
   await log({ groupId, groupName, text, result: "queued", outboxId: item.id, ip });
   return item;
 }
@@ -187,10 +190,20 @@ export async function sendLog(limit = 50): Promise<WaSendLogEntry[]> {
 // ===== الإيجنت - the agent =====
 let lastCleanup = 0;
 
+// 🐘 الإيجنت بيسأل كل 5 ثواني 24 ساعة: من غير العلامة دي Neon عمره ما بينام (أكبر مستهلك للخطة). العلامة في Vercel Runtime Cache
+// (مشتركة): true = فيه رسالة في الطابور؛ false = مفيش، والسؤال بيرجع [] من غير ما يلمس Neon. بتتأكد من القاعدة كل 6 ساعات
+// The agent polls every 5 s, 24 h: without this flag Neon never sleeps (the plan's biggest consumer). A shared Runtime Cache
+// flag: true = something is queued; false = nothing, and the poll answers [] without touching Neon. Re-checked every 6 h
+const OUTBOX_FLAG = "wa:outbox:pending";
+async function outboxFlag(on: boolean): Promise<void> {
+  await getCache().set(OUTBOX_FLAG, on ? "1" : "0", { ttl: on ? 3600 : 6 * 3600, name: "" }).catch(() => undefined);
+}
+
 // اللي مستني: اللي اتاخد من أكتر من دقيقة ولسه مخلصش بيرجع تاني (الإيجنت وقع في النص)، والقديم أوي بيتلغي
 // Pending items: one claimed over a minute ago and not finished is offered again (the agent died midway);
 // very old ones are cancelled so they are never sent late
 export async function claimOutbox(limit = 10): Promise<WaOutboxItem[]> {
+  if (sharedCache() && (await getCache().get(OUTBOX_FLAG).catch(() => null)) === "0") return [];
   await q(
     `UPDATE wa_outbox SET status = 'failed', error = 'expired', done_at = now()
      WHERE status = 'pending' AND created_at < now() - ($1::int * interval '1 minute')`,
@@ -211,6 +224,11 @@ export async function claimOutbox(limit = 10): Promise<WaOutboxItem[]> {
      RETURNING *`,
     [Math.min(Math.max(limit, 1), 50)]
   );
+  // مفيش حاجة مستنية خالص؟ العلامة تقفل لحد رسالة جديدة - nothing waiting at all? the flag closes until a new message
+  if (!rows.length) {
+    const [left] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending'`);
+    if (!Number(left?.n ?? 0)) await outboxFlag(false);
+  }
   return rows.map(outboxItem).sort((a, b) => a.id - b.id);
 }
 

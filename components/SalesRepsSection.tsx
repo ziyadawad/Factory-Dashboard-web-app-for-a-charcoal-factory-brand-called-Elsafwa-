@@ -706,7 +706,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
-  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 30_000, true, { revalidateOnFocus: true });
+  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💸 مصروفات الشهر / النهارده لكل مندوب - this month's / today's expenses per rep
   const expenses = usePolling<CollectionsSummary>("/api/sales/expenses?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;

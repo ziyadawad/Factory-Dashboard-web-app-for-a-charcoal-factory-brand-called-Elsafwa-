@@ -14,6 +14,8 @@ import {
   type CollectionMethod, type CollectionPart, type RepCollection,
 } from "./rep-collections";
 import { redis, redisSettings } from "./redis";
+import { isNeonError, queueWrite } from "./neon-db";
+import { basketDatabaseUrl } from "./customer-store";
 import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
@@ -1891,7 +1893,14 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
   if (!collectionStoreAvailable()) throw new RepError("التحصيل مش متاح دلوقتي (قاعدة البيانات مش متوصلة)", 503);
   const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
   if (!uuid) throw new RepError("uuid is required");
-  const existing = await collectionByUuid(uuid);
+  // 🧯 Neon واقف؟ التحصيل بيتسجل في ERPNext برضه (كل جزء بالـ marker بتاعه = مفيش تكرار)، والصف بيستنى في الطابور
+  // Neon down? The collection is still recorded in ERPNext (each part by its marker = no duplicate); the row waits in the queue
+  let neonDown = false;
+  const existing = await collectionByUuid(uuid).catch((e) => {
+    if (!isNeonError(e)) throw e;
+    neonDown = true;
+    return null;
+  });
   if (existing && existing.repId !== rep.id) throw new RepError("طلب غلط", 403);
   // اتسجل قبل كده (الرد ضاع / ضغطة تانية) = نفس الإيصال - already recorded (a lost reply / a second tap) = the same receipt
   if (existing?.status === "posted") {
@@ -1949,7 +1958,14 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
     throw new RepError(`التحصيل + خصم التسوية (${money(toDo + discountWanted).toLocaleString("en-US")}) أكبر من المديونية (${available.toLocaleString("en-US")} ج.م)`, 400, { balance: available });
 
   const total = money(parts.reduce((s, p) => s + p.amount, 0));
-  const lock = await lockCollection({ uuid, repId: rep.id, repName: rep.name, van: rep.van, customer, customerName: picked.name, amount: total, parts, note, balanceBefore: existing?.balanceBefore ?? balance, discountWanted, area: picked.address ?? picked.area ?? "" });
+  const lockInput = { uuid, repId: rep.id, repName: rep.name, van: rep.van, customer, customerName: picked.name, amount: total, parts, note, balanceBefore: existing?.balanceBefore ?? balance, discountWanted, area: picked.address ?? picked.area ?? "" };
+  const lock = neonDown
+    ? tempCollection(lockInput)
+    : await lockCollection(lockInput).catch((e) => {
+        if (!isNeonError(e)) throw e;
+        neonDown = true;
+        return tempCollection(lockInput);
+      });
   if (!lock) {
     const now = await collectionByUuid(uuid);
     if (now?.status === "posted") return { receipt: await collectionReceiptFull(now), existing: true, docs: await collectionDocs(now) };
@@ -1985,19 +2001,45 @@ export async function createCollection(rep: RepConfig, body: Partial<RepCollecti
         parts[i] = { ...part, state: "pending", error: "ERPNext مش بيرد" };
       } else parts[i] = { ...part, state: "failed", error: error instanceof RepError ? error.message : erpReasonAr(msg) };
     }
-    await saveCollectionParts(lock.id, parts).catch(() => {});
+    if (!neonDown) await saveCollectionParts(lock.id, parts).catch(() => {});
   }
   const ok = parts.filter((p) => p.state === "posted");
-  const status = ok.length === parts.length ? "posted" : ok.length === 0 ? "failed" : "partial";
+  const status: RepCollection["status"] = ok.length === parts.length ? "posted" : ok.length === 0 ? "failed" : "partial";
   const before = lock.balanceBefore ?? balance;
   const after = money(before - ok.reduce((s, p) => s + p.amount, 0));
-  const saved = (await finishCollection(lock.id, status, parts, after, parts.find((p) => p.error)?.error ?? null)) ?? { ...lock, parts, status, balanceAfter: after };
+  const saved: RepCollection = neonDown
+    ? { ...lock, parts, status, balanceAfter: after }
+    : ((await finishCollection(lock.id, status, parts, after, parts.find((p) => p.error)?.error ?? null).catch(async (e) => {
+        if (!isNeonError(e)) throw e;
+        neonDown = true;
+        return null;
+      })) ?? { ...lock, parts, status, balanceAfter: after });
+  if (neonDown) await queueCollectionRow(saved);
   if (status === "failed") {
     if (down) throw new RepError("ERPNext مش بيرد دلوقتي — اضغط حفظ تاني (مش هيتسجل مرتين)", 503, { retry: true });
     throw new RepError(`التحصيل ما اتسجلش: ${parts.find((p) => p.error)?.error ?? "حصلت مشكلة"}`, 502, { retry: true });
   }
+  if (neonDown) return { receipt: collectionReceipt(saved), existing: false, docs: saved.parts.map((p) => p.pe).filter((x): x is string => !!x) };
   await settleDiscount(rep, saved);
   return { receipt: await collectionReceiptFull(saved), existing: false, docs: await collectionDocs(saved) };
+}
+
+// 🧯 تحصيل من غير Neon: رقم إيصال مؤقت (COL-T…) لحد ما الصف يتكتب - a collection without Neon: a temporary receipt no. until the row is written
+function tempCollection(c: { uuid: string; repId: string; repName: string; van: string; customer: string; customerName: string; amount: number; parts: CollectionPart[]; note: string; balanceBefore: number; discountWanted: number; area: string }): RepCollection {
+  const now = new Date().toISOString();
+  return { id: 0, receiptNo: `COL-T${c.uuid.replace(/-/g, "").slice(0, 6).toUpperCase()}`, uuid: c.uuid, repId: c.repId, repName: c.repName, van: c.van, customer: c.customer, customerName: c.customerName, amount: c.amount, parts: c.parts, note: c.note, balanceBefore: c.balanceBefore, balanceAfter: null, status: "posting", error: null, discountWanted: c.discountWanted, area: c.area, createdAt: now, movedDay: null, moving: false, updatedAt: now };
+}
+async function queueCollectionRow(c: RepCollection): Promise<void> {
+  const url = basketDatabaseUrl();
+  if (!url) return;
+  await queueWrite(
+    url,
+    `INSERT INTO rep_collections (uuid, rep_id, rep_name, van, customer, customer_name, amount, parts, note, balance_before, balance_after, status, discount_wanted, area, error, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16::timestamptz)
+     ON CONFLICT (uuid) DO UPDATE SET parts = EXCLUDED.parts, status = EXCLUDED.status, balance_after = EXCLUDED.balance_after, error = EXCLUDED.error, updated_at = now()`,
+    [c.uuid, c.repId, c.repName, c.van, c.customer, c.customerName, c.amount, JSON.stringify(c.parts), c.note, c.balanceBefore, c.balanceAfter, c.status, c.discountWanted, c.area, c.error, c.createdAt],
+    `collection ${c.uuid}`
+  );
 }
 
 // 🔎 التحصيلات بعد فحص ERPNext: الـ Payment Entry اللي اتلغى / اتمسح مبيتحسبش (الجزء بيبقى صفر)، والتحصيل اللي كل

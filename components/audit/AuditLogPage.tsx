@@ -100,7 +100,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
   const { from, to } = rangeOf(range, custom);
   const params = new URLSearchParams({ from, to, ...(actor ? { actor } : {}), ...(action ? { action } : {}), ...(query ? { q: query } : {}) });
-  const { data, error, mutate, isValidating } = usePolling<Data>(`/api/audit?${params}`, fetcher, 30_000, active, { keepPreviousData: true });
+  const { data, error, mutate, isValidating } = usePolling<Data>(`/api/audit?${params}`, fetcher, 60_000, active, { keepPreviousData: true });
   const [invoice, setInvoice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<{ row: OpRow; doc: { doctype: string; name: string } } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -352,6 +352,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
       {/* الفلاتر - the filters */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 rounded-2xl border border-cardBorder bg-card px-3 py-2">
         <h2 className="text-[20px] font-extrabold text-white me-2">🛡️ سجل العمليات</h2>
+        <NeonUsage />
         {(
           [
             ["today", "النهارده"],
@@ -650,3 +651,26 @@ function CancelDialog({ row, initial, onClose }: { row: OpRow; initial: { doctyp
     </Modal>
   );
 }
+
+// 🐘 استهلاك Neon (سطر صغير، بيتجاب مرة كل 10 دقايق) - Neon usage (a small line, fetched every 10 minutes)
+type NeonUsageData = { storageMb: number | null; queue: { pending: number } | null; api: { cuHours: number } | null; instance: { db: number; cached: number }; free: { storageMb: number; cuHours: number } };
+function NeonUsage() {
+  const { data } = usePolling<NeonUsageData>("/api/audit/neon", fetcher as never, 10 * 60_000, true, { keepPreviousData: true });
+  if (!data || "error" in (data as object)) return null;
+  const hits = data.instance.db + data.instance.cached;
+  return (
+    <span className="rounded-lg border border-cardBorder bg-background/50 px-2 py-1 text-[12px] text-gray-400" dir="rtl">
+      🐘 Neon: <span className="font-numbers text-gray-200">{data.storageMb ?? "—"}</span> MB من {data.free.storageMb}
+      {data.api ? (
+        <>
+          {" "}· الشهر ده <span className="font-numbers text-gray-200">{data.api.cuHours}</span> من {data.free.cuHours} CU-ساعة
+        </>
+      ) : (
+        " · ساعات الـ compute: من لوحة Neon"
+      )}
+      {data.queue && data.queue.pending > 0 && <span className="text-statusAmber"> · ⏳ {data.queue.pending} مستنيين Neon</span>}
+      {hits > 0 && <> · الكاش {Math.round((data.instance.cached / hits) * 100)}%</>}
+    </span>
+  );
+}
+

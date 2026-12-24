@@ -7,7 +7,7 @@
 // Van loading: rep requests (Neon) + dashboard approval = a NEW submitted Stock Entry (Material Transfer). Never cancels /
 // edits / deletes a Stock Entry (a mistake = a reverse transfer). Approval happens once: a Neon lock (approving) before
 // ERPNext, and [van-load:<id>] in the remarks is looked up before any retry. Everything is logged in van_load_log
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpCreateVanTransfer, erpDocUrl, erpOutcomeUnknown, erpPost, ErpWriteBlocked } from "./erp";

@@ -9,7 +9,7 @@
 // against the invoice + the invoice's own payments) and Neon (later transfers and the admin's changes).
 // Changing the method (main login only): ONE "Internal Transfer" Payment Entry from the account holding the money now to the
 // new method's account, recorded in Neon so every screen shows the new method from then on. Never cancels / amends / deletes
-import { neon, NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
