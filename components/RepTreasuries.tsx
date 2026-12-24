@@ -229,7 +229,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
   }, [repId, pendingTick]);
   const pendingTotal = pending?.total ?? 0;
   // ☑️ الأيام المفتوحة (الأقدم الأول)، كلها متعلّمة في الأول - the open days (oldest first), all checked at first
-  const openDays = (days.data?.open ?? []).filter((d) => d.remaining > 0.009);
+  const openDays = days.data?.blocked ? [] : (days.data?.open ?? []).filter((d) => d.remaining > 0.009 && !d.mismatch);
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
   const checked = openDays.filter((d) => !unchecked.has(d.date));
   const checkedSum = Math.round(checked.reduce((s, d) => s + d.remaining, 0) * 100) / 100;
@@ -342,6 +342,12 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             ) : (
               <>
                 {days.data.warning && <p className="rounded-lg bg-statusAmber/10 px-3 py-2 text-[14px] font-bold text-statusAmber">⚠️ {days.data.warning.error} ({days.data.warning.code})</p>}
+                {days.data.blocked && <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">🛑 التوريد مقفول: {days.data.blocked}</p>}
+                {days.data.open.some((d) => d.mismatch) && (
+                  <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">
+                    🛑 {days.data.open.filter((d) => d.mismatch).map((d) => (d.report === null ? `${dayLabel(d.date)}: تقرير اليوم مش متاح` : `${dayLabel(d.date)}: نقدي اليوم ${money(d.cashIn)} ≠ تقرير اليوم ${money(d.report)}`)).join(" · ")} — اليوم ده مقفول للتوريد لحد ما يتصلّح
+                  </p>
+                )}
                 <DaysTable data={days.data} rows={days.data.open} checked={new Set(checked.map((d) => d.date))} onToggle={toggle} />
               </>
             )}
@@ -445,10 +451,11 @@ function DaysTable({ data, rows, checked, onToggle }: { data: RepCashDays; rows:
         </thead>
         <tbody>
           {rows.map((d) => (
-            <tr key={d.date} className="border-b border-cardBorder/50 last:border-0">
+            <tr key={d.date} className={`border-b border-cardBorder/50 last:border-0 ${d.mismatch ? "bg-statusRed/10" : ""}`}>
               {onToggle && (
                 <td className="px-2 py-1.5">
-                  {d.remaining > 0.009 && <input type="checkbox" checked={!!checked?.has(d.date)} onChange={() => onToggle(d.date)} aria-label={`ورّد ${dayLabel(d.date)}`} className="h-4 w-4 accent-[#22c55e]" />}
+                  {d.remaining > 0.009 && !d.mismatch && !data.blocked && <input type="checkbox" checked={!!checked?.has(d.date)} onChange={() => onToggle(d.date)} aria-label={`ورّد ${dayLabel(d.date)}`} className="h-4 w-4 accent-[#22c55e]" />}
+                  {(d.mismatch || data.blocked) && d.remaining > 0.009 && <span title="التوريد مقفول">🛑</span>}
                 </td>
               )}
               <td className="px-2 py-1.5 font-bold text-white whitespace-nowrap">{dayLabel(d.date)}</td>
@@ -460,7 +467,11 @@ function DaysTable({ data, rows, checked, onToggle }: { data: RepCashDays; rows:
               </td>
               <td className={`px-2 py-1.5 font-numbers font-extrabold ${d.remaining > 0 ? "text-statusAmber" : d.remaining < 0 ? "text-statusRed" : "text-statusGreen"}`}>{money(d.remaining)}</td>
               <td className="px-2 py-1.5 whitespace-nowrap">
-                {d.done ? <span className="font-bold text-statusGreen">✅ اتورّد</span> : d.transferred > 0 ? <span className="font-bold text-statusAmber">متبقي {money(d.remaining)}</span> : <span className="text-gray-400">مفتوح</span>}
+                {d.mismatch ? (
+                  <span className="font-bold text-statusRed" title="نقدي اليوم لازم يساوي «تحصيل نقدي» في تقرير اليوم — التوريد لليوم ده مقفول لحد ما يتصلّح">
+                    🛑 {d.report === null ? "التقرير مش متاح" : `التقرير ${money(d.report)}`}
+                  </span>
+                ) : d.done ? <span className="font-bold text-statusGreen">✅ اتورّد</span> : d.transferred > 0 ? <span className="font-bold text-statusAmber">متبقي {money(d.remaining)}</span> : <span className="text-gray-400">مفتوح</span>}
               </td>
             </tr>
           ))}
@@ -487,6 +498,7 @@ export function OpenDaysPanel({ repId }: { repId: string }) {
           {all ? "المفتوح بس" : "كل الأيام"}
         </button>
       </div>
+      {data.blocked && <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[14px] font-bold text-statusRed">🛑 التوريد مقفول: {data.blocked}</p>}
       <DaysTable data={data} rows={rows} />
     </section>
   );

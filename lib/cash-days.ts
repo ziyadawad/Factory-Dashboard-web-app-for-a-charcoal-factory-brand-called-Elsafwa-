@@ -29,6 +29,11 @@ export interface CashDay {
   remaining: number;
   done: boolean; // ✅ اتورّد - fully transferred
   transfers: CashDayTransfer[];
+  // 🧮 حركات تانية على الخزنة في اليوم ده مش نقدي يوم (قيود تسوية / يدوي / صرف) — مبتتحسبش - other box moves that are not day cash
+  other: number;
+  // 🛡️ «تحصيل نقدي» في تقرير اليوم (لايف) — لو مختلف عن نقدي اليوم: اليوم مقفول للتوريد - the daily report's cash (live); different = blocked
+  report: number | null;
+  mismatch: boolean;
 }
 export interface RepCashDays {
   rep: { id: string; name: string };
@@ -40,10 +45,20 @@ export interface RepCashDays {
   extra: number; // توريد زيادة عن الأيام (مش متوزع) - transferred beyond all days (not assigned)
   // ⚠️ لينكات الأيام (Neon) مش متاحة: التوريدات اتوزعت بالملاحظة / على أقدم يوم - the day links (Neon) are unavailable
   warning: { error: string; code: string } | null;
+  // 🛡️ رصيد الخزنة ≠ مجموع المتبقي في الأيام المفتوحة = التوريد مقفول كله لحد ما يتصلّح - box ≠ open days = deposits blocked
+  balanceOk: boolean;
+  blocked: string | null;
   generatedAt: string;
 }
 
+// 💵 نقدي اليوم = نقدي البيع + التحصيل النقدي بس (وتصحيحاتهم على يوم الفاتورة) — زي «تحصيل نقدي» في تقرير اليوم بالظبط. قيود
+// التسوية، النقل الافتتاحي، الصرف وأي قيد يدوي عمرهم ما بيتحسبوا نقدي يوم. The day's cash = sales cash + cash collections only
+// (and their corrections on the invoice day) — exactly the report's «تحصيل نقدي». تسوية JEs, opening moves, expenses and any
+// manual entry never count as day cash
+const DAY_CASH_KINDS = new Set(["sale", "collection", "change", "edit", "fix"]);
+
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 export const DAY_REMARK = /توريد نقدية يوم (\d{4}-\d{2}-\d{2})/;
 export const dayRemark = (date: string, repName: string) => `توريد نقدية يوم ${date} - ${repName}`;
 
@@ -81,6 +96,7 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
     let sales = 0;
     let collections = 0;
     let cash = 0;
+    let other = 0;
     for (const e of ld?.entries ?? []) {
       if (e.kind === "settlement") {
         if (e.amount < 0) {
@@ -90,11 +106,15 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
         }
         continue;
       }
+      if (!DAY_CASH_KINDS.has(e.kind)) {
+        other += e.amount;
+        continue;
+      }
       cash += e.amount;
       if (e.kind === "sale") sales += e.amount;
       else if (e.kind === "collection") collections += e.amount;
     }
-    days.push({ date: d, cashIn: r2(cash), sales: r2(sales), collections: r2(collections), transferred: 0, remaining: r2(cash), done: false, transfers: [] });
+    days.push({ date: d, cashIn: r2(cash), sales: r2(sales), collections: r2(collections), transferred: 0, remaining: r2(cash), done: false, transfers: [], other: r2(other), report: null, mismatch: false });
   }
   const dayOf = new Map(days.map((d) => [d.date, d]));
   const put = (day: CashDay, t: CashDayTransfer, amount: number) => {
@@ -118,15 +138,42 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
   }
   for (const d of days) d.done = Math.abs(d.remaining) < 0.01 && (d.cashIn !== 0 || d.transferred !== 0);
   const open = days.filter((d) => Math.abs(d.remaining) >= 0.01);
+  // 🛡️ كل يوم مفتوح + آخر 3 أيام: نقدي اليوم لازم يساوي «تحصيل نقدي» في تقرير اليوم (نفس الحساب اللايف) - each open day + the last 3:
+  // the day's cash must equal the report's «تحصيل نقدي» (the same live computation)
+  const check = days.filter((d) => open.includes(d) || d.date >= addDays(today, -2));
+  const { repDayReport } = await import("./day-report");
+  await Promise.all(
+    check.map(async (d) => {
+      try {
+        const r = await repDayReport(rep.name, d.date);
+        d.report = r2(num(r.money.salesCash) + num(r.money.collections?.cash));
+        d.mismatch = Math.abs(d.report - d.cashIn) >= 0.01;
+      } catch (e) {
+        // التقرير مردش = اليوم مقفول برضه (منورّدش على تخمين) - no report = the day is blocked too (no deposit on a guess)
+        console.error(`[cash-days] report ${rep.id} ${d.date} failed:`, e instanceof Error ? e.message : e);
+        d.report = null;
+        d.mismatch = true;
+      }
+    })
+  );
+  const openTotal = r2(open.reduce((s, d) => s + d.remaining, 0) - extra);
+  const balanceOk = Math.abs(openTotal - ledger.balance) < 0.01;
+  const bad = check.filter((d) => d.mismatch);
+  const blocked = !balanceOk
+    ? `رصيد الخزنة في ERPNext (${ledger.balance.toLocaleString("en-US")}) مش زي مجموع الأيام المفتوحة (${openTotal.toLocaleString("en-US")}) — فيه قيد مش نقدي يوم على الخزنة (${days.filter((d) => Math.abs(d.other) >= 0.01).map((d) => `${d.date}: ${d.other.toLocaleString("en-US")}`).join("، ") || "قبل البداية"})`
+    : null;
+  if (bad.length) console.error(`[cash-days] ${rep.id}: day cash ≠ report on ${bad.map((d) => `${d.date} (${d.cashIn} vs ${d.report})`).join(", ")}`);
   return {
     rep: { id: rep.id, name: rep.name },
     start,
     days,
     open,
-    openTotal: r2(open.reduce((s, d) => s + d.remaining, 0) - extra),
+    openTotal,
     glBalance: ledger.balance,
     extra,
     warning,
+    balanceOk,
+    blocked,
     generatedAt: new Date().toISOString(),
   };
 }

@@ -587,9 +587,26 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; note
     .map((d) => ({ date: String(d.date), amount: r2(Number(d.amount)) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   if (!days.length || new Set(days.map((d) => d.date)).size !== days.length || days.length > 62) throw new RepError("اختار يوم واحد على الأقل");
+  // 🛡️ قبل أي تحويل: الأيام من جديد (مش من الكاش). رصيد الخزنة ≠ مجموع الأيام = ممنوع خالص؛ يوم نقديه ≠ تقرير اليوم = ممنوع اليوم ده
+  // Before any transfer: the days fresh (not cached). Box ≠ the open days = refused entirely; a day whose cash ≠ the report = that day refused
+  const rep = typeof body.rep === "string" ? repById(body.rep) : null;
+  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
+  const { repCashDays, forgetCashDays } = await import("./cash-days");
+  forgetCashDays(rep.id);
+  const live = await repCashDays(rep);
+  if (live.blocked) throw new RepError(`🛑 التوريد مقفول: ${live.blocked}`, 409);
   const settlements: Settlement[] = [];
   const failed: { day: string; error: string }[] = [];
   for (const d of days) {
+    const day = live.days.find((x) => x.date === d.date);
+    if (!day || day.remaining < d.amount - 0.009) {
+      failed.push({ day: d.date, error: `المتبقي في اليوم ده ${(day?.remaining ?? 0).toLocaleString("en-US")} بس — اعمل refresh` });
+      continue;
+    }
+    if (day.mismatch) {
+      failed.push({ day: d.date, error: day.report === null ? "🛑 تقرير اليوم مش متاح دلوقتي — التوريد لليوم ده مقفول، جرب تاني" : `🛑 نقدي اليوم ${day.cashIn.toLocaleString("en-US")} مش زي «تحصيل نقدي» في تقرير اليوم ${day.report.toLocaleString("en-US")} — التوريد لليوم ده مقفول لحد ما يتصلّح` });
+      continue;
+    }
     try {
       settlements.push(await directSettlement({ rep: body.rep, amount: d.amount, note: body.note, key: `${key}-${d.date.replace(/-/g, "")}`, day: d.date, date: body.date }, by));
     } catch (e) {
