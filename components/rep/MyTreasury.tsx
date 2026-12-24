@@ -5,6 +5,7 @@
 // My box (the reps' app) — information only: his box's live balance from ERPNext, today's movements (cash sales / cash
 // collections / settlements), the last settlement, and the ledger by day. Settling is done from the dashboard only
 import { useCallback, useEffect, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import type { RepTreasury } from "@/lib/rep-treasury";
 import { formatTime12 } from "@/lib/format";
 import { money, repFetch, RepFetchError } from "./api";
@@ -28,6 +29,7 @@ export function useRepTreasury(enabled: boolean) {
       setError(e instanceof RepFetchError && e.status > 0 ? e.message : "مش قادر يجيب الخزنة دلوقتي");
     }
   }, [enabled]);
+  useRefreshSignal(() => enabled && void load()); // 🔄 زرار التحديث - the refresh button
   useEffect(() => {
     if (!enabled) return;
     load();

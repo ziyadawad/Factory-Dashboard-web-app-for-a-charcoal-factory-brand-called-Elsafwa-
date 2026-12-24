@@ -10,6 +10,7 @@
 // only (server-enforced, logged). Cancelling only from the admin log
 import { opActorLabel } from "@/lib/actor-label";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import { ExternalLink, X } from "lucide-react";
 import { DateButton } from "./DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -443,6 +444,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
+  useRefreshSignal(() => setTick((t) => t + 1)); // 🔄 تحديث البيانات - refresh data
   const [editing, setEditing] = useState<RepCollectionRow | null>(null);
   const [openEdits, setOpenEdits] = useState<number | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);

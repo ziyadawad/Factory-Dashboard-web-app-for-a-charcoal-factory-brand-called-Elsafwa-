@@ -10,6 +10,7 @@ import { normalizeText } from "./dup-fingerprint";
 import {
   AdvanceDue, DailyWeek, DuplicateInfo, EmployeeDay, EmployeeSalary, OvertimeEntry, OvertimeSummary, OvertimeWeek, SalaryAdjustment, SalaryDuplicate, SectionSalaries,
 } from "./types";
+import { noCache } from "./no-cache";
 
 const config = dashboardConfig.salaries;
 
@@ -601,7 +602,7 @@ const cache = new Map<string, { at: number; value: SectionSalaries }>();
 export async function sectionSalaries(key: AttendanceSectionKey, pickedMonth?: string | null): Promise<SectionSalaries> {
   const cacheKey = `${key}|${pickedMonth ?? ""}|${erpToday()}`;
   const hit = cache.get(cacheKey);
-  if (config.cacheSeconds > 0 && hit && Date.now() - hit.at < config.cacheSeconds * 1000) return hit.value;
+  if (config.cacheSeconds > 0 && hit && !noCache() && Date.now() - hit.at < config.cacheSeconds * 1000) return hit.value;
   const value = await load(key, pickedMonth);
   cache.set(cacheKey, { at: Date.now(), value });
   return value;

@@ -8,6 +8,7 @@
 // screen in both files. A long day shrinks rows and type until it fits one page; if it can't: a taller image / a PDF
 // over more pages (cut between rows). Read only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import { X } from "lucide-react";
 import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
@@ -402,6 +403,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"png" | "pdf" | "print" | null>(null);
   const [nonce, setNonce] = useState(0); // 🔄 تحديث: نجيب التقرير تاني - refresh: fetch the report again
+  useRefreshSignal(() => setNonce((x) => x + 1)); // 🔄 تحديث البيانات من الهيدر - the header's refresh
   const [loading, setLoading] = useState(false);
   const [fitted, setFitted] = useState(false); // الصفحة اتظبطت على الحجم - the page settled on its size
   const exportAfter = useRef<"png" | "pdf" | "print" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report

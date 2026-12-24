@@ -5,6 +5,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpGet, erpPost } from "./erp";
 import { BoxMatch, matchBox, normalizeArabic } from "./charity-match";
 import { CharityDuplicatePair, CharitySource, UnfundedCharity } from "./types";
+import { noCache } from "./no-cache";
 
 // ===== الصندوق من كلام المستند: lib/charity-match.ts - the box from the voucher text =====
 
@@ -178,7 +179,7 @@ let claimCache: { at: number; value: ClaimCharity[] } | null = null;
 let claimInFlight: Promise<ClaimCharity[]> | null = null;
 export async function claimCharity(): Promise<ClaimCharity[]> {
   const { expenseClaimTypes, vouchersSince } = dashboardConfig.erp.charity;
-  if (claimCache && Date.now() - claimCache.at < 60_000) return claimCache.value;
+  if (claimCache && !noCache() && Date.now() - claimCache.at < 60_000) return claimCache.value;
   if (claimInFlight) return claimInFlight;
   const child = "`tabExpense Claim Detail`";
   claimInFlight = (async () => {
@@ -448,7 +449,7 @@ async function inChunks<T>(names: string[], load: (chunk: string[]) => Promise<T
 // حسابات الكاش (كاش 30 دقيقة) - the cash accounts (30 min cache)
 let cashCache: { at: number; value: string[] } | null = null;
 export async function cashAccounts(): Promise<string[]> {
-  if (cashCache && Date.now() - cashCache.at < 30 * 60_000) return cashCache.value;
+  if (cashCache && !noCache() && Date.now() - cashCache.at < 30 * 60_000) return cashCache.value;
   const { treasuryAccounts, cashAccountTypes } = dashboardConfig.erp.charity.auto;
   const typed = cashAccountTypes.length
     ? (await getList<{ name: string }>("Account", [["account_type", "in", cashAccountTypes], ["is_group", "=", 0]], ["name"])).map((a) => a.name)
@@ -570,7 +571,7 @@ const voucherCache = new Map<string, { at: number; value: VoucherCharity[] }>();
 const voucherInFlight = new Map<string, Promise<VoucherCharity[]>>();
 export async function voucherCharity(since: string): Promise<VoucherCharity[]> {
   const hit = voucherCache.get(since);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
   const running = voucherInFlight.get(since);
   if (running) return running;
   const job = (async () => {
@@ -616,7 +617,7 @@ function voucherRow(v: VoucherCharity): CharityRaw {
 let unfundedCache: { at: number; value: UnfundedCharity[] | null } | null = null;
 let unfundedInFlight: Promise<UnfundedCharity[] | null> | null = null;
 export async function unfundedCharity(): Promise<UnfundedCharity[] | null> {
-  if (unfundedCache && Date.now() - unfundedCache.at < 5 * 60_000) return unfundedCache.value;
+  if (unfundedCache && !noCache() && Date.now() - unfundedCache.at < 5 * 60_000) return unfundedCache.value;
   if (unfundedInFlight) return unfundedInFlight;
   unfundedInFlight = (async () => {
     let value: UnfundedCharity[] | null = null;

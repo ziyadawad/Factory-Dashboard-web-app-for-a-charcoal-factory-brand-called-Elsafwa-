@@ -9,6 +9,7 @@ import { advanceDues } from "./advance-due";
 import { AccountDetails, AccountMonth, AccountMove, AdvanceSummary, MoveOut } from "./types";
 import { aliasText } from "./rep-alias";
 import { correctionsOf } from "./treasury-corrections";
+import { noCache } from "./no-cache";
 
 
 const CACHE_MS = 30_000;
@@ -478,7 +479,7 @@ export async function accountDetails(accountNumber: string, month: string | null
   const today = erpToday();
   const key = `${accountNumber}|${month ?? "recent"}|${today}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.data;
   let request = pending.get(key);
   if (!request) {
     request = load(accountNumber, month, today)

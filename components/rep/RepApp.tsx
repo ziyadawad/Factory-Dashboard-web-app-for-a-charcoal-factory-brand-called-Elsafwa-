@@ -5,6 +5,7 @@
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useState } from "react";
+import { refreshAll } from "@/lib/refresh-bus";
 import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
 import { RepCustomer, RepOptions, RepReceipt } from "@/lib/rep-types";
@@ -102,6 +103,8 @@ export default function RepApp() {
     return editing ? invoicePriceDate(editing.createdAt, today, now) : today;
   };
   const [listVersion, setListVersion] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   // 🔄 بيحدّث تبويب التحميل كمان (حمولة العربية) - 🔄 also refreshes the load tab (the van load)
   const [loadsVersion, setLoadsVersion] = useState(0);
   const [install, setInstall] = useState<InstallEvent | null>(null);
@@ -221,6 +224,7 @@ export default function RepApp() {
       try {
         window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(o));
       } catch {}
+      return true;
     } catch (e) {
       // من غير نت: آخر أصناف وعملاء اتحفظوا - offline: the last saved items and customers
       try {
@@ -233,8 +237,26 @@ export default function RepApp() {
       // A failed refresh is fine (the screen has the last copy); the error only matters with no items at all
       setFailures((n) => n + 1);
       setOptionsError(e instanceof Error ? e.message : "حصلت مشكلة");
+      return false;
     }
   }, []);
+  // 🔄 زرار التحديث: كل حاجة من جديد من غير reload (الكاش بيتعدّى) - the refresh button: everything anew, no reload (caches skipped)
+  const refreshEverything = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const signal = refreshAll(); // الكاش بيتعدّى + كل تاب بيحمّل تاني - caches skipped + every tab reloads
+      const [ok] = await Promise.all([loadOptions(), loadTransfers(), signal]);
+      setLoadsVersion((v) => v + 1);
+      setListVersion((v) => v + 1);
+      const at = new Date();
+      const t = `${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${at.getHours() < 12 ? "ص" : "م"}`;
+      setRefreshedAt(t);
+      setToast(ok ? { text: `اتحدّث ✓ ${t}`, tone: "ok" } : { text: "⚠️ التحديث ما نفعش — النت أو ERPNext، جرب تاني", tone: "err" });
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const refreshQueue = useCallback(async () => setQueue(await queued()), []);
   // الطابور: لوحده = المستنية بس (لما النت يرجع / كل 30 ثانية)، "ابعت" = حتى اللي اترفضت
   // The queue: on its own = waiting ones only (back online / every 30 s); "send" = refused ones too
@@ -585,8 +607,10 @@ export default function RepApp() {
         <button type="button" onClick={() => (setCustomerQuery(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
         </button>
-        <button type="button" onClick={() => (loadOptions(), loadTransfers(), setLoadsVersion((v) => v + 1))} className={iconBtn} aria-label="تحديث" title="تحديث">
-          <RefreshCw size={20} />
+        {/* 🔄 تحديث كل حاجة من غير reload: الكاش بيتعدّى (السيرفر + ERPNext)، الأصناف والتحويلات والحمولة والفواتير والخزنة والبروفايل
+            Refresh everything without a reload: caches skipped (server + ERPNext), items, transfers, load, invoices, box, profile */}
+        <button type="button" onClick={refreshEverything} disabled={refreshing} className={iconBtn} aria-label="تحديث" title={refreshedAt ? `اتحدّث ✓ ${refreshedAt}` : "تحديث"}>
+          <RefreshCw size={20} className={refreshing ? "animate-spin" : ""} />
         </button>
         <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
           <LogOut size={20} />

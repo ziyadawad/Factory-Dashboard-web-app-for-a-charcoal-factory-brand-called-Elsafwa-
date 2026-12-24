@@ -14,6 +14,7 @@ import { ActivityDetails, ActivityDetailsTable } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { aliasText } from "./rep-alias";
 import { charityBalanceAfter } from "./charity-details";
+import { noCache } from "./no-cache";
 
 type Doc = Record<string, unknown> & { name: string; owner?: string; creation?: string };
 type Row = Record<string, unknown>;
@@ -412,7 +413,7 @@ const pending = new Map<string, Promise<ActivityDetails>>();
 export async function activityDetails(doctype: string, name: string): Promise<ActivityDetails> {
   const key = `${doctype}|${name}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.data;
   let job = pending.get(key);
   if (!job) {
     job = load(doctype, name)

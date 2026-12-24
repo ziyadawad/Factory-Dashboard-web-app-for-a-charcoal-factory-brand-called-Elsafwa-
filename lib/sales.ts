@@ -26,6 +26,7 @@ import {
   RepYearMonth,
   SalesReps,
 } from "./types";
+import { noCache } from "./no-cache";
 
 const sales = dashboardConfig.sales;
 
@@ -521,7 +522,7 @@ let debtCache: { at: number; today: string; value: Map<string, RepDebt> } | null
 let debtInFlight: Promise<Map<string, RepDebt>> | null = null;
 
 export async function repDebts(today: string): Promise<Map<string, RepDebt>> {
-  if (debtCache && debtCache.today === today && Date.now() - debtCache.at < sales.cacheSeconds * 1000) return debtCache.value;
+  if (debtCache && debtCache.today === today && !noCache() && Date.now() - debtCache.at < sales.cacheSeconds * 1000) return debtCache.value;
   debtInFlight ??= Promise.all([loadDebtRows(), loadUnlinkedPayments()])
     .then(([rows, unlinked]) => {
       const value = debtsFrom(rows, unlinked, today);
@@ -645,7 +646,7 @@ function cachedSection<T extends { month: string }>(key: string, load: (today: s
   return async (results: { fromErp: boolean; failed: boolean; error?: string }[]): Promise<(T & { offline: boolean }) | null> => {
     const today = erpToday();
     const month = today.slice(0, 7);
-    if (good && good.month === month && Date.now() - good.at < sales.cacheSeconds * 1000) {
+    if (good && good.month === month && !noCache() && Date.now() - good.at < sales.cacheSeconds * 1000) {
       return { ...good.value, offline: false };
     }
     try {
@@ -788,7 +789,7 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
   const safe = isMonth(month) && month <= current ? month : current;
   const key = `${safe}|${today}`;
   const hit = repsMonthGood.get(safe);
-  if (hit && hit.today === today && Date.now() - hit.at < sales.cacheSeconds * 1000) {
+  if (hit && hit.today === today && !noCache() && Date.now() - hit.at < sales.cacheSeconds * 1000) {
     return { ...hit.value, offline: false };
   }
   let pending = repsMonthInFlight.get(key);
@@ -1073,7 +1074,7 @@ function cached<T>() {
   const inFlight = new Map<string, Promise<T>>();
   return (key: string, load: () => Promise<T>): Promise<T> => {
     const hit = store.get(key);
-    if (hit && Date.now() - hit.at < sales.cacheSeconds * 1000) return Promise.resolve(hit.value);
+    if (hit && !noCache() && Date.now() - hit.at < sales.cacheSeconds * 1000) return Promise.resolve(hit.value);
     let pending = inFlight.get(key);
     if (!pending) {
       pending = load()

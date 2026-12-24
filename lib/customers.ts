@@ -13,6 +13,7 @@ import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
 import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, MonthSales, Totals } from "./customer-types";
 import { aliasText } from "./rep-alias";
+import { noCache } from "./no-cache";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
@@ -436,7 +437,7 @@ let rawCache: { at: number; raw: Raw } | null = null;
 let rawLoading: Promise<Raw> | null = null;
 const monthModels = new Map<string, Model>(); // بتتمسح مع كل تحميل خام جديد - cleared with every new raw load
 async function raw(): Promise<Raw> {
-  if (rawCache && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
+  if (rawCache && !noCache() && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
   rawLoading ??= loadRaw()
     .then((r) => {
       rawCache = { at: Date.now(), raw: r };

@@ -14,6 +14,7 @@ import { del, get, put } from "@vercel/blob";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { WaGroup, WaMedia, WaMessage, WaMessageType, WaMessagesResponse, WaStatus } from "./types";
 import { eventsConfigured, eventsSince, pushEvents, WaEvent } from "./wa-events";
+import { noCache } from "./no-cache";
 
 const cfg = dashboardConfig.whatsapp;
 
@@ -379,7 +380,7 @@ async function publishNew(rows: Row[]) {
 let latestCache: { at: number; since: string | null; value: { cursor: string; events: WaEvent[] } } | null = null;
 export async function latestEvents(since: string | null): Promise<{ cursor: string; events: WaEvent[] }> {
   if (eventsConfigured()) return eventsSince(since);
-  if (latestCache && latestCache.since === since && Date.now() - latestCache.at < 10_000) return latestCache.value;
+  if (latestCache && latestCache.since === since && !noCache() && Date.now() - latestCache.at < 10_000) return latestCache.value;
   const rows = await q(
     // الـ cursor بالملي ثانية وPostgres بالمايكرو: المقارنة بالملي، وإلا نفس الرسايل بترجع كل مرة (الصوت اللي بيتكرر)
     // The cursor has milliseconds, Postgres microseconds: compare at ms, or the same messages come back every time

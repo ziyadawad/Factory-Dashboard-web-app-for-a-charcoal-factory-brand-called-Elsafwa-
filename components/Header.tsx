@@ -1,5 +1,6 @@
 "use client";
 
+import RefreshButton from "./RefreshButton";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode, RefObject } from "react";
 import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -448,6 +449,9 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         ) : (
           <HomeReturnButton key="plain" onHome={onHome ?? (() => router.push(shareHref(HOME_URL)))} />
         )}
+
+        {/* 🔄 تحديث البيانات (جنب ملء الشاشة، نفس الشكل) - refresh data (next to fullscreen, same look) */}
+        <RefreshButton />
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button

@@ -8,6 +8,7 @@
 // / PDF = the same content on a clean white page. The reps' app: the same screen, read only, no ERPNext links. And a small
 // summary for the deposit dialog
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import dynamic from "next/dynamic";
 import { X } from "lucide-react";
 import { DateButton } from "./DatePick";
@@ -279,6 +280,13 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
   const loadRef = useRef(load);
   loadRef.current = load;
   const key = ledgerQs(query);
+  // 🔄 تحديث البيانات: الكشف بيتجاب تاني والقديم فاضل لحد ما الجديد يوصل - refresh: refetched, the old one stays until it arrives
+  useRefreshSignal(() => {
+    loadRef
+      .current(query)
+      .then((d) => setData(d))
+      .catch(() => {});
+  });
   useEffect(() => {
     let live = true;
     setData(null);

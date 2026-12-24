@@ -9,6 +9,7 @@
 // only: cash / Vodafone Cash / InstaPay or a split of them — no pending transfer, no credit), a note, then «💾 حفظ التحصيل»
 // alone → print / paperless. One uuid until done: a double tap or a retry never records twice (the server re-checks all)
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import { Check, Search, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import type { RepCustomer, RepOptions, RepPayTarget, RepReceipt } from "@/lib/rep-types";
@@ -148,11 +149,14 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
 
   useEffect(() => onBusy?.(saving || !!saved || unsure || !!customer), [saving, saved, unsure, customer, onBusy]);
   useEffect(() => () => onBusy?.(false), [onBusy]);
+  const [balTick, setBalTick] = useState(0);
+  useRefreshSignal(() => setBalTick((t) => t + 1)); // 🔄 زرار التحديث - the refresh button
   useEffect(() => {
     repFetch<{ balances: Record<string, number> }>("/api/rep/balances")
       .then((r) => setBalances(r.balances))
-      .catch(() => setBalances({}));
-  }, []);
+      .catch(() => setBalances((b) => (balTick ? b : {})));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [balTick]);
   // المديونية الحالية (ERPNext) لما العميل يتختار - the live debt once a customer is picked
   const customerId = customer?.id ?? null;
   useEffect(() => {

@@ -6,6 +6,7 @@
 // (fallback: the number in the UOM name). Net = charcoal produced − charcoal of the same group those entries consume
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpGet, erpPost } from "./erp";
+import { noCache } from "./no-cache";
 
 const CH = dashboardConfig.home.monthSummary.charcoal;
 export const WOOD_ITEMS = Object.values(dashboardConfig.erp.stock.wood).flatMap((f) => (f.source === "erp" ? f.itemCodes : []));
@@ -114,7 +115,7 @@ let cached: { at: number; key: string; value: CharcoalSummary } | null = null;
 let pending: Promise<CharcoalSummary> | null = null;
 export function charcoalSummary(today: string): Promise<CharcoalSummary> {
   const monthStart = `${today.slice(0, 7)}-01`;
-  if (cached && cached.key === today && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.value);
+  if (cached && cached.key === today && !noCache() && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.value);
   if (!pending) {
     pending = charcoalKgByDay(monthStart, today)
       .then((byDay) => {

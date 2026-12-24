@@ -8,6 +8,7 @@
 // Balance = sum(debit − credit) from GL Entry up to today, cancelled excluded, as for the treasury / charity
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
+import { noCache } from "./no-cache";
 
 export type DebtorsItem = { name: string; balance: number };
 export type DebtorsData = {
@@ -83,7 +84,7 @@ async function load(): Promise<DebtorsData> {
 let memo: { at: number; value: DebtorsData } | null = null;
 let loading: Promise<DebtorsData> | null = null;
 export async function debtors(): Promise<DebtorsData> {
-  if (memo && Date.now() - memo.at < cfg.cacheSeconds * 1000) return memo.value;
+  if (memo && !noCache() && Date.now() - memo.at < cfg.cacheSeconds * 1000) return memo.value;
   loading ??= load()
     .then((value) => ((memo = { at: Date.now(), value }), value))
     .finally(() => (loading = null));

@@ -9,6 +9,7 @@ import { erpDocUrl, erpGet, erpPost, erpToday } from "./erp";
 import { compareView, differences, fingerprint } from "./dup-fingerprint";
 import { doctypeInfo } from "./production";
 import { DuplicatesReport, SuspectedDuplicate } from "./types";
+import { noCache } from "./no-cache";
 
 const DAYS = 60;
 const CACHE_MS = 60_000;
@@ -259,7 +260,7 @@ const inFlight = new Map<string, Promise<DuplicatesReport>>();
 
 export async function duplicatesReport(scope: "money" | "stock"): Promise<DuplicatesReport> {
   const hit = cache.get(scope);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.value;
   const running = inFlight.get(scope);
   if (running) return running;
   const job = (async () => {

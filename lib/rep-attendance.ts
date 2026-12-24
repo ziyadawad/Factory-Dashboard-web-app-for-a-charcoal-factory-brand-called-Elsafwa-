@@ -5,6 +5,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { employeeStatuses, loadTodayAttendance } from "./data-source";
 import type { RepPresence } from "./types";
+import { noCache } from "./no-cache";
 
 const CACHE_MS = 60_000;
 let cache: { at: number; value: Record<string, RepPresence> } | null = null;
@@ -29,7 +30,7 @@ async function load(): Promise<Record<string, RepPresence>> {
 }
 
 export async function repAttendance(): Promise<Record<string, RepPresence>> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.value;
+  if (cache && !noCache() && Date.now() - cache.at < CACHE_MS) return cache.value;
   loading ??= load()
     .then((value) => {
       cache = { at: Date.now(), value };

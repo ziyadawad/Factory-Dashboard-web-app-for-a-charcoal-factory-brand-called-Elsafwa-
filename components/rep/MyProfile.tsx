@@ -5,6 +5,7 @@
 // My profile: the rep's own page (read-only, no salary): the month's sales and target, route customers and debt,
 // biometric attendance and collections. One request /api/rep/profile?month= (60 s server cache)
 import { useCallback, useEffect, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import { RefreshCw } from "lucide-react";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "@/lib/rep-types";
 import RepAvatar, { repInitials } from "../RepAvatar";
@@ -200,6 +201,7 @@ export default function MyProfile({ customersCount, onOpenCustomers, treasury = 
   useEffect(() => {
     load(month);
   }, [load, month]);
+  useRefreshSignal(() => void load(month)); // 🔄 زرار التحديث - the refresh button
 
   if (!data) {
     return (

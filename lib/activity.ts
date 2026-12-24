@@ -17,6 +17,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { loadItStatus } from "./it-store";
 import { aliasText } from "./rep-alias";
 import { kilnChangesSince, KILN_STATUS_LABEL } from "./kiln-status";
+import { noCache } from "./no-cache";
 
 const config = dashboardConfig.activity;
 const enabled = (type: (typeof config.enabledTypes)[number]) => config.enabledTypes.includes(type);
@@ -473,7 +474,7 @@ export function invalidateActivity() {
 }
 
 function todayActivity(): Promise<ActivityData> {
-  if (cached && Date.now() - cached.at < config.cacheSeconds * 1000) return Promise.resolve(cached.data);
+  if (cached && !noCache() && Date.now() - cached.at < config.cacheSeconds * 1000) return Promise.resolve(cached.data);
   if (!inFlight) {
     inFlight = loadToday()
       .then((data) => {

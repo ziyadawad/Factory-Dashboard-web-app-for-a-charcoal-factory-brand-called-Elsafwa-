@@ -7,6 +7,7 @@ import { isMonth, monthBoundsOf } from "./month";
 import { AttendanceSectionKey, TodayAttendanceRows, displayNameOf, employeeStatuses, outsideMode, outsideStatus, splitBySection } from "./data-source";
 import { toEnglishDigits } from "./format";
 import { AttendanceDetails, DayStatus, EmployeeAttendance, EmployeeDay } from "./types";
+import { noCache } from "./no-cache";
 
 const CACHE_MS = 60_000;
 const PRESENT_STATUSES = ["Present", "Half Day", "Work From Home"];
@@ -302,7 +303,7 @@ export async function attendanceDetails(key: AttendanceSectionKey, month?: strin
   const selected = isMonth(month) && month <= current ? month : current;
   const cacheKey = `${selected}|${today}`;
   let rows = cache.get(cacheKey);
-  if (!rows || Date.now() - rows.at >= CACHE_MS) {
+  if (!rows || noCache() || Date.now() - rows.at >= CACHE_MS) {
     let pending = inFlight.get(cacheKey);
     if (!pending) {
       pending = loadMonth(selected, today)

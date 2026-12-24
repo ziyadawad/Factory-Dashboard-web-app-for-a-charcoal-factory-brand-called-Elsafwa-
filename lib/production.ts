@@ -11,6 +11,7 @@ import { loadKilns, normalizeArabic } from "./data-source";
 import { ConfigErpBatches, ProductionData, ProductionExit, ProductionType } from "./types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { isRemovedBatchId } from "./batches";
+import { noCache } from "./no-cache";
 
 export type BatchesMapping = Extract<ConfigErpBatches, { source: "erp" }>;
 type KilnExitRow = { name: string; kiln: string | null; exit_time: string | null } & Record<string, string | number | null>;
@@ -157,7 +158,7 @@ export function invalidateProduction() {
 }
 
 export function productionData(): Promise<ProductionData> {
-  if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
+  if (cached && !noCache() && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
   if (!inFlight) {
     inFlight = loadProduction()
       .then((data) => {

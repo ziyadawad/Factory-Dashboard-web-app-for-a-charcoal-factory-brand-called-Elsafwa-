@@ -13,6 +13,7 @@ import type { RepConfig } from "./rep-auth";
 import { repLedger, treasuryStart } from "./rep-ledger";
 import { settlementDays } from "./rep-treasury";
 import { failureOf } from "./api-error";
+import { noCache } from "./no-cache";
 
 export interface CashDayTransfer {
   pe: string;
@@ -66,7 +67,7 @@ export const dayRemark = (date: string, repName: string) => `توريد نقدي
 const cache = new Map<string, { at: number; value: Promise<RepCashDays> }>();
 export function repCashDaysCached(rep: RepConfig, maxAgeMs = 20_000): Promise<RepCashDays> {
   const hit = cache.get(rep.id);
-  if (hit && Date.now() - hit.at < maxAgeMs) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < maxAgeMs) return hit.value;
   const value = repCashDays(rep);
   cache.set(rep.id, { at: Date.now(), value });
   value.catch(() => cache.delete(rep.id));

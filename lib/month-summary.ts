@@ -14,6 +14,7 @@ import { allPacketsBetween, devCheckPackets, repPacketsBetween, salesValueBetwee
 import { charcoalKgByDay, sumKg, WOOD_ITEMS } from "./charcoal";
 import { redis, redisSettings } from "./redis";
 import type { CircleId, MoneyAccountRow, MoneyBreakdown, MonthSummary, SummaryCircle } from "./month-summary-types";
+import { noCache } from "./no-cache";
 
 const CACHE_MS = 5 * 60_000;
 const round = (v: number, d = 0) => Math.round(v * 10 ** d) / 10 ** d;
@@ -384,6 +385,6 @@ export function rebuildMonthSummary(month: string): Promise<MonthSummary> {
   if (!isMonth(month) || month > erpToday().slice(0, 7)) return monthSummary(month);
   const hit = cache.get(month);
   // متبنتش من أقل من 20 ثانية بس - not rebuilt within the last 20 s
-  if (hit && Date.now() - hit.at < 20_000) return Promise.resolve(hit.value);
+  if (hit && !noCache() && Date.now() - hit.at < 20_000) return Promise.resolve(hit.value);
   return refresh(month);
 }

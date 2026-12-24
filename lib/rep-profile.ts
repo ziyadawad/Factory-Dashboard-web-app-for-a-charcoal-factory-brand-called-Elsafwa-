@@ -13,6 +13,7 @@ import { payTargets, routeCustomers } from "./rep-sales";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "./rep-types";
 import { cartonLabels, regularLabels, repDetails } from "./sales";
 import { commissionOf } from "./commission";
+import { noCache } from "./no-cache";
 
 const sales = dashboardConfig.sales;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -26,7 +27,7 @@ export function repProfile(rep: RepConfig, monthRaw: string | null): Promise<Rep
   const month = isMonth(monthRaw) && monthRaw <= current ? monthRaw : current;
   const key = `${rep.id}|${month}|${today}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
   const value = build(rep, month, today, current);
   cache.set(key, { at: Date.now(), value });
   value.catch(() => cache.delete(key));

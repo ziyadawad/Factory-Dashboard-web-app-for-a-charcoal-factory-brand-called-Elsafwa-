@@ -10,6 +10,7 @@
 import { neon as rawNeon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { getCache } from "@vercel/functions";
 import { revalidateTag, unstable_cache } from "next/cache";
+import { noCache } from "./no-cache";
 import { createHash } from "node:crypto";
 import { currentActor } from "./actor-context";
 
@@ -225,7 +226,7 @@ export function neon(url: string): Raw {
         }
       }
     }
-    if (FRESH.test(text) || !tables.length || tables.some((t) => Date.now() - (recentWrite.get(t) ?? 0) < 10_000)) return hit(text, params, opts);
+    if (FRESH.test(text) || noCache() || !tables.length || tables.some((t) => Date.now() - (recentWrite.get(t) ?? 0) < 10_000)) return hit(text, params, opts);
     const key = `neon:${db}:q:${hash(`${text}\u0000${encode(params ?? [])}`)}`;
     if (nextCache()) {
       let ran = false;

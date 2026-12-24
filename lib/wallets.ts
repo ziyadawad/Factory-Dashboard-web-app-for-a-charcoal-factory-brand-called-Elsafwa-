@@ -3,6 +3,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpPost, erpToday } from "./erp";
 import { WalletCard, WalletNumbers, Wallets } from "./types";
+import { noCache } from "./no-cache";
 
 const config = dashboardConfig.wallets;
 
@@ -138,7 +139,7 @@ async function load(): Promise<{ value: Wallets; errors: string[] }> {
 
 // كاش wallets.cacheSeconds: ERPNext بيتسأل مرة كل 10 ثواني بالكتير - ERPNext is asked at most once per cacheSeconds
 export async function walletsSection(results: { fromErp: boolean; failed: boolean; error?: string }[]): Promise<Wallets> {
-  if (cached && Date.now() - cached.at < config.cacheSeconds * 1000) return cached.value;
+  if (cached && !noCache() && Date.now() - cached.at < config.cacheSeconds * 1000) return cached.value;
   inFlight ??= load().finally(() => (inFlight = null));
   const { value, errors } = await inFlight;
   for (const card of value.list) if (card.linked) results.push({ fromErp: true, failed: card.offline });

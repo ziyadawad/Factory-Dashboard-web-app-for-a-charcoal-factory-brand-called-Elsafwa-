@@ -8,6 +8,7 @@
 // type, photo, box before → after, receipt no., JE link and corrections. Image / PDF. A type / amount correction for the
 // admin only (a new correcting JE after a preview and typing "تأكيد"). Cancelling only from the admin log
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRefreshSignal } from "@/lib/refresh-bus";
 import { ExternalLink, X } from "lucide-react";
 import { DateButton } from "./DatePick";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -215,6 +216,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
+  useRefreshSignal(() => setTick((t) => t + 1)); // 🔄 تحديث البيانات - refresh data
   const [fixing, setFixing] = useState<RepExpenseRow | null>(null);
   const [photo, setPhoto] = useState<number | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);

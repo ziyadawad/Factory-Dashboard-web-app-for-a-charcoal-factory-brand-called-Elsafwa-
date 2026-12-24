@@ -38,6 +38,7 @@ import { codeOfKey, itemKey } from "./rep-item-key";
 import {
   RepCollectionRequest, RepCollectionRow, RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
+import { noCache } from "./no-cache";
 
 const SEGMENTS = ["جملة", "قطاعي"] as const;
 
@@ -91,7 +92,7 @@ function cached<T>(ms: number) {
   const store = new Map<string, { at: number; value: T }>();
   return async (key: string, load: () => Promise<T>): Promise<T> => {
     const hit = store.get(key);
-    if (hit && Date.now() - hit.at < ms) return hit.value;
+    if (hit && !noCache() && Date.now() - hit.at < ms) return hit.value;
     const value = await load();
     store.set(key, { at: Date.now(), value });
     return value;
@@ -240,7 +241,7 @@ const routeAddress = (r: { addr?: { line1: string; city: string; state: string }
 };
 async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
   const hit = routeMemo.get(rep.id);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
   const value = await (async () => {
     const { rows } = await customerRows();
     // 🏭 المصنع: كل العملاء (أي خط / منطقة / مندوب) + الموزعين بعلامة "موزع"، الموزعين الأول
@@ -369,7 +370,7 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
       } catch {}
     }
   }
-  if (hit && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
   if (hit) {
     inBackground(loadOptions(rep));
     return hit.value;
@@ -1347,7 +1348,7 @@ export function forgetRepLists(repId: string) {
 function repInvoiceRows(rep: RepConfig, from: string, to: string): Promise<RepInvoiceRow[]> {
   const key = `${rep.id}|${from}|${to}`;
   const hit = listCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
   const value = loadInvoiceRows(rep, from, to);
   listCache.set(key, { at: Date.now(), value });
   value.catch(() => listCache.delete(key));

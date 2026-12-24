@@ -7,6 +7,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
 import { ConfigErpStockItem, StockCategory, StockDetails, StockGroup, StockMove } from "./types";
 import { retailItemName, retailKind } from "./retail-names";
+import { noCache } from "./no-cache";
 
 const CACHE_MS = 60_000;
 
@@ -518,7 +519,7 @@ export async function stockDetails(group: StockGroup, name: string, variant: str
   const wanted = month ?? today.slice(0, 7);
   const key = `${group}|${name}|${variant ?? ""}|${wanted}|${today}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.data;
   let request = pending.get(key);
   if (!request) {
     request = load(group, name, variant, wanted, today)
