@@ -121,11 +121,27 @@ export function TasweyaSheet({ repId, repName, onClose, onChanged }: { repId: st
                   </thead>
                   <tbody>
                     {data.entries.map((e) => (
-                      <tr key={`${e.je.name}|${e.enteredAt}`} className="border-b border-cardBorder/60 align-top">
+                      <tr key={`${e.je.name}|${e.enteredAt}|${e.title}`} className="border-b border-cardBorder/60 align-top">
                         <td className="py-2 px-2 whitespace-nowrap text-gray-300 font-numbers">{dmy(e.date)}</td>
                         <td className="py-2 px-2">
                           <div className="font-bold text-white">{e.title}</div>
                           {e.note && <div className="text-[13px] text-gray-500">{e.note}</div>}
+                          {e.items && e.items.length > 0 && (
+                            <ul className="mt-1 flex flex-col gap-0.5 text-[13px] text-gray-300">
+                              {e.items.map((it) => (
+                                <li key={it.pe} className="flex flex-wrap gap-x-2">
+                                  {it.invoice && <span dir="ltr" className="font-numbers text-gray-400">{it.invoice}</span>}
+                                  <span>{it.party}</span>
+                                  {it.peUrl ? (
+                                    <a href={it.peUrl} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-sky-300 hover:underline">{it.pe}</a>
+                                  ) : (
+                                    <span dir="ltr" className="font-numbers">{it.pe}</span>
+                                  )}
+                                  <b className="font-numbers">{money(Math.abs(it.amount))}</b>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                           <div className="text-[12px] text-gray-600">
                             {e.by} · {e.enteredAt.slice(5).replace("-", "/")}
                           </div>

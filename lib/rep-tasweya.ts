@@ -172,6 +172,8 @@ export interface TasweyaEntry {
   doc: { doctype: string; name: string; url: string | null } | null; // المستند الأصلي - the original document
   je: { doctype: string; name: string; url: string | null };
   by: string;
+  // 📦 تفاصيل الرصيد الافتتاحي: الفواتير اللي فلوسها جوّه السطر ده - the opening's details: the invoices whose cash is in this line
+  items?: { pe: string; peUrl: string | null; invoice: string | null; party: string; amount: number }[];
 }
 export interface TasweyaStatement {
   rep: { id: string; name: string };
@@ -250,7 +252,52 @@ export async function tasweyaStatement(rep: RepConfig): Promise<TasweyaStatement
     }
     return { ...e, date: String(e.date).slice(0, 10), balanceAfter: running };
   });
-  return { ...base, available: true, balance: running, totals, entries };
+  // 📦 الرصيد الافتتاحي متفصّل (لايف من GL الخزنة): رصيد قبل اليوم + توريدات اليوم + نقدي فواتير اليوم (كل فاتورة) + الباقي.
+  // المجموع = نفس القيد بالظبط، فمفيش حاجة بتتحسب مرتين - the opening broken down (live from the box's GL); the parts add up
+  // to the very same entry, so nothing is counted twice
+  const expanded: TasweyaEntry[] = [];
+  let run2 = 0;
+  for (const e of entries) {
+    const parts = e.kind === "opening" && treasury ? await openingParts(treasury, e.date, e.amount).catch(() => null) : null;
+    for (const part of parts ?? [{ title: e.title, amount: e.amount, items: undefined as TasweyaEntry["items"], note: e.note }]) {
+      run2 = r2(run2 + part.amount);
+      expanded.push({ ...e, title: part.title, note: part.note, amount: part.amount, items: part.items, balanceAfter: run2 });
+    }
+  }
+  return { ...base, available: true, balance: running, totals, entries: expanded };
+}
+
+const WEEK_AR = ["الحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+const dayAr = (d: string) => `${WEEK_AR[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+// أجزاء الرصيد الافتتاحي ليوم day على الخزنة - the opening's parts for that day on the box
+async function openingParts(treasury: string, day: string, total: number): Promise<{ title: string; amount: number; note: string; items?: TasweyaEntry["items"] }[] | null> {
+  const [before, rows] = await Promise.all([
+    list<{ d: number; c: number }>({ doctype: "GL Entry", filters: [["account", "=", treasury], ["is_cancelled", "=", 0], ["posting_date", "<", day]], fields: ["sum(debit) as d", "sum(credit) as c"] }),
+    list<{ voucher_type: string; voucher_no: string; debit: number; credit: number; against: string | null }>({
+      doctype: "GL Entry",
+      filters: [["account", "=", treasury], ["is_cancelled", "=", 0], ["posting_date", "=", day], ["voucher_type", "=", "Payment Entry"]],
+      fields: ["voucher_type", "voucher_no", "debit", "credit", "against"],
+    }),
+  ]);
+  const pes = rows.length
+    ? await list<{ name: string; party_name: string | null; ref: string | null }>({ doctype: "Payment Entry", filters: [["name", "in", rows.map((r) => r.voucher_no)]], fields: ["name", "party_name", "`tabPayment Entry Reference`.reference_name as ref"] })
+    : [];
+  const pe = new Map(pes.map((p) => [p.name, p]));
+  const item = (r: (typeof rows)[number]) => ({ pe: r.voucher_no, peUrl: url("Payment Entry", r.voucher_no), invoice: pe.get(r.voucher_no)?.ref ?? null, party: pe.get(r.voucher_no)?.party_name ?? String(r.against ?? ""), amount: r2(num(r.debit) - num(r.credit)) });
+  const invoiceIn = rows.filter((r) => num(r.debit) > 0 && pe.get(r.voucher_no)?.ref).map(item);
+  const otherIn = rows.filter((r) => num(r.debit) > 0 && !pe.get(r.voucher_no)?.ref).map(item);
+  const out = rows.filter((r) => num(r.credit) > 0).map(item);
+  const sum = (l: { amount: number }[]) => r2(l.reduce((t, x) => t + x.amount, 0));
+  const parts: { title: string; amount: number; note: string; items?: TasweyaEntry["items"] }[] = [];
+  const prev = r2(num(before[0]?.d) - num(before[0]?.c));
+  if (Math.abs(prev) >= 0.01) parts.push({ title: `📦 رصيد الخزنة قبل ${dayAr(day)}`, amount: prev, note: prev < 0 ? "بالسالب: اتورّد للخزينة الرئيسية قبل كده أكتر من النقدي المتسجل" : "" });
+  if (out.length) parts.push({ title: `⬆️ اتورّد / خرج يوم ${dayAr(day)}`, amount: sum(out), note: "", items: out });
+  if (otherIn.length) parts.push({ title: `💵 دخل من غير فاتورة يوم ${dayAr(day)}`, amount: sum(otherIn), note: "", items: otherIn });
+  if (invoiceIn.length) parts.push({ title: `💵 نقدي فواتير ${dayAr(day)}`, amount: sum(invoiceIn), note: `${invoiceIn.length} فاتورة`, items: invoiceIn });
+  if (!parts.length) return null;
+  const rest = r2(total - sum(parts));
+  if (Math.abs(rest) >= 0.01) parts.push({ title: "± فرق تاني على الخزنة", amount: rest, note: "حركات تانية في اليوم ده (مش دفعات)" });
+  return parts;
 }
 
 // ===== الإجراءات (users.treasurers) - the actions =====
