@@ -49,7 +49,11 @@ export interface ExpenseFix {
   error: string | null;
   gone?: boolean; // القيد اتلغى في ERPNext (وقت القراية) - its JE was cancelled in ERPNext (on read)
 }
-export type ExpenseStatus = "posting" | "posted" | "failed" | "cancelled";
+// pending = ⏳ اتسجل من التطبيق ولسه ما اتنزلش (مفيش قيد، خزنة المندوب زي ما هي). posted = 💸 اتنزل: قيد مدين المصروف / دائن
+// الخزينة الرئيسية (أو خزنة المندوب للقديم). posting = بيتنزل دلوقتي
+// pending = saved from the app, not posted yet (no JE; the rep's box unchanged). posted = a JE debit the expense / credit
+// the main treasury (or the rep's box for old ones). posting = being posted right now
+export type ExpenseStatus = "pending" | "posting" | "posted" | "failed" | "cancelled";
 export interface RepExpense {
   id: number;
   receiptNo: string;
@@ -77,6 +81,8 @@ export interface RepExpense {
   createdAt: string; // وقت التسجيل الحقيقي - the real entry time
   updatedAt: string;
   moving?: boolean; // 📅 بيتنقل دلوقتي (الأدمن) - being moved right now (admin)
+  downAt: string | null; // ⬇️ اتنزل امتى - when it was posted
+  downBy: string | null; // ومين نزّله - and by whom
 }
 
 // ===== Neon =====
@@ -109,6 +115,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS rep_expenses_day ON rep_expenses ((COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)))`,
   // 📅 بيتنقل دلوقتي (الأدمن: إلغاء + amend): القيد القديم ممكن يبان ملغي لثواني - being moved now: the old JE may look cancelled
   `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS moving_until timestamptz`,
+  // 💸 تنزيل الصرف من شاشة التوريد: مين وامتى - posting the expense from the deposit sheet: who and when
+  `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS down_at timestamptz`,
+  `ALTER TABLE rep_expenses ADD COLUMN IF NOT EXISTS down_by text`,
 ];
 // اليوم الفعلي للصرف في SQL - the expense's effective day in SQL
 const DAY_SQL = `COALESCE(expense_date, (created_at AT TIME ZONE 'Africa/Cairo')::date)`;
@@ -134,7 +143,7 @@ async function db(): Promise<NeonQueryFunction<false, false>> {
 }
 export const expenseStoreAvailable = () => basketDatabaseUrl() !== null;
 
-const STATUSES: ExpenseStatus[] = ["posting", "posted", "failed", "cancelled"];
+const STATUSES: ExpenseStatus[] = ["pending", "posting", "posted", "failed", "cancelled"];
 // النوع والمبلغ دلوقتي = الأصلي + التصحيحات اللي اتسجلت (ومش اتلغت) - the type and amount now = original + posted, not-gone fixes
 function current(origType: string, origAmount: number, fixes: ExpenseFix[]) {
   let type = origType;
@@ -183,6 +192,8 @@ function toExpense(r: Record<string, unknown>): RepExpense {
       return { createdAt, date: chosen, late: chosen < entered };
     })(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
+    downAt: r.down_at ? new Date(String(r.down_at)).toISOString() : null,
+    downBy: r.down_by ? String(r.down_by) : null,
   };
 }
 async function byUuid(uuid: string): Promise<RepExpense | null> {
@@ -191,26 +202,6 @@ async function byUuid(uuid: string): Promise<RepExpense | null> {
 }
 export async function getExpense(id: number): Promise<RepExpense | null> {
   const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE id = $1`, [id])) as Record<string, unknown>[];
-  return rows[0] ? toExpense(rows[0]) : null;
-}
-// رجّع الصرف لـ posting (جديد، أو فشل، أو posting واقف أكتر من 90 ثانية). null = حد تاني شغال عليه دلوقتي
-// Lock the expense as posting (new, failed, or posting stuck > 90 s). null = someone else is on it right now
-async function lock(e: { uuid: string; repId: string; repName: string; van: string; type: string; amount: number; reason: string; photo: string | null; treasury: string; before: number; date: string }): Promise<RepExpense | null> {
-  const rows = (await (await db()).query(
-    `INSERT INTO ${TABLE} (uuid, rep_id, rep_name, van, type, amount, reason, photo, treasury, balance_before, status, expense_date)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posting', $11::date)
-     ON CONFLICT (uuid) DO UPDATE SET status = 'posting', updated_at = now()
-       WHERE ${TABLE}.status = 'failed' OR (${TABLE}.status = 'posting' AND ${TABLE}.updated_at < now() - interval '90 seconds')
-     RETURNING *`,
-    [e.uuid, e.repId, e.repName, e.van, e.type, e.amount, e.reason, e.photo, e.treasury, e.before, e.date]
-  )) as Record<string, unknown>[];
-  return rows[0] ? toExpense(rows[0]) : null;
-}
-async function finish(id: number, status: ExpenseStatus, je: string | null, after: number | null, error: string | null): Promise<RepExpense | null> {
-  const rows = (await (await db()).query(
-    `UPDATE ${TABLE} SET status = $2, je = COALESCE($3, je), balance_after = COALESCE($4, balance_after), error = $5, updated_at = now() WHERE id = $1 RETURNING *`,
-    [id, status, je, after, error]
-  )) as Record<string, unknown>[];
   return rows[0] ? toExpense(rows[0]) : null;
 }
 async function saveFixes(id: number, fixes: ExpenseFix[]): Promise<RepExpense | null> {
@@ -235,8 +226,8 @@ async function listBetween(repId: string | null, from: string, to: string): Prom
 export async function setExpenseMoving(id: number, on: boolean): Promise<void> {
   await (await db()).query(`UPDATE ${TABLE} SET moving_until = ${on ? "now() + interval '2 minutes'" : "NULL"} WHERE id = $1`, [id]);
 }
-export async function moveExpenseDay(id: number, je: string, day: string): Promise<void> {
-  await (await db()).query(`UPDATE ${TABLE} SET je = $2, expense_date = $3::date, moving_until = NULL, updated_at = now() WHERE id = $1`, [id, je, day]);
+export async function moveExpenseDay(id: number, je: string | null, day: string): Promise<void> {
+  await (await db()).query(`UPDATE ${TABLE} SET je = COALESCE($2, je), expense_date = $3::date, moving_until = NULL, updated_at = now() WHERE id = $1`, [id, je, day]);
 }
 export async function expenseById(id: number): Promise<RepExpense | null> {
   const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE id = $1`, [id])) as Record<string, unknown>[];
@@ -290,8 +281,8 @@ async function expenseGone(e: RepExpense) {
     console.error(`[expense] ${e.receiptNo} gone mark failed:`, err instanceof Error ? err.message : err);
   }
 }
-// الصرف اللي بيتحسب: اتسجل ومش اتلغى - what counts: posted and not cancelled
-const counts = (e: RepExpense) => e.status === "posted" && e.amount > 0;
+// الصرف اللي بيتحسب: اتسجل (لسه ما اتنزلش أو اتنزل / بيتنزل) ومش اتلغى - what counts: saved (pending, posted or being posted), not cancelled
+const counts = (e: RepExpense) => (e.status === "posted" || e.status === "pending" || (e.status === "posting" && !!e.downBy)) && e.amount > 0;
 
 // ===== ERPNext =====
 async function jeByKey(key: string): Promise<string | null> {
@@ -368,9 +359,8 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
   if (existing && existing.repId !== rep.id) throw new RepError("طلب غلط", 403);
   const done = (e: RepExpense, again: boolean) => ({ receipt: expenseReceipt(e, again), expense: expenseRow(e), existing: again, docs: e.je ? [e.je] : [], edit: editOf(e) });
   // اتسجل قبل كده (الرد ضاع / ضغطة تانية) = نفس الإيصال - already recorded = the same receipt
-  if (existing?.status === "posted") return done(existing, true);
   if (existing?.status === "cancelled") throw new RepError("🚫 الصرف ده اتلغى — اعمل صرف جديد", 409);
-  if (existing?.status === "posting" && Date.now() - Date.parse(existing.updatedAt) < 90_000) throw new RepError("الصرف ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
+  if (existing && existing.status !== "failed") return done(existing, true);
 
   // البيانات (المحفوظة لو دي إعادة، وإلا اللي جاية) - the data (the stored ones on a retry, else the ones sent)
   const type = existing?.origType ?? clean(body.type, 20);
@@ -386,7 +376,9 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
   // 💼 الخزنة والرصيد دلوقتي (السيرفر، مش الموبايل) - the box and its balance now (the server, not the phone)
   const treasury = existing?.treasury || (await boxOf(rep));
   const balance = (await accountBalances([treasury])).get(treasury) ?? 0;
-  if (!existing && amount > balance + 0.009) throw new RepError(`المبلغ أكبر من خزنتك (${balance.toLocaleString("en-US")} ج.م)`, 400, { balance });
+  // ⏳ الصرف اللي لسه ما اتنزلش بيتشال من اللي معاه (الخزنة نفسها مبتقلش) - pending expenses come off what he holds (the box doesn't drop)
+  const held = r2(balance - (await pendingTotal(rep.id)));
+  if (!existing && amount > held + 0.009) throw new RepError(`المبلغ أكبر من اللي معاك (${held.toLocaleString("en-US")} ج.م)`, 400, { balance: held });
 
   // 📷 صورة البون (اختياري) - the receipt photo (optional)
   let photo = existing?.photo ?? null;
@@ -401,29 +393,93 @@ export async function createExpense(rep: RepConfig, body: Partial<ExpenseRequest
     }
   }
 
-  const row = await lock({ uuid, repId: rep.id, repName: rep.name, van: rep.van, type, amount, reason, photo, treasury, before: existing?.balanceBefore ?? balance, date });
-  if (!row) {
-    const now = await byUuid(uuid);
-    if (now?.status === "posted") return done(now, true);
-    throw new RepError("الصرف ده بيتسجل دلوقتي — استنى ثواني", 409, { busy: true });
-  }
-  try {
-    // 📅 المتأخر: القيد بتاريخ الصرف، والملاحظة فيها وقت التسجيل الحقيقي - backdated: the JE on the expense date, the real entry time in the remark
-    const late = row.late ? `\n📅 متأخر — اتسجلت يوم ${dayLabel(cairoDateOf(row.createdAt))} ${cairoTimeOf(row.createdAt)}` : "";
-    const je = await postJournal(expenseKey(row.id), treasury, [[t.account, amount, 0], [treasury, 0, amount]], `صرف - ${rep.name} - ${t.label} - ${reason} - ${row.receiptNo}${late}`, row.date);
-    const saved = (await finish(row.id, "posted", je, r2((row.balanceBefore ?? balance) - amount), null)) ?? row;
-    return done(saved, false);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    const { erpOutcomeUnknown, ErpUnavailableError } = await import("./erp");
-    const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
-    // مفيش رد: يفضل posting (الإعادة بتدوّر بالمفتاح الأول) - no answer: stays posting (a retry looks the key up first)
-    await finish(row.id, unknown ? "posting" : "failed", null, null, msg.slice(0, 500)).catch(() => {});
-    console.error(`[expense] ${row.receiptNo} failed:`, msg);
-    if (unknown) throw new RepError("ERPNext مش بيرد دلوقتي — اضغط حفظ تاني (مش هيتسجل مرتين)", 503, { retry: true });
-    throw new RepError(`الصرف ما اتسجلش: ${error instanceof RepError ? error.message : msg.slice(0, 200)}`, 502, { retry: true });
-  }
+  // ⏳ بيتسجل "مستني التنزيل" من غير أي قيد في ERPNext: خزنة المندوب بتفضل زي ما هي، والإدارة بتنزّله من شاشة التوريد
+  // Saved as pending with NO ERPNext entry: the rep's box stays as it is; the office posts it from the deposit sheet
+  const rows = (await (await db()).query(
+    `INSERT INTO ${TABLE} (uuid, rep_id, rep_name, van, type, amount, reason, photo, treasury, balance_before, balance_after, status, expense_date)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12::date)
+     ON CONFLICT (uuid) DO UPDATE SET status = 'pending', error = NULL, updated_at = now() WHERE ${TABLE}.status = 'failed'
+     RETURNING *`,
+    [uuid, rep.id, rep.name, rep.van, type, amount, reason, photo, treasury, existing?.balanceBefore ?? balance, r2((existing?.balanceBefore ?? held) - amount), date]
+  )) as Record<string, unknown>[];
+  if (rows[0]) return done(toExpense(rows[0]), false);
+  const now = await byUuid(uuid);
+  if (now && now.status !== "failed") return done(now, true);
+  throw new RepError("الصرف ما اتسجلش — جرّب تاني", 502, { retry: true });
 }
+// ===== ⏳ الصرف اللي لسه ما اتنزلش + 💸 تنزيله (شاشة التوريد) - pending expenses + posting them (the deposit sheet) =====
+async function pendingRows(repId: string | null): Promise<RepExpense[]> {
+  if (!expenseStoreAvailable()) return [];
+  const rows = (await (await db()).query(
+    `SELECT * FROM ${TABLE} WHERE ($1::text IS NULL OR rep_id = $1) AND (status = 'pending' OR (status = 'posting' AND down_by IS NOT NULL)) ORDER BY ${DAY_SQL}, created_at`,
+    [repId]
+  )) as Record<string, unknown>[];
+  return rows.map(toExpense).filter((e) => e.amount > 0);
+}
+export async function pendingTotal(repId: string): Promise<number> {
+  return r2((await pendingRows(repId)).reduce((s, e) => s + e.amount, 0));
+}
+// كل المناديب: المستني لكل مندوب (للكارت) - every rep: the pending total per rep (for the card)
+export async function pendingByRep(): Promise<Record<string, { amount: number; count: number }>> {
+  const out: Record<string, { amount: number; count: number }> = {};
+  for (const e of await pendingRows(null)) {
+    const x = (out[e.repId] ??= { amount: 0, count: 0 });
+    x.amount = r2(x.amount + e.amount);
+    x.count += 1;
+  }
+  return out;
+}
+export async function pendingExpenses(repRaw: string): Promise<{ rep: { id: string; name: string }; expenses: RepExpenseRow[]; total: number }> {
+  const rep = repById(repRaw);
+  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
+  const list = await pendingRows(rep.id);
+  return { rep: { id: rep.id, name: rep.name }, expenses: list.map(expenseRow), total: r2(list.reduce((s, e) => s + e.amount, 0)) };
+}
+// 💸 تنزيل صرف: قيد جديد معتمد مدين حساب المصروف (حسب النوع) / دائن الخزينة الرئيسية، بتاريخ الصرف، والملاحظة فيها المندوب +
+// السبب + رقم الإيصال. مرة واحدة بس لكل صرف (المفتاح exp-000123 في cheque_no). المستخدمين "ALL" بس (الـ route بيفحص)
+// Posting an expense: a NEW submitted JE debit the type's expense account / credit the main treasury, on the expense
+// date, the remark = rep + reason + receipt no. Once per expense (key exp-000123 in cheque_no). "ALL" users only (the route checks)
+export async function postExpensesDown(body: { rep?: unknown; ids?: unknown }, by: string): Promise<{ posted: RepExpenseRow[]; failed: { receiptNo: string; error: string }[]; docs: string[] }> {
+  const rep = typeof body.rep === "string" ? repById(body.rep) : null;
+  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+  if (!ids.length || ids.length > 100) throw new RepError("اختار الصرف اللي هيتنزل");
+  const { main } = await treasuryAccounts();
+  if (!main.account) throw new RepError("الخزينة الرئيسية مش متظبطة", 503);
+  const sql = await db();
+  const posted: RepExpenseRow[] = [];
+  const failed: { receiptNo: string; error: string }[] = [];
+  for (const id of ids) {
+    // 🔒 قفل الصف: مستني، أو بيتنزل وواقف أكتر من 90 ثانية (الإعادة بتدوّر بالمفتاح الأول) - lock: pending, or posting stuck > 90 s
+    const claimed = (await sql.query(
+      `UPDATE ${TABLE} SET status = 'posting', down_by = $3, treasury = $4, error = NULL, updated_at = now()
+       WHERE id = $1 AND rep_id = $2 AND (status = 'pending' OR (status = 'posting' AND down_by IS NOT NULL AND updated_at < now() - interval '90 seconds')) RETURNING *`,
+      [id, rep.id, by, main.account]
+    )) as Record<string, unknown>[];
+    if (!claimed[0]) {
+      failed.push({ receiptNo: expenseNoOf(id), error: "مش مستني التنزيل (اتنزل قبل كده أو حد بينزّله دلوقتي)" });
+      continue;
+    }
+    const e = toExpense(claimed[0]);
+    const t = expenseTypeOf(e.type);
+    try {
+      if (!t) throw new RepError(`نوع الصرف ${e.type} مش في الإعدادات`);
+      const late = e.late ? `\n📅 متأخر — اتسجلت يوم ${dayLabel(cairoDateOf(e.createdAt))} ${cairoTimeOf(e.createdAt)}` : "";
+      const je = await postJournal(expenseKey(e.id), main.account, [[t.account, e.amount, 0], [main.account, 0, e.amount]], `صرف - ${rep.name} - ${t.label} - ${e.reason} - ${e.receiptNo}${late}\n⬇️ اتنزل من شاشة التوريد (${by})`, e.date);
+      const rows = (await sql.query(`UPDATE ${TABLE} SET status = 'posted', je = $2, down_at = now(), error = NULL, updated_at = now() WHERE id = $1 RETURNING *`, [e.id, je])) as Record<string, unknown>[];
+      posted.push(expenseRow(toExpense(rows[0])));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const { erpOutcomeUnknown, ErpUnavailableError } = await import("./erp");
+      const unknown = erpOutcomeUnknown(error) || error instanceof ErpUnavailableError;
+      // مفيش رد: يفضل posting (الإعادة بتدوّر بالمفتاح)، وإلا يرجع مستني - no answer: stays posting (a retry looks the key up), else back to pending
+      await sql.query(`UPDATE ${TABLE} SET status = $2, down_by = CASE WHEN $2 = 'pending' THEN NULL ELSE down_by END, treasury = CASE WHEN $2 = 'pending' THEN $4 ELSE treasury END, error = $3, updated_at = now() WHERE id = $1`, [e.id, unknown ? "posting" : "pending", msg.slice(0, 500), (await boxOf(rep).catch(() => e.treasury))]).catch(() => {});
+      failed.push({ receiptNo: e.receiptNo, error: unknown ? "ERPNext مردش — دوس تاني (مش هيتسجل مرتين)" : msg.slice(0, 200) });
+    }
+  }
+  return { posted, failed, docs: posted.map((p) => p.je).filter((n): n is string => !!n) };
+}
+
 // لسجل العمليات: ملخص + المبلغ - for the operations log: a summary + the amount
 const editOf = (e: RepExpense) => ({
   summary: `💸 صرف ${e.receiptNo} (${e.repName}) — ${e.typeLabel} ${e.amount.toLocaleString("en-US")} ج.م — ${e.reason}${e.late ? ` — 📅 متأخر: بتاريخ ${dayLabel(e.date)}، اتسجل ${dayLabel(cairoDateOf(e.createdAt))} ${cairoTimeOf(e.createdAt)}` : ""}`,
@@ -489,6 +545,8 @@ export interface RepExpenseRow {
   jeUrl?: string | null;
   error: string | null;
   fixes: (ExpenseFix & { jeUrl?: string | null; fromLabel: string; toLabel: string })[];
+  downAt: string | null; // ⬇️ اتنزل امتى - when it was posted
+  downBy: string | null;
 }
 const url = (je: string | null) => {
   if (!je) return null;
@@ -519,6 +577,8 @@ export function expenseRow(e: RepExpense): RepExpenseRow {
     je: e.je,
     jeUrl: url(e.je),
     error: e.status === "posted" ? null : e.error,
+    downAt: e.downAt,
+    downBy: e.downBy,
     fixes: e.fixes.map((f) => ({ ...f, jeUrl: url(f.je), fromLabel: expenseTypeOf(f.fromType)?.label ?? f.fromType, toLabel: expenseTypeOf(f.toType)?.label ?? f.toType })),
   };
 }
@@ -567,7 +627,7 @@ export async function dashboardExpenses(repRaw: string | null, rangeRaw: string 
   const range = dayRange((rangeRaw ?? "today") as DayRangeId, { month: monthRaw ?? undefined, day: dayRaw ?? undefined, today: erpToday() });
   if (!expenseStoreAvailable()) return { available: false, ...range, expenses: [], totals: { count: 0, amount: 0 }, byType: [], enabled: expensesEnabled() };
   const rows = await liveExpenses(await listBetween(rep?.id ?? null, range.from, range.to));
-  const shown = rows.filter((e) => e.status === "posted" || Date.now() - Date.parse(e.createdAt) < 7 * 86_400_000);
+  const shown = rows.filter((e) => counts(e) || Date.now() - Date.parse(e.createdAt) < 7 * 86_400_000);
   const live = rows.filter(counts);
   return {
     available: true,
@@ -584,10 +644,12 @@ export async function expensesSummary() {
   const today = erpToday();
   const month = today.slice(0, 7);
   if (!expenseStoreAvailable()) return { available: false, month, byRep: {}, total: { month: 0, today: 0, count: 0 } };
-  const rows = (await liveExpenses(await listBetween(null, `${month}-01`, today))).filter(counts);
-  const byRep: Record<string, { month: number; monthCount: number; today: number; todayCount: number }> = {};
+  const [rows, pending] = await Promise.all([liveExpenses(await listBetween(null, `${month}-01`, today)).then((l) => l.filter(counts)), pendingByRep()]);
+  // ⏳ pending = الصرف اللي لسه ما اتنزلش (كل الأيام): بيتشال من النقدي اللي المفروض يسلّمه - not posted yet (any day): off the cash he hands over
+  const byRep: Record<string, { month: number; monthCount: number; today: number; todayCount: number; pending: number; pendingCount: number }> = {};
+  for (const [repId, p] of Object.entries(pending)) byRep[repId] = { month: 0, monthCount: 0, today: 0, todayCount: 0, pending: p.amount, pendingCount: p.count };
   for (const e of rows) {
-    const x = (byRep[e.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0 });
+    const x = (byRep[e.repId] ??= { month: 0, monthCount: 0, today: 0, todayCount: 0, pending: 0, pendingCount: 0 });
     x.month = r2(x.month + e.amount);
     x.monthCount += 1;
     if (e.date === today) {
@@ -621,7 +683,7 @@ export async function dashboardExpenseReceipt(id: number): Promise<RepReceipt> {
 export async function recentExpenses(days = 14): Promise<(RepExpenseRow & { seenAt: string | null })[] | null> {
   if (!expenseStoreAvailable()) return null;
   const from = new Date(Date.now() - days * 86_400_000).toISOString();
-  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE created_at >= $1::timestamptz AND status IN ('posted', 'cancelled') ORDER BY created_at DESC LIMIT 300`, [from])) as Record<string, unknown>[];
+  const rows = (await (await db()).query(`SELECT * FROM ${TABLE} WHERE created_at >= $1::timestamptz AND status IN ('pending', 'posted', 'cancelled') ORDER BY created_at DESC LIMIT 300`, [from])) as Record<string, unknown>[];
   const list = rows.map(toExpense);
   const live = new Map((await liveExpenses(list)).map((e) => [e.id, e]));
   return list.map((e) => ({ ...expenseRow(live.get(e.id) ?? { ...e, status: "cancelled" }), seenAt: e.seenAt }));
@@ -657,7 +719,7 @@ export async function fixExpense(body: { id?: unknown; type?: unknown; amount?: 
   if (!Number.isInteger(id)) throw new RepError("id is required");
   const raw = await getExpense(id);
   if (!raw) throw new RepError("الصرف مش موجود", 404);
-  const [e] = raw.status === "posted" ? await liveExpenses([raw]) : [];
+  const [e] = raw.status === "posted" || raw.status === "pending" ? await liveExpenses([raw]) : [];
   if (!e) throw new RepError(raw.status === "cancelled" ? "🚫 الصرف ده اتلغى" : "الصرف ده ما اتسجلش — مفيش حاجة تتصحح", 409);
   const toType = typeof body.type === "string" && body.type ? body.type : e.type;
   if (!expenseTypeOf(toType)) throw new RepError("نوع غلط");
@@ -673,8 +735,9 @@ export async function fixExpense(body: { id?: unknown; type?: unknown; amount?: 
   const fix: ExpenseFix = { n, at: new Date().toISOString(), by, fromType: e.type, toType, fromAmount: e.amount, toAmount, je: null, state: "posting", error: null };
   await saveFixes(e.id, [...raw.fixes, fix]);
   try {
-    // لو الحسابات اتساوت (نفس الحساب للنوعين ونفس المبلغ): من غير قيد - same accounts, same amount: no JE needed
-    fix.je = lines.length ? await postJournal(expenseKey(e.id, n), e.treasury, lines, `تصحيح صرف - ${e.repName} - ${e.receiptNo} - ${summary} - ${by}`) : null;
+    // لو الحسابات اتساوت (نفس الحساب للنوعين ونفس المبلغ): من غير قيد. ⏳ لسه ما اتنزلش: من غير قيد خالص (التنزيل بالأرقام الجديدة)
+    // Same accounts, same amount: no JE. Pending: no JE at all (it is posted later with the new figures)
+    fix.je = lines.length && e.status !== "pending" ? await postJournal(expenseKey(e.id, n), e.treasury, lines, `تصحيح صرف - ${e.repName} - ${e.receiptNo} - ${summary} - ${by}`) : null;
     fix.state = "posted";
   } catch (error) {
     fix.state = "failed";

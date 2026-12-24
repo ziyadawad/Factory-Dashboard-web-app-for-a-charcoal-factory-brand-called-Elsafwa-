@@ -449,7 +449,11 @@ async function changeByKey(key: string): Promise<ChangeRow | null> {
 async function run(row: ChangeRow, allowed: string[]): Promise<PayChange> {
   const sql = await db();
   try {
+    // 📅 بتاريخ يوم الفاتورة (نفس الشهر) - on the invoice's day (same month)
+    const { correctionDay, invoiceDates } = await import("./correction-days");
+    const day = correctionDay((await invoiceDates([row.invoice])).get(row.invoice));
     const pe = await postTransfer({
+      date: day,
       key: `paychg-${String(row.id).padStart(6, "0")}`,
       from: row.fromAccount,
       to: row.toAccount,

@@ -755,7 +755,7 @@ async function chosenTarget(rep: RepConfig, methodRaw: unknown, targetRaw: unkno
 // (the hard guard allows creating only — no cancel / delete / amend). Returns its name
 export async function paymentForInvoice(
   auth: string,
-  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string }
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string }
 ): Promise<string> {
   const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
     auth,
@@ -767,7 +767,9 @@ export async function paymentForInvoice(
   pe.paid_amount = p.amount;
   pe.received_amount = p.amount;
   pe.reference_no = p.ref || p.invoice;
-  pe.reference_date = erpToday();
+  // 📅 تصحيح فاتورة (آجل ← مدفوع): بتاريخ يوم الفاتورة - an invoice correction (credit → paid): on the invoice's day
+  if (p.date) pe.posting_date = p.date;
+  pe.reference_date = p.date ?? erpToday();
   pe.cost_center = app.costCenter;
   pe.branch = app.branch;
   pe.remarks = p.remarks;

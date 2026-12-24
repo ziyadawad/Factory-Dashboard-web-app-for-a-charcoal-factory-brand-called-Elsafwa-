@@ -131,6 +131,7 @@ const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete", "/api/sales/
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money
 export const MONEY_ACTIONS: { path: string; methods: string[]; label: string }[] = [
   { path: "/api/sales/treasuries/settle", methods: ["POST"], label: "⬆️ توريد للخزنة الرئيسية من خزنة مندوب" },
+  { path: "/api/sales/expenses/down", methods: ["POST"], label: "💸 تنزيل صرف مندوب (قيد على الخزنة الرئيسية)" },
   { path: "/api/wallets/receipts", methods: ["POST"], label: "📥 تأكيد فلوس محفظة من المناديب" },
   { path: "/api/sales/invoice-payments", methods: ["POST"], label: "تغيير طريقة الدفع" },
   { path: "/api/sales/invoice-edits", methods: ["POST"], label: "تعديل فاتورة (خصم / مرتجع / آجل / دفعة)" },
@@ -234,6 +235,10 @@ export function viewerFromTokenSync(value: string | undefined, sign: (text: stri
 
 // ===== الصلاحيات - permissions =====
 export const isAdminApi = (path: string) => ADMIN_APIS.some((api) => matches(api, path));
+// 📅 تغيير تاريخ العملية: أي حد عنده صفحة مبيعات المناديب (والـ "ALL") — مش لينك مشاركة. بيتسجل في سجل العمليات
+// Changing an operation's date: anyone with the reps' sales page (and "ALL" users) — never a share link. Logged
+export const DATE_MOVE_API = "/api/audit/move";
+export const canMoveDates = (viewer: Pick<Viewer, "all" | "legacy" | "screens">) => !viewer.legacy && (viewer.all || viewer.screens.includes("sales"));
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -256,6 +261,7 @@ export const isMoneyAction = (path: string, method: string) => MONEY_ACTIONS.som
 // الـ API ده مسموح للمستخدم ده؟ - is this API allowed for this viewer?
 export function apiAllowed(viewer: Viewer, pathname: string, method: string, query: URLSearchParams = new URLSearchParams()): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === DATE_MOVE_API) return canMoveDates(viewer) || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
   if (viewer.all) return true;
   if (COMMON_APIS.some((api) => matches(api, path))) return true;

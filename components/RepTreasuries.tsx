@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
-import { useIsTreasurer } from "@/lib/share-context";
+import { useCanDeposit } from "@/lib/share-context";
+import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import { LedgerSheet, ledgerQs, SettleSummary, type LedgerQuery } from "./TreasuryLedger";
@@ -41,8 +42,8 @@ function useSettleLedger(repId: string) {
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
-// ⬆️ التوريد للخزنة الرئيسية: ziyad / hamada بس (والسيرفر بيفحص تاني) - deposits: ziyad / hamada only (the server checks again)
-export const useCanSettle = () => useIsTreasurer();
+// ⬆️ التوريد للخزنة الرئيسية + 💸 تنزيل الصرف: مستخدمين "ALL" (والسيرفر بيفحص تاني) - deposits + posting expenses: "ALL" users (the server checks again)
+export const useCanSettle = () => useCanDeposit();
 
 async function settle(body: Record<string, unknown>): Promise<Settlement> {
   const res = await fetch("/api/sales/treasuries/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -53,7 +54,8 @@ async function settle(body: Record<string, unknown>): Promise<Settlement> {
 
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
 // cashLabel: فيه مكان = "💰 المعاملات النقدية"، ضيق = 💰 بس (والاسم في التلميح) - room = the full label, narrow = the icon (name in the tooltip)
-export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails, onCash, cashLabel = false }: { balance: number | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void; cashLabel?: boolean }) {
+// pending: ⏳ صرف لسه ما اتنزلش — الخزنة زي ما هي، وجنبها النقدي اللي المفروض يسلّمه - not-posted expenses: the box stays, the hand-over beside it
+export function TreasuryBox({ balance, pending, fontSize, numberSize, onSettle, onDetails, onCash, cashLabel = false }: { balance: number | null; pending?: number; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void; cashLabel?: boolean }) {
   return (
     // الجزء الرئيسي (الاسم + الرصيد + ‹) زرار بيفتح الكشف، و💰 / ⬆️ توريد زراير جنبه (مش جواه)
     // The main part (label + balance + ‹) is a button that opens the statement; 💰 / ⬆️ deposit are buttons beside it (not inside)
@@ -72,6 +74,11 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
               {balance === null ? <span className="text-gray-500">—</span> : <span className="font-numbers font-extrabold text-statusGreen" style={{ fontSize: numberSize }}>{money(balance)}</span>}{" "}
               <span className="text-gray-400">ج.م</span>
             </span>
+            {balance !== null && (pending ?? 0) > 0 && (
+              <span className="text-statusAmber font-semibold" title={`💸 صرف ${money(pending!)} لسه ما اتنزلش — النقدي اللي المفروض يسلّمه ${money(balance - pending!)}`}>
+                · صرف <span className="font-numbers font-extrabold">{money(pending!)}</span> · يسلّم <span className="font-numbers font-extrabold">{money(balance - pending!)}</span>
+              </span>
+            )}
           </>
         );
         if (!onDetails) return inner;
@@ -121,10 +128,95 @@ export function TreasuryBox({ balance, fontSize, numberSize, onSettle, onDetails
   );
 }
 
-// ===== ⬆️ توريد للخزنة الرئيسية (ziyad / hamada بس) - a deposit into the main treasury (ziyad / hamada only) =====
+// ===== 💸 تنزيل صرف المندوب (جوه شاشة التوريد) - posting the rep's expenses (inside the deposit sheet) =====
+type PendingList = { expenses: RepExpenseRow[]; total: number };
+async function loadPending(rep: string): Promise<PendingList> {
+  const res = await fetch(`/api/sales/expenses/down?rep=${encodeURIComponent(rep)}`, { cache: "no-store" });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+  return json as PendingList;
+}
+const dmOf = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+function ExpensesDown({ repId, list, reload, onDone }: { repId: string; list: PendingList | null | undefined; reload: () => void; onDone: () => void }) {
+  const [busy, setBusy] = useState<number | "all" | null>(null);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const lock = useRef(false);
+  const down = async (ids: number[], which: number | "all") => {
+    if (lock.current || !ids.length) return;
+    lock.current = true;
+    setBusy(which);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/sales/expenses/down", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rep: repId, ids }) });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; posted?: RepExpenseRow[]; failed?: { receiptNo: string; error: string }[] };
+      if (!res.ok && !json.posted?.length) throw new Error(json.error ?? json.failed?.map((f) => `${f.receiptNo}: ${f.error}`).join("، ") ?? `HTTP ${res.status}`);
+      const posted = json.posted ?? [];
+      const failed = json.failed ?? [];
+      setMsg({ ok: failed.length === 0, text: `${posted.length ? `✅ اتنزل ${posted.length}: ${money(posted.reduce((s, e) => s + e.amount, 0))} ج.م` : ""}${failed.length ? ` ⚠️ ${failed.map((f) => `${f.receiptNo}: ${f.error}`).join("، ")}` : ""}`.trim() });
+      onDone();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "حصلت مشكلة" });
+    } finally {
+      lock.current = false;
+      setBusy(null);
+      reload();
+    }
+  };
+  if (list === undefined) return <p className="text-[15px] text-gray-400">بيجيب الصرف…</p>;
+  if (list === null) return <p className="text-[15px] text-statusRed">الصرف مش متاح دلوقتي</p>;
+  return (
+    <div className="flex flex-col gap-2">
+      {list.expenses.length === 0 ? (
+        <p className="text-[15px] text-gray-400">مفيش صرف مستني التنزيل</p>
+      ) : (
+        <>
+          <div className="flex max-h-[220px] flex-col gap-1.5 overflow-auto">
+            {list.expenses.map((e) => (
+              <div key={e.id} className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/60 px-3 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-bold text-white">
+                    {e.typeLabel} <span className="text-gray-400">— {e.reason}</span>
+                  </span>
+                  <span className="font-numbers text-[12px] text-gray-500" dir="ltr">
+                    {e.receiptNo} · {dmOf(e.date)}
+                  </span>
+                </span>
+                <b className="shrink-0 font-numbers text-[17px] text-statusAmber">{money(e.amount)}</b>
+                <button type="button" disabled={busy !== null || e.status !== "pending"} onClick={() => down([e.id], e.id)} className="shrink-0 rounded-lg border border-statusAmber/60 px-2 py-0.5 text-[13px] font-extrabold text-statusAmber hover:bg-statusAmber/15 disabled:opacity-40">
+                  {busy === e.id ? "…" : e.status === "pending" ? "💸 نزّل" : "بيتنزل…"}
+                </button>
+              </div>
+            ))}
+          </div>
+          <button type="button" disabled={busy !== null} onClick={() => down(list.expenses.filter((e) => e.status === "pending").map((e) => e.id), "all")} className="rounded-xl border border-statusAmber/60 bg-statusAmber/10 py-2 text-[16px] font-extrabold text-statusAmber disabled:opacity-50">
+            {busy === "all" ? "بيتنزل…" : `💸 نزّل الكل (${money(list.total)} ج.م)`}
+          </button>
+        </>
+      )}
+      {msg && <p className={`text-[14px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
+      <p className="text-[12px] text-gray-500">لكل صرف قيد يومية: مدين حساب المصروف (حسب النوع) / دائن الخزينة الرئيسية، بتاريخ الصرف</p>
+    </div>
+  );
+}
+
+// ===== ⬆️ توريد للخزنة الرئيسية (مستخدمين "ALL") - a deposit into the main treasury ("ALL" users) =====
+// a. ⬇️ وارد: تحويل داخلي من خزنة المندوب للخزينة الرئيسية بالمبلغ كله. b. 💸 تنزيل صرف: الصرف المستني كل واحد بقيد
+// a. Incoming: an Internal Transfer of the full amount, box → main treasury. b. Posting expenses: each pending one by a JE
 export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repId: string; repName: string; balance: number | null; onClose: () => void; onDone: () => void }) {
   const ledger = useSettleLedger(repId);
   const [details, setDetails] = useState(false);
+  const [pending, setPending] = useState<PendingList | null | undefined>(undefined);
+  const [pendingTick, setPendingTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadPending(repId)
+      .then((d) => live && setPending(d))
+      .catch(() => live && setPending(null));
+    return () => {
+      live = false;
+    };
+  }, [repId, pendingTick]);
+  const pendingTotal = pending?.total ?? 0;
   const [amount, setAmount] = useState(balance !== null && balance > 0 ? String(balance) : "");
   const [note, setNote] = useState("");
   const [key] = useState(newKey); // نفس المفتاح لحد ما الشيت يتقفل: الضغطتين = تحويل واحد - same key until closed: two clicks = one transfer
@@ -151,7 +243,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
   };
   return (
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="توريد للخزنة الرئيسية">
-      <div className="w-full max-w-[560px] rounded-2xl border border-cardBorder bg-card p-5 flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-[560px] max-h-full overflow-auto rounded-2xl border border-cardBorder bg-card p-5 flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3">
           <h2 className="flex-1 text-[22px] font-extrabold text-white">⬆️ توريد للخزنة الرئيسية — {toEnglishDigits(repName)}</h2>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder bg-background/70 p-2 text-gray-300 hover:text-white">
@@ -164,6 +256,12 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <p className="text-[16px] text-gray-300" dir="ltr">
               {done.pe}
             </p>
+            {pendingTotal > 0 && (
+              <>
+                <h3 className="border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
+                <ExpensesDown repId={repId} list={pending} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
+              </>
+            )}
             <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder py-2 text-[17px] font-bold text-gray-200">
               تمام
             </button>
@@ -172,7 +270,13 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
           <>
             <p className="text-[17px] text-gray-300">
               رصيد خزنته دلوقتي: <b className="font-numbers text-[22px] text-statusGreen">{balance === null ? "—" : money(balance)}</b> ج.م
+              {balance !== null && pendingTotal > 0 && (
+                <span className="block text-[15px] text-statusAmber">
+                  💸 صرف لسه ما اتنزلش {money(pendingTotal)} ← النقدي اللي المفروض يسلّمه <b className="font-numbers">{money(balance - pendingTotal)}</b> ج.م
+                </span>
+              )}
             </p>
+            <h3 className="text-[18px] font-extrabold text-white">⬇️ وارد</h3>
             {/* الرصيد متكوّن من إيه قبل ما تأكد - what the balance is made of, before confirming */}
             <SettleSummary l={ledger} onDetails={() => setDetails(true)} />
             {details && <RepLedgerSheet repId={repId} repName={repName} range="settle" onClose={() => setDetails(false)} />}
@@ -194,8 +298,10 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <p className="text-[13px] text-gray-500">بيتعمل Payment Entry واحد (Internal Transfer) من خزنة المندوب للخزينة الرئيسية</p>
             {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
             <button type="button" disabled={busy || !(value > 0)} onClick={go} className="rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
-              {busy ? "بيتسجل…" : `⬆️ ورّد ${value > 0 ? money(value) : ""} ج.م للخزنة الرئيسية`}
+              {busy ? "بيتسجل…" : `⬇️ وارد ${value > 0 ? money(value) : ""} ج.م للخزنة الرئيسية`}
             </button>
+            <h3 className="mt-1 border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
+            <ExpensesDown repId={repId} list={pending} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
           </>
         )}
       </div>

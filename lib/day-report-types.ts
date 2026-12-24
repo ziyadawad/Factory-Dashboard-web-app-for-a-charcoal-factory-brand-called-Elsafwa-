@@ -16,15 +16,16 @@ export interface DayReportMoney {
   collections: { total: number; count: number; cash: number; vodafone: number; instapay: number; other: number }; // 💵 تحصيلات (من غير بيع) بكل طريقة - collections per method
   discounts: { total: number; invoices: number; collections: number }; // 🏷️ خصومات النهارده (فواتير + خصم تسوية في التحصيل) - today's discounts
   totalIn: number; // 💰 إجمالي الفلوس اللي دخلت = نقدي + فودافون + انستاباي (بيع + تحصيل) - all money in
+  // 📒 مديونية عملاء التقرير كلها بعد اليوم (null = مش متاحة) - the report customers' total debt after the day (null = unavailable)
+  debt: { total: number; customers: number; credit: number } | null;
 }
 
-// 📦 صنف: الحمولة (أول اليوم + التحميل) | المباع | التفريغ | الجرد (اللي لازم يفضل في العربية)
-// A product type: load (start of day + loads) | sold | unloaded | count (what must remain in the truck)
+// 📦 صنف: الحمولة (صافي اليوم: أول اليوم + التحميل − التفريغ) | المباع | الجرد (= الحمولة − المباع، اللي لازم يفضل في العربية)
+// A product type: load (the day's net: start + loads − unloads) | sold | count (= load − sold, what must remain in the truck)
 export interface DayReportStockRow {
   label: string;
   load: number;
   sold: number;
-  unload: number; // تفريغ / تحويل برّه العربية (بالموجب) - unloads out of the truck (positive)
   count: number;
 }
 
@@ -35,7 +36,7 @@ export interface DayReportRow {
   time: string; // HH:mm
   customer: string;
   items: string | null; // "صغير 1 · وسط 3 · كبير 14"
-  price?: string | null; // 💲 "505 · فئة 100-149" / "كبير 505 · جامبو 605" / "… · سعر خاص (خصم 200)" (بيع بس - sales only)
+  price?: string | null; // 💲 سعر الباكت اللي اتباع بيه: "530" / "كبير 530 · 2 كيلو 630" (بيع بس - sales only)
   packets: number | null;
   amount: number | null; // إجمالي الفاتورة - the invoice total
   paid: number; // المدفوع (بيع: كل اللي عليها دلوقتي، تحصيل: المبلغ) - paid (sale: everything on it now, collection: its amount)

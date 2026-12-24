@@ -15,6 +15,7 @@ import { getCollection, moveCollectionDay, setCollectionMoving, type RepCollecti
 import { expenseById, expenseByJe, moveExpenseDay, setExpenseMoving, type RepExpense } from "./rep-expenses";
 import { treasuryAccounts } from "./rep-treasury";
 import { mainTreasuryAccount } from "./wallet-holding";
+import { correctionInvoice, invoiceDates } from "./correction-days";
 
 export class MoveError extends Error {
   constructor(message: string, public status = 400) {
@@ -23,7 +24,9 @@ export class MoveError extends Error {
 }
 
 type Doc = Record<string, unknown>;
-export type MoveTarget = { kind: "collection"; id: number } | { kind: "expense"; id: number } | { kind: "invoice"; name: string };
+// correction = ✏️ مستند تصحيح فاتورة (آجل ← مدفوع edit-…، قيد "تعديل فاتورة X"، تغيير طريقة paychg-…) بيتنقل ليوم فاتورته
+// correction = an invoice correction document (to-paid edit-…, a "تعديل فاتورة X" JE, a method change paychg-…) moves to its invoice's day
+export type MoveTarget = { kind: "collection"; id: number } | { kind: "expense"; id: number } | { kind: "invoice"; name: string } | { kind: "correction"; doctype: "Payment Entry" | "Journal Entry"; name: string };
 export interface MoveDoc {
   doctype: string;
   name: string;
@@ -100,7 +103,10 @@ export async function resolveTarget(body: Record<string, unknown>): Promise<Move
   const doctype = String(body.doctype ?? "");
   const name = String(body.name ?? "");
   if (!/^[A-Za-z0-9-]{3,60}$/.test(name)) throw new MoveError("مستند غلط");
+  if (kind === "correction" && (doctype === "Payment Entry" || doctype === "Journal Entry")) return { kind, doctype, name };
   if (doctype === "Sales Invoice") return { kind: "invoice", name };
+  // ✏️ مستند تصحيح فاتورة: بيتنقل لوحده ليوم الفاتورة - an invoice correction document moves alone to the invoice's day
+  if ((doctype === "Payment Entry" || doctype === "Journal Entry") && correctionOf(doctype, await erpGetRaw(doctype, name))) return { kind: "correction", doctype, name };
   if (doctype === "Payment Entry") {
     const sql = sqlOf();
     const rows = (await sql.query(`SELECT id FROM rep_collections WHERE parts @> $1::jsonb ORDER BY id DESC LIMIT 1`, [JSON.stringify([{ pe: name }])])) as { id: number }[];
@@ -118,6 +124,12 @@ export async function resolveTarget(body: Record<string, unknown>): Promise<Move
     throw new MoveError("القيد ده مش صرف مندوب — مينفعش يتنقل من هنا");
   }
   throw new MoveError(`${doctype || "المستند"} مينفعش يتنقل`);
+}
+
+// الفاتورة اللي المستند ده تصحيح ليها (نفس قاعدة التقرير وكشف الخزنة) - the invoice this doc corrects (the report's rule)
+function correctionOf(doctype: string, d: Doc): string | null {
+  const refs = ((d.references as Doc[]) ?? []).filter((r) => r.reference_doctype === "Sales Invoice").map((r) => String(r.reference_name));
+  return correctionInvoice({ voucherType: doctype, paymentType: d.payment_type ? String(d.payment_type) : null, referenceNo: d.reference_no ? String(d.reference_no) : d.cheque_no ? String(d.cheque_no) : null, remarks: String((doctype === "Journal Entry" ? d.user_remark : d.remarks) ?? ""), invoices: refs });
 }
 
 // ===== 🔎 المعاينة (قراية بس) - the preview (read only) =====
@@ -201,12 +213,25 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
       const late = sis.filter((s) => String(s.posting_date).slice(0, 10) > newDate);
       if (late.length) problems.push(`التحصيل نازل على فواتير بعد اليوم الجديد (${late.map((s) => `${s.name} ${dmy(String(s.posting_date).slice(0, 10))}`).join("، ")})`);
     }
+  } else if (target.kind === "correction") {
+    const d = await take(target.doctype, target.name);
+    const inv = correctionOf(target.doctype, d);
+    if (!inv) problems.push(`${target.name} مش مستند تصحيح فاتورة`);
+    const invDay = inv ? ((await invoiceDates([inv])).get(inv) ?? null) : null;
+    title = `✏️ تصحيح ${inv ? `فاتورة ${inv}` : ""} — ${target.doctype} ${target.name} — ${fmt(target.doctype === "Payment Entry" ? num(d.paid_amount) : num(d.total_debit))}`;
+    if (inv && !invDay) problems.push(`الفاتورة ${inv} مش موجودة`);
+    else if (invDay && newDate !== invDay) problems.push(`التصحيح بيتنقل ليوم الفاتورة بس (${dmy(invDay)})`);
+    const party = target.doctype === "Payment Entry" ? String(d.party ?? "") : String(((d.accounts as Doc[]) ?? []).find((a) => a.party_type === "Customer")?.party ?? "");
+    customer = party || null;
+    if (target.doctype === "Payment Entry") await walletCheck([target.name]);
   } else if (target.kind === "expense") {
     expense = await expenseById(target.id);
     if (!expense) throw new MoveError("الصرف ده مش موجود", 404);
     const e = expense;
     title = `💸 صرف ${e.receiptNo} — ${e.typeLabel} — ${fmt(e.amount)} (${e.repName})`;
-    if (e.status !== "posted" || !e.je) problems.push("الصرف ده مش متسجل في ERPNext");
+    // ⏳ صرف لسه ما اتنزلش (مفيش قيد): التاريخ بيتغير في السجل بس - a pending expense (no JE): only its record's date changes
+    if (e.status === "pending") oldDate = e.date;
+    else if (e.status !== "posted" || !e.je) problems.push("الصرف ده مش متسجل في ERPNext");
     if (e.fixes.length) problems.push("الصرف ده عليه تصحيحات — مينفعش يتنقل");
     if (e.je) await take("Journal Entry", e.je);
   } else {
@@ -257,7 +282,7 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
 
   // كل المستندات من يوم واحد - all the documents from one day
   const days = Array.from(new Set(docs.map((d) => d.date)));
-  oldDate = days[0] ?? "";
+  oldDate = days[0] ?? oldDate;
   if (days.length > 1) problems.push(`مستندات العملية بتواريخ مختلفة (${days.map(dmy).join("، ")}) — مينفعش تتنقل مرة واحدة`);
   if (oldDate === newDate) problems.push("العملية أصلا في اليوم ده");
   const crossMonth = !!oldDate && oldDate.slice(0, 7) !== newDate.slice(0, 7);
@@ -349,6 +374,9 @@ export function copyOf(snapshot: Doc, date: string, note: string, oldDate: strin
   out.amended_from = snapshot.name;
   out.docstatus = 1;
   out.posting_date = date;
+  // تاريخ المرجع / الشيك بيمشي مع التاريخ (لو كان نفس اليوم القديم) - the reference / cheque date follows (when it was the old day)
+  if (doctype === "Journal Entry" && String(snapshot.cheque_date ?? "").slice(0, 10) === oldDate) out.cheque_date = date;
+  if (doctype === "Payment Entry" && String(snapshot.reference_date ?? "").slice(0, 10) === oldDate) out.reference_date = date;
   if (doctype === "Journal Entry") out.user_remark = `${String(snapshot.user_remark ?? "").trimEnd()}\n${note}`.trim();
   else out.remarks = `${/^no remarks$/i.test(String(snapshot.remarks ?? "").trim()) ? "" : String(snapshot.remarks ?? "").trimEnd()}\n${note}`.trim();
   if (doctype === "Sales Invoice") {
@@ -392,6 +420,11 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   if (plan.problems.length) throw new MoveError(plan.problems.join(" · "), 409);
   if (plan.crossMonth && !crossMonthOk) throw new MoveError("النقل بين شهرين محتاج موافقة (العمولة وإجماليات الشهر)", 409);
   const preview = publicOf(plan);
+  // ⏳ صرف لسه ما اتنزلش: مفيش ERPNext، التاريخ في السجل بس - a pending expense: no ERPNext, the record's date only
+  if (plan.expense && plan.expense.status === "pending") {
+    await moveExpenseDay(plan.expense.id, null, newDate);
+    return { ok: true, moved: [], recovered: [], error: null, customer: null, preview };
+  }
   const note = `📅 اتنقل من ${dmy(plan.oldDate)} لـ ${dmy(newDate)} - ${reason}`;
   const back = `📅 رجع ليومه بعد فشل النقل لـ ${dmy(newDate)} - ${reason}`;
   const moved: MoveResult["moved"] = [];
@@ -451,6 +484,18 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
         const sql = sqlOf();
         const exists = (await sql.query(`SELECT to_regclass('wallet_confirmations') AS t`)) as { t: string | null }[];
         if (exists[0]?.t) await sql.query(`UPDATE wallet_confirmations SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
+      }
+      // ✏️ سجلات التعديل في Neon بتشاور على المستند الجديد (من غيرها التعديل يبان "اتلغى") - the edit records point at the new doc
+      if (plan.target.kind === "correction" && all.length) {
+        const sql = sqlOf();
+        for (const m of all) {
+          for (const table of ["invoice_edits", "invoice_payment_changes"]) {
+            const exists = (await sql.query(`SELECT to_regclass($1) AS t`, [table])) as { t: string | null }[];
+            if (!exists[0]?.t) continue;
+            if (table === "invoice_edits") await sql.query(`UPDATE invoice_edits SET docs = replace(docs::text, $1, $2)::jsonb WHERE docs::text LIKE '%' || $1 || '%'`, [JSON.stringify(m.old), JSON.stringify(m.new)]);
+            else await sql.query(`UPDATE invoice_payment_changes SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
+          }
+        }
       }
       if (plan.expense) {
         const e = plan.expense;

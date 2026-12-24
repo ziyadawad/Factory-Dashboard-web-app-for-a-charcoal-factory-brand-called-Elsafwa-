@@ -9,7 +9,7 @@
 // itself is never touched. One key per edit (a retry never makes two documents), a before → after preview, and every edit is
 // logged in invoice_edits (the «✏️ التعديلات» log, invoice = the receipt number). Cancelling: from the admin log only
 import { dashboardConfig } from "@/config/dashboard.config";
-import { erpEditJournal, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError, salesErpAuth } from "./erp";
+import { erpEditJournal, erpOutcomeUnknown, erpPost, ErpUnavailableError, salesErpAuth } from "./erp";
 import { FACTORY, RepConfig, repById } from "./rep-auth";
 import {
   assertNotMainTreasury, collectionPayment, customerBalance, erpReasonAr, forgetRepLists, liveOne, openInvoicesOf, payTargets, peByMarker, receivableAccount, RepError,
@@ -20,6 +20,8 @@ import { allowedAccounts } from "./invoice-payments";
 import { discountAccount } from "./invoice-edits";
 import { accountBalances, postTransfer, treasuryAccounts } from "./rep-treasury";
 import type { RepPayTarget } from "./rep-types";
+import { correctionDay } from "./correction-days";
+import { cairoDateOf } from "./cairo-day";
 
 const app = dashboardConfig.sales.repApp;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -266,7 +268,8 @@ async function journal(plan: Plan, id: number, lines: Record<string, unknown>[],
   if (found[0]) return found[0].name;
   const receivable = await receivableAccount();
   const party = { party_type: "Customer", party: plan.c.customer, account: receivable, cost_center: app.costCenter, branch: app.branch };
-  const today = erpToday();
+  // 📅 تصحيح التحصيل بتاريخ يوم التحصيل نفسه (نفس الشهر) - a collection correction on the collection's own day (same month)
+  const today = correctionDay(plan.c.movedDay ?? cairoDateOf(plan.c.createdAt));
   const accounts = lines.map((l) => (l.customer ? { ...party, ...l, customer: undefined } : { cost_center: app.costCenter, branch: app.branch, ...l }));
   for (const a of accounts) delete (a as Record<string, unknown>).customer;
   const invoices = (plan.alloc ?? []).map((a) => a.invoice);
@@ -289,6 +292,7 @@ async function post(row: EditRow, actor: ColActor): Promise<{ docs: { doctype: s
     const p = parts[plan.part!];
     const to = plan.target!;
     const pe = await postTransfer({
+      date: correctionDay(c.movedDay ?? cairoDateOf(c.createdAt)),
       key: `paychg-col-${id6(row.id)}`,
       from: p.account!,
       to: to.account!,

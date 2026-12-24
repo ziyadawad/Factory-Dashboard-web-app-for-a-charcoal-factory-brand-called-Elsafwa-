@@ -197,7 +197,8 @@ async function peByKey(key: string): Promise<string | null> {
 }
 // allowed = الحسابات المسموحة (افتراضي: الخزينة الرئيسية + خزن المناديب؛ تغيير طريقة الدفع بيزود المحافظ)
 // allowed = the permitted accounts (default: the main treasury + the reps' boxes; a payment-method change adds the wallets)
-export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[] }): Promise<string> {
+// date: 📅 تصحيح (تغيير طريقة دفع) بتاريخ يوم الفاتورة / التحصيل، وإلا النهارده - a correction on its invoice's / collection's day, else today
+export async function postTransfer(p: { key: string; from: string; to: string; mode: string; amount: number; remarks: string; allowed?: string[]; date?: string }): Promise<string> {
   const found = await peByKey(p.key);
   if (found) return found;
   const { main, reps } = await treasuryAccounts();
@@ -209,7 +210,7 @@ export async function postTransfer(p: { key: string; from: string; to: string; m
   const okDeposit = (/^settle-/.test(p.key) && reps.some((r) => r.account === p.from)) || (/^tsw-dep-/.test(p.key) && tasweya.includes(p.from));
   if (p.to === main.account && !okDeposit) throw new RepError("🔒 الدخول للخزينة الرئيسية بـ «⬆️ توريد» من خزنة مندوب (أو التسوية بتاعته) بس");
   const allowed = p.allowed ?? [main.account, ...reps.map((r) => r.account)].filter((a): a is string => !!a);
-  const today = erpToday();
+  const today = p.date && p.date <= erpToday() ? p.date : erpToday();
   const currency = (await list<{ name: string; account_currency: string }>({ doctype: "Account", filters: [["name", "in", [p.from, p.to]]], fields: ["name", "account_currency"] })).reduce(
     (m, a) => m.set(a.name, a.account_currency),
     new Map<string, string>()

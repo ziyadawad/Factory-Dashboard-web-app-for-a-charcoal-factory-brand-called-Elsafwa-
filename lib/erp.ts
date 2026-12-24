@@ -352,7 +352,10 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
     const lines = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]).map((a) => String(a.account ?? "")) : [];
     const touches = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(main);
     const deposit = !salesUser && body.payment_type === "Internal Transfer" && body.paid_to === main && body.paid_from !== main && /^settle-/.test(String(body.reference_no ?? "")) && internalChecked.has(String(body.reference_no ?? ""));
-    if (touches && !deposit) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
+    // 💸 تنزيل صرف مندوب من شاشة التوريد: قيد مصروف / الخزينة الرئيسية، من erpExpenseJournal بس وبقواعده (الخزنة = الرئيسية)
+    // Posting a rep expense from the deposit sheet: expense / main treasury, through erpExpenseJournal only, by its rules
+    const expenseDown = !salesUser && expenseRules?.treasury === main && EXPENSE_KEY.test(String(body.cheque_no ?? "")) && expenseChecked.has(String(body.cheque_no ?? "")) && expenseJeProblem(body) === null;
+    if (touches && !deposit && !expenseDown) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
   }
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);

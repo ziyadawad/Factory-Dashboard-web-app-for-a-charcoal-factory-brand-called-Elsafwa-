@@ -32,51 +32,18 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   return message ?? [];
 }
 
-// 💲 السعر / الفئة لكل فاتورة: سعر الباكت اللي اتباع بيه وشريحته في نسخة أسعار يوم الفاتورة ("505 · فئة 100-149"، والكامل
-// "(فل)")؛ أكتر من سعر = كل صنف بسعره؛ السعر الثابت (3 كيلو / الكرتونة) زي ما هو؛ سعر مش من الشرايح أو خصم = "سعر خاص"
-// Price / tier per invoice: the packet rate used and its tier in the invoice day's price version ("505 · فئة 100-149",
-// full = "(فل)"); several prices = each item with its own; fixed prices as they are; a rate off the ladder or a discount = "سعر خاص"
+// 💲 السعر لكل فاتورة: سعر الباكت اللي اتباع بيه بس ("530")؛ أصناف بأسعار مختلفة = كل صنف بسعره ("كبير 530 · 2 كيلو 630").
+// من غير فئة ولا "سعر خاص" (الخصم في مكانه)
+// The price per invoice: only the packet rate actually sold ("530"); items at different rates = each with its rate
+// ("كبير 530 · 2 كيلو 630"). No tier, no "special price" wording (the discount stays in its own place)
 const itemLabel = (code: string) => code.replace(/^باكت\s+/, "").replace(/^كيس\s+/, "").replace(/\s*جازورينا$/, "").replace(/^كارتونة فحم مضغوط$/, "كرتونة").trim();
-function tierOf(tiers: { from: number; price: number }[], rate: number): string | null {
-  const sorted = [...tiers].sort((a, b) => a.from - b.from);
-  const i = sorted.findIndex((t) => Math.abs(t.price - rate) < 0.005);
-  if (i < 0) return null;
-  const next = sorted[i + 1];
-  // جوه عزل LTR عشان "100-149" و"150+" ميتقلبوش في العربي - inside an LTR isolate so ranges don't flip in RTL
-  return next ? `فئة \u2066${sorted[i].from}-${next.from - 1}\u2069` : `فئة \u2066${sorted[i].from}+\u2069`;
-}
-export function priceTierText(lines: { code: string; rate: number; qty?: number }[], discount: number, date: string, version: (date: string) => { tierGroups: { id: string; itemCodes: string[]; tiers: { from: number; price: number }[] }[]; fixed: Record<string, number> } | null): string | null {
-  const live = lines.filter((l) => l.rate > 0);
-  if (!live.length) return null;
-  const v = version(date);
-  // صنف واحد في السطر لكل نوع (أول سعر) - one entry per item type (its first rate)
+export function packetPriceText(lines: { code: string; rate: number }[]): string | null {
   const byItem = new Map<string, number>();
-  for (const l of live) if (!byItem.has(l.code)) byItem.set(l.code, l.rate);
-  const info = Array.from(byItem.entries()).map(([code, rate]) => {
-    const group = v?.tierGroups.find((g) => g.itemCodes.includes(code)) ?? null;
-    const fixed = v?.fixed[code];
-    const tier = group ? tierOf(group.tiers, rate) : null;
-    const special = v ? (group ? tier === null : fixed !== undefined && Math.abs(fixed - rate) > 0.005) : false;
-    return { code, rate, group, tier, special };
-  });
-  const rates = new Set(info.map((x) => x.rate));
-  const groups = new Set(info.map((x) => x.group?.id ?? `item:${x.code}`));
-  let text: string;
-  if (rates.size === 1 && groups.size === 1) {
-    const x = info[0];
-    text = x.group ? `${fmtRate(x.rate)} · ${x.tier ?? "سعر خاص"}${x.group.id === "full" ? " (فل)" : ""}` : `${itemLabel(x.code)} ${fmtRate(x.rate)}${x.special ? " · سعر خاص" : ""}`;
-  } else {
-    text = info.map((x) => `${itemLabel(x.code)} ${fmtRate(x.rate)}${x.special ? " (خاص)" : ""}`).join(" · ");
-    const tiers = Array.from(new Set(info.filter((x) => x.tier).map((x) => x.tier)));
-    if (tiers.length === 1) text += ` (${tiers[0]})`;
-  }
-  if (discount > 0.004) {
-    // سعر واحد: سعر الباكت الفعلي بعد الخصم - one rate: the actual packet price after the discount
-    const qty = live.reduce((s, l) => s + (l.qty ?? 0), 0);
-    const net = rates.size === 1 && qty > 0 ? Math.round(((info[0].rate * qty - discount) / qty) * 100) / 100 : null;
-    text += ` · سعر خاص${net !== null ? ` ${fmtRate(net)}` : ""} (خصم ${fmtRate(discount)})`;
-  }
-  return text;
+  for (const l of lines) if (l.rate > 0 && !byItem.has(l.code)) byItem.set(l.code, l.rate);
+  if (!byItem.size) return null;
+  const rates = new Set(byItem.values());
+  if (rates.size === 1) return fmtRate(Array.from(rates)[0]);
+  return Array.from(byItem, ([code, rate]) => `${itemLabel(code)} ${fmtRate(rate)}`).join(" · ");
 }
 const fmtRate = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
@@ -262,7 +229,6 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         return [];
       })
     : Promise.resolve([]);
-  const { priceVersionOn } = await import("./price-book");
   const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number }>({
@@ -313,6 +279,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     collections: { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 },
     discounts: { total: 0, invoices: 0, collections: 0 },
     totalIn: 0,
+    debt: null,
   };
   const wallets = new Map<string, number>();
   // from = البيع ولا التحصيل (للإجماليات) - from = sales or collections (for the totals)
@@ -411,7 +378,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         customer: inv.customer,
         cust: h?.customer ?? inv.customer,
         items: items || null,
-        price: inv.isReturn ? null : priceTierText(rateLines.get(inv.id) ?? [], money(num(h?.discount_amount) + (adjs.get(inv.id)?.discountDelta ?? 0)), date, priceVersionOn),
+        price: inv.isReturn ? null : packetPriceText(rateLines.get(inv.id) ?? []),
         packets: inv.packets,
         amount,
         paid,
@@ -534,6 +501,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       : [];
     const end = new Map(gl.map((g) => [g.party, money(num(g.d) - num(g.c))]));
     for (const g of late) end.set(g.party, money((end.get(g.party) ?? 0) + num(g.d) - num(g.c)));
+    // 📒 مديونية عملاء التقرير كلها بعد اليوم (اللي عليهم بس؛ الرصيد لصالح العميل لوحده) - the report customers' total debt after the day
+    m.debt = { total: money(custs.reduce((s, c) => s + Math.max(0, end.get(c) ?? 0), 0)), customers: custs.filter((c) => (end.get(c) ?? 0) > 0.004).length, credit: money(custs.reduce((s, c) => s + Math.max(0, -(end.get(c) ?? 0)), 0)) };
     const byTime = [...sales, ...collections].sort((a, b) => b.time.localeCompare(a.time) || (a.kind === "collection" ? -1 : 1));
     const running = new Map<string, number>();
     for (const r of byTime) {
@@ -562,22 +531,22 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         const start = end - f.load + f.unload + f.sold;
         const conv = (q: number) => lab.of(code, q).value;
         const { label } = lab.of(code, 0);
-        const row = byLabel.get(label) ?? { label, load: 0, sold: 0, unload: 0, count: 0 };
-        row.load = qty(row.load + conv(start + f.load));
+        const row = byLabel.get(label) ?? { label, load: 0, sold: 0, count: 0 };
+        // 📦 الحمولة = صافي اليوم (أول اليوم + التحميل − التفريغ)، فالجرد = الحمولة − المباع - the net load, so count = load − sold
+        row.load = qty(row.load + conv(start + f.load - f.unload));
         row.sold = qty(row.sold + conv(f.sold));
-        row.unload = qty(row.unload + conv(f.unload));
         row.count = qty(row.count + conv(end));
         byLabel.set(label, row);
       }
       const rows = Array.from(byLabel.values())
-        .filter((r) => r.load || r.sold || r.unload || r.count)
+        .filter((r) => r.load || r.sold || r.count)
         .sort((a, b) => {
           const ia = lab.order.indexOf(a.label);
           const ib = lab.order.indexOf(b.label);
           return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.label.localeCompare(b.label, "ar");
         });
       const sum = (k: keyof Omit<DayReportStockRow, "label">) => qty(rows.reduce((s, r) => s + r[k], 0));
-      stock = { rows, total: { load: sum("load"), sold: sum("sold"), unload: sum("unload"), count: sum("count") } };
+      stock = { rows, total: { load: sum("load"), sold: sum("sold"), count: sum("count") } };
       // البيع في العربية لازم يساوي باكتات الفواتير (لو لأ: فواتير من غير تحديث مخزن) - the van's sold must equal the invoices' packets
       const invoicePackets = qty((day?.invoices ?? []).reduce((s, r) => s + (r.packets ?? 0), 0));
       // مرتجع الأداة بيتحسب على يوم فاتورته، فالمخزن الفعلي ممكن يختلف عن الفواتير يومها - a tool return counts on its invoice's day

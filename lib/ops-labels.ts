@@ -18,6 +18,7 @@ export const OP_LABELS: Record<string, string> = {
   expense: "💸 صرف (مصروف مندوب)",
   expense_edit: "✏️ تصحيح صرف",
   expense_gone: "🚫 صرف اتلغى في ERPNext",
+  expense_down: "💸 تنزيل صرف (من شاشة التوريد)",
   van_load: "🚚 طلب تحميل / تفريغ",
   van_load_decision: "🚚 موافقة / رفض تحميل",
   transfer_submit: "⏳ تحويل آجل (المندوب)",
@@ -51,7 +52,7 @@ export const OP_LABELS: Record<string, string> = {
   wa_send: "💬 رسالة واتساب",
   admin_cancel: "🛡️ إلغاء في ERPNext (الأدمن)",
   admin_delete: "🛡️ مسح سجل (الأدمن)",
-  date_move: "📅 تغيير تاريخ عملية (الأدمن)",
+  date_move: "📅 تغيير تاريخ عملية",
   other: "⚙️ عملية",
 };
 

@@ -1582,16 +1582,18 @@ export const dashboardConfig = {
       // after the invoice date (0 = today only); the main login edits any invoice. Discount JEs go to this account
       editDays: 3,
       discountAccount: "5244 - خصم مسموح به - AC",
-      // 💸 صرف (مصروفات شغل المندوب): قيد يومية جديد معتمد — مدين حساب المصروف حسب النوع / دائن خزنة المندوب (نقدي بس).
+      // 💸 صرف (مصروفات شغل المندوب): من التطبيق بيتسجل "⏳ مستني التنزيل" بس (صورة، سبب، نوع، تاريخ) — مفيش أي قيد، وخزنة
+      // المندوب بتفضل زي ما هي (التقرير والكارت: صرف X، والنقدي اللي المفروض يسلّمه = الخزنة − X). من شاشة «⬆️ توريد»:
+      // «💸 تنزيل صرف» = قيد يومية جديد معتمد لكل صرف — مدين حساب المصروف حسب النوع / دائن الخزينة الرئيسية (1110)، بتاريخ الصرف.
       // الحسابات = اللي الشركة بتستخدمها فعلا في مطالبات المصروفات (Expense Claim) لنفس الأنواع:
       //   محروقات سيارات (1210 مطالبة) ← 5241 محروقات · غسيل سيارات / زيوت / كاوتش / بطارية / فلاتر ← 5242 مصاريف سيارات ·
       //   مواصلات ← 5228 مواصلات · مصاريف متنوعة ← 5289 مصاريف متنوعة
-      // enabled: false = الحفظ مقفول لحد ما الإدارة تأكد الحسابات دي + خزنة كل مندوب (التطبيق بيقول "مستني تأكيد الإدارة")
-      // 💸 Rep work expenses: a NEW submitted Journal Entry — debit the type's expense account / credit the rep's box (cash
-      // only). The accounts = the ones the company already books these types to in Expense Claims (see above).
-      // enabled: false = saving is refused until the admin confirms these accounts and each rep's box
+      // 💸 Rep work expenses: the app saves a PENDING record only (photo, reason, type, date) — no entry; the rep's box stays
+      // as it is (the report and the card: expenses X, the cash he hands over = box − X). From the deposit sheet: «💸 تنزيل
+      // صرف» = per expense a NEW submitted JE debit the type's expense account / credit the main treasury (1110), on the
+      // expense date. The accounts = the ones the company already books these types to in Expense Claims (see above)
       expenses: {
-        enabled: false,
+        enabled: true,
         minReason: 5, // أقل عدد حروف لسبب الصرف - the shortest reason allowed
         types: [
           { id: "fuel", label: "⛽ بنزين", account: "5241 - محروقات - AC" },

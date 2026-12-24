@@ -7,7 +7,16 @@
 // (reference edit-000123), paid → credit / discount JEs ("تعديل فاتورة X"), method changes (Internal Transfer paychg-…),
 // tool returns (a return invoice carrying [inv-edit:000123]). Normal collections keep their own day. One rule for the daily
 // report, خزنتي, the treasury ledger and the rep details
-import { erpPost } from "./erp";
+import { erpPost, erpToday } from "./erp";
+
+// 📅 تاريخ مستند التصحيح في ERPNext = يوم الفاتورة (أو التحصيل) نفسه لو في نفس الشهر ومش بعد النهارده، وإلا النهارده.
+// كده الـ GL وكشف الخزنة والكارت والتقرير اليومي بيقولوا نفس الرقم لكل يوم
+// A correction document's ERPNext date = the invoice's (or collection's) own day when it is in the current month and not
+// after today, else today. So the GL, the treasury ledger, the card and the daily report agree for every day
+export function correctionDay(docDay: string | null | undefined, today = erpToday()): string {
+  const d = String(docDay ?? "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today && d.slice(0, 7) === today.slice(0, 7) ? d : today;
+}
 
 export const CORRECTION_REF = /^edit-\d{6}$/;
 export const EDIT_MARK = /\[inv-edit:\d{6}\]/;

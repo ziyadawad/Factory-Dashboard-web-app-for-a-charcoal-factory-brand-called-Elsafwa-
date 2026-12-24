@@ -15,6 +15,8 @@ import { formatTime12, toEnglishDigits } from "@/lib/format";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import type { RepExpenseRow } from "@/lib/rep-expenses";
+// بيتحسب: اتنزل أو لسه مستني التنزيل - counts: posted or still pending
+const live = (e: Pick<RepExpenseRow, "status">) => e.status === "posted" || e.status === "pending";
 import { downloadPdf, downloadPng } from "./DayReport";
 import { DateMoveButton } from "./DateMoveDialog";
 
@@ -157,7 +159,7 @@ function PrintPage({ rows, title, sub, byType, total, count, pageRef }: { rows: 
         <div key={day}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, fontWeight: 900, margin: "10px 0 4px", borderBottom: "2px solid #e8700f" }}>
             <span>{day.split("-").reverse().join("-")}</span>
-            <span style={{ color: "#b45309" }}>{money(list.filter((r) => r.status === "posted").reduce((s, r) => s + r.amount, 0))} ج.م</span>
+            <span style={{ color: "#b45309" }}>{money(list.filter(live).reduce((s, r) => s + r.amount, 0))} ج.م</span>
           </div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
@@ -171,7 +173,7 @@ function PrintPage({ rows, title, sub, byType, total, count, pageRef }: { rows: 
             </thead>
             <tbody>
               {list.map((r, i) => (
-                <tr key={r.id} data-row style={{ background: i % 2 ? "#f7f8fa" : "#fff", opacity: r.status === "posted" ? 1 : 0.55 }}>
+                <tr key={r.id} data-row style={{ background: i % 2 ? "#f7f8fa" : "#fff", opacity: live(r) ? 1 : 0.55 }}>
                   <td style={{ ...td, whiteSpace: "nowrap" }}>{formatTime12(r.time, true)}</td>
                   <td style={{ ...td, fontWeight: 700, whiteSpace: "nowrap" }}>
                     {r.typeLabel}
@@ -184,7 +186,7 @@ function PrintPage({ rows, title, sub, byType, total, count, pageRef }: { rows: 
                   </td>
                   <td style={{ ...td, fontSize: 10.5, color: "#5b6577" }}>
                     {r.receiptNo}
-                    {r.status !== "posted" && <div style={{ color: "#b91c1c" }}>{r.status === "cancelled" ? "اتلغى" : "ما اتسجلش"}</div>}
+                    {!live(r) && <div style={{ color: "#b91c1c" }}>{r.status === "cancelled" ? "اتلغى" : "ما اتسجلش"}</div>}
                   </td>
                 </tr>
               ))}
@@ -361,7 +363,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
               <p className="sticky top-0 z-[1] flex items-baseline justify-between border-b-2 border-brandOrange/60 bg-card py-1 text-[16px] font-extrabold text-white">
                 <span dir="ltr" className="font-numbers">{d.split("-").reverse().join("-")}</span>
                 <span>
-                  <span className="font-numbers text-statusAmber">{money(list.filter((r) => r.status === "posted").reduce((s, r) => s + r.amount, 0))}</span> ج.م · <span className="font-numbers">{list.length}</span>
+                  <span className="font-numbers text-statusAmber">{money(list.filter(live).reduce((s, r) => s + r.amount, 0))}</span> ج.م · <span className="font-numbers">{list.length}</span>
                 </span>
               </p>
               <table className="w-full min-w-[900px] border-separate border-spacing-y-1.5 text-[15px]">
@@ -377,7 +379,7 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
                 </thead>
                 <tbody>
                   {list.map((e) => (
-                    <tr key={e.id} className={`bg-background/50 align-top ${e.status === "posted" ? "" : "opacity-60"}`}>
+                    <tr key={e.id} className={`bg-background/50 align-top ${live(e) ? "" : "opacity-60"}`}>
                       <td className="rounded-s-xl px-2 py-2 font-numbers text-gray-300">
                         <span className="block whitespace-nowrap">{formatTime12(e.time, true)}</span>
                         <span dir="ltr" className="block text-[12px] text-gray-500">{e.receiptNo}</span>
@@ -425,18 +427,19 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
                         <span className="flex flex-col items-start gap-1.5">
                           <span
                             className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[13px] font-extrabold ${
-                              e.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : e.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+                              e.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : e.status === "pending" ? "bg-statusAmber/15 text-statusAmber" : e.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
                             }`}
                           >
-                            {e.status === "posted" ? "✅ اتسجل" : e.status === "posting" ? "بيتسجل…" : e.status === "cancelled" ? "🚫 اتلغى" : "⚠ ما اتسجلش"}
+                            {e.status === "posted" ? "✅ اتنزل" : e.status === "pending" ? "⏳ مستني التنزيل" : e.status === "posting" ? "بيتنزل…" : e.status === "cancelled" ? "🚫 اتلغى" : "⚠ ما اتسجلش"}
                           </span>
-                          {e.error && e.status !== "posted" && <span className="max-w-[220px] text-[12px] text-statusRed">{e.error}</span>}
-                          {isAdmin && e.status === "posted" && (
+                          {e.status === "posted" && e.downBy && <span className="text-[12px] text-gray-400">⬇️ {e.downBy}{e.downAt ? ` · ${new Date(e.downAt).toLocaleDateString("en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric" })}` : ""}</span>}
+                          {e.error && !live(e) && <span className="max-w-[220px] text-[12px] text-statusRed">{e.error}</span>}
+                          {isAdmin && live(e) && (
                             <button type="button" onClick={() => setFixing(e)} className="whitespace-nowrap rounded-full border border-brandOrange/60 bg-brandOrange/10 px-2.5 text-[13px] font-extrabold text-brandOrange hover:bg-brandOrange/20">
                               ✏️ تصحيح
                             </button>
                           )}
-                          {isAdmin && e.status === "posted" && <DateMoveButton target={{ kind: "expense", id: e.id }} className="rounded-full" />}
+                          {live(e) && <DateMoveButton target={{ kind: "expense", id: e.id }} className="rounded-full" />}
                         </span>
                       </td>
                     </tr>

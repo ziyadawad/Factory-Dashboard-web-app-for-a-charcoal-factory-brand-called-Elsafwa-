@@ -87,6 +87,20 @@ export function useIsTreasurer(): boolean {
   return !share && !viewer.legacy && !!viewer.name && list.includes(viewer.name.toLowerCase());
 }
 
+// ⬆️ التوريد للخزنة الرئيسية + 💸 تنزيل الصرف: مستخدمين "ALL" (مش لينك). السيرفر بيفحص تاني
+// Deposits into the main treasury + posting expenses: "ALL" users (no link). The server checks again
+export function useCanDeposit(): boolean {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  return !share && !viewer.legacy && viewer.all;
+}
+// 📅 تغيير تاريخ العملية: أي حد عنده صفحة مبيعات المناديب - changing a date: anyone with the reps' sales page
+export function useCanMoveDates(): boolean {
+  const share = useContext(ShareScopeContext);
+  const viewer = useContext(ViewerContext);
+  return !share && !viewer.legacy && (viewer.admin || viewer.all || !!viewer.scope?.pages.includes("sales"));
+}
+
 export const useShareScope = () => useContext(ShareScopeContext);
 
 // رابط داخلي: على لينك مشاركة بيفضل تحت /link/<اللينك>، وإلا زي ما هو - an internal link: kept under /link/<link> on a share link

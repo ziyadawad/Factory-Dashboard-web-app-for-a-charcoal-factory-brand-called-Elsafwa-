@@ -71,9 +71,12 @@ const sum = (list: LedgerEntry[]) => Math.round(list.reduce((s, e) => s + e.amou
 const dm = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 const when = (e: LedgerEntry) => `${dm(e.date)} ${e.time ? formatTime12(e.time, true) : ""}`;
 // سحب الإدارة: مين عمله بدل "الخزينة الرئيسية" - a drawing: who did it instead of "the main treasury"
-// 📅 السطر ده ينفع يتنقل ليوم تاني؟ (بيع / تحصيل / صرف بس، مش تصحيح ولا توريد) - can this row move to another day?
+// 📅 السطر ده ينفع يتنقل ليوم تاني؟ (بيع / تحصيل / صرف، وتصحيح الفاتورة ليوم فاتورته؛ مش توريد) - can this row move to another day?
 const moveTargetOf = (e: LedgerEntry): MoveTargetInput | null => {
-  if (e.correction) return null;
+  if (e.correction) {
+    const doc = e.docs.find((x) => x.name === e.pe && (x.doctype === "Payment Entry" || x.doctype === "Journal Entry"));
+    return doc ? { doctype: doc.doctype, name: doc.name } : null;
+  }
   if (e.kind === "expense") return e.open && "expense" in e.open ? { kind: "expense", id: e.open.expense } : null;
   if (e.kind !== "sale" && e.kind !== "collection") return null;
   const doc = e.docs.find((x) => x.name === e.pe) ?? e.docs[0];

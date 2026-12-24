@@ -6,17 +6,20 @@ import { logOperation } from "@/lib/ops-log";
 import { ErpWriteBlocked } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { MoveError, movePreview, moveOperation, resolveTarget } from "@/lib/date-move";
+import { canMoveDates } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// 📅 تغيير تاريخ عملية: للأدمن بس (إلغاء + amend في ERPNext؛ الـ middleware كمان بيرفض)، مش في تطبيق المناديب
-// A date move: admin only (cancel + amend in ERPNext; the middleware refuses too), never in the reps' app
+// 📅 تغيير تاريخ عملية: أي حد عنده صفحة مبيعات المناديب (إلغاء + amend في ERPNext؛ الـ middleware كمان بيفحص)، مش لينك
+// مشاركة ولا تطبيق المناديب. بيتسجل في سجل العمليات (مين، من يوم لـ يوم)
+// A date move: anyone with the reps' sales page (cancel + amend in ERPNext; the middleware checks too), never a share
+// link or the reps' app. Logged (who, old day → new day)
 // POST { action: "preview", kind+id | kind:"invoice"+name | doctype+name, date }
-//      { action: "apply", …same, date, reason, confirm: "تأكيد", crossMonth?: true }
+//      { action: "apply", …same, date, crossMonth?: true }
 export async function POST(request: NextRequest) {
   const viewer = viewerOf(request);
-  if (shareScopeOf(request) || !viewer?.admin) return NextResponse.json({ error: "للأدمن بس" }, { status: viewer ? 403 : 401, headers: NO_STORE });
+  if (shareScopeOf(request) || !viewer || !(viewer.admin || canMoveDates(viewer))) return NextResponse.json({ error: "📅 تغيير التاريخ لمستخدمين مبيعات المناديب بس" }, { status: viewer ? 403 : 401, headers: NO_STORE });
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -30,9 +33,8 @@ export async function POST(request: NextRequest) {
     const target = await resolveTarget(body);
     if (action === "preview") return NextResponse.json({ preview: await movePreview(target, date) }, { headers: NO_STORE });
     if (action !== "apply") return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
-    if (body.confirm !== "تأكيد") throw new MoveError('اكتب "تأكيد" الأول');
-    const reason = typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, 200) : "";
-    if (!reason) throw new MoveError("اكتب سبب النقل");
+    // السبب اختياري (الزرار بيقول مين ومن يوم لـ يوم) - the reason is optional (the log says who and from → to)
+    const reason = (typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, 200) : "") || `بواسطة ${viewer.name}`;
     let result;
     try {
       result = await moveOperation(target, date, reason, body.crossMonth === true);

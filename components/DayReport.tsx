@@ -61,43 +61,39 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
   const m = r.money;
   const t = r.totals;
   const dash = <span style={{ color: C.muted }}>—</span>;
-  const box = (label: string, value: number, color: string, under?: React.ReactNode) => (
+  const box = (label: string, value: number, color: string, under?: React.ReactNode, unit = "ج.م") => (
     <div key={label} style={{ border: `1.5px solid ${C.line}`, background: C.card, borderRadius: f(10), padding: `${f(6)} ${f(12)}` }}>
       <div style={{ fontSize: f(13.5), color: C.muted, fontWeight: 800, whiteSpace: "nowrap" }}>{label}</div>
       <div style={{ fontSize: f(27), fontWeight: 900, color, lineHeight: 1.25, whiteSpace: "nowrap" }}>
-        {n(value)} <span style={{ fontSize: f(13), fontWeight: 700, color: C.muted }}>ج.م</span>
+        {n(value)} <span style={{ fontSize: f(13), fontWeight: 700, color: C.muted }}>{unit}</span>
       </div>
       {under}
     </div>
   );
   // 🧮 الإجماليات (نفس أرقام الجداول تحت، من نفس الحساب على السيرفر) - the totals (the same figures as the tables below)
   const small = (text: React.ReactNode) => <div style={{ fontSize: f(10.5), color: C.muted, fontWeight: 700, lineHeight: 1.4 }}>{text}</div>;
-  const lines = (rows: [string, number][]) => (
-    <div style={{ fontSize: f(11), fontWeight: 700, lineHeight: 1.45 }}>
-      {rows.map(([label, v]) => (
-        <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: f(8) }}>
-          <span>{label}</span>
-          <b>{n(v)}</b>
-        </div>
-      ))}
-    </div>
-  );
   const col = m.collections ?? { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 };
   const disc = m.discounts ?? { total: 0, invoices: 0, collections: 0 };
   const exp = m.expenses ?? { total: 0, items: [] };
   const salesCash = m.salesCash ?? 0;
-  const colSplit = ([["نقدي", col.cash], ["فودافون", col.vodafone], ["انستاباي", col.instapay], ["تاني", col.other]] as [string, number][]).filter(([, v]) => v > 0);
+  const cashIn = salesCash + col.cash;
+  const debt = m.debt ?? null;
+  // 🧮 نفس ترتيب عناوين شيت الإكسل: العدد · المبلغ · تحصيل نقدي · كل محفظة · آجل · مديونية · خصومات · صرف · (النقدي اللي
+  // المفروض يسلّمه + إجمالي الفلوس اللي دخلت تحت) - the Excel sheet's header order
   const boxes = [
-    box("🧾 نقدي من البيع", salesCash, salesCash ? C.text : C.muted, small("من بيع النهارده بس")),
+    box("📦 إجمالي العدد", t.packets, t.packets ? C.text : C.muted, small(`${t.invoices} فاتورة`), "باكت"),
+    box("🧾 إجمالي المبلغ", t.amount, t.amount ? C.text : C.muted, small("بيع النهارده بعد الخصم")),
+    box("💵 تحصيل نقدي", cashIn, cashIn ? C.green : C.muted, small(`بيع ${n(salesCash)} + تحصيل ${n(col.cash)}`)),
+    // 📱 كل محفظة دخلها فلوس النهارده بوكس لوحدها (بيع + تحصيل) - each wallet with money today, its own box
+    ...m.vodafone.wallets.filter((w) => w.amount > 0).map((w) => box(`📱 ${w.label}`, w.amount, C.text, small("بيع + تحصيل"))),
+    ...(m.instapay > 0 ? [box("🏦 انستاباي", m.instapay, C.text, small("بيع + تحصيل"))] : []),
+    box("📒 آجل", m.credit, m.credit ? C.red : C.muted, small("الباقي من بيع النهارده بس")),
     box(
-      "💵 تحصيلات (من غير بيع)",
-      col.total,
-      col.total ? C.green : C.muted,
-      small(col.total ? `${colSplit.map(([k, v]) => `${k} ${n(v)}`).join(" · ")} — ${col.count} تحصيل` : "مفيش تحصيلات")
+      "👥 مديونية",
+      debt?.total ?? 0,
+      debt?.total ? C.red : C.muted,
+      small(debt ? `على ${debt.customers} عميل من عملاء التقرير بعد اليوم${debt.credit ? ` · رصيد لعملاء ${n(debt.credit)}` : ""}` : "مش متاحة دلوقتي")
     ),
-    box("📱 فودافون كاش توتال", m.vodafone.total, m.vodafone.total ? C.text : C.muted, m.vodafone.wallets.length > 0 ? lines(m.vodafone.wallets.map((w) => [w.label, w.amount])) : small("بيع + تحصيل")),
-    ...(m.instapay > 0 ? [box("🏦 انستاباي توتال", m.instapay, C.text, small("بيع + تحصيل"))] : []),
-    box("📒 آجل النهارده", m.credit, m.credit ? C.red : C.muted, small("الباقي من بيع النهارده بس")),
     box(
       "🏷️ خصومات النهارده",
       disc.total,
@@ -125,10 +121,10 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
       )
     ),
   ];
-  // 💼 النقدي اللي المفروض معاه (كبير ومتعلّم) + 💰 إجمالي الفلوس اللي دخلت - the cash he should hold (big) + all money in
+  // 💼 النقدي اللي المفروض يسلّمه (كبير ومتعلّم) + 💰 إجمالي الفلوس اللي دخلت - the cash he should hold (big) + all money in
   const held = (
     <div key="held" style={{ border: `2.5px solid ${C.orange}`, background: "#fff4ea", borderRadius: f(12), padding: `${f(7)} ${f(14)}` }}>
-      <div style={{ fontSize: f(15), color: C.text, fontWeight: 900, whiteSpace: "nowrap" }}>{r.rep.factory ? "💼 النقدي اللي دخل" : "💼 النقدي اللي المفروض معاه"}</div>
+      <div style={{ fontSize: f(15), color: C.text, fontWeight: 900, whiteSpace: "nowrap" }}>{r.rep.factory ? "💼 النقدي اللي دخل" : "💼 النقدي اللي المفروض يسلّمه"}</div>
       <div style={{ fontSize: f(34), fontWeight: 900, color: C.amber, lineHeight: 1.2, whiteSpace: "nowrap" }}>
         {n(m.cash)} <span style={{ fontSize: f(14), fontWeight: 700, color: C.muted }}>ج.م</span>
       </div>
@@ -142,7 +138,6 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
     C.text,
     small(`نقدي ${n(salesCash + col.cash)} + فودافون ${n(m.vodafone.total)}${m.instapay ? ` + انستاباي ${n(m.instapay)}` : ""} (بيع + تحصيل)`)
   );
-  const hasUnload = !!r.stock?.rows.some((x) => x.unload);
   const sales = r.rows.filter((x) => x.kind !== "collection");
   const cols = r.rows.filter((x) => x.kind === "collection");
   // ✏️ الفواتير اللي اتعدلت بعد اليوم: رقم صغير جنب العميل والتفاصيل تحت الجدول - invoices changed after the day: a mark + footnotes
@@ -191,7 +186,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
 
       {/* 2. 🧮 الإجماليات (قبل الجداول) - the totals (before the tables) */}
       {section("🧮 الإجماليات")}
-      <div data-row style={{ display: "grid", gridTemplateColumns: `repeat(${boxes.length > 6 ? 4 : 3}, 1fr)`, gap: f(8), alignItems: "start" }}>
+      <div data-row style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: f(8), alignItems: "start" }}>
         {boxes}
       </div>
       <div data-row style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: f(8), alignItems: "stretch", marginTop: f(8) }}>
@@ -202,14 +197,14 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
       {/* 3. 📦 الباكتات والجرد - packets & stock count */}
       {r.stock && (
         <>
-          {section("📦 الباكتات والجرد", `حمولة ${n(r.stock.total.load)} · مباع ${n(r.stock.total.sold)}${hasUnload ? ` · تفريغ ${n(r.stock.total.unload)}` : ""} · الجرد ${n(r.stock.total.count)}`)}
+          {section("📦 الباكتات والجرد", `حمولة ${n(r.stock.total.load)} · مباع ${n(r.stock.total.sold)} · الجرد ${n(r.stock.total.count)}`)}
           {r.stock.rows.length === 0 ? (
             <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>العربية فاضية ومفيش حركة</p>
           ) : (
-            <table style={{ ...table, width: hasUnload ? "72%" : "62%" }}>
+            <table style={{ ...table, width: "62%" }}>
               <thead>
                 <tr>
-                  {["الصنف", "الحمولة", "المباع", ...(hasUnload ? ["التفريغ"] : []), "الجرد"].map((h) => (
+                  {["الصنف", "الحمولة", "المباع", "الجرد"].map((h) => (
                     <th key={h} style={th}>
                       {h}
                     </th>
@@ -222,7 +217,6 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                     <td style={{ ...tdStart, fontWeight: 800 }}>{x.label}</td>
                     <td style={td}>{n(x.load)}</td>
                     <td style={{ ...td, color: x.sold ? C.green : C.muted, fontWeight: 700 }}>{n(x.sold)}</td>
-                    {hasUnload && <td style={td}>{x.unload ? n(x.unload) : dash}</td>}
                     <td style={{ ...td, fontWeight: 900 }}>{n(x.count)}</td>
                   </tr>
                 ))}
@@ -230,7 +224,6 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
                   <td style={{ ...tdStart, fontWeight: 900 }}>الإجمالي</td>
                   <td style={{ ...td, fontWeight: 900 }}>{n(r.stock.total.load)}</td>
                   <td style={{ ...td, fontWeight: 900, color: C.green }}>{n(r.stock.total.sold)}</td>
-                  {hasUnload && <td style={{ ...td, fontWeight: 900 }}>{n(r.stock.total.unload)}</td>}
                   <td style={{ ...td, fontWeight: 900, color: C.orange }}>{n(r.stock.total.count)}</td>
                 </tr>
               </tbody>
@@ -247,7 +240,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         <table style={table}>
           <thead>
             <tr>
-              {["العميل", "الأصناف", "السعر / الفئة", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
+              {["العميل", "الأصناف", "السعر", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
                 <th key={h} style={th}>
                   {h}
                 </th>

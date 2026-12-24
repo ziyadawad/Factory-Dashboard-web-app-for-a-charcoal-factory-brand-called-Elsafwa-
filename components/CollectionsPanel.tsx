@@ -33,7 +33,7 @@ export type CollectionsData = {
 export type CollectionsSummary = {
   available: boolean;
   month: string;
-  byRep: Record<string, { month: number; monthCount: number; today: number; todayCount: number }>;
+  byRep: Record<string, { month: number; monthCount: number; today: number; todayCount: number; pending?: number; pendingCount?: number }>;
   total: { month: number; count: number; today: number };
 };
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -665,7 +665,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                               🗑️ حذف
                             </button>
                           )}
-                          {isAdmin && c.amount > 0 && c.status === "posted" && <DateMoveButton target={{ kind: "collection", id: c.id }} className="rounded-full" />}
+                          {c.amount > 0 && c.status === "posted" && <DateMoveButton target={{ kind: "collection", id: c.id }} className="rounded-full" />}
                           {canMoney && c.amount > 0 && (
                             <button type="button" onClick={() => setEditing(c)} className="whitespace-nowrap rounded-full border border-brandOrange/60 bg-brandOrange/10 px-2.5 text-[13px] font-extrabold text-brandOrange hover:bg-brandOrange/20">
                               ✏️ تعديل

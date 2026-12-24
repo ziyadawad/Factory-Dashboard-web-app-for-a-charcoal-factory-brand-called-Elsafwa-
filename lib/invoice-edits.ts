@@ -12,7 +12,8 @@
 // date; the main login any invoice. The server computes everything, one key per edit, a before → after preview, and every
 // edit is logged in invoice_edits (the «✏️ التعديلات» log)
 import { dashboardConfig } from "@/config/dashboard.config";
-import { erpEditJournal, erpOutcomeUnknown, erpPost, erpPostAs, erpReturnInvoice, ErpUnavailableError, erpToday, salesErpAuth } from "./erp";
+import { erpEditJournal, erpOutcomeUnknown, erpPost, erpPostAs, erpReturnInvoice, ErpUnavailableError, salesErpAuth } from "./erp";
+import { correctionDay } from "./correction-days";
 import { FACTORY, isFactory, RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, erpReasonAr, forgetRepLists, paymentForInvoice, payTargets, RepError } from "./rep-sales";
 import { allowedAccounts, changePayment, invoicePayments, lineText, planChange, type InvoicePayments } from "./invoice-payments";
@@ -271,7 +272,8 @@ async function post(row: EditRow, actor: Actor): Promise<EditDoc[]> {
   const rep = [...dashboardConfig.sales.reps, FACTORY].find((r) => r.id === data.rep!.id)!;
   const who = actor.rep ? `المندوب ${actor.rep.name}` : "الإدارة";
   const remarks = `تعديل فاتورة ${row.invoice} (${who}): ${plan.summary} ${marker(row.id)}`;
-  const today = erpToday();
+  // 📅 كل مستند تصحيح بتاريخ يوم الفاتورة (نفس الشهر) - every correction document on the invoice's day (same month)
+  const today = correctionDay(data.date);
   if (plan.kind === "method") {
     const { change } = await changePayment({ ...req, key: row.key }, actor.by, actor.rep ? { rep: actor.rep } : {});
     if (change.status !== "done" || !change.pe) throw new RepError(change.error ?? "التحويل ما اتعملش", 502);
@@ -373,7 +375,7 @@ async function post(row: EditRow, actor: Actor): Promise<EditDoc[]> {
   const target = [t.cash, ...t.vodafone, ...t.instapay].find((x) => x.account === opt?.account && !x.problem);
   if (!opt || !target) throw new RepError("الحساب ده مش متاح دلوقتي");
   await assertNotMainTreasury(rep, target.account);
-  const name = await paymentForInvoice(salesErpAuth(), { invoice: row.invoice, amount: plan.amount, target, ref: editKey(row.id), remarks });
+  const name = await paymentForInvoice(salesErpAuth(), { invoice: row.invoice, amount: plan.amount, target, ref: editKey(row.id), remarks, date: today });
   return [{ doctype: "Payment Entry", name, url: null }];
 }
 

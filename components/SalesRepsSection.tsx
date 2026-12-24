@@ -230,7 +230,7 @@ function DebtBox({ debt, sizes, asOfNow, transfer = 0, onOpen }: { debt: RepDebt
 
 // 💵 صف التحصيلات (ظاهر دايما حتى لو صفر) جنب خزنة المندوب: الشهر (العدد) · النهارده — الصف كله زرار بيفتح التفاصيل (‹)
 // The collections row (always shown, even at 0) next to the rep's box: this month (count) · today — the whole row is a button that opens the details (‹)
-type CollectedSum = { month: number; monthCount: number; today: number; todayCount: number };
+type CollectedSum = { month: number; monthCount: number; today: number; todayCount: number; pending?: number; pendingCount?: number };
 // 💸 نفس الصف للمصروفات (expense) بلون تاني - the same row for the expenses (expense), another color
 // compact (أصغر درجة): من غير "ج.م" والعدد عشان ياخد جنب العمولة في نفس السطر - the smallest step: no "ج.م" / count, so it fits beside the commission
 function CollectionsBox({ sum, fontSize, numberSize, onDetails, expense = false, compact = false }: { sum: CollectedSum | null; fontSize: number; numberSize: number; onDetails: () => void; expense?: boolean; compact?: boolean }) {
@@ -410,7 +410,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   const boxRow = () =>
     treasury && (
       <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
-        <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />
+        <TreasuryBox balance={treasury.balance} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} cashLabel={!small && !narrow} />
         {onTasweya && tasweya !== undefined && <TasweyaBox balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
       </div>
     );
@@ -613,7 +613,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
                 (compact) and collections (compact) side by side as before */}
             {mini && narrow ? (
               <>
-                {treasury && <TreasuryBox balance={treasury.balance} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
+                {treasury && <TreasuryBox balance={treasury.balance} pending={spent?.pending} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onSettle={onSettle} onDetails={onTreasury} onCash={onCash} />}
                 {treasury && onTasweya && tasweya !== undefined && <TasweyaBox compact balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
               </>
             ) : (
@@ -906,7 +906,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           repName={dashboardConfig.sales.reps.find((r) => r.id === settleFor)?.name ?? settleFor}
           balance={treasuries.data?.reps.find((r) => r.repId === settleFor)?.balance ?? null}
           onClose={() => setSettleFor(null)}
-          onDone={() => treasuries.mutate()}
+          onDone={() => {
+            void treasuries.mutate();
+            void expenses.mutate();
+          }}
         />
       )}
       {addonsOpen && <AddonsPanel data={addons.data} onClose={() => setAddonsOpen(false)} onChanged={() => addons.mutate()} />}

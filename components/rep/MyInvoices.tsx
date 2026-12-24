@@ -623,7 +623,7 @@ export function CollectionHistory({ refreshKey, onDetails, onSettings }: { refre
 export type ExpensesList = { available: boolean; enabled: boolean; month: string; expenses: RepExpenseRow[]; total: number; byType: { type: string; label: string; amount: number; count: number }[] };
 function ExpenseCard({ e, busy, onOpen, onPrint }: { e: RepExpenseRow; busy: number | null; onOpen: (id: number) => void; onPrint: () => void }) {
   const opener = useOpener();
-  const live = e.status === "posted";
+  const live = e.status === "posted" || e.status === "pending";
   return (
     <div className={`flex flex-col gap-1.5 rounded-2xl border p-3 text-start ${live ? "border-statusAmber/30 bg-card/80" : "border-statusRed/30 bg-card/60 opacity-80"}`}>
       <span className="flex items-baseline gap-2">

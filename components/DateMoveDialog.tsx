@@ -1,16 +1,16 @@
 "use client";
 
-// 📅 تغيير تاريخ العملية (الأدمن بس): زرار + نافذة. اختيار اليوم بنفس أزرار الفترة (النهارده · امبارح · أول امبارح · يوم
-// تاني بالتقويم) + السبب ← معاينة من السيرفر (المستندات، الخزنة يوم بيوم، رصيد العميل، أي سبب يمنع) ← كتابة "تأكيد" ← النقل
-// (إلغاء + amend في ERPNext). بعدها كل الشاشات بتتحدث
-// Change an operation's date (admin only): a button + a dialog. The day via the same period chips + a reason → a server
-// preview (documents, the box day by day, the customer's balance, anything that blocks) → typing "تأكيد" → the move
-// (cancel + amend in ERPNext). Every screen refreshes after it
+// 📅 تغيير تاريخ العملية (أي حد عنده صفحة مبيعات المناديب): زرار + نافذة. اختيار اليوم بنفس أزرار الفترة (النهارده · امبارح ·
+// أول امبارح · يوم تاني بالتقويم) ← معاينة من السيرفر للعلم (المستندات، الخزنة، رصيد العميل؛ أي سبب يمنع بيوقف) ← زرار واحد
+// «📅 انقل» (إلغاء + amend في ERPNext). بيتسجل في سجل العمليات، وبعدها كل الشاشات بتتحدث
+// Change an operation's date (anyone with the reps' sales page): a button + a dialog. The day via the period chips → a
+// server preview as info (documents, the box, the customer's balance; a failed check blocks) → one «📅 انقل» button
+// (cancel + amend in ERPNext). Logged; every screen refreshes after it
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSWRConfig } from "swr";
 import { X } from "lucide-react";
-import { useShareScope, useViewer } from "@/lib/share-context";
+import { useCanMoveDates } from "@/lib/share-context";
 import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 import { shortDate } from "./DatePick";
 import type { MovePreview, MoveResult } from "@/lib/date-move";
@@ -27,12 +27,11 @@ async function post(body: Record<string, unknown>): Promise<{ preview?: MovePrev
   return out;
 }
 
-// الزرار: بيظهر للأدمن بس (ومش في لينك مشاركة) - the button: admin only (never on a share link)
+// الزرار: لمستخدمين مبيعات المناديب (ومش في لينك مشاركة) - the button: the sales page's users (never on a share link)
 export function DateMoveButton({ target, compact = false, className = "" }: { target: MoveTargetInput; compact?: boolean; className?: string }) {
-  const viewer = useViewer();
-  const share = useShareScope();
+  const can = useCanMoveDates();
   const [open, setOpen] = useState(false);
-  if (!viewer?.admin || share) return null;
+  if (!can) return null;
   return (
     <>
       <button
@@ -55,8 +54,6 @@ export function DateMoveButton({ target, compact = false, className = "" }: { ta
 export default function DateMoveDialog({ target, onClose }: { target: MoveTargetInput; onClose: () => void }) {
   const { mutate } = useSWRConfig();
   const [period, setPeriod] = useState<Period | null>(null);
-  const [reason, setReason] = useState("");
-  const [typed, setTyped] = useState("");
   const [crossOk, setCrossOk] = useState(false);
   const [preview, setPreview] = useState<MovePreview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -82,13 +79,13 @@ export default function DateMoveDialog({ target, onClose }: { target: MoveTarget
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);
 
-  const ready = !!preview && preview.problems.length === 0 && reason.trim().length > 0 && typed.trim() === "تأكيد" && (!preview.crossMonth || crossOk) && !busy && !result;
+  const ready = !!preview && preview.problems.length === 0 && (!preview.crossMonth || crossOk) && !busy && !result;
   const apply = async () => {
     if (!ready || !date) return;
     setBusy(true);
     setError(null);
     try {
-      const out = await post({ action: "apply", ...target, date, reason: reason.trim(), confirm: typed.trim(), crossMonth: crossOk });
+      const out = await post({ action: "apply", ...target, date, crossMonth: crossOk });
       setResult(out.result ?? null);
       if (out.result && !out.result.ok) setError(out.result.error ?? "النقل مكملش");
       void mutate(() => true); // كل الشاشات تتحدث (من غير ما تفضى) - every screen refreshes (without blanking)
@@ -118,16 +115,12 @@ export default function DateMoveDialog({ target, onClose }: { target: MoveTarget
           </button>
         </div>
         <p className="rounded-xl border border-statusAmber/40 bg-statusAmber/10 px-3 py-2 text-[13px] text-statusAmber">
-          🛡️ للأدمن بس: المستند بيتلغي في ERPNext ويرجع نسخة جديدة (amend) بنفس كل حاجة والتاريخ الجديد. نفس الشهر بس (أو موافقة).
+          المستند بيتلغي في ERPNext ويرجع نسخة جديدة (amend) بنفس كل حاجة والتاريخ الجديد، وبيتسجل في سجل العمليات.
         </p>
         <div className="flex flex-col gap-1.5">
           <span className="text-[14px] font-bold text-gray-300">اليوم الجديد</span>
           <PeriodChips value={period} onChange={setPeriod} ids={["today", "yesterday", "before", "day"]} />
         </div>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[14px] font-bold text-gray-300">السبب</span>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="مثلا: اتسجل بعد نص الليل والتحصيل كان امبارح" className="rounded-xl border border-cardBorder bg-background px-3 py-2 text-[15px] text-white outline-none focus:border-brandOrange" />
-        </label>
 
         {!date && <p className="text-[14px] text-gray-400">اختار اليوم الجديد عشان تبان المعاينة.</p>}
         {loading && <p className="text-[14px] text-gray-400">بيجهز المعاينة من ERPNext…</p>}
@@ -200,7 +193,6 @@ export default function DateMoveDialog({ target, onClose }: { target: MoveTarget
         )}
         {!result && preview && preview.problems.length === 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder='اكتب "تأكيد"' className="w-40 rounded-xl border border-cardBorder bg-background px-3 py-2 text-[15px] text-white outline-none focus:border-brandOrange" />
             <button type="button" disabled={!ready} onClick={apply} className="rounded-xl bg-brandOrange px-4 py-2 text-[15px] font-extrabold text-black disabled:opacity-40">
               {busy ? "بينقل…" : "📅 انقل"}
             </button>
