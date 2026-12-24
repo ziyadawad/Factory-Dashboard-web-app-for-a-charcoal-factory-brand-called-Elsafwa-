@@ -16,6 +16,7 @@ import type { ActivityEvent } from "@/lib/types";
 import type { RepReceipt } from "@/lib/rep-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { downloadPdf, downloadPng, printNode } from "./DayReport";
+import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
 
 // تفاصيل المستند (الداشبورد بس — بتتحمل لما تتطلب) - document details (dashboard only — loaded on demand)
 const ActivityDetailsPanel = dynamic(() => import("./ActivityDetailsPanel"), { ssr: false });
@@ -314,20 +315,16 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today" }: { 
         {/* A. الفترة + التصدير - the period + export */}
         <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-cardBorder px-3 py-2">
           <h2 className="text-[19px] font-extrabold text-white">📒 {title}</h2>
-          <div className="flex flex-wrap gap-1.5">
-            {RANGES.map(([r, label]) => (
-              <button
-                key={r}
-                type="button"
-                aria-pressed={!custom && query.range === r}
-                onClick={() => setQuery({ range: r })}
-                className={`rounded-xl border px-2.5 py-1 text-[14px] font-bold ${!custom && query.range === r ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/60 text-gray-300 hover:text-white"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className={`flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[14px] ${custom ? "border-brandOrange" : "border-cardBorder"}`}>
+          {/* 📅 النهارده · امبارح · أول امبارح (بتواريخهم) · الأسبوع · الشهر · من آخر توريد · يوم تاني - the shared chips */}
+          <PeriodChips
+            value={!custom ? { id: query.range } : query.from === query.to ? periodOfDay(query.from) : null}
+            onChange={(p) => {
+              const day = p.id === "before" || p.id === "day" ? dayOfPeriod(p) : null;
+              if (day) setQuery({ from: day, to: day });
+              else if (p.id !== "before" && p.id !== "day") setQuery({ range: p.id });
+            }}
+          />
+          <div className={`flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[14px] ${custom && query.from !== query.to ? "border-brandOrange" : "border-cardBorder"}`}>
             <span className="text-gray-400">من</span>
             <DateButton value={from} max={to < cairoToday() ? to : cairoToday()} title="من" active={custom} onChange={(d) => d && setFrom(d)} className="!h-8" />
             <span className="text-gray-400">لحد</span>

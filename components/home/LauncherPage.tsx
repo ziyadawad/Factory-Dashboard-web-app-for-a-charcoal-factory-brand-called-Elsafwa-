@@ -19,13 +19,12 @@ import type { MonthSummary } from "@/lib/month-summary-types";
 import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
 import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
-import { useAccess, useShareHref, useShareScope, useViewer } from "@/lib/share-context";
+import { useAccess, useShareHref } from "@/lib/share-context";
 import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
 
 const home = dashboardConfig.home;
 const TILES = home.tiles;
-const AUDIT_TILE: HomeTileConfig = { id: "audit", title: "سجل العمليات", href: "/?page=audit", art: "audit", color: "#F59E0B", metric: "none" };
 const REFRESH_MS = home.refreshSeconds * 1000;
 // العملاء متكيشين على السيرفر 5 دقايق، فمفيش لازمة نسأل أكتر من كده - customers are cached 5 min on the server anyway
 const CUSTOMERS_REFRESH_MS = Math.max(REFRESH_MS, dashboardConfig.customers.cacheMinutes * 60_000);
@@ -299,11 +298,8 @@ function rowsOf(n: number): number[] {
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
   // لينك المشاركة: كروت نطاقه بس، بترتيب النطاق - a share link: its scope's tiles only, in the scope's own order
   const access = useAccess();
-  // 🛡️ الأدمن بس: كارت سجل العمليات في الآخر - the admin only: the operations log tile, last
-  const viewer = useViewer();
-  const share = useShareScope();
-  const admin = viewer.admin && !share;
-  const tiles = useMemo(() => [...(access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), ...(admin ? [AUDIT_TILE] : [])], [access, admin]);
+  // 🛡️ سجل العمليات مش كارت هنا (زرار في الهيدر للأدمن بس) - the operations log is not a tile (a header button, admin only)
+  const tiles = useMemo(() => (access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [access]);
   const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!access && !access.tiles.includes("month")));
   const rows = rowsOf(tiles.length);
   // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)

@@ -9,9 +9,10 @@
 // over more pages (cut between rows). Read only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { DayPick } from "./DatePick";
 import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
+import { openExportPreview } from "./ExportPreview";
+import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
 
 const W = 794; // A4 بـ 96dpi - A4 at 96 dpi
 const H = 1123;
@@ -333,17 +334,6 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
 }
 
 // ===== الملفات - the files =====
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 15_000);
-}
-
 async function capture(node: HTMLElement) {
   const { toCanvas, getFontEmbedCSS } = await import("html-to-image");
   await Promise.all([document.fonts.load(`400 16px 'Cairo Variable'`), document.fonts.load(`900 16px 'Cairo Variable'`)]).catch(() => undefined);
@@ -372,38 +362,23 @@ function pageCuts(node: HTMLElement, height: number): number[] {
   return cuts;
 }
 
-export async function downloadPng(node: HTMLElement, name: string) {
+// 👁️ كل التلاتة بيفتحوا المعاينة (components/ExportPreview) — مفيش تنزيل قبل "⬇️ تنزيل" جواها
+// All three open the preview (components/ExportPreview) — nothing downloads before its "⬇️ تنزيل"
+async function pngFile(node: HTMLElement, name: string, kind: "png" | "print") {
   const { canvas } = await capture(node);
   const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
   if (!blob) throw new Error("png");
-  saveBlob(blob, `${name}.png`);
+  openExportPreview({ kind, name: `${name}.png`, blob, pages: [URL.createObjectURL(blob)] });
 }
-
-// 🖨️ طباعة نفس الصفحة (صورة جوه iframe مخفي) - print the same page (an image inside a hidden iframe)
-export async function printNode(node: HTMLElement, name: string) {
-  const { canvas } = await capture(node);
-  const src = canvas.toDataURL("image/png");
-  const frame = document.createElement("iframe");
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-  document.body.appendChild(frame);
-  const doc = frame.contentDocument!;
-  doc.open();
-  doc.write(`<!doctype html><html><head><title>${name.replace(/[<>&]/g, "")}</title><style>@page{size:A4;margin:8mm}html,body{margin:0}img{width:100%;display:block}</style></head><body><img src="${src}"></body></html>`);
-  doc.close();
-  await new Promise<void>((ok) => {
-    const img = doc.querySelector("img");
-    if (!img || img.complete) ok();
-    else img.onload = () => ok();
-  });
-  frame.contentWindow?.focus();
-  frame.contentWindow?.print();
-  setTimeout(() => frame.remove(), 60_000);
-}
+export const downloadPng = (node: HTMLElement, name: string) => pngFile(node, name, "png");
+// 🖨️ طباعة: معاينة الصورة، والطباعة من جواها - print: the image's preview, printing from inside it
+export const printNode = (node: HTMLElement, name: string) => pngFile(node, name, "print");
 
 export async function downloadPdf(node: HTMLElement, name: string) {
   const [{ canvas, height, scale }, { jsPDF }] = await Promise.all([capture(node), import("jspdf")]);
   const cuts = pageCuts(node, height);
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
+  const pages: string[] = [];
   for (let i = 0; i < cuts.length - 1; i++) {
     const page = document.createElement("canvas");
     page.width = Math.round(W * scale);
@@ -415,22 +390,25 @@ export async function downloadPdf(node: HTMLElement, name: string) {
     const h = Math.round((cuts[i + 1] - cuts[i]) * scale);
     ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
     if (i > 0) pdf.addPage("a4", "portrait");
-    pdf.addImage(page.toDataURL("image/jpeg", 0.93), "JPEG", 0, 0, 210, 297);
+    const jpeg = page.toDataURL("image/jpeg", 0.93);
+    pages.push(jpeg);
+    pdf.addImage(jpeg, "JPEG", 0, 0, 210, 297);
   }
   pdf.setProperties({ title: name });
-  saveBlob(pdf.output("blob"), `${name}.pdf`);
+  openExportPreview({ kind: "pdf", name: `${name}.pdf`, blob: pdf.output("blob"), pages });
 }
 
 // ===== المعاينة + الزرارين - the preview + the two buttons =====
-export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClose }: { rep: string; date: string; minDate?: string; maxDate?: string; onClose: () => void }) {
+// maxDate: الأيام لحد النهارده دايمًا (أزرار الفترة) - days up to today always (the period chips)
+export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { rep: string; date: string; minDate?: string; maxDate?: string; onClose: () => void }) {
   const [date, setDate] = useState(initialDate);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"png" | "pdf" | null>(null);
+  const [busy, setBusy] = useState<"png" | "pdf" | "print" | null>(null);
   const [nonce, setNonce] = useState(0); // 🔄 تحديث: نجيب التقرير تاني - refresh: fetch the report again
   const [loading, setLoading] = useState(false);
   const [fitted, setFitted] = useState(false); // الصفحة اتظبطت على الحجم - the page settled on its size
-  const exportAfter = useRef<"png" | "pdf" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
+  const exportAfter = useRef<"png" | "pdf" | "print" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
   const [density, setDensity] = useState(0);
   const [fit, setFit] = useState(0.5);
   const [pageH, setPageH] = useState(H);
@@ -495,9 +473,10 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
 
-  // ⬇️ التحميل: نجيب التقرير من جديد الأول، وبعد ما يترسم ويتظبط نحمّله - a download fetches the report again first, then exports it
+  // 👁️ صورة / PDF / طباعة: نجيب التقرير من جديد الأول، وبعد ما يترسم ويتظبط نفتح المعاينة (التنزيل من جواها)
+  // Image / PDF / print: fetch the report again first, then once drawn and fitted open the preview (download from inside)
   const save = useCallback(
-    (kind: "png" | "pdf") => {
+    (kind: "png" | "pdf" | "print") => {
       if (busy) return;
       setBusy(kind);
       exportAfter.current = kind;
@@ -510,7 +489,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
     if (!kind || !fitted || loading || !report || !page.current) return;
     exportAfter.current = null;
     const el = page.current;
-    (kind === "png" ? downloadPng : downloadPdf)(el, reportFileName(report))
+    (kind === "png" ? downloadPng : kind === "pdf" ? downloadPdf : printNode)(el, reportFileName(report))
       .catch((e) => {
         console.error("[day-report] export failed:", e);
         alert("الملف ما اتعملش — جرب تاني");
@@ -525,7 +504,8 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
     <div className="fixed inset-0 below-hdr z-[90] flex flex-col bg-black/85" onClick={onClose} role="dialog" aria-label="تقرير اليوم">
       <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-card border-b border-cardBorder" onClick={(e) => e.stopPropagation()}>
         <p className="text-[18px] font-extrabold text-white">🖨️ تقرير اليوم</p>
-        <DayPick value={date} min={minDate} max={maxDate} arrows title="تقرير اليوم" onChange={setDate} />
+        {/* 📅 نفس أزرار كشف الخزنة (أيام بس: التقرير ليوم واحد) - the statement's chips (days only: the report is for one day) */}
+        <PeriodChips value={periodOfDay(date)} ids={["today", "yesterday", "before", "day"]} min={minDate} onChange={(p) => setDate(dayOfPeriod(p) ?? date)} />
         {report && (
           <span className="text-[13px] font-bold text-gray-400 whitespace-nowrap">
             آخر تحديث: <span className="font-numbers text-gray-200">{formatTime12(report.generatedAt, true)}</span>
@@ -541,10 +521,13 @@ export function DayReportModal({ rep, date: initialDate, minDate, maxDate, onClo
         </button>
         <span className="flex-1" />
         <button type="button" disabled={!report || !!busy} onClick={() => save("png")} className={`${btn} border border-brandOrange/70 bg-brandOrange/15 text-brandOrange`}>
-          {busy === "png" ? "جاري التحميل..." : "⬇️ صورة (PNG)"}
+          {busy === "png" ? "جاري التجهيز..." : "🖼️ صورة"}
         </button>
         <button type="button" disabled={!report || !!busy} onClick={() => save("pdf")} className={`${btn} bg-brandOrange text-white`}>
-          {busy === "pdf" ? "جاري التحميل..." : "⬇️ PDF"}
+          {busy === "pdf" ? "جاري التجهيز..." : "📄 PDF"}
+        </button>
+        <button type="button" disabled={!report || !!busy} onClick={() => save("print")} className={`${btn} border border-cardBorder text-gray-200 hover:text-white`}>
+          {busy === "print" ? "جاري التجهيز..." : "🖨️ طباعة"}
         </button>
         <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder text-gray-300 hover:text-white">
           <X size={24} />

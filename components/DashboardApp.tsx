@@ -531,6 +531,8 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // ===== صفحة البداية - the launcher =====
   const router = useRouter();
   const homeIndex = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
+  // 🛡️ سجل العمليات (للأدمن بس، من زرار الهيدر) - the operations log (the admin only, from the header button)
+  const auditIndex = PAGES.findIndex((p) => p.id === "audit");
   // العلامة دي للصفحات اللي برّه الداشبورد بس (/customers)؛ هنا الحالة في الـ state - the mark is for pages outside only
   useEffect(() => clearLaunchMark(), []);
   // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
@@ -1103,6 +1105,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         pageCount={NUMBERED.length}
         pageTitles={NUMBERED_PAGES.map((p) => p.title)}
         onHome={goHome}
+        onAudit={auditIndex >= 0 ? () => navigate(auditIndex, 1) : undefined}
         actions={
           <>
             {/* 🚚 طلبات تحميل مستنية: الضغط = صفحة المناديب ولوحة أقدم مندوب - pending van loads: tap = the sales page + the oldest rep's sheet */}

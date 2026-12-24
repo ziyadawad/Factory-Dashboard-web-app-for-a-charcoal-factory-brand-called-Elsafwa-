@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { X } from "lucide-react";
 import { DayPick } from "./DatePick";
+import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { useIsTreasurer } from "@/lib/share-context";
@@ -198,16 +199,19 @@ function ReceiptRow({ r, canConfirm, busy, onConfirm }: { r: WalletReceipt; canC
 // ===== 💰 المعاملات النقدية لمندوب - a rep's cash panel =====
 const WALLETS = dashboardConfig.wallets.accounts.filter((a) => a.kind !== "fawry");
 export function RepCashSheet({ repId, repName, onClose }: { repId: string; repName: string; onClose: () => void }) {
-  const [mode, setMode] = useState<"day" | "month">("day");
-  const [day, setDay] = useState(cairoToday());
+  // 📅 نفس أزرار كشف الخزنة (PeriodChips)؛ الشهر بيتغير من خانة الشهر - the statement's chips; the month from its picker
+  const [period, setPeriod] = useState<Period>({ id: "today" });
   const [month, setMonth] = useState(cairoToday().slice(0, 7));
   const [inbox, setInbox] = useState<{ wallet: string; label: string; date?: string } | null>(null);
-  const from = mode === "day" ? day : `${month}-01`;
-  const to = mode === "day" ? day : (() => {
+  const day = dayOfPeriod(period);
+  const mode: "day" | "month" | "range" = day ? "day" : period.id === "month" ? "month" : "range";
+  const ledgerQs = day ? `day=${day}` : period.id === "month" ? `month=${month}` : `range=${period.id}`;
+  const ledger = useSWR<RepLedger>(`/api/sales/treasuries/ledger?rep=${repId}&${ledgerQs}`, getJson);
+  const from = day ?? (period.id === "month" ? `${month}-01` : ledger.data?.from ?? cairoToday());
+  const to = day ?? (period.id === "month" ? (() => {
     const [y, m] = month.split("-").map(Number);
     return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
-  })();
-  const ledger = useSWR<RepLedger>(`/api/sales/treasuries/ledger?rep=${repId}&${mode === "day" ? `day=${day}` : `month=${month}`}`, getJson);
+  })() : ledger.data?.to ?? cairoToday());
   const wallets = useSWR<{ receipts: WalletReceipt[] }>(`/api/wallets/receipts?rep=${repId}&from=${from}&to=${to}`, getJson);
   useEffect(() => setInbox(null), [repId]);
 
@@ -225,16 +229,8 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
   return (
     <Sheet title={`💰 المعاملات النقدية — ${toEnglishDigits(repName)}`} onClose={onClose}>
       <div className="shrink-0 flex flex-wrap items-center gap-2">
-        <div className="flex rounded-xl border border-cardBorder overflow-hidden">
-          {(["day", "month"] as const).map((m) => (
-            <button key={m} type="button" onClick={() => setMode(m)} className={`px-3 py-1.5 text-[15px] font-bold ${mode === m ? "bg-brandOrange text-white" : "text-gray-300"}`}>
-              {m === "day" ? "يوم" : "شهر"}
-            </button>
-          ))}
-        </div>
-        {mode === "day" ? (
-          <DayPicker value={day} onChange={setDay} />
-        ) : (
+        <PeriodChips value={period} onChange={(p) => (p.id === "month" && period.id !== "month" && setMonth(cairoToday().slice(0, 7)), setPeriod(p))} size="lg" />
+        {mode === "month" && (
           <input type="month" value={month} max={cairoToday().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} className="rounded-xl border border-cardBorder bg-background/70 px-3 py-1.5 text-[16px] text-white outline-none [color-scheme:dark]" aria-label="الشهر" />
         )}
       </div>
@@ -249,7 +245,7 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
           ) : (
             <div className="flex flex-col gap-1 text-[16px]">
               <p className="flex justify-between text-gray-400">
-                <span>رصيد أول {mode === "day" ? "اليوم" : "الشهر"}</span>
+                <span>رصيد أول {mode === "day" ? "اليوم" : mode === "month" ? "الشهر" : "الفترة"}</span>
                 <b className="font-numbers text-gray-200">{money(ledger.data.opening)}</b>
               </p>
               {lines.map(([label, v, cls]) => (
@@ -261,7 +257,7 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
                 </p>
               ))}
               <p className="mt-1 flex justify-between border-t border-cardBorder pt-1">
-                <span className="font-bold text-white">رصيد آخر {mode === "day" ? "اليوم" : "الشهر"}</span>
+                <span className="font-bold text-white">رصيد آخر {mode === "day" ? "اليوم" : mode === "month" ? "الشهر" : "الفترة"}</span>
                 <b className="font-numbers text-[20px] text-statusGreen">{money(ledger.data.closing)}</b>
               </p>
               <p className="flex justify-between text-[14px] text-gray-500">
@@ -296,7 +292,7 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
                     <span className="text-statusGreen">
                       ✅ <b className="font-numbers">{money(ok.reduce((s, r) => s + r.amount, 0))}</b> ({ok.length})
                     </span>
-                    <button type="button" onClick={() => setInbox({ wallet: w.accountNumber, label: w.label, date: mode === "day" ? day : wait[0]?.date ?? mine[0]?.date })} className="ms-auto rounded-full border border-cardBorder px-2.5 text-[13px] font-bold text-gray-300 hover:text-white">
+                    <button type="button" onClick={() => setInbox({ wallet: w.accountNumber, label: w.label, date: day ?? wait[0]?.date ?? mine[0]?.date })} className="ms-auto rounded-full border border-cardBorder px-2.5 text-[13px] font-bold text-gray-300 hover:text-white">
                       📥 شاشة التأكيد
                     </button>
                   </div>

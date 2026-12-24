@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, ReactNode, RefObject } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, ReactNode, RefObject } from "react";
 import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
@@ -8,7 +8,7 @@ import { useShareHref } from "@/lib/share-context";
 import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS } from "@/lib/home-launch";
 import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
-import UserChip from "./UserChip";
+import UserChip, { type UserFit } from "./UserChip";
 
 // 🪙 اللوجو المجسّم: 16 طبقة من نفس الصورة كل 0.5px (≈7.5px سُمك، من غير فراغات بينها حتى على الريتنا)، الوش اللي قدام
 // واللي ورا في الطرفين والطبقات اللي في النص أغمق شوية = الحرف - the 3D logo: 16 layers of the same image every 0.5px
@@ -54,6 +54,7 @@ interface HeaderProps {
   launch?: { key: number; onHome: () => void; seconds?: number; onExpire?: () => void; paused?: boolean } | null;
   // 🏠 من غير عد (الصفحة متفتحتش من كارت) - 🏠 without a countdown (the page wasn't opened from a tile)
   onHome?: () => void;
+  onAudit?: () => void; // 🛡️ زرار سجل العمليات (الأدمن) - the operations-log button (the admin)
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -124,7 +125,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome, onAudit }: HeaderProps) {
   const shareHref = useShareHref(); // لينك مشاركة: 🏠 بيفضل تحت /link/<اللينك> - a share link: 🏠 stays under /link/<link>
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
@@ -163,6 +164,45 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     // ولو الأيقونات مش كفاية: الحاجات الاختيارية (زي "فعّل الصوت") بتستخبى - if icons aren't enough: optional items hide
     if (box.right > pill.left - 8 && fit !== "min") setFit(fit === "long" ? "short" : fit === "short" ? "icon" : "min");
   });
+  // 👤 شارة الأدمن: بتاخد أكبر مقاس يسيب 8px بينها وبين حبة الصفحة (كاملة ← الصورة + الاسم ← الصورة بس). بتتقاس تاني مع
+  // أي تغيير في مقاس الهيدر أو الحبة (النقط بتترسم بعدين)، وبتكبر تاني لو المكان رجع
+  // The admin badge takes the biggest size that leaves 8px to the page pill (full → photo + name → photo only).
+  // Re-measured on any header / pill resize (the dots render later), and grows back when room returns
+  const userRef = useRef<HTMLSpanElement>(null);
+  const besideRef = useRef<HTMLDivElement>(null); // اللي جنب الحبة (الشهر في صفحة المناديب) - beside the pill (the month on the sales page)
+  const [userFit, setUserFit] = useState<UserFit>("full");
+  const userWidths = useRef<Partial<Record<UserFit, number>>>({});
+  const [userTick, setUserTick] = useState(0);
+  // المراقب بيتابع العناصر الحالية (الحبة ممكن تتبني من جديد) - the observer follows the current nodes (the pill may be re-created)
+  const userRo = useRef<ResizeObserver | null>(null);
+  const watched = useRef<Element[]>([]);
+  useEffect(() => () => userRo.current?.disconnect(), []);
+  useLayoutEffect(() => {
+    const nodes = [headerRef.current, pillRef.current, besideRef.current, actionsRef.current, userRef.current].filter((n): n is NonNullable<typeof n> => !!n);
+    if (nodes.length !== watched.current.length || nodes.some((n, i) => n !== watched.current[i])) {
+      userRo.current?.disconnect();
+      userRo.current = new ResizeObserver(() => setUserTick((t) => t + 1));
+      nodes.forEach((n) => userRo.current!.observe(n));
+      watched.current = nodes;
+    }
+  });
+  useLayoutEffect(() => {
+    const el = userRef.current;
+    const box = el?.getBoundingClientRect();
+    if (!el || !box || box.width === 0) return;
+    userWidths.current[userFit] = box.width;
+    const pill = pillRef.current?.getBoundingClientRect();
+    // من غير حبة (مفيش صفحة): أزرار الشمال هي الحد - no pill: the left group is the limit
+    const beside = besideRef.current?.getBoundingClientRect();
+    const limit = Math.max(pill && pill.width > 0 ? pill.right : actionsRef.current?.getBoundingClientRect().right ?? 0, beside && beside.width > 0 ? beside.right : 0) + 8;
+    const room = box.right - limit;
+    const order: UserFit[] = ["full", "compact", "photo"];
+    const i = order.indexOf(userFit);
+    if (box.width > room && i < order.length - 1) return setUserFit(order[i + 1]);
+    // أكبر مقاس اتقاس قبل كده وبيكفي - the biggest size measured before that fits
+    const up = order.slice(0, i).find((f) => (userWidths.current[f] ?? Infinity) <= room);
+    if (up) setUserFit(up);
+  }, [userFit, userTick, page?.id, page?.title]);
   useEffect(() => {
     setFit("long");
     const onResize = () => setFit("long");
@@ -316,11 +356,12 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
               🔕
             </span>
           )}
-          {besidePill && <div className="absolute left-full top-1/2 -translate-y-1/2 ml-4 pointer-events-auto">{besidePill}</div>}
+          {besidePill && <div ref={besideRef} className="absolute left-full top-1/2 -translate-y-1/2 ml-4 pointer-events-auto">{besidePill}</div>}
         </div>
       )}
 
-      <div className="flex items-center gap-6">
+      {/* أضيق درجة للشارة: المسافة بينها وبين العنوان أصغر - the badge's tightest step: a smaller gap to the title */}
+      <div className={`flex items-center ${userFit === "photo" ? "gap-6 [&>.hdr-user]:-ms-3" : "gap-6"}`}>
         {/* اللوجو بيلف حوالين محوره الرأسي (3D) في كل الصفحات: وشين (قدام وورا) فالخلفية بتبان اللوجو نفسه مش مقلوب،
             أكبر 15% من غير ما يزود ارتفاع الهيدر
             The logo turns around its vertical axis (3D) on every page: two faces (front and back) so the back shows the
@@ -362,7 +403,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           </p>
         </div>
         {/* 👤 المستخدم الداخل + خروج - the signed-in user + sign out */}
-        <span className="hdr-user"><UserChip showProfile={page?.id === "audit"} /></span>
+        <span ref={userRef} className="hdr-user"><UserChip fit={userFit} onAudit={onAudit} auditActive={page?.id === "audit"} /></span>
       </div>
 
       {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص

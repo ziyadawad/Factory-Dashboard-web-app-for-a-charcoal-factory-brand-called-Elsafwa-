@@ -314,10 +314,10 @@ export default function ExpensesPanel({ repId, repName, onClose }: { repId: stri
           <span className="flex-1" />
           {loading && <span className="text-[14px] text-gray-400">بيحمّل…</span>}
           <button type="button" disabled={!shown || !!exporting} onClick={() => exportAs("png")} className="rounded-xl border border-cardBorder px-3 py-1.5 text-[14px] font-bold text-gray-200 hover:text-white disabled:opacity-50">
-            {exporting === "png" ? "…" : "⬇️ صورة"}
+            {exporting === "png" ? "…" : "🖼️ صورة"}
           </button>
           <button type="button" disabled={!shown || !!exporting} onClick={() => exportAs("pdf")} className="rounded-xl border border-cardBorder px-3 py-1.5 text-[14px] font-bold text-gray-200 hover:text-white disabled:opacity-50">
-            {exporting === "pdf" ? "…" : "⬇️ PDF"}
+            {exporting === "pdf" ? "…" : "📄 PDF"}
           </button>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder bg-background/70 p-2 text-gray-300 hover:text-white">
             <X className="h-5 w-5" />

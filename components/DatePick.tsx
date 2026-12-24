@@ -66,7 +66,7 @@ export const arabicDate = (d: string) => {
   return `${DAYS[weekday(d)]} ${day} ${MONTHS[m - 1]} ${y}`;
 };
 // "الثلاثاء 22/12"
-const shortDate = (d: string) =>
+export const shortDate = (d: string) =>
   `${DAYS[weekday(d)]} ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 const inRange = (d: string, min?: string, max?: string) =>
   (!min || d >= min) && (!max || d <= max);
