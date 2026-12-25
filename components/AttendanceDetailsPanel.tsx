@@ -115,7 +115,7 @@ function SectionList({ data, onPick }: { data: AttendanceDetails; onPick: (id: s
     return <div className="h-full flex items-center justify-center text-xl text-gray-400">لا يوجد</div>;
   }
   return (
-    <table className="w-full border-separate border-spacing-0 text-[17px] leading-[2.2]">
+    <table data-m-cards="2" className="w-full border-separate border-spacing-0 text-[17px] leading-[2.2]">
       <thead className="sticky top-0 z-10 bg-card">
         <tr>
           <th className={`${th} text-center w-[140px]`}>كود البصمة</th>
@@ -1025,7 +1025,7 @@ function MonthlySalaryTable({ people, salaries, onPick }: { people: EmployeeAtte
   // المرتب النهائي (لحد النهارده) - final salary (earned until today)
   const final = "text-center font-extrabold text-emerald-300 bg-emerald-400/[0.07]";
   return (
-    <table className="w-full border-separate border-spacing-0 text-[15px] min-[1600px]:text-[17px] leading-[2.2]">
+    <table data-m-cards="2" className="w-full border-separate border-spacing-0 text-[15px] min-[1600px]:text-[17px] leading-[2.2]">
       <thead className="sticky top-0 z-10 bg-card">
         <tr>
           <th className={`${th} text-center w-[140px]`}>كود البصمة</th>

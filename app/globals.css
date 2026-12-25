@@ -3068,10 +3068,15 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     grid-template-rows: none !important;
     grid-auto-rows: auto !important;
+    grid-auto-flow: row !important;
+    grid-auto-columns: auto !important;
     height: auto !important;
     gap: 12px !important;
+    overflow: visible !important;
   }
   .m-root [data-m-stack] > * {
+    grid-column: auto !important;
+    grid-row: auto !important;
     min-height: var(--m-stack-h, 460px);
     height: auto !important;
     display: flex;
@@ -3082,11 +3087,98 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   }
   .m-root [data-m-wrap] {
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    grid-auto-rows: minmax(200px, auto);
+    grid-auto-rows: minmax(220px, auto);
   }
 }
 @media (max-width: 639px) {
   .m-root [data-m-stack] {
     grid-template-columns: minmax(0, 1fr) !important;
   }
+  .m-root [data-m-wrap] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* تنبيه الوزنة الجديدة = فوق الصفحة في النص على الموبايل - the new-weighing alert floats over the page on mobile */
+  .m-root [data-m-stack] > .m-prod-alert {
+    position: fixed !important;
+    inset: calc(70px + env(safe-area-inset-top)) 8px calc(88px + env(safe-area-inset-bottom)) 8px;
+    min-height: 0;
+    z-index: 55;
+  }
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* شريط ملخص بارتفاع ثابت = بياخد ارتفاع محتواه ويلف، كل صندوق نص العرض - a fixed-height summary strip = takes its content's height and wraps, each box half the width */
+  .m-root [data-m-strip] {
+    height: auto !important;
+  }
+  .m-root [data-m-strip] > * {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+    min-height: 72px;
+  }
+}
+@media (max-width: 639px) {
+  .m-root [data-m-strip] > * {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* جوه الشيت: الأعمدة اللي اتحطت تحت بعض بتتزحلق جوه الشيت نفسه - inside a sheet the stacked columns scroll within the sheet */
+  [role="dialog"] [data-m-stack] {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 639px) {
+  /* صف صناديق ملخص (3 أو أكتر جنب بعض) جوه شيت = بيلف صندوقين في الصف - a row of 3+ summary boxes inside a sheet wraps, 2 per row */
+  [role="dialog"] .flex:not(.flex-col):has(> :is(.rounded-xl, .rounded-2xl).flex-1:nth-child(3)) {
+    flex-wrap: wrap !important;
+  }
+  [role="dialog"] .flex:not(.flex-col):has(> :is(.rounded-xl, .rounded-2xl).flex-1:nth-child(3)) > :is(.rounded-xl, .rounded-2xl).flex-1 {
+    flex: 1 1 calc(50% - 8px) !important;
+    min-width: 0;
+  }
+  [role="dialog"] .flex:not(.flex-col):has(> :is(.rounded-xl, .rounded-2xl).flex-1:nth-child(3)) > :is(.rounded-xl, .rounded-2xl).flex-1 .whitespace-nowrap {
+    white-space: normal;
+  }
+}
+/* 📱 ملخص الشهر على الموبايل: الدواير عمودين (التابلت 3)، كل دايرة بارتفاع ثابت، وكارت الخشب على العرض كله
+   The month summary on mobile: circles in 2 columns (tablet 3), each a fixed height; the wood card spans the full width */
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  .m-root .ms-root {
+    height: auto;
+  }
+  .m-root .ms-bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .m-root .ms-bar-updated {
+    white-space: normal;
+  }
+  .m-root .mc-grid {
+    flex: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-auto-rows: 210px;
+    gap: 12px 8px;
+  }
+  .m-root .mc-wood {
+    grid-column: 1 / -1;
+    grid-row: span 1;
+  }
+}
+@media (max-width: 639px) {
+  .m-root .mc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 190px;
+  }
+}
+/* 📱 قبل ما تصميم الموبايل يركب: لوجو في النص بدل ومضة الديسكتوب - before the mobile layout is in: the logo instead of a desktop flash */
+html.m-pre:not(.m-hyd) body {
+  visibility: hidden;
+}
+html.m-pre:not(.m-hyd) {
+  background: #0b0f1a url("/pwa/icon-192.png") center / 96px no-repeat;
 }

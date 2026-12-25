@@ -39,9 +39,14 @@ export default function MobileTableCards() {
       requestAnimationFrame(run);
     };
     run();
+    // 📱 تصميم الموبايل ركب (الـ state اتظبط قبل الرسم ده) → الصفحة تبان - the mobile layout is in → show the page
+    const shown = requestAnimationFrame(() => document.documentElement.classList.add("m-hyd"));
     const mo = new MutationObserver(queue);
     mo.observe(document.body, { childList: true, subtree: true });
-    return () => mo.disconnect();
+    return () => {
+      cancelAnimationFrame(shown);
+      mo.disconnect();
+    };
   }, []);
   return null;
 }

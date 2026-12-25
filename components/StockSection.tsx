@@ -456,7 +456,7 @@ function CardsGrid({ columns, widths, children }: { columns: number; widths?: nu
       ? widths.slice(0, columns).map((w) => `minmax(0, ${w}fr)`).join(" ")
       : `repeat(${Math.max(columns, 1)}, minmax(0, 1fr))`;
   return (
-    <div className="flex-1 grid gap-2.5" style={{ gridTemplateColumns: template }}>
+    <div data-m-wrap className="flex-1 grid gap-2.5" style={{ gridTemplateColumns: template }}>
       {children}
     </div>
   );
@@ -601,6 +601,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
     >
       {/* فوق: المنتجات المعبأة (يمين) والشكاير (شمال) - top: packaged products (right) + sacks (left) */}
       <div
+        data-m-stack
         className="grid gap-3"
         style={{ gridTemplateColumns: `minmax(0,${top.packaged}fr) minmax(0,${top.sacks}fr)` }}
       >

@@ -647,7 +647,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                 <SummaryBox label="إجمالي المنصرف" value={data.totalOut} unit={unit} color="text-statusRed" />
                 <SummaryBox label={isCurrentMonth ? "الرصيد الحالي" : "رصيد آخر الشهر"} value={data.closingBalance} unit={unit} color="text-brandOrange" />
               </div>
-              <div className="grid gap-3" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)" }}>
+              <div data-m-stack className="grid gap-3" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)" }}>
                 <div className="flex flex-col gap-3 min-w-0">
                   {/* الوارد والمنصرف حسب النوع - in / out by type */}
                   <div className="rounded-xl bg-background/60 border border-cardBorder p-3">

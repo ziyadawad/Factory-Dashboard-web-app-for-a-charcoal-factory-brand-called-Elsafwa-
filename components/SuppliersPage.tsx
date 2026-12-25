@@ -190,7 +190,7 @@ export default function SuppliersPage({ active, onOpen }: { active: boolean; onO
   const plastic = data.suppliers.filter((s) => s.category === "plastic");
   return (
     // عمودين، والصفحة نفسها مش بتعمل سكرول (كل عمود بيعمل سكرول جواه) - two columns; only the columns scroll
-    <div className="h-full min-h-0 grid gap-4" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr)" }}>
+    <div data-m-stack className="h-full min-h-0 grid gap-4" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr)" }}>
       <SupplierColumn category="wood" list={wood} onOpen={onOpen} />
       <SupplierColumn category="plastic" list={plastic} onOpen={onOpen} />
     </div>

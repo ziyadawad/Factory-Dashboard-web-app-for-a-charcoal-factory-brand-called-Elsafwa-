@@ -653,7 +653,7 @@ function BatchList({
   };
 
   return (
-    <div ref={ref} className="flex-1 min-h-0 overflow-hidden flex flex-col" style={{ gap }}>
+    <div ref={ref} className="flex-1 min-h-0 overflow-hidden flex flex-col max-[1023px]:!min-h-[520px]" style={{ gap }}>
       {n === 0 && (
         <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-cardBorder">
           <p className="text-gray-500 font-semibold" style={px(sizes.batchTypeFontSize)}>
@@ -845,6 +845,7 @@ export default function ProductionPage({
 
   return (
     <div
+      data-m-stack
       className="grid h-full"
       style={{
         gap,
@@ -912,7 +913,7 @@ export default function ProductionPage({
 
       {/* التنبيه: الكارت الكبير فوق الأفران والنص (القايمة الشمال باينة وسطرها منور) - the alert card over the kilns and middle */}
       {alertExit && (
-        <div className="relative z-20 min-w-0 min-h-0 flex items-center justify-center pointer-events-none" style={{ gridColumn: "1 / span 2", gridRow: 1 }}>
+        <div className="m-prod-alert relative z-20 min-w-0 min-h-0 flex items-center justify-center pointer-events-none" style={{ gridColumn: "1 / span 2", gridRow: 1 }}>
           <NewExitCard data={data} exit={alertExit} batches={s.batches} pending={alertPending} onDismiss={() => onDismissAlert?.()} />
         </div>
       )}

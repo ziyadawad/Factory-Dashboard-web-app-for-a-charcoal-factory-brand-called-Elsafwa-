@@ -408,6 +408,7 @@ export default function WhatsAppPage({
         // الأعمدة جنب بعض (من اليمين)، كل واحد 300px على الأقل: لو الشاشة ضيقة (1366) سكرول بالعرض بيقف على عمود
         // Columns side by side (from the right), each at least 300px: on a narrow screen (1366) a horizontal snap scroll
         <div
+          data-m-stack
           className="flex-1 min-h-0 grid grid-flow-col gap-3 min-[1600px]:gap-4 overflow-x-auto overflow-y-hidden snap-x snap-mandatory"
           style={{ gridAutoColumns: "minmax(300px, 1fr)" }}
         >

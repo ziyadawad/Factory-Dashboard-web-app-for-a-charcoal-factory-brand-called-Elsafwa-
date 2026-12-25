@@ -410,7 +410,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         </label>
         <span className="ms-auto flex items-center gap-2 text-[13px] text-gray-400">
           {data && <span className="font-numbers">{rows.length} عملية</span>}
-          <button type="button" onClick={() => mutate()} className="p-1.5 rounded-lg border border-cardBorder hover:bg-cardBorder" title="تحديث (كل 30 ثانية لوحده)" aria-label="تحديث">
+          <button type="button" onClick={() => mutate()} className="p-1.5 rounded-lg border border-cardBorder hover:bg-cardBorder max-[1023px]:min-w-[44px] max-[1023px]:grid max-[1023px]:place-items-center" title="تحديث (كل 30 ثانية لوحده)" aria-label="تحديث">
             <RefreshCw className={`w-4 h-4 ${isValidating ? "animate-spin" : ""}`} />
           </button>
         </span>
@@ -457,7 +457,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         ) : rows.length === 0 ? (
           <p className="p-6 text-center text-gray-400">{all.length && !showSystem && systemCount === all.length ? "كله عمليات نظام — علّم «إظهار عمليات النظام» عشان تشوفها" : "مفيش عمليات في الفترة دي 👌"}</p>
         ) : (
-          <table className="w-full min-w-[1210px] table-fixed text-[14px] border-separate border-spacing-0">
+          <table data-m-cards className="w-full min-w-[1210px] table-fixed text-[14px] border-separate border-spacing-0">
             <colgroup>
               <col className="w-[112px]" />
               <col className="w-[150px]" />
@@ -524,7 +524,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 top-[var(--hdr-h,0px)] z-50 bg-black/70 grid place-items-center p-4" onClick={onClose}>
+    <div className="fixed inset-x-0 bottom-0 top-[var(--hdr-h,0px)] z-50 bg-black/70 grid place-items-center p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={title}>
       <div className="w-full max-w-3xl max-h-full overflow-auto rounded-2xl border border-cardBorder bg-card p-4 flex flex-col gap-3" onClick={(e) => e.stopPropagation()} dir="rtl">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[20px] font-extrabold text-white">{title}</h3>

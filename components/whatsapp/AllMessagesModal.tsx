@@ -45,7 +45,7 @@ export default function AllMessagesModal({ open, onClose }: { open: boolean; onC
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 below-hdr z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 below-hdr z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="ملخص الصباح">
       <div className="bg-card border border-cardBorder rounded-2xl shadow-2xl w-full max-w-5xl max-h-full flex flex-col">
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-cardBorder">

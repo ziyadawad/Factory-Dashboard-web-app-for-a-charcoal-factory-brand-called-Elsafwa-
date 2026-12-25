@@ -934,7 +934,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         // live feed (those are outside its scope)
         if (access && !access.treasury)
           return (
-            <div className="grid gap-4 h-full" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
+            <div data-m-stack className="grid gap-4 h-full" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور الإدارة" />
@@ -953,6 +953,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           );
         return (
           <div
+            data-m-stack
             className="grid gap-4 h-full"
             style={{
               gridTemplateColumns: `minmax(0,${cols.treasury}fr) minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr) minmax(0,${cols.activity}fr)`,

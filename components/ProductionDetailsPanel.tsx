@@ -165,7 +165,7 @@ export default function ProductionDetailsPanel({ data, target, onClose }: { data
           <Box label="أيام فيها طرحات" value={formatNumber(days.length)} unit="يوم" />
         </div>
 
-        <div className="flex-1 min-h-0 grid gap-4 px-5 py-3" style={{ gridTemplateColumns: "minmax(0,1.25fr) minmax(0,1fr)" }}>
+        <div data-m-stack className="flex-1 min-h-0 grid gap-4 px-5 py-3" style={{ gridTemplateColumns: "minmax(0,1.25fr) minmax(0,1fr)" }}>
           {/* يوم بيوم - day by day */}
           <div className="min-h-0 overflow-auto rounded-xl border border-cardBorder">
             {days.length === 0 ? (

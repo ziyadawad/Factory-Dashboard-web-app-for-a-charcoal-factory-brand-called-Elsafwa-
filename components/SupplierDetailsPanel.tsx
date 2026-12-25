@@ -187,7 +187,7 @@ export default function SupplierDetailsPanel({ name, onClose }: { name: string; 
             )}
 
             {/* كشف الحساب (يمين) + التوريدات والدفعات (شمال) - statement (right) + supplies and payments (left) */}
-            <div className="flex-1 min-h-0 grid gap-4 px-5 py-3" style={{ gridTemplateColumns: "minmax(0,1.15fr) minmax(0,1fr)" }}>
+            <div data-m-stack className="flex-1 min-h-0 grid gap-4 px-5 py-3" style={{ gridTemplateColumns: "minmax(0,1.15fr) minmax(0,1fr)" }}>
               <div className="min-h-0 flex flex-col rounded-xl border border-cardBorder overflow-hidden">
                 <h3 className="shrink-0 px-3 py-2 font-bold text-white border-b border-cardBorder">كشف حساب</h3>
                 <div className="flex-1 min-h-0 overflow-auto">

@@ -128,11 +128,11 @@ function FundCard({ fund, onOpen }: { fund: CharityFund; onOpen?: () => void }) 
       }`}
     >
       {/* اسم الصندوق وصرف الشهر - fund name and this month's spending */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-3 shrink-0 max-[1023px]:flex-wrap max-[1023px]:gap-2">
         <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400">
           <Vault size={sizes.fundIconSize} />
         </div>
-        <h3 className="font-extrabold text-white truncate" style={{ fontSize: sizes.fundNameFontSize }}>
+        <h3 className="font-extrabold text-white truncate max-[1023px]:whitespace-normal max-[1023px]:flex-1 max-[1023px]:min-w-[55%]" style={{ fontSize: sizes.fundNameFontSize }}>
           {toEnglishDigits(fund.name)}
         </h3>
         <div
@@ -207,7 +207,7 @@ export default function CharitySection({ data, onOpen }: CharitySectionProps) {
   return (
     <div className="h-full min-h-0 flex flex-col gap-4">
       {/* الشريط اللي فوق - the summary strip */}
-      <div className="shrink-0 flex gap-4 items-stretch" style={{ height: sizes.summaryHeight }}>
+      <div data-m-strip className="shrink-0 flex gap-4 items-stretch max-[1023px]:flex-wrap max-[1023px]:gap-2" style={{ height: sizes.summaryHeight }}>
         <SummaryBox label="إجمالي أرصدة الصدقات" value={data.totalBalance} icon={Wallet} tone="text-emerald-400" />
         <SummaryBox
           label="إجمالي صرف اليوم"
@@ -264,7 +264,7 @@ export default function CharitySection({ data, onOpen }: CharitySectionProps) {
       </div>
 
       {/* 4 صناديق 2×2 - the 4 funds in a 2x2 grid */}
-      <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
+      <div data-m-stack className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-4">
         {data.funds.map((fund) => (
           <FundCard key={fund.name} fund={fund} onOpen={onOpen && (() => onOpen({ fund: fund.name, filter: "all", todayOnly: false }))} />
         ))}
