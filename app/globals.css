@@ -3182,3 +3182,9 @@ html.m-pre:not(.m-hyd) body {
 html.m-pre:not(.m-hyd) {
   background: #0b0f1a url("/pwa/icon-192.png") center / 96px no-repeat;
 }
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* زرار أيقونة بس (عليه aria-label) = 44px عرض على الأقل - an icon-only button (aria-label) = at least 44px wide */
+  .m-root main button[aria-label] {
+    min-width: 44px;
+  }
+}

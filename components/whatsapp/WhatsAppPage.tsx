@@ -57,7 +57,7 @@ export function SyncStatus({ lastSyncAt }: { lastSyncAt: string | null }) {
   const minutes = minutesSince(lastSyncAt, now);
   const stale = minutes === null || minutes >= cfg.staleSyncMinutes;
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[14px] whitespace-nowrap ${stale ? "text-statusAmber font-bold" : "text-gray-400"}`}>
+    <span className={`inline-flex items-center gap-1.5 text-[14px] whitespace-nowrap max-[1023px]:whitespace-normal max-[1023px]:ms-0 ${stale ? "text-statusAmber font-bold" : "text-gray-400"}`}>
       {stale ? <AlertTriangle size={16} /> : <RefreshCw size={14} />}
       {lastSyncAt ? <>آخر مزامنة من كمبيوتر الـ IT: <span className="font-numbers">{cairoTime(lastSyncAt)}</span></> : "لسه مفيش مزامنة من كمبيوتر الـ IT"}
       {stale && minutes !== null && <> — مفيش مزامنة من {minutes} دقيقة</>}
@@ -389,7 +389,7 @@ export default function WhatsAppPage({
             {Object.keys(data.status.lastIngest.reasons).join("، ")})
           </span>
         )}
-        <span className="ms-auto">
+        <span className="ms-auto max-[1023px]:ms-0 max-[1023px]:basis-full">
           <SyncStatus lastSyncAt={data?.lastSyncAt ?? null} />
         </span>
       </div>
