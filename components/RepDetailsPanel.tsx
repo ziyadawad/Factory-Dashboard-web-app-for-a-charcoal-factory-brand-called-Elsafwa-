@@ -634,7 +634,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
               كل الشهور
             </button>
           </div>
-          <div className="ms-auto flex items-center gap-5 whitespace-nowrap">
+          <div className="ms-auto flex items-center gap-5 whitespace-nowrap max-[639px]:flex-wrap max-[639px]:gap-x-4 max-[639px]:gap-y-1 max-[639px]:ms-0">
             {filtering ? (
               <>
                 {/* أرقام العميل بدل أرقام المندوب - the customer's numbers instead of the rep's */}
@@ -683,7 +683,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
         </div>
 
         {/* التابات: المبيعات اليومية / المديونية - tabs: daily sales / debt */}
-        <div className="shrink-0 flex items-center gap-2 px-5 pt-2 border-b border-cardBorder">
+        <div className="shrink-0 flex items-center gap-2 px-5 pt-2 border-b border-cardBorder max-[639px]:flex-wrap max-[639px]:px-3">
           {(
             [
               ["days", yearView ? `ملخص السنة ${view.slice(5)}` : "المبيعات اليومية"],
@@ -823,7 +823,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         <Cell value={day.packets} strong />
                         <DayAmountCell day={day} />
                         <Cell value={day.customers} />
-                        <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0">
+                        <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0 max-[1023px]:max-w-none max-[1023px]:min-w-[300px]">
                           <div className="flex items-center gap-2">
                             <div className="min-w-0 flex-1">
                               <DayEntered invoices={day.invoices} date={day.date} />
@@ -1305,7 +1305,7 @@ function CustomerSales({
                       <Cell value={day.packets} strong />
                       <Cell value={day.amount} money discount={day.discount} />
                       <Cell value={day.customers} />
-                      <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0">
+                      <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0 max-[1023px]:max-w-none max-[1023px]:min-w-[300px]">
                         <DayEntered invoices={day.invoices} date={day.date} />
                       </td>
                     </tr>

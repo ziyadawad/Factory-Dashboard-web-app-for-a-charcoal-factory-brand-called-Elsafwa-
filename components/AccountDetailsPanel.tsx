@@ -489,7 +489,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
               <span className="text-gray-400">ج.م</span>
             </p>
           )}
-          <div className="ms-auto flex items-center gap-3">
+          <div className="ms-auto flex items-center gap-3 max-[639px]:flex-wrap max-[639px]:ms-0">
             {data && !months && (
               <>
                 <span className={`${pill} bg-statusGreen/15 text-statusGreen`}>وارد اليوم {n(data.incomingToday)}</span>

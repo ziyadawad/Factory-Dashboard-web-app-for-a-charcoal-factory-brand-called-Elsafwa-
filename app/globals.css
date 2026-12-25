@@ -2696,9 +2696,17 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   min-height: 44px;
 }
 @media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* التلفزيون: الصفحة على قد الشاشة ومقفولة — الموبايل: الصفحة بتتزحلق لتحت - TV: locked to the screen — mobile: scrolls down */
   html,
   body {
-    overflow-x: hidden;
+    height: auto;
+    min-height: 100%;
+    overflow-y: visible;
+    overflow-x: clip;
+  }
+  .m-root .ambient-light,
+  .m-root .home-ambient {
+    position: fixed;
   }
   /* 📝 خانات الكتابة 16px على الأقل (الآيفون مبيعملش زووم لوحده) - inputs at least 16px (no iOS auto-zoom) */
   input:not([type="checkbox"]):not([type="radio"]),
@@ -2777,19 +2785,169 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 /* 📱 كل الشيتات / النوافذ على الموبايل: شيت من تحت بعرض الشاشة (لحد ارتفاع الشاشة كلها)، الهيدر بتاعها فوق والسكرول جواها
    Every sheet / modal on a phone: a full-width bottom sheet (up to the whole screen height), its header on top, scrolling inside */
-@media (max-width: 639px) {
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
   [role="dialog"][aria-modal="true"]:not(.m-keep) {
     top: 0 !important;
     padding: 0 !important;
     align-items: flex-end !important;
     justify-content: stretch !important;
   }
+  /* ملء الشاشة، وفوق شريط 56px فيه ✕ ثابت في الركن (مهما كان مكانه في هيدر الشيت) - full screen, with a 56px top bar
+     holding the ✕ pinned in the corner (wherever the sheet's own header put it) */
   [role="dialog"][aria-modal="true"]:not(.m-keep) > :first-child {
     width: 100% !important;
     max-width: 100% !important;
+    height: 100dvh !important;
     max-height: 100dvh !important;
     margin: 0 !important;
-    border-radius: 22px 22px 0 0 !important;
+    border-radius: 0 !important;
+    border-width: 0 !important;
+    padding-top: calc(56px + env(safe-area-inset-top)) !important;
     padding-bottom: env(safe-area-inset-bottom);
+    background-image: linear-gradient(#0f1422, #0f1422);
+    background-size: 100% calc(56px + env(safe-area-inset-top));
+    background-repeat: no-repeat;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) button[aria-label="إغلاق"] {
+    position: fixed !important;
+    top: calc(6px + env(safe-area-inset-top)) !important;
+    left: max(8px, env(safe-area-inset-left)) !important;
+    right: auto !important;
+    z-index: 80;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    padding: 0 !important;
+    display: grid;
+    place-items: center;
+  }
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  [role="dialog"] button {
+    min-width: 44px;
+  }
+  [role="dialog"] a[href] {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+/* 📱 أزرار الصفحة في هيدر الموبايل كلها في صف واحد بيتزحلق - the page's header buttons all in one scrolling row */
+.m-actions div:not([role="dialog"]):not([role="dialog"] *):not([role="listbox"]):not([role="listbox"] *) {
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+}
+/* 📱 كروت المناديب: شيبس المنتجات بتلف بدل ما تتقص، وكل حاجة على قد محتواها - rep cards: product chips wrap instead of clipping */
+.m-rep-grid [data-chips] {
+  flex-wrap: wrap;
+}
+.m-rep-grid [data-chips] > div {
+  flex: 1 0 auto;
+  min-width: max-content;
+}
+.m-rep-grid > div {
+  height: auto;
+  overflow: visible;
+}
+/* 📱 صفوف الكارت (الخزنة، التسوية، التحصيلات، المصروفات، المديونية، العمولة): بتلف بدل ما تطلع برّه الكارت، وكل زرار 44px
+   The card's rows (box, تسوية, collections, expenses, debt, commission): wrap instead of leaving the card; every button 44px */
+.m-rep-grid .whitespace-nowrap {
+  white-space: normal;
+}
+.m-rep-grid [data-fit-line],
+.m-rep-grid button.group,
+.m-rep-grid .rounded-xl.border {
+  flex-wrap: wrap;
+  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+}
+.m-rep-grid button {
+  min-height: 44px;
+}
+.m-rep-grid [data-fit-line] > button.flex-1 {
+  flex-basis: 100%;
+}
+.m-rep-grid [data-fit-line] > button:not(.flex-1) {
+  margin-block: 4px;
+  padding-inline: 12px;
+}
+.m-rep-grid [data-chips] > div,
+.m-rep-grid [data-chips] > div * {
+  white-space: nowrap;
+}
+/* 👆 كل زرار في صفحة الموبايل 44px على الأقل - every button on a mobile page is at least 44px */
+.m-main button,
+.m-main [role="button"],
+.m-main a[href] {
+  min-height: 44px;
+}
+.m-actions button {
+  min-width: 44px;
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  [role="dialog"] button,
+  [role="dialog"] [role="button"] {
+    min-height: 44px;
+  }
+}
+/* 📱 الجداول على الموبايل / التابلت: بتتزحلق بالعرض جوه صندوقها، وأول عمود (اليمين) ثابت - tables on mobile / tablet scroll
+   sideways inside their box, with the first column (the right one) sticky */
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  :is(.m-root, [role="dialog"]) table:not([style]):not(.rv-table) > :is(thead, tbody, tfoot) > tr > :first-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background-color: #141a2a;
+    box-shadow: -6px 0 8px -6px rgba(0, 0, 0, 0.6);
+  }
+}
+@media (max-width: 639px) {
+  /* جدول فيه 5 أعمدة أو أكتر مبيتزنقش: بياخد عرضه ويتزحلق جوه صندوقه - a 5+ column table keeps its width and scrolls inside its box */
+  :is(.m-root, [role="dialog"]) table:not([style]):not(.rv-table):has(> :is(thead, tbody) > tr > :nth-child(5)) {
+    min-width: 640px;
+  }
+  :is(.m-root, [role="dialog"]) table:not([style]):not(.rv-table):has(> :is(thead, tbody) > tr > :nth-child(8)) {
+    min-width: 860px;
+  }
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  /* هيدر كل شيت (أول صف فيه) بيلف بدل ما يتزنق - every sheet's header (its first row) wraps instead of squeezing */
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > :first-child > :first-child {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > :first-child > :first-child h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+/* 📱 محتوى الصفحات على الموبايل / التابلت: اللي كان متقسم على ارتفاع الشاشة بياخد ارتفاع محتواه والصفحة بتتزحلق
+   Page content on mobile / tablet: whatever was split over the screen height takes its content's height; the page scrolls */
+.m-root main .h-full:not(.lt-grid):not(table *),
+.m-root main .h-screen {
+  height: auto;
+}
+.m-root main .min-h-0:not(table *) {
+  min-height: auto;
+}
+.m-root main .flex-1.min-h-0.overflow-hidden,
+.m-root main .h-full.overflow-hidden {
+  overflow: visible;
+}
+@media (max-width: 639px) {
+  /* شبكات 3 أعمدة أو أكتر = عمودين على الموبايل - 3+ column grids = 2 columns on a phone */
+  .m-root main :is(.grid-cols-3, .grid-cols-4, .grid-cols-5, .grid-cols-6, .grid-cols-7, .grid-cols-8) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-rows: none !important;
+  }
+  .m-root main [class*="grid-cols-[repeat(auto-fill,minmax("] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .m-root main :is(.grid-cols-5, .grid-cols-6, .grid-cols-7, .grid-cols-8) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
 }

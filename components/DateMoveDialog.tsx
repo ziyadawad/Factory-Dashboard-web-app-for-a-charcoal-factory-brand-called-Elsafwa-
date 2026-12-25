@@ -193,7 +193,7 @@ export default function DateMoveDialog({ target, onClose }: { target: MoveTarget
         )}
         {!result && preview && preview.problems.length === 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={!ready} onClick={apply} className="rounded-xl bg-brandOrange px-4 py-2 text-[15px] font-extrabold text-black disabled:opacity-40">
+            <button type="button" disabled={!ready} onClick={apply} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] rounded-xl bg-brandOrange px-4 py-2 text-[15px] font-extrabold text-black disabled:opacity-40">
               {busy ? "بينقل…" : "📅 انقل"}
             </button>
           </div>

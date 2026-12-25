@@ -410,7 +410,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
                 <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} placeholder="ملاحظة (اختياري) — بتتكتب في ملاحظة التحويل" className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
                 <p className="text-[13px] text-gray-500">بيتعمل Payment Entry (Internal Transfer) واحد لكل يوم: «توريد نقدية يوم …» من خزنة المندوب للخزينة الرئيسية، فكل يوم يتقفل لوحده</p>
                 {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
-                <button type="button" disabled={busy || !(value > 0) || over || !planCount || dateTooEarly} onClick={go} className="rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
+                <button type="button" disabled={busy || !(value > 0) || over || !planCount || dateTooEarly} onClick={go} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
                   {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${[plan.length ? `${plan.length} ${plan.length === 1 ? "يوم" : "أيام"}` : "", retPlan.length ? `${retPlan.length} راجع من التسوية` : ""].filter(Boolean).join(" + ")}) بتاريخ ${dayLabel(date)}`}
                 </button>
               </>

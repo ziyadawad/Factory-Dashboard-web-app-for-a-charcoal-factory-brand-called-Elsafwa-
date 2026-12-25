@@ -292,7 +292,7 @@ function TasweyaActionSheet({ repId, repName, action, balance, start, chips, onC
               {deposit ? "بيتعمل Payment Entry واحد (Internal Transfer) من حساب التسوية للخزينة الرئيسية 1110" : "بيتعمل قيد يومية واحد: من حساب التسوية لخزنة المندوب (الفلوس دي هتبان في كشف خزنته)"} — وبيتسجل في سجل العمليات
             </p>
             {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
-            <button type="button" disabled={busy || !(value > 0) || over} onClick={go} className={`rounded-xl py-3 text-[19px] font-extrabold text-white disabled:opacity-50 ${deposit ? "bg-statusGreen" : "bg-brandOrange"}`}>
+            <button type="button" disabled={busy || !(value > 0) || over} onClick={go} className={`max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] rounded-xl py-3 text-[19px] font-extrabold text-white disabled:opacity-50 ${deposit ? "bg-statusGreen" : "bg-brandOrange"}`}>
               {busy ? "بيتسجل…" : confirm ? `✅ متأكد؟ ${deposit ? "ورّد" : "رجّع"} ${money(value)} ج.م يوم ${date.split("-").reverse().join("/")}` : `${deposit ? "⬆️ ورّد" : "↩️ رجّع"} ${value > 0 ? money(value) : ""} ج.م`}
             </button>
           </>

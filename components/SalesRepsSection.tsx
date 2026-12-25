@@ -12,6 +12,7 @@ import type { RepPanelPlace } from "@/lib/customer-link";
 import RepAvatar from "./RepAvatar";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { monthName, Num, Percent, noSideOverflow, ProductChips, SummaryStrip, useCompactRows, useFitLevel } from "./SalesCommon";
+import { useViewportFit } from "@/lib/useViewportFit";
 import { currentMonth } from "@/lib/month";
 import { usePolling } from "@/lib/usePolling";
 import CancelRequestsPanel, { CancelBadge, type CancelRequestsData } from "./CancelRequestsPanel";
@@ -349,7 +350,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; openDays?: { count: number; total: number } | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { mobile?: boolean; rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; openDays?: { count: number; total: number } | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
@@ -358,7 +359,11 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
   // 🏷️ الشارات بقت أيقونات (تحت): الكارت بيتقاس من تاني من أكبر درجة - the chips became icons (below): the card is measured again from the top step
   const [iconsAt, setIconsAt] = useState<number | null>(null);
   const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${tasweya ?? ""}|${narrow}|${iconsAt !== null}`;
-  const { ref: cardRef, level } = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
+  const fitted = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
+  const cardRef = fitted.ref;
+  // 📱 موبايل / تابلت: الكارت طوله على قد محتواه، فدرجة ثابتة مقروءة (مفيش تصغير) - phone / tablet: the card grows with its
+  // content, so one fixed readable step (no shrinking)
+  const level = mobile ? LAPTOP_LEVEL : fitted.level;
   const sizes = CARD_SIZES[level];
   const big = BIG_STEPS.has(sizes);
   const small = level >= SMALL_LEVEL;
@@ -532,7 +537,7 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
       ) : (
         <>
           {/* مبيعات الشهر ودايرة التارجت وآخر يوم بيع - month packets, target ring and the last selling day */}
-          <div ref={setMiddleEl} data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${small ? "gap-3" : "gap-4"}`}>
+          <div ref={setMiddleEl} data-fit-middle="row" className={`flex-1 min-h-0 flex items-center ${mobile ? "flex-wrap gap-y-3" : ""} ${small ? "gap-3" : "gap-4"}`}>
             <div data-fit-line className="flex-1 min-w-0">
               <p className="text-gray-400 font-semibold whitespace-nowrap" style={{ fontSize: big ? Math.round(sizes.labelFontSize * BIG_LABEL) : sizes.labelFontSize, lineHeight: big ? 1.2 : 1.5 }}>
                 مبيعات الشهر
@@ -550,9 +555,9 @@ function RepCard({ rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, co
             </div>
             <TargetRing percent={percent} reached={reached} sizes={sizes} size={ringSize} />
             {/* آخر يوم بيع وتحته المديونية برّه - the last selling day, with the outstanding debt under it */}
-            <div className="shrink-0 flex flex-col" style={{ gap: sizes.debtBoxGap }}>
+            <div className={`shrink-0 flex flex-col ${mobile ? "basis-full" : ""}`} style={{ gap: sizes.debtBoxGap }}>
               <div
-                className={`shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 ${oneLineDay ? "flex items-center justify-between gap-3" : "py-1"}`}
+                className={`shrink-0 rounded-xl border border-cardBorder bg-background/70 px-3 ${oneLineDay || mobile ? "flex items-center justify-between gap-3" : "py-1"}`}
                 style={{ fontSize: sizes.infoFontSize }}
               >
                 <p className="flex items-center gap-1.5 text-gray-400 font-semibold whitespace-nowrap leading-[1.6]">
@@ -737,6 +742,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   // 1 = short factory chip, 2 = tighter gaps, 3 = badges as icon + count, 4 = smaller text, 5 = no progress bar (the % is there)
   // أول درجتين (كارت المصنع كامل / مختصر) كل واحدة بتتجرب الأول بأرقام أكبر شوية (ملء الشاشة / شباك كبير)، وبعدها نفس الدرجات القديمة
   // The first two steps (factory chip full / short) are each tried first with slightly bigger numbers (fullscreen / big window), then the old steps
+  const mobile = useViewportFit().mobile;
   const { ref: stripRef, level: stripLevel } = useFitLevel(
     9,
     `${data?.month}|${data?.totalPackets}|${data?.totalDebt}|${data?.offline}|${JSON.stringify(factory)}|${pendingOf(undefined)}|${confirmOf(undefined)}|${addons.data?.unseen ?? 0}|${addons.data?.available}|${collections.data?.available}|${Math.round(collections.data?.total.month ?? 0)}`,
@@ -768,8 +774,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const percent = data.totalTarget > 0 ? Math.round((data.totalPackets / data.totalTarget) * 100) : 0;
   // المديونية رصيد لحد النهارده دايماً - the debt is always a balance as of today
   const pastMonth = (month ?? data.month) !== currentMonth();
-  const big = stripLevel <= 3 && stripLevel % 2 === 0;
-  const strip = stripLevel <= 3 ? stripLevel >> 1 : stripLevel - 2;
+  // 📱 موبايل / تابلت: الشريط بيلف على سطور (مفيش تصغير لحد ما يدخل في سطر) - phone / tablet: the strip wraps
+  const stripAt = mobile ? 8 : stripLevel;
+  const big = stripAt <= 3 && stripAt % 2 === 0;
+  const strip = stripAt <= 3 ? stripAt >> 1 : stripAt - 2;
   const stripText = strip >= 6 ? "text-[13px]" : strip >= 4 ? "text-[15px]" : "text-lg";
   const stripNumber = sizes.summaryNumberFontSize * (strip >= 6 ? 0.65 : strip >= 4 ? 0.8 : big ? 1.12 : 1);
 
@@ -848,9 +856,15 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       </SummaryStrip>
 
       {/* 4 كروت 2×2 - 4 equal cards */}
-      <div ref={setGrid} data-rep-grid className="flex-1 min-h-0 grid grid-cols-2 gap-4 [@media(max-height:700px)]:gap-3 overflow-y-auto overflow-x-hidden" style={{ gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}>
+      <div
+        ref={setGrid}
+        data-rep-grid
+        className={mobile ? "m-rep-grid grid grid-cols-1 gap-3 min-[700px]:grid-cols-2" : "flex-1 min-h-0 grid grid-cols-2 gap-4 [@media(max-height:700px)]:gap-3 overflow-y-auto overflow-x-hidden"}
+        style={mobile ? undefined : { gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}
+      >
         {data.reps.map((rep) => (
           <RepCard
+            mobile={mobile}
             key={rep.name}
             rep={rep}
             offline={data.offline}

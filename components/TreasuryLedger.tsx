@@ -345,7 +345,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
               else if (p.id !== "before" && p.id !== "day") setQuery({ range: p.id });
             }}
           />
-          <div className={`flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[14px] ${custom && query.from !== query.to ? "border-brandOrange" : "border-cardBorder"}`}>
+          <div className={`flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[14px] max-[639px]:flex-wrap max-[639px]:w-full ${custom && query.from !== query.to ? "border-brandOrange" : "border-cardBorder"}`}>
             <span className="text-gray-400">من</span>
             <DateButton value={from} max={to < cairoToday() ? to : cairoToday()} title="من" active={custom} onChange={(d) => d && setFrom(d)} className="!h-8" />
             <span className="text-gray-400">لحد</span>

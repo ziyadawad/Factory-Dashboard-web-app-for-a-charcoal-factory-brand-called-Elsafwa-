@@ -287,7 +287,7 @@ export function AmendDialog({ invoice, send, merge = false, canDate = false, can
             <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب (اختياري)" className="rounded-lg border border-cardBorder bg-background px-3 py-2 text-white" />
             <p className="text-[13px] text-gray-400">هيتلغى بالترتيب: {preview.cancel.map((c) => c.name).join(" ← ")}، وبعدين فاتورة جديدة ({invoice}-1) والدفعات ترجع عليها. لو أي خطوة وقعت كل حاجة بترجع.</p>
             {error && <p className="font-bold text-statusRed">{error}</p>}
-            <button type="button" disabled={busy !== null || blocking.length > 0} onClick={apply} className="h-12 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[18px] font-extrabold disabled:opacity-40">
+            <button type="button" disabled={busy !== null || blocking.length > 0} onClick={apply} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] h-12 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[18px] font-extrabold disabled:opacity-40">
               {busy === "apply" ? "بيتنفذ في ERPNext…" : busy === "preview" ? "بيحسب…" : merge ? "🔗 ادمج" : "✅ احفظ التعديل"}
             </button>
           </>
@@ -365,7 +365,7 @@ export function DeleteDialog({ invoice, onClose, onDone }: { invoice: string; on
             <Problems list={preview.problems} />
             {!gone && <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب" className="rounded-lg border border-cardBorder bg-background px-3 py-2 text-white" />}
             {error && <p className="font-bold text-statusRed">{error}</p>}
-            <button type="button" disabled={busy || preview.problems.length > 0} onClick={apply} className="h-12 rounded-xl bg-statusRed text-white text-[18px] font-extrabold disabled:opacity-40">
+            <button type="button" disabled={busy || preview.problems.length > 0} onClick={apply} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] h-12 rounded-xl bg-statusRed text-white text-[18px] font-extrabold disabled:opacity-40">
               {busy ? "…" : gone ? "🧹 شيلها من الأبلكيشن" : "🗑️ الغيها في ERPNext واشيلها"}
             </button>
           </>

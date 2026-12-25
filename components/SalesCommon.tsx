@@ -46,7 +46,7 @@ export function ProductChips({ products, fontSize, accent, center = false }: {
   center?: boolean;
 }) {
   return (
-    <div className={`flex gap-1.5 ${center ? "flex-wrap justify-center" : ""}`}>
+    <div data-chips className={`flex gap-1.5 ${center ? "flex-wrap justify-center" : ""}`}>
       {products.map((p) => (
         <div
           key={p.label}

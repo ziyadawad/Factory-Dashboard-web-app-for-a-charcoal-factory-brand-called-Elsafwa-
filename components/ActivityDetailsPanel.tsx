@@ -61,9 +61,9 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
         onClick={(e) => e.stopPropagation()}
       >
         {/* العنوان - header */}
-        <div className="shrink-0 flex items-start gap-4 px-5 py-3 border-b border-cardBorder">
-          <span className="text-[34px] leading-none shrink-0 mt-1">{icon}</span>
-          <div className="min-w-0 flex-1">
+        <div className="shrink-0 flex items-start gap-4 px-5 py-3 border-b border-cardBorder max-[639px]:flex-wrap max-[639px]:gap-3 max-[639px]:px-3">
+          <span className="text-[34px] leading-none shrink-0 mt-1 max-[639px]:text-[28px]">{icon}</span>
+          <div className="min-w-0 flex-1 max-[639px]:min-w-[75%]">
             <h2 className="flex flex-wrap items-baseline gap-x-4 font-extrabold text-white text-[22px] min-[1600px]:text-[26px] leading-[1.5] break-words">
               <span>
                 {titleName ? event.title.slice(0, -titleName.length) : event.title}
@@ -137,7 +137,7 @@ export default function ActivityDetailsPanel({ event, icon, color, onClose, acti
         </div>
 
         {/* المحتوى (بيعمل scroll جوه اللوحة) - the content (scrolls inside the panel) */}
-        <div className="flex-1 min-h-0 overflow-auto px-5 py-4">
+        <div className="flex-1 min-h-0 overflow-auto px-5 py-4 max-[639px]:px-3">
           {!data ? (
             <div className="h-full flex items-center justify-center text-xl text-gray-400">
               {error && !isLoading ? "مش قادر أجيب التفاصيل — جرب تاني بعد شوية" : "جاري تحميل التفاصيل..."}

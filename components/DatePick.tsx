@@ -177,7 +177,7 @@ export function CalendarPopup({
   if (!mounted) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-[300] flex overflow-y-auto bg-black/70 p-3"
+      className="m-keep fixed inset-0 z-[300] flex overflow-y-auto bg-black/70 p-3"
       dir="rtl"
       onClick={(e) => {
         e.stopPropagation();
