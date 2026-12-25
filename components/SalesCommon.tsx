@@ -3,6 +3,7 @@
 import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DATE_LOCALE, formatNumber } from "@/lib/format";
 import { ProductPackets } from "@/lib/types";
+import { useViewportFit } from "@/lib/useViewportFit";
 
 // رقم بأرقام إنجليزي وخط الأرقام - a number in Latin digits with the numbers font
 export function Num({ value, className = "", style }: { value: number; className?: string; style?: React.CSSProperties }) {
@@ -65,11 +66,14 @@ export function ProductChips({ products, fontSize, accent, center = false }: {
 
 // الشريط اللي فوق الصفحة - the strip at the top of a page
 // wrap: آخر درجة ولسه مش واخد في سطر: بينزل سطر تاني بدل ما حاجة تتقص - wrap: the last step and still too wide: a 2nd line, nothing cut
-export function SummaryStrip({ height, children, fitRef, gapClass = "gap-6", wrap = false, shortClass = "" }: { height: number; children: ReactNode; fitRef?: (el: HTMLElement | null) => void; gapClass?: string; wrap?: boolean; shortClass?: string }) {
+export function SummaryStrip({ height, children, fitRef, gapClass = "gap-6", wrap: wrapProp = false, shortClass = "" }: { height: number; children: ReactNode; fitRef?: (el: HTMLElement | null) => void; gapClass?: string; wrap?: boolean; shortClass?: string }) {
+  // 📱 على الموبايل / التابلت الشريط بيلف بدل ما يتقص - on mobile / tablet the strip wraps instead of clipping
+  const mobile = useViewportFit().mobile;
+  const wrap = wrapProp || mobile;
   return (
     <div
       ref={fitRef}
-      className={`shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center ${gapClass} ${wrap ? "flex-wrap py-2" : `overflow-hidden ${shortClass}`}`}
+      className={`shrink-0 bg-card border border-cardBorder rounded-2xl px-5 flex items-center ${mobile ? "gap-x-4 gap-y-2 px-4 [&>.ms-auto]:ms-0 [&>.ms-auto]:flex-wrap [&_.whitespace-nowrap]:whitespace-normal" : gapClass} ${wrap ? "flex-wrap py-2" : `overflow-hidden ${shortClass}`}`}
       style={wrap ? { minHeight: height } : { height }}
     >
       {children}

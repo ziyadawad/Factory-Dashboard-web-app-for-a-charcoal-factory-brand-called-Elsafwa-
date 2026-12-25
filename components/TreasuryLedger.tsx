@@ -423,7 +423,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
               <p className="p-6 text-center text-gray-500">مفيش حركة نقدي في الفترة دي</p>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-cardBorder">
-                <table className="w-full min-w-[860px] text-[14px]">
+                <table data-m-cards className="w-full min-w-[860px] text-[14px]">
                   <thead className="bg-card text-[13px] text-gray-400">
                     <tr>
                       <th className="px-2 py-1.5 text-start">التاريخ والوقت</th>

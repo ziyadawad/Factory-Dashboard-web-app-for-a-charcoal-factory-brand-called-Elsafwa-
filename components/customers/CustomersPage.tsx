@@ -279,7 +279,7 @@ function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
         </button>}
       </div>
       <div className="flex-1 min-h-0 overflow-auto">
-        <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.2]">
+        <table data-m-cards className="w-full border-separate border-spacing-0 text-[14px] leading-[2.2]">
           <thead className="sticky top-0 z-10 bg-card">
             <tr>
               {head("name", "العميل")}
@@ -362,7 +362,7 @@ function AreasView({ rows, reps, onPick }: { rows: CustomerRow[]; reps: Map<stri
   const td = "px-3 border-b border-cardBorder/60 text-center whitespace-nowrap";
   return (
     <div className="h-full min-h-0 rounded-2xl border border-cardBorder bg-card/90 overflow-auto">
-      <table className="w-full border-separate border-spacing-0 text-[15px] leading-[2.4]">
+      <table data-m-cards className="w-full border-separate border-spacing-0 text-[15px] leading-[2.4]">
         <thead className="sticky top-0 z-10 bg-card">
           <tr>
             <th className={`${th} text-start ps-5`}>المنطقة</th>
@@ -1062,7 +1062,7 @@ function MisfitsView({ rows, reps, routes, onOpen, moves }: {
         )}
       </p>
       <div className="flex-1 min-h-0 overflow-auto">
-        <table className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
+        <table data-m-cards className="w-full border-separate border-spacing-0 text-[14px] leading-[2.1]">
           <thead className="sticky top-0 z-10 bg-card">
             <tr>
               <th className={`${th} text-start ps-4`}>العميل</th>
@@ -2126,7 +2126,7 @@ export default function CustomersPage() {
     };
     body = (
       <>
-        <div className="shrink-0 flex items-center gap-3">
+        <div className="shrink-0 flex items-center gap-3 max-[1023px]:flex-wrap max-[1023px]:gap-2">
           {/* رجوع جوه الأبلكيشن (من غير تحميل الصفحة من الأول، وملء الشاشة بيفضل) - in-app back (no reload, fullscreen stays) */}
           <Link
             href={shareHref(salesOn ? "/?page=sales" : "/?page=home")}
@@ -2140,18 +2140,20 @@ export default function CustomersPage() {
           <h1 className="text-[24px] font-extrabold text-white flex items-center gap-2">
             <Users className="text-brandOrange" size={24} /> العملاء
           </h1>
-          <p className="text-gray-500 text-[14px]">اختار خط عشان تشوف عملاؤه</p>
-          <span className="ms-auto">
-            <UserChip />
-          </span>
+          <p className="text-gray-500 text-[14px] max-[1023px]:basis-full">اختار خط عشان تشوف عملاؤه</p>
+          {!mobile && (
+            <span className="ms-auto">
+              <UserChip />
+            </span>
+          )}
         </div>
         {/* المؤشرات = إجمالي كل العملاء، والضغط بيفتح كل العملاء بالفلتر - KPIs = totals; a click opens all customers filtered */}
         <KpiRow rows={all} inactiveDays={inactiveDays} status={null} onStatus={() => {}} onKpi={(k) => go({ kpi: k })} split sales={data.monthSales} />
-        <div className="flex-1 min-h-0 flex gap-4">
+        <div className="flex-1 min-h-0 flex gap-4 max-[1023px]:flex-col max-[1023px]:gap-3">
           {/* الخطوط الأربعة: صف واحد على 1920 و2×2 تحت 1600، من غير سكرول. خط 1 على اليمين (ترتيب customers.routes)
               The 4 routes: one row at 1920 and 2×2 under 1600, no scrolling. خط 1 on the right (customers.routes order) */}
           <div className="flex-1 min-w-0 min-h-0">
-            <div className="h-full grid gap-3 grid-cols-4 max-[1599px]:grid-cols-2 max-[1599px]:grid-rows-2">
+            <div className="h-full grid gap-3 grid-cols-4 max-[1599px]:grid-cols-2 max-[1599px]:grid-rows-2 max-[639px]:!grid-cols-1 max-[1023px]:[&>*]:min-h-[300px]">
               {data.routes.map((route) => {
                 const rep = reps.get(route.repId);
                 if (!rep) return null;
@@ -2174,7 +2176,7 @@ export default function CustomersPage() {
               العمود لحد آخر كروت الخطوط. (🛠️ المراجعة جوه كل خط) - On the left: distributors as a big card on top (the
               loading-truck drawing), the factory customers card under it; together they fill the column down to the route
               cards' bottom. (🛠️ the review lives inside each route) */}
-          <div className="shrink-0 w-[300px] max-[1599px]:w-[250px] min-h-0 flex flex-col gap-3 max-[1599px]:gap-2">
+          <div className="shrink-0 w-[300px] max-[1599px]:w-[250px] min-h-0 flex flex-col gap-3 max-[1599px]:gap-2 max-[1023px]:w-full max-[1023px]:[&>button:first-child]:min-h-[260px]">
             <button
               type="button"
               onClick={() => go({ view: "distributors" })}
@@ -2345,7 +2347,7 @@ export default function CustomersPage() {
         </div>
         {!box ? (
           <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto">
-            <div className="shrink-0 grid gap-3" style={{ gridTemplateColumns: `repeat(${mainBoxes.length}, minmax(0, 1fr))` }}>
+            <div className="shrink-0 grid gap-3" style={{ gridTemplateColumns: mobile ? undefined : `repeat(${mainBoxes.length}, minmax(0, 1fr))` }} data-m-cols={mobile ? "" : undefined}>
               {mainBoxes.map(boxEl)}
             </div>
             {smallBoxes.length > 0 && <div className="shrink-0 grid grid-cols-4 gap-3">{smallBoxes.map(boxEl)}</div>}
@@ -2928,7 +2930,7 @@ export default function CustomersPage() {
           )}
         </div>
       ) : (
-        <main className="relative flex-1 min-h-0 flex flex-col gap-3 p-4 overflow-y-auto">
+        <main className={mobile ? "m-main relative flex-1 flex flex-col gap-3 px-3 pt-3" : "relative flex-1 min-h-0 flex flex-col gap-3 p-4 overflow-y-auto"}>
           {/* شيمر رفيع فوق وهو بيجيب الشهر الجديد (الأرقام القديمة باهتة شوية) - a thin shimmer while the new month loads (old numbers dimmed) */}
           {monthLoading && <div aria-hidden className="month-shimmer pointer-events-none sticky top-0 z-20 -mx-4 -mt-4 mb-[-4px] h-1 shrink-0" />}
           <div className={`contents ${monthLoading ? "[&>*]:opacity-60 [&>*]:transition-opacity" : ""}`}>{body}</div>

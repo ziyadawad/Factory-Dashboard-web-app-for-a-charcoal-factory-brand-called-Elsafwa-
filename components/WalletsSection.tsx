@@ -8,6 +8,7 @@ import { OfflineBadge } from "./OfflineBadge";
 import { Num, SummaryStrip, useCompactRows } from "./SalesCommon";
 import { usePendingWallets, WalletInboxSheet } from "./WalletInbox";
 import { useState } from "react";
+import { useViewportFit } from "@/lib/useViewportFit";
 
 type Sizes = Omit<typeof dashboardConfig.sizes.wallets, "compact">;
 
@@ -239,7 +240,10 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
 const HOLDING = (dashboardConfig.sales.repApp as { walletHolding?: Record<string, string> }).walletHolding ?? {};
 export default function WalletsSection({ data, onOpenWallet }: { data: Wallets | null; onOpenWallet?: (card: WalletCard) => void }) {
   const { compact, ...normal } = dashboardConfig.sizes.wallets;
-  const { ref, sizes } = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
+  const fitted = useCompactRows<Sizes>(normal, compact, normal.compactBelowCardHeight);
+  const mobile = useViewportFit().mobile;
+  const ref = fitted.ref;
+  const sizes = mobile ? ({ ...normal, ...compact } as Sizes) : fitted.sizes;
   const pending = usePendingWallets();
   const [inbox, setInbox] = useState<{ wallet: string; label: string } | null>(null);
 
@@ -296,7 +300,11 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
 
       {/* 8 كروت 4×2 - eight equal cards, 4 per row */}
       {/* الصف عمره ما يصغر عن محتواه (مفيش سطر يتقص)، ولو الشباك قصير قوي الكروت بتسكرول شوية - a row never shrinks below its content (nothing cut); in a very short window the cards scroll a little */}
-      <div ref={ref} className="flex-1 min-h-0 grid grid-cols-4 gap-4 overflow-y-auto overflow-x-hidden" style={{ gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}>
+      <div
+        ref={ref}
+        className={mobile ? "m-wallet-grid grid grid-cols-1 min-[560px]:grid-cols-2 gap-3" : "flex-1 min-h-0 grid grid-cols-4 gap-4 overflow-y-auto overflow-x-hidden"}
+        style={mobile ? undefined : { gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}
+      >
         {data.list.map((card) => (
           <WalletCardView
             key={card.name}

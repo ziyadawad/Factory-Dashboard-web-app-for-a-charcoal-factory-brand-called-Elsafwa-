@@ -140,7 +140,7 @@ export function WalletInboxSheet({ wallet, label, initialDate, initialRep, onClo
             {rows.length === 0 ? (
               <p className="p-4 text-center text-gray-500">مفيش دفعات في اليوم ده</p>
             ) : (
-              <table className="w-full text-[15px]">
+              <table data-m-cards className="w-full text-[15px]">
                 <thead className="sticky top-0 bg-card text-gray-400">
                   <tr className="text-start">
                     <th className="px-2 py-1 text-start">الوقت</th>

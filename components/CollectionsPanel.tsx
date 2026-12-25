@@ -599,7 +599,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                   <span className="font-numbers text-statusGreen">{money(list.reduce((s, r) => s + r.amount, 0))}</span> ج.م · <span className="font-numbers">{list.length}</span>
                 </span>
               </p>
-              <table className="w-full min-w-[900px] border-separate border-spacing-y-1.5 text-[15px]">
+              <table data-m-cards className="w-full min-w-[900px] border-separate border-spacing-y-1.5 text-[15px]">
                 <thead>
                   <tr className="text-[13px] text-gray-400">
                     <th className="px-2 text-start font-semibold">الوقت / الإيصال</th>

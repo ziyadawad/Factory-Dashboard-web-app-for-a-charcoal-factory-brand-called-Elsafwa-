@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/cairo";
 import "./globals.css";
 import OfflineBanner from "@/components/OfflineBanner";
+import MobileTableCards from "@/components/MobileTableCards";
 
 export const metadata: Metadata = {
   title: "لوحة متابعة المصنع - الصفوة",
@@ -34,6 +35,7 @@ export default function RootLayout({
       <body className="antialiased">
         {children}
         <OfflineBanner />
+        <MobileTableCards />
       </body>
     </html>
   );

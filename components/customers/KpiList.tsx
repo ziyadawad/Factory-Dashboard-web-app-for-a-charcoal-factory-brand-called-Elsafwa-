@@ -162,7 +162,7 @@ export default function KpiList({ title, color, rows, defaultSort, onOpen, onClo
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto">
-        <table className="w-full border-separate border-spacing-0 text-[15px] max-[1599px]:text-[14px] leading-[2.4]">
+        <table data-m-cards="2" className="w-full border-separate border-spacing-0 text-[15px] max-[1599px]:text-[14px] leading-[2.4]">
           <thead className="sticky top-0 z-[1] bg-card text-start">
             <tr>
               <th className="px-3 py-2 w-10 font-bold text-gray-500 border-b border-cardBorder">#</th>

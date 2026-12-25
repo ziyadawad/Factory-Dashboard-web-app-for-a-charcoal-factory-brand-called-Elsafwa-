@@ -512,12 +512,12 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
 
         {!picked && (
           <>
-        {extra && <div className="shrink-0 px-5 pt-3">{extra}</div>}
+        {extra && <div className="shrink-0 px-5 pt-3 max-[1023px]:px-3">{extra}</div>}
         {/* آخر تسجيل وأزرار المدى (أو تابات الشهور) - the last entry and the range buttons (or month tabs) */}
         {data && (
-          <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder">
+          <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder max-[1023px]:flex-wrap max-[1023px]:px-3">
             <div
-              className={`shrink-0 flex items-center gap-x-3 gap-y-1 flex-wrap rounded-xl border px-4 py-1.5 ${
+              className={`shrink-0 max-[1023px]:shrink max-[1023px]:min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap rounded-xl border px-4 py-1.5 ${
                 noEntryToday ? "border-brandOrange/60 bg-brandOrange/10" : "border-cardBorder bg-background/60"
               }`}
             >
@@ -640,7 +640,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
 
         {/* ملخص الشهر - the month summary */}
         {months && data && (
-          <div className={`shrink-0 flex items-stretch gap-3 px-5 py-2.5 border-b border-cardBorder ${loadingMonth ? "opacity-50" : ""}`}>
+          <div className={`shrink-0 flex items-stretch gap-3 px-5 py-2.5 border-b border-cardBorder max-[1023px]:grid max-[1023px]:grid-cols-2 max-[1023px]:gap-2 max-[1023px]:px-3 min-[640px]:max-[1023px]:grid-cols-3 ${loadingMonth ? "opacity-50" : ""}`}>
             <SummaryBox label="رصيد أول الشهر" value={data.openingBalance} color="text-white" />
             <SummaryBox label="إجمالي الوارد" value={data.totalIn} color="text-statusGreen" />
             <SummaryBox label="إجمالي المنصرف" value={data.totalOut} color="text-statusRed" />
@@ -668,7 +668,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
               {filter !== "all" ? "مفيش حركات من النوع ده في المدة دي" : "لا توجد حركات في الشهر ده"}
             </div>
           ) : (
-            <table className="w-full border-separate border-spacing-0 leading-[2]">
+            <table data-m-cards className="w-full border-separate border-spacing-0 leading-[2]">
               <thead className="sticky top-0 z-10 bg-card">
                 <tr>
                   {!months && <th className={`${th} text-center`}>تاريخ الحركة</th>}

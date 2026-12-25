@@ -418,7 +418,7 @@ export function TreasurySearchAnalysis({ accountNumber, pick, onBack }: { accoun
           {rows.length === 0 ? (
             <p className="px-5 py-10 text-center text-xl text-gray-400">مفيش سطور في المدة دي</p>
           ) : (
-            <table className="w-full border-separate border-spacing-0 leading-[1.9]">
+            <table data-m-cards className="w-full border-separate border-spacing-0 leading-[1.9]">
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className={`${th} text-center`}>التاريخ</th>

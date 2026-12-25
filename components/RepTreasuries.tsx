@@ -535,7 +535,7 @@ export function OpenDaysPanel({ repId }: { repId: string }) {
 export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | undefined; error?: unknown }) {
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
   return (
-    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0">
+    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0 max-[1023px]:flex-wrap max-[1023px]:gap-y-2">
       <div className="shrink-0 flex items-baseline gap-2 whitespace-nowrap">
         <h3 className="text-[18px] font-extrabold text-white">💼 خزن المناديب</h3>
         <span className="text-[15px] text-gray-400">
@@ -547,7 +547,7 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
       ) : (
         // سطر واحد رفيع: 4 شيبس (اسم + رصيد + ‹ — الشيب كلها بتفتح الكشف)، عشان جدول الحركات ياخد أغلب الشاشة
         // One slim row of 4 chips (name + balance + ‹ — the whole chip opens the statement), so the movements table gets most of the screen
-        <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto">
+        <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto max-[1023px]:basis-full max-[1023px]:flex-wrap">
           {data.reps.map((r) => (
             <button
               key={r.repId}
@@ -620,7 +620,7 @@ function BoxDiffSheet({ data, onClose }: { data: BoxDiffStatement; onClose: () =
               </span>
             ))}
           </div>
-          <table className="w-full text-[15px]">
+          <table data-m-cards className="w-full text-[15px]">
             <thead>
               <tr className="border-b border-cardBorder text-[13px] text-gray-400">
                 <th className="py-2 px-2 text-start font-semibold">التاريخ</th>
