@@ -10,6 +10,8 @@ import { clearLaunchMark, hasLaunchMark, HOME_PAGE_ID, HOME_URL, RETURN_SECONDS 
 import HomeReturnButton from "@/components/HomeReturnButton";
 import { dashboardConfig } from "@/config/dashboard.config";
 import UserChip, { type UserFit } from "./UserChip";
+import MobileHeader from "./MobileHeader";
+import { useViewportFit } from "@/lib/useViewportFit";
 
 // 🪙 اللوجو المجسّم: 16 طبقة من نفس الصورة كل 0.5px (≈7.5px سُمك، من غير فراغات بينها حتى على الريتنا)، الوش اللي قدام
 // واللي ورا في الطرفين والطبقات اللي في النص أغمق شوية = الحرف - the 3D logo: 16 layers of the same image every 0.5px
@@ -127,6 +129,7 @@ function toggleFullscreen() {
 }
 
 export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome, onAudit }: HeaderProps) {
+  const mobile = useViewportFit().mobile; // 📱 موبايل / تابلت: الهيدر المختصر (تحت) - phone / tablet: the compact header (below)
   const shareHref = useShareHref(); // لينك مشاركة: 🏠 بيفضل تحت /link/<اللينك> - a share link: 🏠 stays under /link/<link>
   const sizes = dashboardConfig.sizes.header;
   const [currentTime, setCurrentTime] = useState("");
@@ -316,6 +319,18 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     </button>
   ) : null;
 
+  // 📱 موبايل / تابلت: صف واحد (اللوجو + اسم الصفحة + 🔄 + المستخدم) وأزرار الصفحة تحته — الديسكتوب زي ما هو بالظبط
+  // Phone / tablet: one row (logo + page title + 🔄 + user) with the page's buttons under it — the desktop exactly as it was
+  if (mobile)
+    return (
+      <MobileHeader
+        title={page?.title ?? "لوحة متابعة المصنع"}
+        isConnected={isConnected}
+        actions={besidePill || actions ? <>{besidePill}{actions}</> : undefined}
+        onAudit={onAudit}
+        auditActive={page?.id === "audit"}
+      />
+    );
   return (
     <header ref={headerRef} className="relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}

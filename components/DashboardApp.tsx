@@ -36,6 +36,8 @@ import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
 import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
 import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
+import MobileTabBar, { type MobileNavItem } from "./MobileTabBar";
+import { useMobileBack } from "@/lib/useMobileBack";
 import { DashboardData, KilnStatus, ProductionData, SalesReps } from "@/lib/types";
 import { useSelectedMonth } from "@/lib/use-selected-month";
 import MonthPicker from "@/components/customers/MonthPicker";
@@ -424,11 +426,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // الرئيسية ثابتة لوحدها (من غير 📌): التقليب مش بيبدأ منها. locked = التقليب واقف
   // The launcher holds still by itself (no 📌): rotation never starts from it. locked = rotation held
   const onLauncher = pageId === HOME_PAGE_ID && !viewOpen;
-  const locked = pinned || launch !== null || pageId === HOME_PAGE_ID;
+  // 📱 موبايل / تابلت: مفيش تقليب لوحده ولا نط لصفحة حدث (اللي بيستخدم الموبايل بيتنقل بنفسه) - phone / tablet: no auto
+  // rotation and no jumping to an event's page (a phone user navigates by hand)
+  const fit = useViewportFit();
+  const locked = pinned || launch !== null || pageId === HOME_PAGE_ID || fit.mobile;
   // الأحداث: على الرئيسية (مش مكتومة) بتتصرف زي صفحة مش متثبتة = بتروح لصفحة الحدث وترجع. 📌 / صفحة من كارت = توست
   // Events: on the launcher (unmuted) they act like on an unpinned page = jump to the event's page and come back.
   // 📌 / a tile-opened page = a toast
-  const eventLocked = pinned || launch !== null;
+  const eventLocked = pinned || launch !== null || fit.mobile;
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
@@ -590,6 +595,21 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     },
     [changePage, router, PAGES, access, inShare]
   );
+  // 📱 الشريط اللي تحت + «المزيد»: كروت الرئيسية المسموحة (نفس الصلاحيات) + واتساب + سجل العمليات (الأدمن)
+  // The bottom bar + "More": the allowed launcher tiles (same permissions) + WhatsApp + the operations log (admin)
+  const mobileNav = useMemo<MobileNavItem[]>(() => {
+    const tiles = access ? access.tiles.flatMap((id) => dashboardConfig.home.tiles.filter((t) => t.id === id)) : dashboardConfig.home.tiles;
+    const items: MobileNavItem[] = homeIndex >= 0 ? [{ id: "home", title: "الرئيسية", onOpen: goHome }] : [];
+    for (const t of tiles) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), openFromLauncher(t)) });
+    for (const id of ["whatsapp", "audit"]) {
+      const i = PAGES.findIndex((p) => p.id === id);
+      if (i >= 0) items.push({ id, title: PAGES[i].title, color: id === "whatsapp" ? "#22C55E" : "#F59E0B", onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), navigate(i, 1)) });
+    }
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [access, PAGES, homeIndex, goHome, openFromLauncher, closePanels]);
+  const mobileActive = monthView ? "month" : debtorsView ? "debtors" : treasuryOpen ? "treasury" : pageId ?? null;
+  useMobileBack(fit.mobile);
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
     try {
@@ -1047,22 +1067,15 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     }
   };
 
-  // شاشة صغيرة (موبايل بالعرض): الصفحة على لوحة 1920×1080 متصغرة بـ scale. الشاشات الكبيرة مفيش أي تغيير
-  // Small screens (phone landscape): the page on a 1920x1080 canvas scaled down. Large screens: unchanged
-  const fit = useViewportFit();
-
-  if (fit.portrait) {
-    return (
-      <div className="h-screen flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-        <span className="text-6xl">📱</span>
-        <p className="text-white text-2xl font-bold">لف الموبايل بالعرض</p>
-      </div>
-    );
-  }
+  // شاشة صغيرة بالعرض (≥ 1024): الصفحة على لوحة 1920×1080 متصغرة بـ scale. 📱 موبايل / تابلت (واقف أو بالعرض): تصميم
+  // الموبايل (الصفحة بتتزحلق لتحت + شريط تحت). الشاشات الكبيرة مفيش أي تغيير
+  // A small landscape screen (≥ 1024): the page on a 1920x1080 canvas scaled down. Phone / tablet (portrait or
+  // landscape): the mobile layout (the page scrolls down + a bottom bar). Large screens: unchanged
+  const mobile = fit.mobile;
 
   const dashboard = (
     <div
-      className={`${fit.scale ? "" : "relative h-screen "}flex flex-col overflow-hidden bg-background`}
+      className={mobile ? "m-root relative min-h-[100dvh] flex flex-col bg-background" : `${fit.scale ? "" : "relative h-screen "}flex flex-col overflow-hidden bg-background`}
       style={
         fit.scale
           ? {
@@ -1235,14 +1248,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         }
       />
 
-      <main className="relative flex-1 min-h-0 p-4 overflow-hidden">
+      <main className={mobile ? "m-main relative flex-1 px-3 pt-3" : "relative flex-1 min-h-0 p-4 overflow-hidden"}>
         {monthView && (
-          <div className="absolute inset-0 z-[5] p-4">
+          <div className={mobile ? "m-view" : "absolute inset-0 z-[5] p-4"}>
             <MonthSummaryView onDetailChange={setMonthDetail} />
           </div>
         )}
         {debtorsView && (
-          <div className="absolute inset-0 z-[5] p-4">
+          <div className={mobile ? "m-view" : "absolute inset-0 z-[5] p-4"}>
             <DebtorsView />
           </div>
         )}
@@ -1251,9 +1264,17 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID || OWN_DATA_PAGES.has(pageId ?? "") ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
-          <div className="relative h-full">
+          <div className={mobile ? "m-pages" : "relative h-full"}>
             {PAGES.map((page, index) => {
               const active = index === pageIndex && !viewOpen;
+              // 📱 موبايل: الصفحة الحالية بس في مكانها (الباقي مستخبي بس متشال، عشان حالته تفضل) - mobile: only the active page in
+              // the flow (the rest hidden but mounted, so their state stays)
+              if (mobile)
+                return (
+                  <div key={page.id} ref={(el) => { pageRefs.current[index] = el; }} aria-hidden={!active} data-page={page.id} className={active ? "m-page" : "hidden"}>
+                    {renderPage(page.id, data)}
+                  </div>
+                );
               return (
                 <div
                   key={page.id}
@@ -1306,6 +1327,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         <ProductionDetailsPanel data={production} target={productionTarget} onClose={closeProduction} />
       )}
       {stockItem && <StockDetailsPanel key={`${stockItem.group}|${stockItem.name}|${stockItem.variant ?? ""}`} target={stockItem} onClose={closeStockItem} />}
+      {mobile && <MobileTabBar items={mobileNav} active={mobileActive} />}
     </div>
   );
 

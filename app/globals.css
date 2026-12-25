@@ -2662,3 +2662,134 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
     animation: none !important;
   }
 }
+
+/* =====================================================================================================================
+   📱 الموبايل / التابلت (أقل من 1024، أو واقف وأقل من 1100) — كل اللي تحت جوه media query أو كلاسات m-* اللي الموبايل
+   بس بيحطها، فاللابتوب والتلفزيون مش بيتأثروا خالص
+   Phone / tablet (< 1024, or portrait < 1100) — everything below is inside a media query or m-* classes that only the
+   mobile layout sets, so laptops and TVs are never affected
+   ===================================================================================================================== */
+.m-main {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+.m-icon-btn > button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+.m-icon-btn [role="status"] {
+  left: 0 !important;
+  transform: none !important;
+}
+.m-actions {
+  scrollbar-width: none;
+}
+.m-actions::-webkit-scrollbar {
+  display: none;
+}
+.m-actions button,
+.m-actions a,
+.m-actions select {
+  min-height: 44px;
+}
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+  /* 📝 خانات الكتابة 16px على الأقل (الآيفون مبيعملش زووم لوحده) - inputs at least 16px (no iOS auto-zoom) */
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
+}
+/* 📱 أزرار الصفحة في هيدر الموبايل: الاسم القصير بس - the page buttons in the mobile header: the short label only */
+.m-actions .hdr-long,
+.m-actions .hdr-icon {
+  display: none !important;
+}
+.m-actions .hdr-short {
+  display: inline !important;
+}
+.m-actions .hdr-optional {
+  display: inline-flex;
+}
+/* 🏠 الرئيسية على الموبايل: كروت في عمودين (تابلت 3)، نفس الرسمة واللون، والرقم كبير - the launcher on mobile: 2 columns (tablet 3) */
+.m-page .lt-grid {
+  height: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .m-page .lt-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+.m-page .lt-row {
+  display: contents;
+}
+.m-page .lt-tile {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: auto;
+  padding: 12px 8px 12px;
+  border-radius: 22px;
+}
+.m-page .lt-art {
+  flex: 0 0 auto;
+  height: 84px;
+}
+.m-page .lt-title {
+  margin-top: 6px;
+  font-size: 17px;
+}
+.m-page .lt-number {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  min-height: 52px;
+}
+.m-page .lt-value {
+  font-size: 26px;
+}
+.m-page .lt-sub {
+  font-size: 12px;
+}
+.m-page .lt-skel {
+  width: 70%;
+}
+@media (min-width: 640px) {
+  .m-page .lt-art {
+    height: 110px;
+  }
+  .m-page .lt-title {
+    font-size: 20px;
+  }
+  .m-page .lt-value {
+    font-size: 32px;
+  }
+}
+/* 📱 كل الشيتات / النوافذ على الموبايل: شيت من تحت بعرض الشاشة (لحد ارتفاع الشاشة كلها)، الهيدر بتاعها فوق والسكرول جواها
+   Every sheet / modal on a phone: a full-width bottom sheet (up to the whole screen height), its header on top, scrolling inside */
+@media (max-width: 639px) {
+  [role="dialog"][aria-modal="true"]:not(.m-keep) {
+    top: 0 !important;
+    padding: 0 !important;
+    align-items: flex-end !important;
+    justify-content: stretch !important;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > :first-child {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100dvh !important;
+    margin: 0 !important;
+    border-radius: 22px 22px 0 0 !important;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

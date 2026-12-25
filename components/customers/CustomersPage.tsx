@@ -24,6 +24,9 @@ import {
   buildInsights, DISTRIBUTORS, isLost, isMisfit, moveRow, routeKeyOf, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
 } from "@/lib/customer-insights";
 import Header from "../Header";
+import MobileTabBar, { useRouteNav } from "../MobileTabBar";
+import { useViewportFit } from "@/lib/useViewportFit";
+import { useMobileBack } from "@/lib/useMobileBack";
 import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type MonthSales, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
@@ -1196,6 +1199,10 @@ function CustomersSkeleton() {
 }
 
 export default function CustomersPage() {
+  // 📱 موبايل / تابلت: الشريط اللي تحت + زرار الرجوع بيقفل الشيت - phone / tablet: the bottom bar + Back closes the sheet
+  const mobile = useViewportFit().mobile;
+  const mobileNav = useRouteNav();
+  useMobileBack(mobile);
   const access = useAccess();
   const shareHref = useShareHref(); // لينك مشاركة: الروابط تحت /link/<اللينك> - a share link: links under /link/<link>
   const [selectedMonth, setSelectedMonth] = useSelectedMonth();
@@ -2869,7 +2876,8 @@ export default function CustomersPage() {
   }
 
   return (
-    <div className="relative h-screen flex flex-col overflow-hidden bg-background">
+    <div className={mobile ? "m-root relative min-h-[100dvh] flex flex-col bg-background" : "relative h-screen flex flex-col overflow-hidden bg-background"}>
+      {mobile && <MobileTabBar items={mobileNav} active="customers" />}
       {/* نفس خلفية وإضاءة الداشبورد - the dashboard's background and ambient light */}
       {ambient.enabled && (
         <div className="ambient-light" aria-hidden style={{ opacity: ambient.opacity }}>

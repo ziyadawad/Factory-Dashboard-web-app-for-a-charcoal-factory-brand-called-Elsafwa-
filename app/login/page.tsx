@@ -37,8 +37,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4" dir="rtl">
-      <div className="bg-card p-8 rounded-2xl border border-cardBorder shadow-xl w-full max-w-md">
+    <div className="min-h-screen flex items-center justify-center bg-background p-4 max-[1023px]:min-h-[100dvh]" dir="rtl">
+      <div className="bg-card p-8 rounded-2xl border border-cardBorder shadow-xl w-full max-w-md max-[639px]:p-5">
         <div className="text-center mb-8">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="الصفوة" className="w-24 h-24 mx-auto mb-4" />
@@ -94,8 +94,8 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
-          <label className="flex items-center gap-2 text-gray-300 select-none cursor-pointer">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-4 h-4 accent-orange-500" />
+          <label className="flex items-center gap-2 text-gray-300 select-none cursor-pointer max-[1023px]:min-h-[44px] max-[1023px]:text-[16px]">
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-4 h-4 accent-orange-500 max-[1023px]:w-5 max-[1023px]:h-5" />
             افتكرني على الجهاز ده (30 يوم)
           </label>
 
