@@ -191,6 +191,10 @@ function guardWrite(path: string, init: RequestInit) {
   // The box-differences holding account + a JE between it and ONE rep box only, through those two functions only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && diffAccountChecked && boxDiffAccountProblem(body) === null) return;
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && boxDiffChecked.has(String(body.cheque_no ?? "")) && boxDiffJeProblem(body) === null) return;
+  // 📋 مطابقة مديونيات العملاء + حساب «تحت التأكيد» لمحفظة: من erpCreateSetupAccount / erpDebtMatchJournal بس
+  // Matching customer debts + a wallet's holding account: through erpCreateSetupAccount / erpDebtMatchJournal only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && setupAccountChecked && setupAccountProblem(body) === null) return;
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtMatchProblem(body) === null) return;
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
@@ -649,6 +653,90 @@ export async function erpBoxDiffJournal(rules: BoxDiffRules, doc: Record<string,
     return String(made.name);
   } finally {
     boxDiffChecked.delete(key);
+  }
+}
+
+// ===== 📋 مطابقة مديونيات العملاء على الكشف - matching customer debts to the paper sheet =====
+// حسابين بس مسموح يتعملوا: «فروقات مطابقة مديونيات العملاء» (Asset، من غير نوع، تحت مجموعة العملاء) و«تحت التأكيد - …» لمحفظة
+// (نفس أب ونوع حساب المحفظة نفسها) - only two accounts may be created: the debt-match differences (Asset, no type, under the
+// customers group) and a wallet's «تحت التأكيد - …» holding account (the wallet account's own parent and type)
+export const DEBT_MATCH_ACCOUNT_NAME = "فروقات مطابقة مديونيات العملاء";
+export type SetupAccountRules = { parent: string; type: "" | "Cash" | "Bank" };
+let setupAccountChecked = false; // من erpCreateSetupAccount بس - through erpCreateSetupAccount only
+let setupAccountRules: SetupAccountRules | null = null;
+function setupAccountProblem(body: Record<string, unknown>): string | null {
+  const rules = setupAccountRules;
+  if (!rules || !rules.parent || body.parent_account !== rules.parent) return "المجموعة غلط";
+  const name = String(body.account_name ?? "");
+  const holding = /^تحت التأكيد - .{3,80}$/.test(name);
+  if (!holding && name !== DEBT_MATCH_ACCOUNT_NAME) return "الاسم غلط";
+  if (String(body.account_type ?? "") !== rules.type || holding !== (rules.type !== "")) return "النوع غلط";
+  if (Number(body.is_group ?? 0) !== 0 || body.root_type !== "Asset") return "النوع غلط";
+  if (body.name || body.disabled || body.freeze_account === "Yes") return "حقول ممنوعة";
+  return null;
+}
+export async function erpCreateSetupAccount(rules: SetupAccountRules, doc: Record<string, unknown>): Promise<string> {
+  setupAccountRules = rules;
+  const problem = setupAccountProblem(doc);
+  if (problem) throw new ErpWriteBlocked(`🔒 الحساب ده مش مسموح: ${problem}`);
+  setupAccountChecked = true;
+  try {
+    const made = await erpInsert<{ name: string }>("Account", doc);
+    return String(made.name);
+  } finally {
+    setupAccountChecked = false;
+  }
+}
+// القيد: سطور عملاء على حساب العملاء بس (ممكن تتربط بفاتورة)، والمقابل على حساب الفروقات بس. متوازن، والمفتاح في cheque_no.
+// عمره ما يلمس خزنة / محفظة / تسوية / 1110 لأن الحسابين دول بس المسموحين - the JE: customer lines on the receivable account only
+// (may link an invoice), the other side on the differences account only; balanced, the key in cheque_no. It can't touch a
+// box / wallet / تسوية / 1110, since only those two accounts are allowed
+export const DEBT_MATCH_KEY = /^debtfix-[A-Za-z0-9-]{4,80}$/;
+export type DebtMatchRules = { receivable: string; diff: string; customers: string[] };
+const debtMatchRules = new Map<string, DebtMatchRules>(); // المفتاح ← قواعده، من erpDebtMatchJournal بس - key → rules, through erpDebtMatchJournal only
+function debtMatchProblem(body: Record<string, unknown>): string | null {
+  const key = String(body.cheque_no ?? "");
+  const rules = debtMatchRules.get(key);
+  if (!rules || !rules.receivable || rules.receivable === rules.diff || !rules.diff.startsWith(DEBT_MATCH_ACCOUNT_NAME)) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  if (!DEBT_MATCH_KEY.test(key)) return "المفتاح غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (rows.length < 2 || rows.length > 150) return "عدد السطور غلط";
+  let dr = 0;
+  let cr = 0;
+  for (const r of rows) {
+    const d = Number(r.debit_in_account_currency ?? 0);
+    const c = Number(r.credit_in_account_currency ?? 0);
+    if (!Number.isFinite(d) || !Number.isFinite(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return "مبلغ سطر غلط";
+    if (r.account === rules.receivable) {
+      if (r.party_type !== "Customer" || !rules.customers.includes(String(r.party ?? ""))) return "سطر العميل غلط";
+      if ((r.reference_type || r.reference_name) && (r.reference_type !== "Sales Invoice" || !r.reference_name)) return "الربط غلط";
+    } else if (r.account === rules.diff) {
+      if (r.party_type || r.party || r.reference_type || r.reference_name) return "سطر الفروقات فيه عميل / ربط";
+    } else return "الحسابات مش مسموحة";
+    dr += d;
+    cr += c;
+  }
+  if (Math.abs(dr - cr) > 0.005 || dr <= 0 || dr > 10_000_000) return "القيد مش متوازن";
+  return null;
+}
+// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpDebtMatchJournal(rules: DebtMatchRules, doc: Record<string, unknown>): Promise<string> {
+  const key = String(doc.cheque_no ?? "");
+  debtMatchRules.set(key, rules);
+  try {
+    const problem = debtMatchProblem(doc);
+    if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
+    const { baseUrl } = erpSettings();
+    const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    debtMatchRules.delete(key);
   }
 }
 

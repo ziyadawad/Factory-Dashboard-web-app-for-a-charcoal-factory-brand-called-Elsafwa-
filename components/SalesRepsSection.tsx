@@ -27,6 +27,8 @@ import CommissionTable from "./CommissionTable";
 import { DAYS_ALL, RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type TreasuriesData } from "./RepTreasuries";
 import { TasweyaBox, TasweyaSheet } from "./TasweyaSheet";
 import { RepCashSheet } from "./WalletInbox";
+import { DEBT_REVIEW, DebtReviewButton, DebtReviewSheet } from "./DebtReview";
+import { useCanMoney } from "@/lib/share-context";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const jsonFetcher = async (url: string) => {
@@ -350,7 +352,7 @@ function CommissionBox({ c, sizes, onOpen }: { c: Commission; sizes: Sizes; onOp
   );
 }
 
-function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya }: { mobile?: boolean; rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; openDays?: { count: number; total: number } | null }; tasweya?: number | null; onTasweya?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
+function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, onOpen, onDebt, collected, onCollected, spent, onSpent, cancelCount, onCancels, transferCount, transferPending, onTransfers, vanCount, onVan, onCommission, treasury, onSettle, onTreasury, onCash, tasweya, onTasweya, reviewCount = 0, onReview }: { mobile?: boolean; rep: RepSales; offline: boolean; baseLevel: number; month: string; pastMonth: boolean; onOpen: () => void; onCommission: () => void; treasury?: { balance: number | null; openDays?: { count: number; total: number } | null }; tasweya?: number | null; onTasweya?: () => void; reviewCount?: number; onReview?: () => void; onSettle?: () => void; onTreasury?: () => void; onCash?: () => void; onDebt?: () => void; collected?: CollectedSum | null; onCollected?: () => void; spent?: CollectedSum | null; onSpent?: () => void; cancelCount: number; onCancels: () => void; transferCount: number; transferPending: number; onTransfers: () => void; vanCount: number; onVan?: () => void }) {
   const percent = rep.target > 0 ? Math.round((rep.monthPackets / rep.target) * 100) : 0;
   const reached = rep.target > 0 && rep.monthPackets >= rep.target;
   // الكارت بياخد أكبر مقاسات بتكفي من غير ما حاجة تركب على حاجة (لابتوب، شباك مش ملء الشاشة، شارات كتير)
@@ -358,7 +360,7 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
   const [narrow, setNarrow] = useState(false); // 💸 (تحت) - see below
   // 🏷️ الشارات بقت أيقونات (تحت): الكارت بيتقاس من تاني من أكبر درجة - the chips became icons (below): the card is measured again from the top step
   const [iconsAt, setIconsAt] = useState<number | null>(null);
-  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${tasweya ?? ""}|${narrow}|${iconsAt !== null}`;
+  const sig = `${JSON.stringify(rep)}|${cancelCount}|${transferCount}|${transferPending}|${vanCount}|${offline}|${pastMonth}|${JSON.stringify(collected ?? null)}|${JSON.stringify(spent ?? null)}|${treasury?.balance ?? ""}|${tasweya ?? ""}|${reviewCount}|${narrow}|${iconsAt !== null}`;
   const fitted = useFitLevel(CARD_SIZES.length, sig, cardFits, baseLevel);
   const cardRef = fitted.ref;
   // 📱 موبايل / تابلت: الكارت طوله على قد محتواه، فدرجة ثابتة مقروءة (مفيش تصغير) - phone / tablet: the card grows with its
@@ -419,6 +421,8 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
         {onTasweya && tasweya !== undefined && <TasweyaBox balance={tasweya} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onTasweya} />}
       </div>
     );
+  // ⚠️ مديونيات مش في الكشف: بيختفي لما كل السطور تتراجع - debts not on the sheet: gone once every line is handled
+  const reviewBox = () => onReview && reviewCount > 0 && <DebtReviewButton count={reviewCount} fontSize={sizes.infoFontSize} short={mini && narrow && !mobile} onOpen={onReview} />;
   const spentBox = (compact: boolean) => onSpent && spent !== undefined && <CollectionsBox expense compact={compact} sum={spent} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onSpent} />;
   const remaining = Math.max(0, rep.target - rep.monthPackets);
   const empty = rep.lastDay === null && rep.monthPackets === 0;
@@ -528,6 +532,7 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
           </p>
           <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
+          {reviewBox()}
           {boxRow()}
           {/* 💵 التحصيلات: الشهر · النهارده (الصف كله بيفتح التفاصيل) - collections: month · today (the whole row opens the details) */}
           {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
@@ -626,12 +631,14 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
             )}
             {/* 💵 التحصيلات + 💸 المصروفات: في سطر واحد لو فيه مكان (من غير ما الكارت يطول)، وإلا كل واحدة في سطر
                 Collections + expenses: one line when there is room (the card doesn't grow), else one each */}
+            {mini && reviewBox()}
             {mini && narrow ? (
               onCollected && collected !== undefined && <CollectionsBox compact sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />
             ) : (
               <div className="shrink-0 flex flex-wrap gap-x-2 [&>*]:grow" style={{ rowGap: sizes.cardGap }}>
                 {onCollected && collected !== undefined && <CollectionsBox sum={collected} fontSize={sizes.infoFontSize} numberSize={sizes.debtNumberFontSize} onDetails={onCollected} />}
                 {spentBox(mini)}
+                {!mini && reviewBox()}
               </div>
             )}
           </div>
@@ -677,6 +684,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const [ledgerFor, setLedgerFor] = useState<string | null>(null); // 📒 كشف خزنة مندوب - a rep's cash ledger
   const [tasweyaFor, setTasweyaFor] = useState<string | null>(null); // 🧾 تسوية مندوب - a rep's تسوية
   const [cashFor, setCashFor] = useState<string | null>(null); // 💰 المعاملات النقدية - a rep's cash panel
+  const [reviewFor, setReviewFor] = useState<string | null>(null); // ⚠️ مديونيات مش في الكشف - debts not on the sheet
+  const canMoney = useCanMoney();
   const canSettle = useCanSettle();
   const vanPending = useVanLoadPending(true);
   useVanLoadOpenRequest(setVanFor, true);
@@ -695,7 +704,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     setLedgerFor(null);
     setCashFor(null);
     setTasweyaFor(null);
+    setReviewFor(null);
   });
+  // ⚠️ عدد المديونيات اللي مش في الكشف لكل مندوب (مستخدمين ALL بس) - debts not on the sheet per rep ("ALL" users only)
+  const review = usePolling<{ counts: Record<string, number> }>(canMoney ? DEBT_REVIEW : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const treasuries = usePolling<TreasuriesData>("/api/sales/treasuries", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 🧾 رصيد التسوية لكل مندوب - each rep's تسوية balance
   const tasweyaBal = usePolling<{ balances: Record<string, number> }>("/api/sales/treasuries/tasweya", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
@@ -719,8 +731,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
-    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || expensesFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null || cashFor !== null),
-    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, expensesFor, addonsOpen, commissionFor, settleFor, ledgerFor, cashFor, onDetailsChange]
+    () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || expensesFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null || cashFor !== null || reviewFor !== null),
+    [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, expensesFor, addonsOpen, commissionFor, settleFor, ledgerFor, cashFor, reviewFor, onDetailsChange]
   );
   const closeVan = useCallback(() => setVanFor(null), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
@@ -750,7 +762,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
     CARD_SIZES.length,
-    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(expenses.data?.byRep)}`,
+    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(expenses.data?.byRep)}|${JSON.stringify(review.data?.counts)}`,
     allCardsFit,
     sizes === NORMAL ? 0 : LAPTOP_LEVEL
   );
@@ -890,6 +902,8 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             onTreasury={REP_META.get(rep.name)?.id ? () => setLedgerFor(REP_META.get(rep.name)!.id) : undefined}
             onCash={REP_META.get(rep.name)?.id ? () => setCashFor(REP_META.get(rep.name)!.id) : undefined}
             tasweya={tasweyaOf(REP_META.get(rep.name)?.id)}
+            reviewCount={review.data?.counts?.[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
+            onReview={canMoney && REP_META.get(rep.name)?.id ? () => setReviewFor(REP_META.get(rep.name)!.id) : undefined}
             onTasweya={REP_META.get(rep.name)?.id ? () => setTasweyaFor(REP_META.get(rep.name)!.id) : undefined}
           />
         ))}
@@ -914,6 +928,14 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
           repName={dashboardConfig.sales.reps.find((r) => r.id === tasweyaFor)?.name ?? tasweyaFor}
           onClose={() => setTasweyaFor(null)}
           onChanged={() => (tasweyaBal.mutate(), treasuries.mutate())}
+        />
+      )}
+      {reviewFor && (
+        <DebtReviewSheet
+          repId={reviewFor}
+          repName={dashboardConfig.sales.reps.find((r) => r.id === reviewFor)?.name ?? reviewFor}
+          onClose={() => setReviewFor(null)}
+          onChanged={() => review.mutate()}
         />
       )}
       {ledgerFor && <RepLedgerSheet repId={ledgerFor} repName={dashboardConfig.sales.reps.find((r) => r.id === ledgerFor)?.name ?? ledgerFor} onClose={() => setLedgerFor(null)} />}

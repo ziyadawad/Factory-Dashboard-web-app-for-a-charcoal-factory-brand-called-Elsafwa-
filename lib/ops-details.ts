@@ -23,6 +23,8 @@ const CATEGORY_OF: Record<string, OpCategory> = {
   collection_amount: "edits",
   collection_restore: "edits",
   settlement_discount: "edits",
+  debt_match: "edits",
+  debt_zero: "edits",
   expense: "expenses",
   expense_edit: "edits",
   edit_request: "edits",
