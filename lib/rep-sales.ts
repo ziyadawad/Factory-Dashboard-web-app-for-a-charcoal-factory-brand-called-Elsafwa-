@@ -770,7 +770,7 @@ export const payMarker = (invoice: string, part: number) => `[rep-pay:${invoice}
 
 export async function paymentForInvoice(
   auth: string,
-  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string; marker?: string; deadlineMs?: number }
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date: string; marker?: string; deadlineMs?: number }
 ): Promise<string> {
   if (!p.marker) return postPaymentOnce(auth, p);
   const remarks = p.remarks.includes(p.marker) ? p.remarks : `${p.remarks} ${p.marker}`;
@@ -804,7 +804,7 @@ export async function paymentAlreadyMade(auth: string, invoice: string, account:
 }
 async function postPaymentOnce(
   auth: string,
-  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date?: string; marker?: string }
+  p: { invoice: string; amount: number; target: RepPayTarget; ref: string; remarks: string; date: string; marker?: string }
 ): Promise<string> {
   const { message: pe } = await erpPostAs<{ message: Record<string, unknown> }>(
     auth,
@@ -816,9 +816,10 @@ async function postPaymentOnce(
   pe.paid_amount = p.amount;
   pe.received_amount = p.amount;
   pe.reference_no = p.ref || p.invoice;
-  // 📅 تصحيح فاتورة (آجل ← مدفوع): بتاريخ يوم الفاتورة - an invoice correction (credit → paid): on the invoice's day
-  if (p.date) pe.posting_date = p.date;
-  pe.reference_date = p.date ?? erpToday();
+  // 📅 أي دفعة على فاتورة بتاريخ يوم الفاتورة (date إجباري عشان مفيش طريق ينساه ويسجّل على النهارده) - any payment on an invoice
+  // carries the invoice's day (date is required, so no path can forget it and post on today)
+  pe.posting_date = p.date;
+  pe.reference_date = p.date;
   pe.cost_center = app.costCenter;
   pe.branch = app.branch;
   pe.remarks = p.remarks;
@@ -1076,6 +1077,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
         target: part.target,
         ref: part.ref,
         marker: payMarker(name, partNo),
+        date: String(inv.posting_date ?? erpToday()).slice(0, 10),
         deadlineMs: 12_000,
         remarks: `دفعة من تطبيق المناديب — ${rep.name} — ${name} — ${part.text}${parts.length > 1 ? ` (جزء ${partsDone.length + 1} من ${parts.length})` : ""}`,
       });
@@ -1751,10 +1753,18 @@ export async function approveTransfer(id: number, amountRaw: unknown): Promise<R
       const target = sub.method === "instapay" ? targets.instapay[0] : targets.vodafone.find((w) => w.id === sub.target);
       if (!target || target.problem) throw new RepError(`مينفعش تستلم على "${sub.targetLabel}": ${target?.problem ?? "المحفظة مش موجودة"}`);
       await assertNotMainTreasury(rep, target.account);
+      // 📅 على يوم الفاتورة مش يوم التأكيد (كانت بتتسجل النهارده، فتبان في جدول يوم الفاتورة ومش في إجمالياته)، ومعاها العلامة عشان
+      // ERPNext ميمسحهاش (من غيرها الإعادة ممكن تعمل دفعتين) - on the invoice's day, not the approval day (it was posted today: in
+      // the invoice day's table but not its totals), with the marker so ERPNext keeps it (without it a retry could pay twice)
+      const { correctionDay, invoiceDates } = await import("./correction-days");
+      const day = (await invoiceDates([t.invoice])).get(t.invoice);
+      if (!day) throw new RepError(`مش قادر أقرا تاريخ الفاتورة ${t.invoice} — جرب تاني`, 503);
       peName = await paymentForInvoice(auth, {
         invoice: t.invoice,
         amount,
         target,
+        date: correctionDay(day),
+        marker,
         ref: sub.ref,
         remarks: `تحويل آجل — ${rep.name} — ${t.invoice} — ${sub.targetLabel} — ${sub.ref}${sub.time ? ` — ${sub.time}` : ""} ${marker}`,
       });

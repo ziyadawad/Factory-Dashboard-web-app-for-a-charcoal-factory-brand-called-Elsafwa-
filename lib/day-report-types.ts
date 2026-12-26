@@ -29,25 +29,48 @@ export interface DayReportStockRow {
   count: number;
 }
 
+// 💳 دفعة محسوبة على اليوم في صف: منها الكروت كلها بتتجمع - a payment counted on the day in a row: every card sums these
+export interface DayPay {
+  kind: "cash" | "vodafone" | "instapay" | "other";
+  wallet: string | null;
+  amount: number;
+}
+// 🛡️ فرق في الفحص: مجموع الجدول قصاد الكارت أو قصاد ERPNext (note = السبب بالكلام). diff = الجدول − التاني
+// A self-check difference: the table against the card, or against ERPNext (note = the reason in words). diff = table − other
+export interface DayReportCheck {
+  label: string;
+  table: number;
+  other: number;
+  diff: number;
+  against: "card" | "erp";
+  note?: string;
+}
+
 // 👥 سطر في جدول العملاء: بيعة أو 💵 تحصيل - a customers-table row: a sale or a collection
 export interface DayReportRow {
   kind: "sale" | "return" | "collection";
   id: string; // الفاتورة / رقم الإيصال - the invoice / receipt number
   time: string; // HH:mm
   customer: string;
+  cust: string; // كود العميل في ERPNext (للمديونية) - the ERPNext customer id (for the debt)
   items: string | null; // "صغير 1 · وسط 3 · كبير 14"
   price?: string | null; // 💲 سعر الباكت اللي اتباع بيه: "530" / "كبير 530 · 2 كيلو 630" (بيع بس - sales only)
   packets: number | null;
   amount: number | null; // إجمالي الفاتورة - the invoice total
-  paid: number; // المدفوع (بيع: كل اللي عليها دلوقتي، تحصيل: المبلغ) - paid (sale: everything on it now, collection: its amount)
+  // المدفوع = مجموع pays: اللي محسوب على اليوم ده بس (اللي اتدفع بعده بيبان في later ومحسوب على يومه هو)
+  // paid = the sum of pays: only what counts on this day (paid later = shown in later, counted on its own day)
+  paid: number;
+  pays: DayPay[];
   payText: string; // "5,000 فودافون (زياد) + 4,300 نقدي" / "—"
-  discount: number; // 🏷️ خصم تسوية (تحصيل بس) - settlement discount (collections only)
-  credit: number | null; // آجل من البيعة دي دلوقتي - this sale's credit now
+  discount: number; // 🏷️ خصم الفاتورة / خصم تسوية في التحصيل - the invoice's discount / a collection's settlement discount
+  credit: number | null; // آجل من البيعة دي يومها (المبلغ − المدفوع) - this sale's credit on the day (amount − paid)
   debtBefore: number | null;
   debtAfter: number | null; // مديونية العميل كلها بعدها - the customer's whole debt after it
   addOnOf: string | null; // ➕ إضافة على فاتورة - an add-on to an invoice
   // ✏️ معدّلة: اللي اتغير في الفاتورة بعد اليوم ده (الخصم، آجل ← مدفوع، الطريقة، مرتجع، دفعة بعدين) - what changed after that day
   edited: string[] | null;
+  // 💵 اتدفع على الفاتورة بعد اليوم ده (محسوب على يوم الدفع مش هنا) - paid on it after this day (counted on that day, not here)
+  later?: string[] | null;
   // ⚠️ المبلغ مش بيساوي المدفوع + آجل: الفرق بالكلام (null = مظبوط) - amount ≠ paid + credit: the difference in words (null = fine)
   check?: string | null;
 }
@@ -70,5 +93,6 @@ export interface DayReport {
   rows: DayReportRow[]; // البيع بالوقت، وبعده التحصيلات بالوقت - sales by time, then collections by time
   totals: { packets: number; amount: number; paid: number; credit: number; collections: number; collectionsCount: number; invoices: number };
   fixes: DayReportFix[];
+  checks: DayReportCheck[]; // 🛡️ فحص السيرفر مع ERPNext (فاضي = مظبوط) - the server's check against ERPNext (empty = fine)
   notes: string[]; // حاجات مش متاحة - parts that couldn't be read
 }

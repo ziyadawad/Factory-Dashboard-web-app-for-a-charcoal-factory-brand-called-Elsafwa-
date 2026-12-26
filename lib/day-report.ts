@@ -13,15 +13,16 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
 import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonLabels, repDetails } from "./sales";
-import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK, walletNumberOf } from "./rep-sales";
+import { collectionRow, listLiveCollections, paymentSetup, walletNumberOf } from "./rep-sales";
 import { collectionStoreAvailable } from "./rep-collections";
 import { treasuryAccounts } from "./rep-treasury";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { adjustments, applyToCredit, editsOfInvoices, remainingAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
 import { isCollectionPayment, originInvoice } from "./leftover-money";
-import { CORRECTION_REF, EDIT_MARK, dm } from "./correction-days";
+import { EDIT_MARK, appMade, dm } from "./correction-days";
 import { addonOriginalOf } from "./invoice-addons";
-import type { DayReport, DayReportFix, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
+import { laterFirst, payText, paysTotal, sumRows } from "./day-report-math";
+import type { DayPay, DayReport, DayReportCheck, DayReportFix, DayReportRow, DayReportStockRow } from "./day-report-types";
 
 const money = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -62,8 +63,7 @@ function checkDate(date: string, today: string) {
 }
 
 // ===== الطريقة - the method =====
-type Kind = "cash" | "vodafone" | "instapay" | "other";
-type Pay = { kind: Kind; wallet: string | null; amount: number };
+type Kind = DayPay["kind"];
 type Setup = Awaited<ReturnType<typeof paymentSetup>> | null;
 // من حساب الـ Payment Entry (نفس قاعدة تطبيق المناديب) - from the PE's account (the rep app's rule)
 function methodOf(setup: Setup, account: string | null, mode: string | null): { kind: Kind; wallet: string | null } {
@@ -72,22 +72,6 @@ function methodOf(setup: Setup, account: string | null, mode: string | null): { 
   if (w) return { kind: w.kind === "bank" ? "instapay" : "vodafone", wallet: w.label };
   return mode ? { kind: "cash", wallet: null } : { kind: "other", wallet: null };
 }
-// "كاش زياد عوض" ← "زياد"، "كاش أ. حمادة" ← "أ. حمادة"، "كاش الحاج أشرف" ← "الحاج أشرف" - a wallet's short owner name
-function walletShort(label: string): string {
-  const words = label.replace(/^(كاش|محفظة|انستاباي)\s+/, "").trim().split(/\s+/);
-  return /^(أ\.|ا\.|الحاج|الحاجة|م\.|د\.)$/.test(words[0] ?? "") ? words.slice(0, 2).join(" ") : words[0] ?? label;
-}
-// "5,000 فودافون (زياد) + 4,300 نقدي" - grouped by method + wallet
-function payText(pays: Pay[]): string {
-  const g = new Map<string, number>();
-  for (const p of pays) {
-    if (!(p.amount > 0.004)) continue;
-    const k = p.kind === "cash" ? "نقدي" : p.kind === "vodafone" ? `فودافون (${walletShort(p.wallet ?? "")})` : p.kind === "instapay" ? "انستاباي" : "دفعة";
-    g.set(k, money((g.get(k) ?? 0) + p.amount));
-  }
-  return Array.from(g, ([k, a]) => `${fmt(a)} ${k}`).join(" + ");
-}
-
 // ===== 📦 العربية - the truck =====
 // رصيد مخزن العربية آخر اليوم: آخر حركة لكل صنف لحد اليوم ده (زي تقرير Stock Balance) - the van's balance at the day's end
 async function stockAt(warehouse: string, date: string): Promise<Map<string, number>> {
@@ -196,6 +180,58 @@ async function orphanPayments(repId: string, date: string, known: Set<string>) {
   return rows.map((p) => ({ name: p.name, customer: p.party, customerName: p.party_name || p.party, amount: money(num(p.paid_amount)), time: String(first.get(p.name) ?? p.creation).slice(11, 16), origin: originInvoice(p) }));
 }
 
+// 🛡️ كل دفعات اليوم (Receive) اللي تخص المندوب ده في ERPNext: الدفعة ← فواتيرها ومخازنها. منها: التحصيل اللي اتسجل في ERPNext
+// على طول (على فاتورة يوم تاني) بيبقى صف في الجدول، وأي دفعة تانية مش في الجدول بتبان في الفحص الأحمر
+// Every Receive payment of the day that belongs to this rep in ERPNext, with its invoices. From it: a collection entered
+// straight in ERPNext (on another day's invoice) becomes a table row, and any other payment missing from the table is flagged
+interface DayPe {
+  name: string;
+  party: string;
+  party_name: string;
+  paid_amount: number;
+  unallocated_amount: number;
+  paid_to: string | null;
+  mode_of_payment: string | null;
+  reference_no: string | null;
+  remarks: string | null;
+  owner: string;
+  creation: string;
+  refs: { invoice: string; day: string; amount: number; mine: boolean }[];
+}
+async function paymentsOfDay(rep: { id: string; warehouse: string; name: string }, date: string): Promise<DayPe[]> {
+  const PER = "`tabPayment Entry Reference`";
+  const rows = await list<Omit<DayPe, "refs"> & { inv: string | null; allocated: number }>({
+    doctype: "Payment Entry",
+    filters: [["docstatus", "=", 1], ["payment_type", "=", "Receive"], ["party_type", "=", "Customer"], ["posting_date", "=", date]],
+    fields: ["name", "party", "party_name", "paid_amount", "unallocated_amount", "paid_to", "mode_of_payment", "reference_no", "remarks", "owner", "creation", `${PER}.reference_name as inv`, `${PER}.allocated_amount as allocated`],
+    order_by: "creation asc",
+  });
+  const origins = rows.map((r) => (r.inv ? null : originInvoice(r))).filter((x): x is string => !!x);
+  const names = Array.from(new Set([...rows.map((r) => r.inv), ...origins].filter((x): x is string => !!x)));
+  const invs = names.length
+    ? await list<{ name: string; posting_date: string; warehouse: string; item: string | null }>({ doctype: "Sales Invoice", filters: [["name", "in", names]], fields: ["name", "posting_date", "`tabSales Invoice Item`.warehouse as warehouse", "`tabSales Invoice Item`.item_code as item"] })
+    : [];
+  const vans = new Set(dashboardConfig.sales.reps.map((r) => r.warehouse));
+  const packs = productOfItem();
+  const factory = rep.warehouse === dashboardConfig.sales.factory.warehouse;
+  const inv = new Map<string, { day: string; mine: boolean }>();
+  for (const i of invs) {
+    // 🏭 المصنع: فواتير الباكت / الكرتونة بس زي لوحته (شكاير الفحم والخامات مش في التقرير) - the factory: packet / carton invoices
+    // only, as in its panel (bulk sacks and raw materials are not in this report)
+    const mine = factory ? !vans.has(i.warehouse) && !!i.item && packs.has(i.item) : i.warehouse === rep.warehouse;
+    inv.set(i.name, { day: String(i.posting_date).slice(0, 10), mine: mine || !!inv.get(i.name)?.mine });
+  }
+  const out = new Map<string, DayPe>();
+  for (const { inv: ref, allocated, ...r } of rows) {
+    const p = out.get(r.name) ?? { ...r, refs: [] };
+    const i = ref ? inv.get(ref) : undefined;
+    if (ref && i) p.refs.push({ invoice: ref, day: i.day, amount: money(num(allocated)), mine: i.mine });
+    out.set(r.name, p);
+  }
+  // على فاتورة من فواتيره، أو من غير فاتورة وأصلها فاتورته - on one of his invoices, or detached from one of his
+  return Array.from(out.values()).filter((p) => p.refs.some((x) => x.mine) || (!p.refs.length && !!inv.get(originInvoice(p) ?? "")?.mine));
+}
+
 export async function repDayReport(repRaw: string, date: string): Promise<DayReport> {
   const today = erpToday();
   checkDate(date, today);
@@ -203,6 +239,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   if (!rep) throw new DayReportError("المندوب مش موجود", 404);
   const factory = rep.warehouse === dashboardConfig.sales.factory.warehouse;
   const notes: string[] = [];
+  const late: string[] = []; // سجلات فلوس مردتش - money logs that didn't answer
 
   // 1) فواتير اليوم من لوحة التفاصيل نفسها (الملغية مش داخلة)، من ERPNext على طول (من غير كاش) عشان التقرير يبقى لايف
   // The day's invoices from the details panel (no cancelled), straight from ERPNext (no cache) so the report is always live
@@ -215,7 +252,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   // 💸 صرف المندوب في اليوم (بعد فحص ERPNext) - the rep's expenses that day (after the ERPNext check)
   const expensesP = factory ? Promise.resolve([]) : import("./rep-expenses").then((x) => x.expensesOfDay(rep.id, date)).catch(() => null);
   const editRows = await editsOfInvoices(ids).catch(() => {
-    notes.push("سجل تعديلات الفواتير مش متاح دلوقتي");
+    late.push("سجل تعديلات الفواتير");
     return new Map<string, EditRow[]>();
   });
   // 💲 أسعار أصناف الفواتير (للسعر / الفئة) - the invoices' item rates (for the price / tier column)
@@ -230,7 +267,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         return [];
       })
     : Promise.resolve([]);
-  const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
+  const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets, dayPes, paper] = await Promise.all([
     ids.length
       ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number; outstanding_amount: number }>({
           doctype: "Sales Invoice",
@@ -239,10 +276,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         })
       : Promise.resolve([]),
     ids.length
-      ? list<{ name: string; ref: string; posting_date: string; reference_no: string | null; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; unallocated_amount: number; amount: number }>({
+      ? list<{ name: string; ref: string; posting_date: string; reference_no: string | null; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; unallocated_amount: number; owner: string; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", ids]],
-          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "reference_no", "mode_of_payment", "paid_to", "remarks", "unallocated_amount", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "reference_no", "mode_of_payment", "paid_to", "remarks", "unallocated_amount", "owner", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         })
       : Promise.resolve([]),
@@ -252,10 +289,13 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     factory ? Promise.resolve(null) : stockAt(rep.warehouse, date).catch(() => null),
     factory ? Promise.resolve(null) : dayFlows(rep.warehouse, date).catch(() => null),
     changesOfInvoices(ids).catch(() => {
-      notes.push("سجل تغيير طريقة الدفع مش متاح دلوقتي");
+      late.push("سجل تغيير طريقة الدفع");
       return new Map();
     }),
-    adjustments(ids, editRows).catch(() => new Map<string, InvoiceAdjustment>()),
+    adjustments(ids, editRows).catch(() => {
+      late.push("تعديلات الفواتير (خصم / مرتجع)");
+      return new Map<string, InvoiceAdjustment>();
+    }),
     repPhone((rep as { employee?: string }).employee),
     // ↩️ مرتجعات اتعملت بأداة التعديل على فواتير اليوم (حتى لو اتسجلت بعدين) - tool returns against the day's invoices (even posted later)
     ids.length
@@ -265,46 +305,31 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
           fields: ["name", "return_against", "posting_date", "grand_total", "rounded_total", "remarks"],
         }).catch(() => [])
       : Promise.resolve([]),
+    paymentsOfDay(rep, date).catch(() => null),
+    // 📋 قيود مطابقة المديونية على الشيت (debtfix-…) على فواتير اليوم - the debt-match journals on the day's invoices
+    ids.length
+      ? list<{ name: string; ref: string; amount: number }>({
+          doctype: "Journal Entry",
+          filters: [["docstatus", "=", 1], ["cheque_no", "like", "debtfix-%"], ["Journal Entry Account", "reference_name", "in", ids]],
+          fields: ["name", "`tabJournal Entry Account`.reference_name as ref", "`tabJournal Entry Account`.credit_in_account_currency as amount"],
+        }).catch(() => [])
+      : Promise.resolve([]),
   ]);
-  if (cols === null && collectionStoreAvailable()) notes.push("سجل التحصيلات مش متاح دلوقتي");
-
-  // 💰 الفلوس - the money
-  const m: DayReportMoney = {
-    cash: 0,
-    vodafone: { total: 0, wallets: [] },
-    instapay: 0,
-    credit: 0,
-    other: 0,
-    expenses: { total: 0, items: [] },
-    salesCash: 0,
-    collections: { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 },
-    discounts: { total: 0, invoices: 0, collections: 0 },
-    totalIn: 0,
-    debt: null,
-  };
-  const wallets = new Map<string, number>();
-  // from = البيع ولا التحصيل (للإجماليات) - from = sales or collections (for the totals)
-  const addMoney = (p: Pay, from: "sale" | "collection" = "sale") => {
-    if (!p.amount) return;
-    if (from === "collection") {
-      const c = m.collections;
-      c.total = money(c.total + p.amount);
-      if (p.kind === "cash" || p.kind === "vodafone" || p.kind === "instapay") c[p.kind] = money(c[p.kind] + p.amount);
-      else c.other = money(c.other + p.amount);
-    } else if (p.kind === "cash") m.salesCash = money(m.salesCash + p.amount);
-    if (p.kind === "cash") m.cash = money(m.cash + p.amount);
-    else if (p.kind === "vodafone") {
-      m.vodafone.total = money(m.vodafone.total + p.amount);
-      wallets.set(p.wallet ?? "—", money((wallets.get(p.wallet ?? "—") ?? 0) + p.amount));
-    } else if (p.kind === "instapay") m.instapay = money(m.instapay + p.amount);
-    else m.other = money(m.other + p.amount);
-  };
+  // 🛡️ جزء من الفلوس مردش = الأرقام ناقصة: الفحص بيقول كده بدل ما التقرير يطلع كأنه كامل - a money part that didn't load = the
+  // numbers are incomplete: the check says so rather than printing them as if whole
+  const checks: DayReportCheck[] = [];
+  const missing = (label: string) => checks.push({ label, table: 0, other: 0, diff: 0, against: "erp", note: "مش متاح دلوقتي — الأرقام ناقصة، دوس 🔄 تحديث" });
+  if (cols === null && collectionStoreAvailable()) missing("سجل التحصيلات");
+  late.forEach(missing);
+  if (setup === null) missing("حسابات المحافظ");
+  if (dayPes === null) missing("دفعات اليوم في ERPNext");
 
   // 👥 البيع: كل فاتورة بحالتها دلوقتي (الإجمالي بعد الخصم / المرتجع، كل الدفعات اللي عليها، الباقي دلوقتي).
-  // في فلوس اليوم: دفعات يوم الفاتورة + تصحيحاتها من أدواتنا (حتى لو اتسجلت بعدين). أي دفعة تانية بعد اليوم بتبان في السطر بس
-  // The sales: each invoice as it is NOW (total after discount edits / returns, every payment on it, the remaining now).
-  // In the day's money: payments of the invoice day + its corrections from our tools (even posted later). Any other later
-  // payment only shows on the row
+  // المدفوع في الصف = دفعات يوم الفاتورة بس (تصحيحات أدواتنا بتتسجل على يومها أصلا)، والآجل = المبلغ − المدفوع. اللي اتدفع بعد
+  // اليوم بيبان تحت الجدول ومحسوب على يومه، فالجدول والكروت نفس الأرقام
+  // The sales: each invoice's total as it is NOW (after discount edits / returns). The row's paid = the invoice day's payments
+  // only (our tools post corrections on that day), credit = amount − paid. Anything paid later is listed under the table and
+  // counted on its own day, so the table and the cards are the same numbers
   const head = new Map(heads.map((h) => [h.name, h]));
   const toolRets = new Map<string, { name: string; amount: number; date: string }[]>();
   for (const r of rets) {
@@ -315,8 +340,17 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const rateLines = new Map<string, { code: string; rate: number; qty: number }[]>();
   for (const r of await ratesP) rateLines.set(r.name, [...(rateLines.get(r.name) ?? []), { code: String(r.item_code ?? ""), rate: num(r.rate), qty: num(r.qty) }]);
   const corrDocs = new Set<string>(); // مستندات التصحيح اللي اتسجلت بعد اليوم (للمديونية) - corrections posted after the day (for the debt)
-  const counted = new Map<string, number>(); // المدفوع المحسوب على اليوم لكل فاتورة - the paid counted on the day, per invoice
-  const sales: (DayReportRow & { cust: string })[] = (day?.invoices ?? [])
+  const start = (dashboardConfig.sales.repApp as { treasuryStart?: string }).treasuryStart ?? "2026-12-22";
+  const setupMethod = (account: string | null, mode: string | null) => methodOf(setup, account, mode);
+  const walletLabel = (p: { paid_to: string | null; mode_of_payment: string | null }) => {
+    const k = setupMethod(p.paid_to, p.mode_of_payment);
+    return k.kind === "cash" ? "💵 نقدي" : k.kind === "instapay" ? "🏦 انستاباي" : k.kind === "vodafone" ? `📱 ${k.wallet}` : "دفعة";
+  };
+  // 📅 دفعة على الفاتورة لازم تكون بتاريخها: اتسجلت من عندنا بتاريخ تاني في نفس الشهر = غلطة بتبان - an invoice's payment must carry
+  // its date: posted by us on another day of the same month = an error that shows
+  const misdated = (p: { reference_no?: string | null; remarks?: string | null; owner?: string | null }, day: string, invoiceDay: string) =>
+    day !== invoiceDay && day >= start && day.slice(0, 7) === invoiceDay.slice(0, 7) && !isCollectionPayment(p) && appMade(p.owner);
+  const sales: DayReportRow[] = (day?.invoices ?? [])
     // مرتجع من أداة التعديل: جوه فاتورته الأصلية على يومها - a tool return: inside its original invoice, on its day
     .filter((inv) => !(inv.isReturn && EDIT_MARK.test(head.get(inv.id)?.remarks ?? "")))
     .map((inv) => {
@@ -325,26 +359,21 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         .filter((p) => p.ref === inv.id)
         .map((p) => {
           const d = String(p.posting_date).slice(0, 10);
-          const transfer = TRANSFER_MARK.test(p.remarks ?? "");
-          const correction = CORRECTION_REF.test(String(p.reference_no ?? "").trim());
-          if (correction && d > date) corrDocs.add(p.name);
-          return { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, date: d, counted: !transfer && (d === date || (correction && d > date)), transfer };
+          const col = isCollectionPayment(p); // 💵 تحصيل على فاتورة نفس اليوم: ليه صفه هو - a same-day collection has its own row
+          if (misdated(p, d, date)) checks.push({ label: `${walletLabel(p)} — ${inv.customer} (${inv.id})`, table: 0, other: money(num(p.amount)), diff: money(-num(p.amount)), against: "erp", note: `الدفعة ${p.name} متسجلة يوم ${dm(d)} والفاتورة يوم ${dm(date)}` });
+          return { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, date: d, counted: d === date && !col, col };
         });
       const mine = applyToCredit(applyChanges(own, changes.get(inv.id), (base) => base), adjs.get(inv.id));
-      const all: (Pay & { counted: boolean; date: string; transfer: boolean })[] = mine.map((p) => ({ ...methodOf(setup, p.account, p.mode), amount: money(num(p.amount)), counted: p.counted, date: p.date, transfer: p.transfer }));
-      if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) all.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)), counted: true, date, transfer: false });
-      const dayPays = all.filter((p) => p.counted);
-      dayPays.forEach((p) => addMoney(p));
+      const all: (DayPay & { counted: boolean; date: string; col: boolean })[] = mine.map((p) => ({ ...setupMethod(p.account, p.mode), amount: money(num(p.amount)), counted: p.counted, date: p.date, col: p.col }));
+      if (h && Number(h.is_pos) === 1 && num(h.paid_amount)) all.push({ kind: "cash", wallet: null, amount: money(num(h.paid_amount)), counted: true, date, col: false });
+      const dayPays: DayPay[] = all.filter((p) => p.counted).map(({ kind, wallet, amount }) => ({ kind, wallet, amount }));
       // 🏷️ خصم الفاتورة دلوقتي (بعد تعديل الخصم / المرتجع، محسوب على يومها) - the invoice's discount now (on its day)
-      if (!inv.isReturn) {
-        const adj = adjs.get(inv.id);
-        const disc = money(num(h?.discount_amount) + (adj?.returnsDiscount ?? 0) + (adj?.discountDelta ?? 0));
-        if (disc > 0) m.discounts.invoices = money(m.discounts.invoices + disc);
-      }
+      const adj = adjs.get(inv.id);
+      const discount = inv.isReturn ? 0 : Math.max(0, money(num(h?.discount_amount) + (adj?.returnsDiscount ?? 0) + (adj?.discountDelta ?? 0)));
       // الإجمالي دلوقتي: بعد تعديل الخصم ومرتجع الأداة (من لوحة التفاصيل) - the total now: after discount edits and tool returns
       const amount = money(inv.amount);
-      const paid = money(all.reduce((s, p) => s + p.amount, 0));
-      counted.set(inv.id, money(dayPays.reduce((s, p) => s + p.amount, 0)));
+      const paid = paysTotal(dayPays);
+      const allPaid = paysTotal(all); // كل اللي عليها لحد دلوقتي (لفحص الباقي في ERPNext) - everything on it by now (for the ERPNext remaining)
 
       // ✏️ اللي اتغير بعد اليوم ده - what changed after this day
       const changedLater: string[] = [];
@@ -353,7 +382,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         const d = cairoDay(e.at);
         if (d > date) {
           changedLater.push(`${e.summary} (${dm(d)})`);
-          for (const doc of e.docs ?? []) corrDocs.add(doc.name);
+          for (const doc of e.docs ?? []) if (doc.doctype !== "Payment Entry") corrDocs.add(doc.name);
         }
       }
       const editKeys = new Set((editRows.get(inv.id) ?? []).map((e) => e.key));
@@ -365,7 +394,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         corrDocs.add(r.name);
         if (r.date > date && !changedLater.some((x) => x.includes("↩️"))) changedLater.push(`↩️ مرتجع ${fmt(Math.abs(r.amount))} (${dm(r.date)})`);
       }
-      for (const p of all.filter((x) => !x.counted && x.amount > 0.004)) changedLater.push(`+${payText([p])} ${dm(p.date)} — ${p.transfer ? "تحويل اتأكد" : "دفعة بعد اليوم"} (مش محسوبة في فلوس اليوم)`);
+      const later = all.filter((x) => !x.counted && x.amount > 0.004).map((p) => `${payText([p])} يوم ${dm(p.date)}${p.col ? " (تحصيل)" : ""}`);
+      const sheet = money(paper.filter((x) => x.ref === inv.id).reduce((t, x) => t + num(x.amount), 0));
+      if (sheet > 0.004) later.push(`${fmt(sheet)} مطابقة مديونية على الشيت`);
 
       // ⚠️ المبلغ = المدفوع + آجل، والآجل زي الباقي في ERPNext، والدفعة مش فاضل منها حاجة بره الفاتورة
       // The amount = paid + credit, the credit = ERPNext's remaining, and nothing of its payments is left outside the invoice
@@ -373,8 +404,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       if (!inv.isReturn) {
         const free = money(pays.filter((p) => p.ref === inv.id && !isCollectionPayment(p)).reduce((t, p) => t + num(p.unallocated_amount), 0));
         const left = h ? remainingAfter(num(h.outstanding_amount), adjs.get(inv.id)) : null;
-        if (paid - amount > 0.01) problems.push(`المدفوع ${fmt(paid)} أكتر من المبلغ ${fmt(amount)} بـ ${fmt(paid - amount)}`);
-        else if (left !== null && Math.abs(amount - paid - left) > 0.01) problems.push(`المبلغ ${fmt(amount)} − المدفوع ${fmt(paid)} = ${fmt(amount - paid)} بس الباقي في ERPNext ${fmt(left)}`);
+        if (allPaid - amount > 0.01) problems.push(`المدفوع ${fmt(allPaid)} أكتر من المبلغ ${fmt(amount)} بـ ${fmt(allPaid - amount)}`);
+        else if (left !== null && Math.abs(amount - allPaid - sheet - left) > 0.01) problems.push(`المبلغ ${fmt(amount)} − المدفوع لحد دلوقتي ${fmt(allPaid + sheet)} = ${fmt(amount - allPaid - sheet)} بس الباقي في ERPNext ${fmt(left)}`);
         if (free > 0.01) problems.push(`${fmt(free)} من دفعاتها مش على أي فاتورة (رصيد)`);
       }
 
@@ -394,18 +425,18 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         packets: inv.packets,
         amount,
         paid,
-        payText: inv.isReturn ? "مرتجع" : payText(all) || "—",
-        discount: 0,
+        pays: dayPays,
+        payText: payText(dayPays) || (inv.isReturn ? "مرتجع" : "—"),
+        discount,
         credit: inv.isReturn ? 0 : money(Math.max(0, amount - paid)),
         debtBefore: null,
         debtAfter: null,
         addOnOf: addonOriginalOf(h?.remarks ?? null),
         edited: changedLater.length ? changedLater : null,
+        later: later.length ? later : null,
         check: problems.length ? problems.join(" · ") : null,
       };
     });
-  // 📒 آجل النهارده: الباقي من بيع اليوم بعد فلوس اليوم (والتصحيحات) - today's credit: what the day's money (with corrections) left
-  m.credit = money(sales.filter((s) => s.kind === "sale").reduce((a, s) => a + Math.max(0, (s.amount ?? 0) - (counted.get(s.id) ?? 0)), 0));
   // بالوقت، والإضافة تحت الأصلية على طول - by time, each add-on right under its original
   sales.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const present = new Set(sales.map((i) => i.id));
@@ -418,16 +449,13 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   // 💵 التحصيلات - the collections
   const { collectionEditsOf } = await import("./collection-edits");
   const edits = cols ? await collectionEditsOf(cols.map((c) => c.receiptNo)) : new Map();
-  const collections: (DayReportRow & { cust: string })[] = (cols ?? [])
+  const collections: DayReportRow[] = (cols ?? [])
     .map((c) => ({ c, r: collectionRow(c, undefined, edits.get(c.receiptNo) ?? []) }))
     .filter(({ r }) => r.amount > 0 || r.gone)
     .map(({ c, r }) => {
-      const list: Pay[] = c.parts
+      const list: DayPay[] = c.parts
         .filter((p) => p.state === "posted" && p.amount > 0)
         .map((p) => ({ kind: p.method, wallet: p.method === "cash" ? null : p.targetLabel.split(" — ").slice(1).join(" — ") || null, amount: money(p.amount) }));
-      list.forEach((p) => addMoney(p, "collection"));
-      if (r.amount > 0) m.collections.count += 1;
-      if ((r.discount ?? 0) > 0) m.discounts.collections = money(m.discounts.collections + (r.discount ?? 0));
       return {
         kind: "collection" as const,
         id: r.receiptNo,
@@ -437,7 +465,8 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         items: null,
         packets: null,
         amount: null,
-        paid: r.amount,
+        paid: paysTotal(list),
+        pays: list,
         // ⚠️ دفعته ملغية في ERPNext من غير بديل: بتبان ومش محسوبة - its payment is cancelled with no replacement: shown, not counted
         payText: [payText(list), r.gone ? `⚠️ ${fmt(r.gone)} ملغي من غير بديل` : ""].filter(Boolean).join(" + ") || "—",
         discount: r.discount ?? 0,
@@ -450,13 +479,71 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       };
     })
     .sort((a, b) => a.time.localeCompare(b.time));
+
+  // 🧾 تحصيل اتسجل في ERPNext على طول (مش من التطبيق): دفعة النهارده على فاتورة يوم تاني = صف تحصيل في الجدول. والفحص: كل دفعة
+  // للمندوب النهارده لازم تكون في الجدول بمبلغها، وإلا بتبان بالأحمر
+  // A collection entered straight in ERPNext (not from the app): today's payment on another day's invoice = a collection row.
+  // And the check: each of the rep's payments of the day must be in the table with its amount, else it shows in red
+  const known = new Map((cols ?? []).flatMap((c) => c.parts.filter((p) => p.state === "posted" && p.pe).map((p) => [p.pe as string, p] as const)));
+  const flag = (p: DayPe, amount: number, note: string) => checks.push({ label: `${walletLabel(p)} — ${p.party_name || p.party}`, table: 0, other: money(amount), diff: money(-amount), against: "erp", note });
+  for (const p of dayPes ?? []) {
+    const part = known.get(p.name);
+    if (part) {
+      // مبلغ التحصيل في الجدول = دفعته في ERPNext (إلا لو اتعدل بقيد) - a collection's amount = its ERPNext payment (unless a journal edited it)
+      if (!part.reduced && !part.via && Math.abs(part.amount - num(p.paid_amount)) > 0.01)
+        checks.push({ label: `${walletLabel(p)} — ${p.party_name || p.party}`, table: part.amount, other: money(num(p.paid_amount)), diff: money(part.amount - num(p.paid_amount)), against: "erp", note: `الدفعة ${p.name} مبلغها مختلف في ERPNext` });
+      continue;
+    }
+    if (isCollectionPayment(p)) {
+      if (cols === null) continue;
+      // تحصيل مش في قايمة اليوم: بتاع مندوب تاني؟ - a collection not in today's list: another rep's?
+      const id = /COL-0*(\d+)/.exec(`${p.reference_no ?? ""} ${p.remarks ?? ""}`)?.[1];
+      const c = id ? await import("./rep-collections").then((x) => x.getCollection(Number(id))).catch(() => null) : null;
+      if (!c || c.repId === rep.id) flag(p, num(p.paid_amount), `الدفعة ${p.name} (${p.reference_no ?? "تحصيل"}) في ERPNext النهارده ومش في سجل التحصيلات`);
+      continue;
+    }
+    if (!p.refs.length) {
+      // محفظة من غير فاتورة (النقدي ليه فحصه تحت) - a wallet payment on no invoice (cash has its own check below)
+      if (date >= start && setupMethod(p.paid_to, p.mode_of_payment).kind !== "cash") flag(p, num(p.paid_amount), `الدفعة ${p.name} مش على أي فاتورة، فمش محسوبة`);
+      continue;
+    }
+    const lost = p.refs.filter((x) => x.mine && x.day === date && !ids.includes(x.invoice));
+    if (lost.length) flag(p, lost.reduce((s, x) => s + x.amount, 0), `الدفعة ${p.name} على ${lost.map((x) => x.invoice).join("، ")} ومش في الجدول`);
+    const wrong = p.refs.filter((x) => x.mine && misdated(p, date, x.day));
+    for (const x of wrong) flag(p, x.amount, `الدفعة ${p.name} على فاتورة يوم ${dm(x.day)} (${x.invoice}) بس متسجلة النهارده`);
+    const old = p.refs.filter((x) => x.mine && x.day !== date && !wrong.includes(x));
+    if (!old.length) continue;
+    // الزيادة عن الفواتير (رصيد للعميل) دخلت برضه - what's beyond the invoices (the customer's credit) came in too
+    const amount = money(old.reduce((s, x) => s + x.amount, 0) + (p.refs.every((x) => old.includes(x)) ? num(p.unallocated_amount) : 0));
+    const pays: DayPay[] = [{ ...setupMethod(p.paid_to, p.mode_of_payment), amount }];
+    collections.push({
+      kind: "collection",
+      id: p.name,
+      time: String(p.creation).slice(11, 16),
+      customer: p.party_name || p.party,
+      cust: p.party,
+      items: null,
+      packets: null,
+      amount: null,
+      paid: amount,
+      pays,
+      payText: payText(pays) || "—",
+      discount: 0,
+      credit: null,
+      debtBefore: null,
+      debtAfter: null,
+      addOnOf: null,
+      edited: null,
+    });
+  }
+  collections.sort((a, b) => a.time.localeCompare(b.time));
   // ⚠️ دفعات نقدي دخلت خزنة المندوب في ERPNext من غير فاتورة ولا تحصيل (مثلا الفاتورة اتمسحت بعد الدفعة): فلوس دخلت فعلا،
   // فبتتحسب مع التحصيلات (فلوس من عميل من غير بيع النهارده) وعليها علامة عشان الإجماليات تبقى زي ERPNext
   // Cash posted into the rep's box in ERPNext with no invoice and no collection (e.g. the invoice was deleted after the
   // payment): real money in, so it counts with the collections (money from a customer without a sale today), flagged, so
   // the totals match ERPNext
   const orphans = factory ? [] : await orphanPayments(rep.id, date, new Set((cols ?? []).flatMap((c) => [c.receiptNo, ...c.parts.map((p) => p.pe ?? "")]).filter(Boolean))).catch(() => {
-    notes.push("دفعات من غير فاتورة مش متاحة دلوقتي");
+    missing("دفعات من غير فاتورة");
     return [];
   });
   // 🧾 من 22/12: الفلوس دي بتتنقل للتسوية (مش فلوس فاتورة ولا تحصيل)، فبتبان في الجدول بعلامة بس ومش بتتحسب في النقدي اللي
@@ -500,6 +587,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       packets: null,
       amount: null,
       paid: 0, // مش محسوبة في مجموع الجدول - kept out of the table's total
+      pays: [],
       payText: `${fmt(o.amount)} نقدي — مش محسوبة (🧾 التسوية)`,
       discount: 0,
       credit: null,
@@ -513,8 +601,6 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     collections.sort((a, b) => a.time.localeCompare(b.time));
     notes.push(`${loose.length} دفعة نقدي في خزنته من غير فاتورة (${loose.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
   }
-  m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
-  if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);
 
   // 📒 مديونية العميل بعد كل سطر: رصيده آخر اليوم (GL) ونرجع بالعكس بالوقت - each row's debt after: the end-of-day GL balance, walked back by time
   const custs = Array.from(new Set([...sales, ...collections].map((r) => r.cust)));
@@ -538,14 +624,11 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       : [];
     const end = new Map(gl.map((g) => [g.party, money(num(g.d) - num(g.c))]));
     for (const g of late) end.set(g.party, money((end.get(g.party) ?? 0) + num(g.d) - num(g.c)));
-    // 📒 مديونية عملاء التقرير كلها بعد اليوم (اللي عليهم بس؛ الرصيد لصالح العميل لوحده) - the report customers' total debt after the day
-    m.debt = { total: money(custs.reduce((s, c) => s + Math.max(0, end.get(c) ?? 0), 0)), customers: custs.filter((c) => (end.get(c) ?? 0) > 0.004).length, credit: money(custs.reduce((s, c) => s + Math.max(0, -(end.get(c) ?? 0)), 0)) };
-    const byTime = [...sales, ...collections].sort((a, b) => b.time.localeCompare(a.time) || (a.kind === "collection" ? -1 : 1));
+    const byTime = [...sales, ...collections].sort(laterFirst);
     const running = new Map<string, number>();
     for (const r of byTime) {
       const after = running.has(r.cust) ? running.get(r.cust)! : end.get(r.cust) ?? 0;
-      // البيع: اللي اتحسب على اليوم بس (الدفعات اللي بعده مش في رصيد آخر اليوم) - a sale: only what counted on the day
-      const delta = r.kind === "collection" ? -(r.paid + r.discount) : (r.amount ?? 0) - (counted.get(r.id) ?? r.paid);
+      const delta = r.kind === "collection" ? -(r.paid + r.discount) : (r.amount ?? 0) - r.paid;
       r.debtAfter = money(after);
       r.debtBefore = money(after - delta);
       running.set(r.cust, r.debtBefore);
@@ -594,21 +677,18 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
 
   // 💸 صرف: بيتشال من النقدي اللي معاه - expenses come off the cash he holds
   const exps = await expensesP;
-  if (exps === null) notes.push("سجل الصرف مش متاح دلوقتي");
+  if (exps === null) missing("سجل الصرف");
+  const spent: DayReport["money"]["expenses"]["items"] = [];
   for (const e of (exps ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     // 📅 المتأخر على يومه هنا، ومعاه وقت التسجيل الحقيقي - a backdated one shows on its day, with the real entry time
     const at = new Date(e.createdAt);
     const late = e.late ? ` · 📅 متأخر (اتسجل ${new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(at)})` : "";
-    m.expenses.items.push({ type: e.typeLabel, reason: `${e.reason}${late}`, amount: e.amount, receiptNo: e.receiptNo });
-    m.expenses.total = money(m.expenses.total + e.amount);
+    spent.push({ type: e.typeLabel, reason: `${e.reason}${late}`, amount: e.amount, receiptNo: e.receiptNo });
   }
-  m.cash = money(m.cash - m.expenses.total);
-  m.discounts.total = money(m.discounts.invoices + m.discounts.collections);
-  // 💰 كل الفلوس اللي دخلت (من غير ما الصرف يتشال) - all the money that came in (expenses not taken off)
-  m.totalIn = money(m.cash + m.expenses.total + m.vodafone.total + m.instapay);
-
-  const strip = ({ cust: _c, ...r }: DayReportRow & { cust: string }): DayReportRow => (void _c, r);
-  const live = sales.filter((s) => s.kind === "sale");
+  // 🧮 الكروت وصف الإجمالي من نفس الصفوف اللي بتتعرض (مكان واحد: lib/day-report-math) - the cards and the total row, from the very
+  // rows shown (one place: lib/day-report-math)
+  const rows = [...orderedSales, ...collections];
+  const { money: m, totals } = sumRows(rows, spent);
   return {
     rep: {
       id: rep.id,
@@ -622,17 +702,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     generatedAt: new Date().toISOString(),
     money: m,
     stock,
-    rows: [...orderedSales.map(strip), ...collections.map(strip)],
-    totals: {
-      packets: qty(sales.reduce((s, r) => s + (r.packets ?? 0), 0)),
-      amount: money(sales.reduce((s, r) => s + (r.amount ?? 0), 0)),
-      paid: money([...sales, ...collections].reduce((s, r) => s + r.paid, 0)),
-      credit: money(sales.reduce((s, r) => s + (r.credit ?? 0), 0)),
-      collections: money(collections.reduce((s, r) => s + r.paid, 0)),
-      collectionsCount: collections.filter((r) => r.paid > 0).length,
-      invoices: live.length,
-    },
+    rows,
+    totals,
     fixes,
+    checks,
     notes,
   };
 }

@@ -4,6 +4,7 @@
 // comment on the invoice in ERPNext itself (not Neon) and retried in the background every minute until it posts. Posted =
 // a payment carries its marker (or the same account and amount)
 import { erpPostAs, salesErpAuth } from "./erp";
+import { correctionDay } from "./correction-days";
 import { repById, type RepConfig } from "./rep-auth";
 import { erpTransient, forgetRepLists, METHOD_LABEL, paymentAlreadyMade, paymentForInvoice, payMarker, payTargets } from "./rep-sales";
 import type { RepPayMethod } from "./rep-types";
@@ -146,7 +147,7 @@ async function runRetry(invoice?: string): Promise<PendingPayment[]> {
           target,
           ref: p.ref,
           marker: p.marker,
-          date: p.date || undefined, // على يوم الفاتورة (نقدي اليوم ده) - on the invoice's day (that day's cash)
+          date: correctionDay(p.date), // على يوم الفاتورة (نقدي اليوم ده) - on the invoice's day (that day's cash)
           deadlineMs: 20_000,
           remarks: `دفعة من تطبيق المناديب — ${rep.name} — ${p.invoice} — ${METHOD_LABEL[p.method]}${p.part > 1 ? ` (جزء ${p.part})` : ""} — ⏳ اتسجلت بعد إعادة`,
         }));

@@ -64,9 +64,9 @@ async function beforePayments(invoice: string, payments: string[]): Promise<{ st
   if (!all.length) return { steps: [], problems: [] };
   const [moved, confirmed] = await Promise.all([
     list<{ name: string; cheque_no: string; total_debit: number }>({ doctype: "Journal Entry", filters: [["docstatus", "=", 1], ["cheque_no", "in", all.map((n) => `tsw-mv-${n}`)]], fields: ["name", "cheque_no", "total_debit"] }),
-    list<{ name: string; reference_no: string }>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["reference_no", "in", all.map((n) => `wconf-${n}`)]], fields: ["name", "reference_no"] }),
+    import("./wallet-receipts").then((w) => w.confirmationsOf(all)),
   ]);
-  const problems = confirmed.map((c) => `الدفعة ${c.reference_no.slice(6)} اتأكدت خلاص في المحفظة (${c.name}) — الغي التأكيد من سجل العمليات الأول`);
+  const problems = Array.from(confirmed, ([pe, c]) => `الدفعة ${pe} اتأكدت خلاص في المحفظة (${c.pe}) — الغي التأكيد من سجل العمليات الأول`);
   for (const c of changes) if ([c.fromAccount, c.toAccount].includes(mainTreasuryAccount())) problems.push(`تغيير طريقة الدفع ${c.pe} على الخزينة الرئيسية — مقفول`);
   return {
     steps: [

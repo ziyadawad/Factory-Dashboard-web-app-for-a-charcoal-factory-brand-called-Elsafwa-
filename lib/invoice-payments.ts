@@ -331,6 +331,11 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
   const applied0 = applyChanges(raw, changes, (base, c) => ({ ...base, pe: c.pe, date: c.at.slice(0, 10), time: new Date(c.at).toLocaleTimeString("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }), viaTransfer: false, changed: { at: c.at, from: c.fromLabel } }));
   // مدفوع ← آجل (قيد): السطر بيقل - paid → credit (a JE): the line shrinks
   const applied = applyToCredit(applied0, adj);
+  // 📥 دفعة محفظة اتأكدت: فلوسها في المحفظة مش في «تحت التأكيد» - a confirmed wallet payment: its money is in the wallet, not in holding
+  if (applied.some((l) => l.pe && walletOfHolding(l.account))) {
+    const now = await (await import("./wallet-receipts")).confirmedAccounts(applied);
+    for (const l of applied) if (l.pe && now.has(l.pe)) l.account = now.get(l.pe)!;
+  }
   // نقدي في خزنة مندوب: اتصفّت (تحويل للخزينة الرئيسية) من يوم الدفعة؟ - rep cash: settled to the main treasury since the payment?
   const boxLines = applied.filter((l) => l.account && lab.boxes.has(l.account));
   const settledSince = new Map<string, string>();

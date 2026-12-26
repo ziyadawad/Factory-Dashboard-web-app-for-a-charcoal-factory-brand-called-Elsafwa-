@@ -232,7 +232,10 @@ export async function planCollectionEdit(body: ColEditRequest, actor: ColActor):
 // 🛠️ لو الدفعة اتنقلت بتصحيح خزنة (fix-<PE>: من الخزينة الرئيسية لخزنة المندوب) الفلوس بقت هناك: أي تعديل بعدها يطلع من
 // الحساب الجديد (مش من الحساب القديم اللي في سجل التحصيل) - when a treasury fix (fix-<PE>) moved the payment to the rep's box,
 // the money is there now: any later edit takes it from the new account, not the old one stored on the collection
-async function withTreasuryFixes(c: RepCollection): Promise<RepCollection> {
+async function withTreasuryFixes(c0: RepCollection): Promise<RepCollection> {
+  // 📥 جزء محفظة اتأكد: فلوسه في المحفظة مش في «تحت التأكيد» - a confirmed wallet part: its money is in the wallet, not in holding
+  const now = await (await import("./wallet-receipts")).confirmedAccounts(c0.parts.filter((p) => p.state === "posted").map((p) => ({ pe: p.pe, account: p.account })));
+  const c = now.size ? { ...c0, parts: c0.parts.map((p) => (p.pe && now.has(p.pe) ? { ...p, account: now.get(p.pe)! } : p)) } : c0;
   const pes = c.parts.filter((p) => p.state === "posted" && p.pe && p.account).map((p) => p.pe as string);
   if (!pes.length) return c;
   const fixes = await list<{ reference_no: string; paid_from: string; paid_to: string; paid_amount: number }>({

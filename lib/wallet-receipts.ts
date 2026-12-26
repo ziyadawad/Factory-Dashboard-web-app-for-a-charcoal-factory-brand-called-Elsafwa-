@@ -96,20 +96,99 @@ async function holdingReceipts(accounts: string[], from?: string, to?: string): 
   // سطر لكل فاتورة متوزع عليها: دفعة واحدة بس - one row per allocated invoice: keep one per payment
   const seen = new Map<string, PeRow>();
   for (const r of rows) if (!seen.has(r.name)) seen.set(r.name, r);
-  return Array.from(seen.values());
+  return withChanges(Array.from(seen.values()), accounts, from, to);
 }
 
-// التأكيدات المعتمدة في ERPNext (wconf-<الدفعة>) - the submitted confirmations in ERPNext
-async function confirmationsOf(pes: string[]): Promise<Map<string, { pe: string; creation: string }>> {
+// ✏️ تغيير طريقة الدفع (paychg-…) بينقل الفلوس من «تحت التأكيد» لمحفظة تانية أو لخزنة: الدفعة بتقل / تختفي من المحفظة القديمة
+// وبتبان على الجديدة بمستند التغيير (وبيتأكد هو)، زي تقرير اليوم بالظبط. A method change (paychg-…) moves the money out of the
+// holding account to another wallet or a box: the receipt shrinks / leaves the old wallet and shows under the new one by the
+// change document (that is what gets confirmed), exactly like the daily report
+const baseOf = (name: string) => name.replace(/^(.+-\d{4}-\d+)-\d+$/, "$1");
+async function withChanges(rows: PeRow[], accounts: string[], from?: string, to?: string): Promise<PeRow[]> {
+  type Move = { name: string; posting_date: string; creation: string; paid_amount: number; paid_from: string; paid_to: string; reference_no: string; remarks: string | null };
+  const moves = (
+    await list<Move>({
+      doctype: "Payment Entry",
+      filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["reference_no", "like", "paychg-%"], ...(from ? [["posting_date", ">=", from]] : [])],
+      fields: ["name", "posting_date", "creation", "paid_amount", "paid_from", "paid_to", "reference_no", "remarks"],
+      order_by: "creation asc",
+    })
+  ).filter((m) => accounts.includes(m.paid_from) || accounts.includes(m.paid_to));
+  if (!moves.length) return rows;
+  const out = rows.map((r) => ({ ...r }));
+  const invOf = (m: Move) => /فاتورة (\S+?):/.exec(str(m.remarks))?.[1] ?? null;
+  const colOf = (m: Move) => /تحصيل (COL-\d+)/.exec(str(m.remarks))?.[1] ?? null;
+  // العميل لما الدفعة الأصلية مش في «تحت التأكيد» (نقدي بقى محفظة) - the customer when the original wasn't in holding (cash → wallet)
+  const [invs, cols] = await Promise.all([
+    list<{ name: string; customer_name: string }>({ doctype: "Sales Invoice", filters: [["name", "in", moves.map(invOf).filter(Boolean)]], fields: ["name", "customer_name"] }).catch(() => []),
+    list<{ reference_no: string; party_name: string }>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["payment_type", "=", "Receive"], ["reference_no", "in", moves.map(colOf).filter(Boolean)]], fields: ["reference_no", "party_name"] }).catch(() => []),
+  ]);
+  for (const m of moves) {
+    const inv = invOf(m);
+    const col = colOf(m);
+    const amount = r2(num(m.paid_amount));
+    const mine = out.filter((r) => r.paid_to === m.paid_from && num(r.paid_amount) >= amount - 0.009 && (col ? str(r.reference_no) === col : !!inv && !!r.inv && baseOf(r.inv) === baseOf(inv)));
+    const src = mine.find((r) => Math.abs(num(r.paid_amount) - amount) < 0.01) ?? mine[0];
+    if (src && accounts.includes(m.paid_from)) src.paid_amount = r2(num(src.paid_amount) - amount);
+    if (!accounts.includes(m.paid_to)) continue;
+    out.push({
+      name: m.name,
+      posting_date: m.posting_date,
+      creation: m.creation,
+      party_name: src?.party_name ?? invs.find((i) => i.name === inv)?.customer_name ?? cols.find((c) => c.reference_no === col)?.party_name ?? null,
+      paid_amount: amount,
+      paid_to: m.paid_to,
+      reference_no: col ?? src?.reference_no ?? null,
+      remarks: m.remarks,
+      amended_from: null,
+      inv: src?.inv ?? inv,
+    });
+  }
+  return out.filter((r) => num(r.paid_amount) > 0.009 && (!to || str(r.posting_date).slice(0, 10) <= to));
+}
+
+// التأكيدات المعتمدة في ERPNext (wconf-<الدفعة>). 🔗 الدفعة اللي اتأكدت وبعدها اتعدلت (إلغاء + amend = رقم ‎-1 / -2) فلوسها دخلت
+// المحفظة خلاص: التأكيد على أي رقم قديم ليها بيتحسب ليها، وإلا كانت بتبان «مش متأكدة» وممكن تتأكد مرتين
+// The submitted confirmations in ERPNext (wconf-<receipt>). A receipt confirmed and then amended (cancel + amend = -1 / -2) already
+// reached the wallet: a confirmation of any earlier number counts for it, else it showed as unconfirmed and could be confirmed twice
+export async function confirmationsOf(pes: string[]): Promise<Map<string, { pe: string; creation: string }>> {
   const out = new Map<string, { pe: string; creation: string }>();
   if (!pes.length) return out;
-  for (let i = 0; i < pes.length; i += 200) {
+  const lineage = (name: string): string[] => {
+    const m = /^(.+-\d{4}-\d+)-(\d+)$/.exec(name);
+    if (!m) return [name];
+    return [...Array.from({ length: Math.min(Number(m[2]), 30) }, (_, i) => `${m[1]}-${Number(m[2]) - i}`), m[1]];
+  };
+  const names = Array.from(new Set(pes.flatMap(lineage)));
+  const found = new Map<string, { pe: string; creation: string }>();
+  for (let i = 0; i < names.length; i += 200) {
     const rows = await list<{ name: string; reference_no: string; creation: string }>({
       doctype: "Payment Entry",
-      filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["reference_no", "in", pes.slice(i, i + 200).map((p) => `wconf-${p}`)]],
+      filters: [["docstatus", "=", 1], ["payment_type", "=", "Internal Transfer"], ["reference_no", "in", names.slice(i, i + 200).map((p) => `wconf-${p}`)]],
       fields: ["name", "reference_no", "creation"],
     });
-    for (const r of rows) out.set(r.reference_no.slice(6), { pe: r.name, creation: r.creation });
+    for (const r of rows) found.set(r.reference_no.slice(6), { pe: r.name, creation: r.creation });
+  }
+  for (const pe of pes) {
+    const hit = lineage(pe).map((n) => found.get(n)).find(Boolean);
+    if (hit) out.set(pe, hit);
+  }
+  return out;
+}
+
+// 💰 الفلوس فين دلوقتي: دفعة في «تحت التأكيد» اتأكدت = في المحفظة نفسها (أي تعديل بعدها يطلع منها، مش من «تحت التأكيد» الفاضي)
+// Where the money is now: a confirmed holding receipt = in the wallet itself (a later edit takes it from there, not from the
+// emptied holding account)
+export async function confirmedAccounts(lines: { pe: string | null | undefined; account: string | null | undefined }[]): Promise<Map<string, string>> {
+  const held = lines.filter((l): l is { pe: string; account: string } => !!l.pe && !!l.account && !!walletOfHolding(l.account));
+  const out = new Map<string, string>();
+  if (!held.length) return out;
+  const conf = await confirmationsOf(held.map((l) => l.pe));
+  if (!conf.size) return out;
+  const { accounts } = await paymentSetup();
+  for (const l of held) {
+    const to = conf.has(l.pe) ? accounts.get(walletOfHolding(l.account)!) : null;
+    if (to) out.set(l.pe, to);
   }
   return out;
 }
@@ -261,11 +340,10 @@ export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promis
     if (sql) await softWrite(sql, text, params, label);
     else if (url) await queueWrite(url, text, params, label);
   };
-  const rows = await list<PeRow & { docstatus: number }>({
-    doctype: "Payment Entry",
-    filters: [["name", "in", pes]],
-    fields: ["name", "docstatus", "payment_type", "posting_date", "creation", "party_name", "paid_amount", "paid_to", "reference_no", "remarks"],
-  });
+  // نفس صفوف الشاشة بالظبط (بعد تغيير الطريقة)، ونفس فحص "اتأكدت قبل كده" - exactly the screen's rows (after method changes) and its
+  // "already confirmed" rule
+  const rows = await holdingReceipts(holdingAccounts());
+  const before = await confirmationsOf(pes);
   const { accounts, modes } = await paymentSetup();
   const done: { pe: string; transfer: string }[] = [];
   const failed: { pe: string; error: string }[] = [];
@@ -273,7 +351,12 @@ export async function confirmWalletReceipts(pesRaw: unknown, by: string): Promis
     const r = rows.find((x) => x.name === pe);
     const wallet = r ? walletOfHolding(r.paid_to) : null;
     const walletAccount = wallet ? accounts.get(wallet) ?? null : null;
-    if (!r || Number(r.docstatus) !== 1 || !wallet || !walletAccount) {
+    const already = before.get(pe);
+    if (already) {
+      done.push({ pe, transfer: already.pe });
+      continue;
+    }
+    if (!r || !wallet || !walletAccount) {
       failed.push({ pe, error: "الدفعة دي مش في «تحت التأكيد» (أو اتلغت)" });
       continue;
     }

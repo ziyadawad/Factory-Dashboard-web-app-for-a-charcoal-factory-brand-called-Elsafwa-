@@ -18,6 +18,10 @@ export function correctionDay(docDay: string | null | undefined, today = erpToda
   return /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today && d.slice(0, 7) === today.slice(0, 7) ? d : today;
 }
 
+// 👤 المستند ده اتعمل من عندنا (تطبيق المناديب / الداشبورد) مش من حد في ERPNext - made by us (the rep app / the dashboard), not by
+// someone inside ERPNext
+export const appMade = (owner: string | null | undefined) => /^(sales|dashboard)@/i.test(String(owner ?? ""));
+
 export const CORRECTION_REF = /^edit-\d{6}$/;
 export const EDIT_MARK = /\[inv-edit:\d{6}\]/;
 

@@ -10,6 +10,7 @@
     "check:days": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-day-ranges.ts",
     "check:collections": "node scripts/run-ts.cjs scripts/check-collections-now.ts",
     "check:cash-days": "node --env-file=.env.local scripts/run-ts.cjs scripts/check-cash-days.ts",
+    "check:report": "node --env-file=.env.local scripts/run-ts.cjs scripts/check-day-report.ts",
     "audit:production": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/production-audit.ts",
     "audit:stock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/stock-reconciliation.ts",
     "audit:issues": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/issue-comparison.ts",

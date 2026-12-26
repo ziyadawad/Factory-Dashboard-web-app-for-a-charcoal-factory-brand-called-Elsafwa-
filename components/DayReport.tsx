@@ -10,7 +10,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRefreshSignal } from "@/lib/refresh-bus";
 import { X } from "lucide-react";
-import type { DayReport as Report } from "@/lib/day-report-types";
+import type { DayReport as Report, DayReportCheck } from "@/lib/day-report-types";
+import { selfCheck } from "@/lib/day-report-math";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { openExportPreview } from "./ExportPreview";
 import { DeleteDialog } from "./InvoiceAmend";
@@ -48,6 +49,9 @@ export const reportFileName = (r: Pick<Report, "rep" | "date">) => safeName(`ت�
 
 // ===== الصفحة نفسها (ستايل inline عشان الصورة تطلع زي المعاينة) - the page itself (inline styles so the capture matches) =====
 // بالترتيب: الهيدر ← 🧮 الإجماليات ← 📦 الباكتات والجرد ← 👥 العملاء - in order: header → totals → packets & count → customers
+// ⚠️ "📱 كاش أ. حمادة: الجدول 61,500 · الكارت 59,500 — فرق 2,000" - one difference in words
+const checkText = (c: DayReportCheck) =>
+  c.note && !c.diff ? `${c.label}: ${c.note}` : `${toEnglishDigits(c.label)}: الجدول ${n(c.table)} · ${c.against === "erp" ? "ERPNext" : "الكارت"} ${n(c.other)} — فرق ${n(Math.abs(c.diff))}${c.note ? ` (${c.note})` : ""}`;
 const COL = /^COL-\d+$/; // رقم إيصال التحصيل - a collection's receipt number
 function Page({ r, density, pageRef, onCollection }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement>; onCollection?: (id: number) => void }) {
   const f = (px: number) => `${Math.round(px * density * 10) / 10}px`;
@@ -91,6 +95,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
     box("💵 تحصيل نقدي", cashIn, cashIn ? C.green : C.muted, small(`بيع ${n(salesCash)} + تحصيل ${n(col.cash)}`)),
     // 📱 كل محفظة دخلها فلوس النهارده بوكس لوحدها (بيع + تحصيل) - each wallet with money today, its own box
     ...m.vodafone.wallets.filter((w) => w.amount > 0).map((w) => box(`📱 ${w.label}`, w.amount, C.text, small("بيع + تحصيل"))),
+    ...(m.other ? [box("❓ حساب مش معروف", m.other, C.amber, small("دفعة على حساب مش محفظة ولا خزنة"))] : []),
     ...(m.instapay > 0 ? [box("🏦 انستاباي", m.instapay, C.text, small("بيع + تحصيل"))] : []),
     box("📒 آجل", m.credit, m.credit ? C.red : C.muted, small("الباقي من بيع النهارده بس")),
     box(
@@ -141,13 +146,15 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
     "💰 إجمالي الفلوس اللي دخلت",
     totalIn,
     C.text,
-    small(`نقدي ${n(salesCash + col.cash)} + فودافون ${n(m.vodafone.total)}${m.instapay ? ` + انستاباي ${n(m.instapay)}` : ""} (بيع + تحصيل)`)
+    small(`نقدي ${n(salesCash + col.cash)} + فودافون ${n(m.vodafone.total)}${m.instapay ? ` + انستاباي ${n(m.instapay)}` : ""}${m.other ? ` + غيره ${n(m.other)}` : ""} (بيع + تحصيل)`)
   );
   const sales = r.rows.filter((x) => x.kind !== "collection");
   const cols = r.rows.filter((x) => x.kind === "collection");
   // ✏️ الفواتير اللي اتعدلت بعد اليوم: رقم صغير جنب العميل والتفاصيل تحت الجدول - invoices changed after the day: a mark + footnotes
   const editedRows = sales.filter((x) => x.edited?.length);
   const wrong = r.rows.filter((x) => x.check); // ⚠️ المبلغ ≠ المدفوع + آجل - amount ≠ paid + credit
+  const checks = selfCheck(r); // 🛡️ الجدول = الكروت = ERPNext؟ - table = cards = ERPNext?
+  const laterRows = sales.filter((x) => x.later?.length);
   const mark = (x: Report["rows"][number]) => editedRows.indexOf(x) + 1;
 
   return (
@@ -189,6 +196,18 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
           </div>
         </div>
       </div>
+
+      {/* 🛡️ الفحص: بيتطبع مع الصفحة، فمفيش تقرير بأرقام مختلفة بيطلع ساكت - the check: printed with the page, never silent */}
+      {checks.length > 0 && (
+        <div data-row data-check style={{ marginTop: f(8), border: `2.5px solid ${C.red}`, background: "#fff1f1", borderRadius: f(10), padding: `${f(6)} ${f(12)}`, color: C.red, lineHeight: 1.6 }}>
+          <div style={{ fontSize: f(16), fontWeight: 900 }}>⚠️ الأرقام مش متطابقة</div>
+          {checks.map((c, i) => (
+            <div key={i} style={{ fontSize: f(12), fontWeight: 700 }}>
+              {checkText(c)}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 2. 🧮 الإجماليات (قبل الجداول) - the totals (before the tables) */}
       {section("🧮 الإجماليات")}
@@ -328,10 +347,20 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
       )}
       {editedRows.length > 0 && (
         <div style={{ fontSize: f(10.5), color: C.muted, marginTop: f(6), lineHeight: 1.6 }} data-row>
-          <b style={{ color: C.amber }}>✏️ اتعدلت بعد اليوم ده (الأرقام فوق بحالتها دلوقتي):</b>
+          <b style={{ color: C.amber }}>✏️ اتعدلت بعد اليوم ده (المبلغ فوق بعد التعديل):</b>
           {editedRows.map((x) => (
             <div key={x.id}>
               <sup style={{ color: C.amber, fontWeight: 900 }}>{mark(x)}</sup> {toEnglishDigits(x.customer)} ({x.id}): {x.edited!.join(" · ")}
+            </div>
+          ))}
+        </div>
+      )}
+      {laterRows.length > 0 && (
+        <div style={{ fontSize: f(10.5), color: C.muted, marginTop: f(6), lineHeight: 1.6 }} data-row>
+          <b style={{ color: C.green }}>💵 اتدفع بعد كده (محسوب على يوم الدفع، مش في أرقام اليوم ده):</b>
+          {laterRows.map((x) => (
+            <div key={x.id}>
+              {toEnglishDigits(x.customer)} ({x.id}): {x.later!.join(" · ")}
             </div>
           ))}
         </div>
@@ -516,6 +545,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
       .finally(() => setBusy(null));
   }, [fitted, loading, report]);
 
+  const mismatch = report ? selfCheck(report) : [];
   const pages = report ? Math.ceil((pageH - 1) / H) : 1;
   const btn = "h-11 rounded-xl px-4 text-[16px] font-extrabold whitespace-nowrap disabled:opacity-50";
   // جوه لوحة المندوب زي باقي اللوحات (على الموبايل الصفحة كلها متصغرة) - inside the rep panel like the other overlays
@@ -552,6 +582,17 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
           <X size={24} />
         </button>
       </div>
+      {/* 🛡️ نفس التحذير فوق الصفحة (بيبان على الموبايل من غير تكبير) - the same warning above the page (readable on a phone) */}
+      {mismatch.length > 0 && (
+        <div className="shrink-0 bg-statusRed text-white px-3 py-2 text-center max-h-[30vh] overflow-y-auto" role="alert" onClick={(e) => e.stopPropagation()}>
+          <p className="text-[18px] font-extrabold">⚠️ الأرقام مش متطابقة</p>
+          {mismatch.map((c, i) => (
+            <p key={i} className="text-[14px] font-bold leading-snug">
+              {checkText(c)}
+            </p>
+          ))}
+        </div>
+      )}
       {/* 🧷 زرار التصليح بره الصفحة (عشان ميطلعش في الصورة / الـ PDF) - the fix button sits outside the page (never in the image / PDF) */}
       {canMoney &&
         report?.fixes.map((x) => (
