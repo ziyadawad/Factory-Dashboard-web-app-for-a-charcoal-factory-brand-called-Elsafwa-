@@ -320,7 +320,7 @@ export default function ReadyViewer({ day, onDay, report, onReport, onChanged, o
               </>}
             </div>
           )}
-          {day === cairoToday() && snapshot && <p className="text-[14px] text-brandYellow">النهارده لسه مخلصش — التقرير بيتولد لوحده آخر اليوم، وبيتراجع تاني الصبح.</p>}
+          {day === cairoToday() && snapshot && <p className="text-[14px] text-brandYellow">النهارده لسه مخلصش — التقرير بيتولد لوحده آخر اليوم، وبيتراجع تاني يوم بعده.</p>}
           {data && data.overrides.length > 0 && (
             <div className="rounded-xl border border-purple-400/50 bg-purple-400/10 p-3">
               <p className="font-extrabold text-white">✎ تعديلات يدوي ({data.overrides.length})</p>
