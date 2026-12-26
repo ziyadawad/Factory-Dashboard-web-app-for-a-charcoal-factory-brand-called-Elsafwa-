@@ -9,13 +9,17 @@ import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Factory, Truck, X
 import { RepDay, RepDebt, RepDetails, RepInvoice, RepSales, RepYear } from "@/lib/types";
 import ActivityDetailsPanel from "./ActivityDetailsPanel";
 import { ReceiptSheet } from "./rep/Printing";
-import type { RepReceipt } from "@/lib/rep-types";
+import type { RepCollectionRow, RepReceipt } from "@/lib/rep-types";
 import { formatDayName, formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { factorySplitText } from "@/lib/factory-split";
 import { daysAgoText, monthName, Num, Percent } from "./SalesCommon";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
 import CollectionsPanel from "./CollectionsPanel";
+import CollectionSheet from "./CollectionSheet";
+import { PickBox, PickedBar, togglePick, type Picked } from "./CollectionPick";
+import DateMoveDialog, { type MoveItem } from "./DateMoveDialog";
+import { useCanMoveDates } from "@/lib/share-context";
 import { DayReportModal } from "./DayReport";
 
 // ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
@@ -361,6 +365,10 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   // 🖨️ تقرير اليوم المفتوح (YYYY-MM-DD) - the open daily report
   const [reportDay, setReportDay] = useState<string | null>(null);
+  // 💵 تحصيل مفتوح من قايمة اليوم، والمتحدد للنقل مع بعض - a collection opened from the day list, and those ticked to move together
+  const [collection, setCollection] = useState<RepCollectionRow | null>(null);
+  const [pickedCols, setPickedCols] = useState<Picked>({ day: "", ids: [] });
+  const [moving, setMoving] = useState<MoveItem[] | null>(null);
   const pick = useCallback((next: string) => {
     setView(next);
     setOpenDay(null);
@@ -408,7 +416,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [invoice, setInvoice] = useState<RepInvoice | null>(restore?.invoice ?? null);
   const invoiceOpen = useRef(false);
   // 💵 لوحة التحصيلات مفتوحة = زي الفاتورة: Esc / الدقيقة بيقفلوها هي بس - the collections sheet open = like an invoice
-  invoiceOpen.current = invoice !== null || collectionsOpen || reportDay !== null;
+  invoiceOpen.current = invoice !== null || collectionsOpen || reportDay !== null || collection !== null || moving !== null;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
   // 🖨️ إعادة طباعة فاتورة المندوب (نفس فاتورة التطبيق، "نسخة") - reprint the rep's receipt (same as the app, "نسخة")
   const [copy, setCopy] = useState<RepReceipt | null>(null);
@@ -430,8 +438,10 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   // Esc يقفل، وأي لمسة تعيد عداد الدقيقة - Esc closes; any touch restarts the 60 s idle timer
   // لو فاتورة مفتوحة: Esc / الدقيقة بيقفلوا الفاتورة بس - with an invoice open, Esc / idle close only the invoice
   useIdleClose(() => {
+    if (document.querySelector("[data-date-move]")) return false; // 📅 بيتنقل دلوقتي - a date move is open
     if (invoiceOpen.current) {
       setInvoice(null);
+      setCollection(null);
       setCollectionsOpen(false);
       return false;
     }
@@ -823,11 +833,9 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         <Cell value={day.packets} strong />
                         <DayAmountCell day={day} />
                         <Cell value={day.customers} />
-                        <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0 max-[1023px]:max-w-none max-[1023px]:min-w-[300px]">
-                          <div className="flex items-center gap-2">
-                            <div className="min-w-0 flex-1">
-                              <DayEntered invoices={day.invoices} date={day.date} />
-                            </div>
+                        <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 min-w-[235px]">
+                          <div className="flex flex-wrap items-center gap-x-2">
+                            <DayEntered entries={dayEntries(day)} date={day.date} />
                             {/* 🖨️ تقرير اليوم (صفحة واحدة PNG / PDF) - the daily report (one page, PNG / PDF) */}
                             <button
                               type="button"
@@ -836,7 +844,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                                 setReportDay(day.date);
                               }}
                               title="تقرير اليوم — صورة أو PDF"
-                              className="shrink-0 rounded-lg border border-cardBorder bg-background/70 px-2 text-[14px] font-bold leading-[1.9] text-gray-200 whitespace-nowrap hover:border-brandOrange/70 hover:text-brandOrange"
+                              className="ms-auto shrink-0 rounded-lg border border-cardBorder bg-background/70 px-2 text-[14px] font-bold leading-[1.9] text-gray-200 whitespace-nowrap hover:border-brandOrange/70 hover:text-brandOrange"
                             >
                               🖨️ تقرير اليوم
                             </button>
@@ -844,6 +852,9 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         </td>
                       </tr>
                       {open && day.invoices.length > 0 && <DayCustomers invoices={day.invoices} onOpenInvoice={openInvoice} />}
+                      {open && !!day.collectionRows?.length && (
+                        <DayCollections rows={day.collectionRows} date={day.date} width={columns.length} picked={pickedCols} onPick={setPickedCols} onMove={setMoving} onOpen={setCollection} />
+                      )}
                     </Fragment>
                   );
                 })}
@@ -928,6 +939,18 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
             minDate={`${Number((currentMonth || reportDay).slice(0, 4)) - 1}-01-01`}
             maxDate={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })}
             onClose={() => setReportDay(null)}
+          />
+        )}
+        {collection && (
+          <CollectionSheet id={collection.id} row={collection} onClose={() => setCollection(null)} />
+        )}
+        {moving && (
+          <DateMoveDialog
+            many={moving}
+            onClose={() => {
+              setMoving(null);
+              setPickedCols({ day: "", ids: [] });
+            }}
           />
         )}
         {collectionsOpen && repId && (
@@ -1057,27 +1080,41 @@ function OwnerCell({ names }: { names: string[] }) {
 const distinct = (list: string[]) => Array.from(new Set(list.filter(Boolean)));
 
 // سطر صغير في صف اليوم: مدى أوقات التسجيل واللي سجّلوا - the day row's line: range of entry times and who entered
-function DayEntered({ invoices, date }: { invoices: RepInvoice[]; date: string }) {
-  const times = invoices.map((i) => i.creation).filter(Boolean).sort();
+// كل اللي اتسجل في اليوم: الفواتير والتحصيلات (اسم المندوب مرة واحدة) - what was entered that day: invoices and collections (the rep named once)
+function dayEntries(day: RepDay): { at: string; by: string }[] {
+  const owners = day.invoices.map((i) => i.owner);
+  const cols = (day.collectionRows ?? []).map((c) => {
+    const name = toEnglishDigits(c.repName);
+    return { at: `${c.entered ?? c.date} ${c.time}`, by: owners.find((o) => toEnglishDigits(o).endsWith(name)) ?? name };
+  });
+  return [...day.invoices.map((i) => ({ at: i.creation, by: i.owner })), ...cols];
+}
+function DayEntered({ entries, date }: { entries: { at: string; by: string }[]; date: string }) {
+  const times = entries.map((i) => i.at).filter(Boolean).sort();
   if (times.length === 0) return null;
   const show = (c: string) => (c.slice(0, 10) === date ? formatTime12(c.slice(11, 16)) : enteredAt(c));
   const first = show(times[0]);
   const last = show(times[times.length - 1]);
-  const who = distinct(invoices.map((i) => i.owner)).join("، ");
+  const who = distinct(entries.map((i) => i.by)).join("، ");
   const text = `اتسجلت: ${first === last ? first : `من ${first} لـ ${last}`} · سجّلها: ${who || "—"}`;
   return (
-    // بيلف على سطرين لو العرض مش كفاية (من غير ما يوسّع الجدول) - wraps instead of widening the table
-    <span className="block whitespace-normal break-words" title={text}>
-      اتسجلت: {first !== last && "من "}
-      <span dir="ltr" className="font-numbers text-gray-300 whitespace-nowrap">{first}</span>
-      {first !== last && (
-        <>
-          {" "}
-          لـ <span dir="ltr" className="font-numbers text-gray-300 whitespace-nowrap">{last}</span>
-        </>
-      )}
-      {" · "}سجّلها: <span className="text-gray-300">{who || "—"}</span>
-    </span>
+    // سطر أو سطرين بالكتير: الوقت سطر، ومين سجّلها جنبه لو فيه مكان وإلا تحته (الزيادة "…" وكله في التلميح)
+    // One or two lines at most: the times, then who beside them if there is room, else below (cut with "…"; the tooltip has it all)
+    <>
+      <span className="whitespace-nowrap" title={text}>
+        اتسجلت: {first !== last && "من "}
+        <span dir="ltr" className="font-numbers text-gray-300">{first}</span>
+        {first !== last && (
+          <>
+            {" "}
+            لـ <span dir="ltr" className="font-numbers text-gray-300">{last}</span>
+          </>
+        )}
+      </span>
+      <span className="w-0 min-w-[95px] flex-1 truncate" title={text}>
+        سجّلها: <span className="text-gray-300">{who || "—"}</span>
+      </span>
+    </>
   );
 }
 
@@ -1140,6 +1177,57 @@ function DayCustomers({ invoices, onOpenInvoice }: { invoices: RepInvoice[]; onO
           </Fragment>
         );
       })}
+    </>
+  );
+}
+
+// 💵 تحصيلات اليوم: صف لكل تحصيل (العميل، الطريقة، المبلغ، الوقت، مين سجّلها)؛ الضغط يفتح التفاصيل، والعلامة لنقل كذا واحد مع بعض
+// The day's collections: a row each (customer, method, amount, time, who); clicking opens the details, ticking moves several together
+const methodOf = (c: RepCollectionRow) =>
+  c.parts
+    .filter((p) => p.state === "posted" && p.amount > 0)
+    .map((p) => (c.parts.length > 1 ? `${toEnglishDigits(p.label)} ${formatNumber(Math.round(p.amount))}` : toEnglishDigits(p.label)))
+    .join(" + ");
+function DayCollections({ rows, date, width, picked, onPick, onMove, onOpen }: { rows: RepCollectionRow[]; date: string; width: number; picked: Picked; onPick: (p: Picked) => void; onMove: (items: MoveItem[]) => void; onOpen: (c: RepCollectionRow) => void }) {
+  const canMove = useCanMoveDates();
+  const chosen = picked.day === date ? rows.filter((c) => picked.ids.includes(c.id)) : [];
+  const td = "border-b border-cardBorder/40";
+  return (
+    <>
+      {rows.map((c) => (
+        <tr key={c.id} onClick={() => onOpen(c)} className="cursor-pointer bg-emerald-400/[0.06] text-[15px] leading-[1.9] hover:bg-white/5">
+          <td className={`ps-3 pe-2 ${td} max-w-[260px] text-gray-300`} title={`${toEnglishDigits(c.customerName)} — ${c.receiptNo}`}>
+            <span className="flex items-center gap-1">
+              <span className="w-8 shrink-0 max-[1023px]:w-11">{canMove && c.status === "posted" && <PickBox checked={chosen.includes(c)} name={c.customerName} onChange={() => onPick(togglePick(picked, date, c.id))} />}</span>
+              <span className="min-w-0 truncate">
+                <b className="text-emerald-300">💵 تحصيل</b> — {toEnglishDigits(c.customerName)}
+                {/* 📱 الموبايل: المبلغ والطريقة تحت الاسم (باقي الأعمدة بالسحب) - phones: amount and method under the name */}
+                <span className="block truncate text-[13px] leading-[1.6] lg:hidden">
+                  <b className="font-numbers text-emerald-300">{formatNumber(Math.round(c.amount))}</b> · {methodOf(c)}
+                </span>
+              </span>
+            </span>
+          </td>
+          <td colSpan={width + 1} className={`px-2 text-center text-[14px] text-gray-300 ${td}`}>
+            {methodOf(c)}
+          </td>
+          <td className={`px-2 text-center font-bold text-emerald-300 ${td}`}>
+            <Num value={Math.round(c.amount)} />
+          </td>
+          <td className={`px-2 ${td}`} />
+          <td className={`px-2 text-center whitespace-nowrap text-gray-300 text-[14px] ${td}`}>
+            <span dir="ltr" className="font-numbers tabular-nums">{enteredAt(`${c.entered ?? c.date} ${c.time}`)}</span>
+          </td>
+          <OwnerCell names={[toEnglishDigits(c.repName)]} />
+        </tr>
+      ))}
+      {canMove && chosen.length > 0 && (
+        <tr>
+          <td colSpan={width + 6} className={`px-3 ${td}`}>
+            <PickedBar rows={chosen} onMove={onMove} onClear={() => onPick({ day: "", ids: [] })} />
+          </td>
+        </tr>
+      )}
     </>
   );
 }
@@ -1305,8 +1393,10 @@ function CustomerSales({
                       <Cell value={day.packets} strong />
                       <Cell value={day.amount} money discount={day.discount} />
                       <Cell value={day.customers} />
-                      <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 max-w-0 max-[1023px]:max-w-none max-[1023px]:min-w-[300px]">
-                        <DayEntered invoices={day.invoices} date={day.date} />
+                      <td colSpan={2} className="px-2 border-b border-cardBorder/60 text-[13px] leading-[1.5] text-gray-400 min-w-[235px]">
+                        <div className="flex flex-wrap items-center gap-x-2">
+                          <DayEntered entries={dayEntries(day)} date={day.date} />
+                        </div>
                       </td>
                     </tr>
                     {day.invoices.map((inv) => (

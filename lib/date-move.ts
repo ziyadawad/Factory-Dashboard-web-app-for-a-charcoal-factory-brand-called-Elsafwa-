@@ -606,7 +606,8 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   // 🔄 قوايم المندوب (كاش دقيقة) بتتقري من جديد - the rep's lists (cached for a minute) are read again
   const { dashboardConfig } = await import("@/config/dashboard.config");
   const rep = plan.warehouse ? dashboardConfig.sales.reps.find((r) => r.warehouse === plan.warehouse) : null;
-  if (rep) (await import("./rep-sales")).forgetRepLists(rep.id);
+  const repId = rep?.id ?? plan.collection?.repId;
+  if (repId) (await import("./rep-sales")).forgetRepLists(repId);
 
   // 4) رصيد العميل لازم يفضل زي ما هو - the customer's balance must stay the same
   let customer: MoveResult["customer"] = null;
@@ -619,4 +620,16 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
 }
 
 // ↩️ أي تغيير وقف في النص قبل كده (نقل أو تعديل) بيرجع قبل ما نبدأ واحد جديد - anything a move / edit left half-way is put back first
-export const healMoves = () => healHalfDone((snap, date, note, refMap) => copyOf(snap, date, note, date, refMap), (doctype, name) => erpGetRaw(doctype, name));
+export const healMoves = () =>
+  healHalfDone(
+    (snap, date, note, refMap) => copyOf(snap, date, note, date, refMap),
+    (doctype, name) => erpGetRaw(doctype, name),
+    // 🗂️ السجلات بتمشي ورا الرقم الجديد (من غيرها التحصيل بيبان ملغي) - our records follow the new number (else the collection looks cancelled)
+    async (doctype, old, now) => {
+      if (doctype !== "Payment Entry") return;
+      await (await import("./cash-cut")).renamePayment(old, now);
+      if (!(await rowsIf("rep_collections", "parts @> $1::jsonb", [JSON.stringify([{ pe: old }])]))) return;
+      const day = String((await erpGetRaw("Payment Entry", now)).posting_date ?? "").slice(0, 10);
+      await sqlOf().query(`UPDATE rep_collections SET parts = replace(parts::text, $1, $2)::jsonb, moved_day = $3::date, moving_until = NULL, updated_at = now() WHERE parts @> $4::jsonb`, [JSON.stringify(old), JSON.stringify(now), day, JSON.stringify([{ pe: old }])]);
+    }
+  );

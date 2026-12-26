@@ -192,7 +192,7 @@ export async function endChange(key: string): Promise<void> {
 }
 // اللي وقف في النص (السيرفر وقع / كل المحاولات فشلت): كل مستند ملغي من غير نسخة بيرجع بتاريخه الأصلي
 // What stopped half-way (the server died / every retry failed): each cancelled doc without a copy comes back on its original date
-export async function healHalfDone(copy: (snapshot: Doc, date: string, note: string, refMap: Map<string, string>) => Doc, read: (doctype: string, name: string) => Promise<Doc>): Promise<string[]> {
+export async function healHalfDone(copy: (snapshot: Doc, date: string, note: string, refMap: Map<string, string>) => Doc, read: (doctype: string, name: string) => Promise<Doc>, follow?: (doctype: string, old: string, now: string) => Promise<void>): Promise<string[]> {
   const healed: string[] = [];
   try {
     const sql = await db();
@@ -210,11 +210,13 @@ export async function healHalfDone(copy: (snapshot: Doc, date: string, note: str
           const live = await latestDoc(d.doctype, d.name);
           if (live !== d.name) {
             refMap.set(d.name, live);
+            await follow?.(d.doctype, d.name, live);
             if (d === row.docs[0]) done = true;
             continue;
           }
           const made = await amendSafely(d.doctype, copy(snap, String(snap.posting_date).slice(0, 10), "↩️ رجع لوحده بعد تغيير وقف في النص", refMap));
           refMap.set(d.name, made.name);
+          await follow?.(d.doctype, d.name, made.name);
           healed.push(`${d.name} ← ${made.name}`);
         } catch (e) {
           ok = false;

@@ -2194,14 +2194,14 @@ export function collectionRow(c: RepCollection, peUrl?: (name: string) => string
   const { date: entered, time } = cairoParts(c.createdAt);
   const date = c.movedDay ?? entered; // 📅 اتنقل = اليوم الجديد - moved = the new day
   const parts = c.parts.map((p, index) => ({
-    method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, index, target: p.target,
+    method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, ...(peUrl ? { account: p.account ?? null } : {}), index, target: p.target,
     ...(p.via ? { via: p.via } : {}), ...(p.reduced ? { reduced: p.reduced } : {}),
   }));
   const discount = edits ? money(edits.filter((e) => e.kind === "col_discount" && e.status === "done").reduce((s, e) => s + e.amount, 0)) : 0;
   const posted = money(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0));
   const failed = money(parts.filter((p) => p.state !== "posted").reduce((s, p) => s + p.amount, 0));
   return {
-    id: c.id, receiptNo: c.receiptNo, date, time, repId: c.repId, repName: c.repName, customer: c.customer, customerName: c.customerName,
+    id: c.id, receiptNo: c.receiptNo, date, entered, time, repId: c.repId, repName: c.repName, customer: c.customer, customerName: c.customerName,
     amount: posted, posted, failed, parts,
     status: c.status === "posting" ? "posting" : posted <= 0 ? "failed" : failed > 0 ? "partial" : "posted",
     note: c.note,
@@ -2276,16 +2276,28 @@ export function summarizeCollections(rows: Pick<RepCollectionRow, "repId" | "amo
   return out;
 }
 
+// 💵 تحصيل واحد (شيت التفاصيل) - one collection (the details sheet)
+export async function dashboardCollection(id: number): Promise<RepCollectionRow> {
+  const c = Number.isInteger(id) && id > 0 ? await getCollection(id) : null;
+  if (!c) throw new RepError("التحصيل ده مش موجود", 404);
+  const live = c.status === "cancelled" ? [] : await liveCollections([c]);
+  if (!live[0]) throw new RepError(`التحصيل ${c.receiptNo} اتلغى`, 404);
+  return (await rowsOf(live, peUrlOf()))[0];
+}
+// لينك الدفعة في ERPNext (لو العنوان متظبط) - the payment's ERPNext link (when the address is set)
+export function peUrlOf(): ((name: string) => string | null) | undefined {
+  try {
+    erpDocUrl("Payment Entry", "x");
+    return (name) => erpDocUrl("Payment Entry", name);
+  } catch {
+    return undefined;
+  }
+}
 // الداشبورد: تحصيلات مندوب (أو الكل) في فترة، بلينك الـ Payment Entry - the dashboard: a rep's (or all) collections
 export async function dashboardCollections(repId: string | null, rangeRaw: unknown, monthRaw?: unknown, dayRaw?: unknown) {
   const { from, to, range, month } = collectionRange(rangeRaw, monthRaw, dayRaw);
   if (!collectionStoreAvailable()) return { available: false, range, month, from, to, collections: [] as RepCollectionRow[], totals: totalsOfCollections([]), byRep: {} as Record<string, { count: number; amount: number }> };
-  let peUrl: ((name: string) => string | null) | undefined;
-  try {
-    erpDocUrl("Payment Entry", "x");
-    peUrl = (name) => erpDocUrl("Payment Entry", name);
-  } catch {}
-  const rows = await rowsOf((await listLiveCollections(repId, from, to)) ?? [], peUrl);
+  const rows = await rowsOf((await listLiveCollections(repId, from, to)) ?? [], peUrlOf());
   const byRep: Record<string, { count: number; amount: number }> = {};
   for (const r of rows) {
     if (r.amount <= 0) continue;

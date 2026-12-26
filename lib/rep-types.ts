@@ -195,6 +195,7 @@ export interface RepCollectionRow {
   id: number;
   receiptNo: string;
   date: string; // YYYY-MM-DD (القاهرة)
+  entered?: string; // اليوم اللي اتسجل فيه فعلا (لو اتنقل بيبقى غير date) - the real entry day (differs from date when moved)
   time: string; // HH:mm
   repId: string;
   repName: string;
@@ -204,7 +205,7 @@ export interface RepCollectionRow {
   posted: number;
   failed: number; // متسجلش - not recorded
   // index = رقم الجزء في التحصيل (للتعديل)، via = جه من تعديل، reduced = اتشال منه بقيد - the part index (for edits), from an edit, lowered by a JE
-  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null; index?: number; target?: string | null; via?: string; reduced?: number }[];
+  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null; account?: string | null; index?: number; target?: string | null; via?: string; reduced?: number }[];
   status: "posted" | "partial" | "failed" | "posting";
   note: string;
   area?: string; // 📍 منطقة العميل - the customer's area

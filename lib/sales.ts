@@ -1200,7 +1200,7 @@ export async function repDetails(warehouseOrName: string, month?: string | null,
 type DayActivity = { amount: number; count: number };
 async function withActivity(d: RepDetails, repId: string, from: string, to: string): Promise<RepDetails> {
   try {
-    const [{ listLiveCollections, collectionRow }, { expensesBetween }] = await Promise.all([import("./rep-sales"), import("./rep-expenses")]);
+    const [{ listLiveCollections, collectionRow, peUrlOf }, { expensesBetween }] = await Promise.all([import("./rep-sales"), import("./rep-expenses")]);
     const [cols, exps] = await Promise.all([listLiveCollections(repId, from, to), expensesBetween(repId, from, to)]);
     const add = (m: Map<string, DayActivity>, day: string, amount: number) => {
       if (amount <= 0) return;
@@ -1209,9 +1209,12 @@ async function withActivity(d: RepDetails, repId: string, from: string, to: stri
     };
     const colBy = new Map<string, DayActivity>();
     const expBy = new Map<string, DayActivity>();
+    const rowsBy = new Map<string, ReturnType<typeof collectionRow>[]>();
+    const peUrl = peUrlOf();
     for (const c of cols ?? []) {
-      const row = collectionRow(c);
+      const row = collectionRow(c, peUrl);
       add(colBy, row.date, row.amount);
+      if (row.amount > 0) rowsBy.set(row.date, [...(rowsBy.get(row.date) ?? []), row]);
     }
     for (const e of exps) add(expBy, e.date, e.amount);
     const width = d.total.columns.length;
@@ -1225,6 +1228,7 @@ async function withActivity(d: RepDetails, repId: string, from: string, to: stri
       const c = colBy.get(day.date);
       const e = expBy.get(day.date);
       if (c) day.collections = c;
+      if (c) day.collectionRows = (rowsBy.get(day.date) ?? []).sort((a, b) => a.time.localeCompare(b.time));
       if (e) day.expenses = e;
     }
     const sum = (m: Map<string, DayActivity>) => ({ amount: money(Array.from(m.values()).reduce((s, x) => s + x.amount, 0)), count: Array.from(m.values()).reduce((s, x) => s + x.count, 0) });

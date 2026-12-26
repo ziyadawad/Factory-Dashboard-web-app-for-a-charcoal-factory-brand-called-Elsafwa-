@@ -14,6 +14,7 @@ import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { openExportPreview } from "./ExportPreview";
 import { DeleteDialog } from "./InvoiceAmend";
+import CollectionSheet from "./CollectionSheet";
 import { useCanMoney } from "@/lib/share-context";
 import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
 
@@ -47,7 +48,8 @@ export const reportFileName = (r: Pick<Report, "rep" | "date">) => safeName(`ت�
 
 // ===== الصفحة نفسها (ستايل inline عشان الصورة تطلع زي المعاينة) - the page itself (inline styles so the capture matches) =====
 // بالترتيب: الهيدر ← 🧮 الإجماليات ← 📦 الباكتات والجرد ← 👥 العملاء - in order: header → totals → packets & count → customers
-function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement> }) {
+const COL = /^COL-\d+$/; // رقم إيصال التحصيل - a collection's receipt number
+function Page({ r, density, pageRef, onCollection }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement>; onCollection?: (id: number) => void }) {
   const f = (px: number) => `${Math.round(px * density * 10) / 10}px`;
   const cellPad = `${f(3)} ${f(5)}`;
   const th: React.CSSProperties = { background: C.head, color: "#fff", fontWeight: 800, fontSize: f(12), padding: cellPad, textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.head}` };
@@ -277,7 +279,8 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
               </tr>
             ))}
             {cols.map((x) => (
-              <tr key={x.id} style={{ background: "#effaf3" }} data-row>
+              // 💵 الضغط على التحصيل بيفتح تفاصيله (في المعاينة) - tapping a collection opens its details (in the preview)
+              <tr key={x.id} style={{ background: "#effaf3", cursor: onCollection && COL.test(x.id) ? "pointer" : undefined }} data-row onClick={() => COL.test(x.id) && onCollection?.(Number(x.id.slice(4)))}>
                 <td style={{ ...tdStart, fontWeight: 800 }}>
                   {!/⚠️ دفعة/.test(x.customer) && <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span>} {x.check && <span style={{ color: C.red }}>⚠️ </span>}
                   {toEnglishDigits(x.customer)}
@@ -424,6 +427,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   const exportAfter = useRef<"png" | "pdf" | "print" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
   const [density, setDensity] = useState(0);
   const canMoney = useCanMoney();
+  const [collection, setCollection] = useState<number | null>(null); // 💵 تفاصيل تحصيل من التقرير - a collection's details
   const [fixing, setFixing] = useState<string | null>(null); // 🧷 الفاتورة الملغية اللي سابت الدفعة - the gone invoice that left the payment
   const [fit, setFit] = useState(0.5);
   const [pageH, setPageH] = useState(H);
@@ -483,10 +487,10 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   }, []);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !fixing && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !fixing && collection === null && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose, fixing]);
+  }, [onClose, fixing, collection]);
 
   // 👁️ صورة / PDF / طباعة: نجيب التقرير من جديد الأول، وبعد ما يترسم ويتظبط نفتح المعاينة (التنزيل من جواها)
   // Image / PDF / print: fetch the report again first, then once drawn and fitted open the preview (download from inside)
@@ -561,6 +565,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
               </button>}
             </div>
           ))}
+      {collection !== null && <CollectionSheet id={collection} onClose={() => setCollection(null)} />}
       {fixing && (
         <div onClick={(e) => e.stopPropagation()}>
           <DeleteDialog invoice={fixing} onlyGone onClose={() => setFixing(null)} onDone={() => setNonce((x) => x + 1)} />
@@ -579,7 +584,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
         ) : (
           <div style={{ width: W * fit, height: pageH * fit, margin: "0 auto" }} dir="ltr">
             <div style={{ width: W, transform: `scale(${fit})`, transformOrigin: "top left", boxShadow: "0 4px 30px rgba(0,0,0,.5)" }}>
-              <Page r={report} density={DENSITIES[density]} pageRef={page} />
+              <Page r={report} density={DENSITIES[density]} pageRef={page} onCollection={setCollection} />
             </div>
           </div>
         )}

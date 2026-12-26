@@ -575,6 +575,7 @@ export interface RepDay {
   customers: number;
   invoices: RepInvoice[];
   collections?: { amount: number; count: number }; // 💵 تحصيلات اليوم (من غير بيع) - the day's collections (no sale)
+  collectionRows?: import("./rep-types").RepCollectionRow[]; // نفسهم واحد واحد (اليوم المفتوح) - the same, one by one (the expanded day)
   expenses?: { amount: number; count: number }; // 💸 صرف اليوم - the day's expenses
 }
 
