@@ -17,6 +17,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
 import CollectionsPanel from "./CollectionsPanel";
 import CollectionSheet from "./CollectionSheet";
+import CustomerStatement, { StatementButton } from "./CustomerStatement";
 import { RestoreButton } from "./CollectionDialogs";
 import { PickBox, PickedBar, togglePick, type Picked } from "./CollectionPick";
 import DateMoveDialog, { type MoveItem } from "./DateMoveDialog";
@@ -117,7 +118,9 @@ function DebtCell({ value, className }: { value: number; className: string }) {
 // The debt tab: this month / before this month / total on top, then customers (biggest first); clicking a customer
 // shows their unpaid invoices. Split by invoice date over the same open invoices (calculation unchanged):
 // before = customer total - this month, so the sum always equals the card number
-function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emptyText?: string }) {
+// 📄 كشف حساب عميل: الكارت عنده الاسم بس، فالعميل بيتعرف من فاتورة ليه - the card only has names: the customer comes from one of his invoices
+type StatementOf = { invoice: string; name: string };
+function DebtTab({ debt, month, emptyText, onStatement }: { debt: RepDebt; month: string; emptyText?: string; onStatement: (s: StatementOf) => void }) {
   const transferLeft = useTransferLeft();
   const [openCustomer, setOpenCustomer] = useState<string | null>(null);
   const th = "px-3 py-2 text-center font-semibold text-gray-400 whitespace-nowrap border-b border-cardBorder";
@@ -135,7 +138,7 @@ function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emp
   const boxLabel = "text-gray-400 font-semibold text-[15px] leading-[1.7]";
   const foot = "px-3 text-center border-t-2 border-cardBorder font-extrabold";
   return (
-    <div className="h-full min-h-0 flex flex-col">
+    <div className="h-full min-h-0 flex flex-col max-[639px]:h-auto">
       {/* الشهر ده / قبل الشهر ده / الإجمالي / عدد العملاء - this month / before / total / customers */}
       <div className="shrink-0 flex flex-wrap items-stretch gap-3 px-5 py-3 border-b border-cardBorder">
         <div className={box}>
@@ -199,6 +202,7 @@ function DebtTab({ debt, month, emptyText }: { debt: RepDebt; month: string; emp
                           {open ? <ChevronDown size={18} className="text-brandOrange" /> : <ChevronLeft size={18} className="text-gray-500" />}
                           {toEnglishDigits(customer.customer)}
                         </span>
+                        {customer.invoices[0] && <StatementButton small onClick={() => onStatement({ invoice: customer.invoices[0].id, name: customer.customer })} />}
                       </td>
                       <td className="px-3 text-center border-b border-cardBorder/60">
                         <DebtCell value={thisMonth} className={`font-bold ${thisMonth < 0 ? "text-statusGreen" : "text-brandOrange"}`} />
@@ -364,6 +368,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [collection, setCollection] = useState<RepCollectionRow | null>(null);
   const [pickedCols, setPickedCols] = useState<Picked>({ day: "", ids: [] });
   const [moving, setMoving] = useState<MoveItem[] | null>(null);
+  const [statement, setStatement] = useState<StatementOf | null>(null);
   const pick = useCallback((next: string) => {
     setView(next);
     setOpenDay(null);
@@ -411,7 +416,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const [invoice, setInvoice] = useState<RepInvoice | null>(restore?.invoice ?? null);
   const invoiceOpen = useRef(false);
   // 💵 لوحة التحصيلات مفتوحة = زي الفاتورة: Esc / الدقيقة بيقفلوها هي بس - the collections sheet open = like an invoice
-  invoiceOpen.current = invoice !== null || collectionsOpen || reportDay !== null || collection !== null || moving !== null;
+  invoiceOpen.current = invoice !== null || collectionsOpen || reportDay !== null || collection !== null || moving !== null || statement !== null;
   const openInvoice = useCallback((inv: RepInvoice) => setInvoice(inv), []);
   // 🖨️ إعادة طباعة فاتورة المندوب (نفس فاتورة التطبيق، "نسخة") - reprint the rep's receipt (same as the app, "نسخة")
   const [copy, setCopy] = useState<RepReceipt | null>(null);
@@ -434,6 +439,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   // لو فاتورة مفتوحة: Esc / الدقيقة بيقفلوا الفاتورة بس - with an invoice open, Esc / idle close only the invoice
   useIdleClose(() => {
     if (document.querySelector("[data-date-move]")) return false; // 📅 بيتنقل دلوقتي - a date move is open
+    if (statement) return false; // 📄 كشف حساب مفتوح: بيقفل نفسه بـ Esc - an open statement handles its own Esc
     if (invoiceOpen.current) {
       setInvoice(null);
       setCollection(null);
@@ -524,6 +530,15 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
     }
   };
   const filterLabel = picked ?? query.trim();
+  // العميل اللي البحث وقف عليه (واحد بس) - the one customer the search settled on
+  const statementOf = ((): StatementOf | null => {
+    if (!filtering) return null;
+    const hits = new Map<string, string>();
+    for (const d of filtered?.days ?? []) for (const i of d.invoices) hits.set(i.customer, i.id);
+    for (const c of shownDebt?.list ?? []) if (c.invoices[0]) hits.set(c.customer, c.invoices[0].id);
+    const [only] = Array.from(hits);
+    return hits.size === 1 && only ? { name: only[0], invoice: only[1] } : null;
+  })();
 
   const arrow = "p-1 rounded-lg border border-cardBorder bg-background/70 text-gray-300 hover:text-white disabled:opacity-30 disabled:hover:text-gray-300";
   const th = "px-2 py-2 text-center font-semibold text-gray-400 whitespace-nowrap";
@@ -535,6 +550,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
       role="dialog"
       aria-modal="true"
     >
+      {statement && <CustomerStatement who={{ invoice: statement.invoice }} name={statement.name} onClose={() => setStatement(null)} />}
       <div
         className="w-full h-full max-w-[1880px] bg-card border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -649,6 +665,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                     <X size={16} />
                   </button>
                 </span>
+                {statementOf && <StatementButton onClick={() => setStatement(statementOf)} />}
                 <p className="text-lg text-gray-400">
                   الإجمالي <Num value={filtered?.total.packets ?? 0} className="text-[28px] font-extrabold text-white" /> باكت
                 </p>
@@ -728,11 +745,11 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
         </div>
 
         {/* الجدول (بيعمل scroll جوه اللوحة) - the table (scrolls inside the panel) */}
-        <div className={`flex-1 min-h-0 ${tab === "debt" ? "overflow-hidden" : "overflow-auto"}`}>
+        <div className={`flex-1 min-h-0 ${tab === "debt" ? "overflow-hidden max-[639px]:overflow-auto" : "overflow-auto"}`}>
           {tab === "debt" ? (
             // المديونية دايماً لحد النهارده مهما كان الشهر المختار - debt is always as of today, whatever month is picked
             shownDebt ? (
-              <div className="h-full min-h-0 flex flex-col">
+              <div className="h-full min-h-0 flex flex-col max-[639px]:h-auto">
                 <div className="shrink-0 flex items-center gap-3 px-5 pt-2">
                   <p className="text-[15px] text-sky-400">المديونية الحالية — مش مرتبطة بالشهر</p>
                   <span className="flex-1" />
@@ -747,6 +764,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                   <DebtTab
                     debt={shownDebt}
                     month={currentMonth}
+                    onStatement={setStatement}
                     emptyText={filtering ? `مفيش مديونية على "${toEnglishDigits(filterLabel)}"` : undefined}
                   />
                 </div>

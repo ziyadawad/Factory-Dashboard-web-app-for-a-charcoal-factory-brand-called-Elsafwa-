@@ -32,7 +32,7 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
 
 // حساب العملاء الافتراضي للشركة (بيوزر الداشبورد) - the company's default receivable account (as the dashboard user)
 let receivable: string | null = null;
-async function receivableAccount(): Promise<string> {
+export async function receivableAccount(): Promise<string> {
   if (receivable) return receivable;
   const rows = await list<{ default_receivable_account: string | null }>({ doctype: "Company", filters: [["name", "=", app.company]], fields: ["default_receivable_account"] });
   const found = rows[0]?.default_receivable_account;

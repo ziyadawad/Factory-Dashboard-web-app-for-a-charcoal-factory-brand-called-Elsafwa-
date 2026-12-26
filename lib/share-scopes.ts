@@ -65,6 +65,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
       "/api/sales/order-requests",
       "/api/customers",
       "/api/customers/details",
+      "/api/customers/statement", // 📄 كشف حساب (قراية بس) - account statement (read only)
       "/api/customers/search",
       "/api/customers/basket",
       "/api/customers/export",

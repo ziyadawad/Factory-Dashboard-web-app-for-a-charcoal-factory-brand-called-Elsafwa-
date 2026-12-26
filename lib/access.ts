@@ -107,6 +107,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     apis: [
       "/api/customers",
       "/api/customers/details",
+      "/api/customers/statement", // 📄 كشف حساب (قراية بس) - account statement (read only)
       "/api/customers/search",
       "/api/customers/basket",
       "/api/customers/export",

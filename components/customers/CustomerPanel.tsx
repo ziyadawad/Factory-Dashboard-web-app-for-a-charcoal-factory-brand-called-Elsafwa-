@@ -13,6 +13,7 @@ import { formatNumber, formatTime12 } from "@/lib/format";
 import type { CustomerDetails, CustomerNote, CustomerRow, CustomersRep } from "@/lib/customer-types";
 import { monthName } from "../SalesCommon";
 import { fetcher, fmtDate, mapUrl, Money, N, recency, RepChip, waNumber } from "./common";
+import CustomerStatement, { StatementButton } from "../CustomerStatement";
 import CustomerEditForm, { valuesOf, type EditValues } from "./CustomerEditForm";
 import type { MoveApi } from "./RouteTools";
 
@@ -177,15 +178,16 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
   onClose: () => void;
 }) {
   const { data, error } = useSWR<CustomerDetails>(`/api/customers/details?id=${encodeURIComponent(row.id)}`, fetcher, { revalidateOnFocus: false });
+  const [statement, setStatement] = useState(false); // 📄 كشف حساب - the account statement
   const [editing, setEditing] = useState(startEditing && !!edit);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const initial = edit ? valuesOf(row, edit.routeKey) : null;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !statement && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, statement]);
   const rc = recency(row.daysSince, inactiveDays);
   const wa = row.mobile ? waNumber(row.mobile) : null;
   const map = mapUrl(row);
@@ -196,6 +198,7 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
 
   return (
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label={row.name}>
+      {statement && <CustomerStatement who={{ id: row.id }} name={row.name} onClose={() => setStatement(false)} />}
       <div
         className="relative w-[min(1200px,97vw)] h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -208,7 +211,8 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
           {row.repFromOverride && <span className="text-gray-500 text-[12px]">(مثبت بالإيد)</span>}
           <span className={`text-[13px] font-bold border rounded-full px-2 ${rc.cls}`}>آخر شرا {rc.text}</span>
           {row.isNew && <span className="text-[13px] font-bold text-sky-300 border border-sky-400/40 bg-sky-400/10 rounded-full px-2">✨ جديد</span>}
-          <div className="ms-auto flex items-center gap-2">
+          <div className="ms-auto flex items-center gap-2 max-[639px]:flex-wrap">
+            <StatementButton onClick={() => setStatement(true)} />
             {edit && !editing && (
               <button type="button" onClick={() => setEditing(true)} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold text-[14px]">
                 ✏️ تعديل البيانات
