@@ -691,6 +691,18 @@ export const dashboardConfig = {
     // شاشة الأوبريتر (زرار "📱 شاشة الأوبريتر" في صفحة الإنتاج بيفتح QR ليها) - the operator screen (QR from the production page)
     operatorUrl: "https://elsafwadashboard.vercel.app/operator",
   },
+  // 🆕 عميل جديد من تطبيق المناديب: لازم لوكيشن GPS + تأكيد الأدمن، وعمولة على أول فاتورة بيع ليه (تقرير بس، من غير قيود).
+  // users = بيشوفوا الجرس والصفحة والتقرير؛ التأكيد / الرفض للأدمن (users.admin) بس
+  // New customers from the reps' app: a GPS location + the admin's approval are required, and a commission on his first sale
+  // invoice (a report only, no entries). users = who sees the bell, the page and the report; only the admin decides
+  newCustomers: {
+    users: ["ziyad", "hamada", "ashraf"] as string[],
+    commissionFrom: "2027-01-01", // اللي اتسجل قبل كده مش «عميل جديد» للعمولة - created earlier = no commission
+    perPacket: 20, // ج.م للباكت في أول فاتورة (المرتجع مخصوم) - EGP per packet of the first invoice (returns deducted)
+    maxAccuracyM: 100, // دقة أسوأ من كده = مرفوض - a worse accuracy is refused
+    nearMeters: 30, // عميل متسجل أقرب من كده = تحذير - a registered customer closer than this = a warning
+    maxAgeMinutes: 30, // اللوكيشن بيتاخد وقت التسجيل - the point must be recent
+  },
 
   // ============================================================
   // واتساب (الصفحة 7) - جروبات الواتساب قراية بس (مفيش إرسال خالص)

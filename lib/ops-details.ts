@@ -150,6 +150,11 @@ export function detailsOf(row: OpRow): string[] {
       push([r.action === "approve" ? "✅ موافقة" : r.action === "reject" ? "❌ رفض" : str(r.action), num(r.id) !== null ? `طلب #${num(r.id)}` : "", str(r.note) && `📝 ${str(r.note)}`].filter(Boolean).join(" · "));
       break;
     }
+    case "customer_location": {
+      const g = (r.gps && typeof r.gps === "object" ? r.gps : {}) as Record<string, unknown>;
+      push([str(r.id) && `👤 ${str(r.id)}`, num(g.lat) !== null && num(g.lng) !== null ? `📍 ${num(g.lat)}, ${num(g.lng)}` : "", num(g.accuracy) !== null ? `دقة ${num(g.accuracy)} م` : ""].filter(Boolean).join(" · "));
+      break;
+    }
     case "rep_customer": {
       push([str(r.name) && `👤 ${str(r.name)}`, str(r.type), str(r.area), str(r.address), str(r.phone)].filter(Boolean).join(" · "));
       break;

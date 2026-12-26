@@ -2,6 +2,7 @@
 // مشتركة لكل اللي فاتحين الداشبورد. من غير imports بـ @/ عشان تتجرب لوحدها
 // The customers basket and the "reviewed" flag per route: in our Postgres (DATABASE_URL, the WhatsApp database),
 // not in ERPNext. Shared by every viewer. No "@/" imports so it can be tested alone
+import { NEW_CUSTOMERS_TABLE } from "./new-customers-types";
 import { neon } from "./neon-db";
 import type { BasketState } from "./customer-basket";
 
@@ -252,6 +253,8 @@ export function makeStore(query: Query) {
     // ✏️ العميل اتغير كوده (rename_doc): كل حاجة عندنا بتنتقل للكود الجديد - the customer's ID changed: everything moves to the new ID
     async renamed(from: string, to: string) {
       if (!from || !to || from === to) return;
+      // 🆕 طلب «عميل جديد» كمان (الجدول ممكن يكون لسه متعملش) - his new-customer request too (the table may not exist yet)
+      await q(`UPDATE ${NEW_CUSTOMERS_TABLE} SET customer_id = $2, name = $2 WHERE customer_id = $1`, [from, to]).catch(() => {});
       for (const t of ["customer_sheet_links", "customer_sheet_records", "customer_sheet_items", "customer_review_log", "customer_rep_removed"])
         await q(`UPDATE ${t} SET customer_id = $2 WHERE customer_id = $1`, [from, to]);
       for (const t of ["customer_drafts", "customer_basket_state", "customer_rep_pins", "customer_basket", "customer_reviewed", "customer_dup_row"])

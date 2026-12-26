@@ -5,6 +5,7 @@
 // and the browser all use it. Passwords live only in DASHBOARD_USERS (JSON {"username":"password"}); the cookie holds the
 // username + expiry + an HMAC (SESSION_SECRET) over the password too, so changing a password logs that user out
 import { dashboardConfig } from "@/config/dashboard.config";
+import { seesNewCustomers } from "./new-customers-types";
 
 // ===== الشاشات - the screens =====
 export type ScreenId = "main" | "treasury" | "wallets" | "debtors" | "charity" | "suppliers" | "production" | "stock" | "sales" | "customers" | "month" | "whatsapp";
@@ -272,6 +273,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === DATE_MOVE_API) return canMoveDates(viewer) || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
   if (path === READY_REPORTS_API) return canReadyReports(viewer);
+  if (path === "/api/customers/new") return seesNewCustomers(viewer); // 🆕 العملاء الجدد (القرار للأدمن: في الـ route) - new customers (deciding: checked in the route)
   if (path === WALLET_CONFIRM_API && method.toUpperCase() === "POST") return canConfirmWallets(viewer);
   if (viewer.all) return true;
   if (COMMON_APIS.some((api) => matches(api, path))) return true;

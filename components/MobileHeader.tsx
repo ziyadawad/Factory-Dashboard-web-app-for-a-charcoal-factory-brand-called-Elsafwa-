@@ -10,10 +10,11 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut, Maximize2, Minimize2, ShieldCheck, UserRound } from "lucide-react";
 import RefreshButton from "./RefreshButton";
+import NewCustomerBell from "./NewCustomerBell";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import { DATE_LOCALE } from "@/lib/format";
 
-export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive }: { title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
+export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive, onNewCustomers }: { onNewCustomers?: () => void; title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
   const [date, setDate] = useState("");
   const [canFull, setCanFull] = useState(false);
   const [isFull, setIsFull] = useState(false);
@@ -48,6 +49,7 @@ export default function MobileHeader({ title, isConnected, actions, onAudit, aud
           </p>
         </div>
         <RefreshButton className="m-icon-btn" />
+        <NewCustomerBell onOpen={onNewCustomers} className="grid h-11 w-11 place-items-center" />
         {canFull && (
           <button type="button" onClick={toggleFull} className="m-icon-btn grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background" aria-label={isFull ? "خروج من ملء الشاشة" : "ملء الشاشة"}>
             {isFull ? <Minimize2 className="h-5 w-5 text-gray-300" /> : <Maximize2 className="h-5 w-5 text-gray-300" />}

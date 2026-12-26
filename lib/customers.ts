@@ -14,6 +14,7 @@ import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, MonthSales, Totals } from "./customer-types";
 import { aliasText } from "./rep-alias";
 import { noCache } from "./no-cache";
+import { locationOfDetails } from "./customer-location";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
@@ -358,7 +359,7 @@ function buildModel(raw: Raw, month: string): Model {
       area,
       areaKey,
       address: addressText(a?.address_line1, a?.address_line2),
-      gps: gpsOf(a?.address_line2, a?.address_line1),
+      gps: gpsOf(locationOfDetails(c.customer_details), a?.address_line2, a?.address_line1), // اللي التطبيق كتبه على العميل الأول - the app's line on the customer first
       // العنوان الحقيقي في ERPNext - the real ERPNext address
       addr: a ? { id: a.name, line1: (a.address_line1 ?? "").trim(), line2: (a.address_line2 ?? "").trim(), city: (a.city ?? "").trim(), state: (a.state ?? "").trim(), phone: (a.phone ?? "").trim() } : null,
       territory: c.territory?.trim() || null,

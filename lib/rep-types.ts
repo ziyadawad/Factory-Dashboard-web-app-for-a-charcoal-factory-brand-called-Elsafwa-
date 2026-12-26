@@ -34,7 +34,8 @@ export interface RepNewCustomer {
   area: string; // المنطقة / المدينة
   address: string; // العنوان بالتفصيل
   type: string; // "جملة" / "قطاعي" (Customer Group)
-  gps: { lat: number; lng: number; accuracy: number | null } | null;
+  // 📍 إجباري، من GPS الموبايل بس. ageMs = عمر النقطة وقت الحفظ - required, from the phone GPS only; ageMs = the fix's age when saving
+  gps: { lat: number; lng: number; accuracy: number; ageMs: number };
 }
 
 export interface RepInfo {
@@ -348,6 +349,8 @@ export interface RepCustomerList {
   loadedAt: string;
 }
 export interface RepCustomerSheet {
+  gps: { lat: number; lng: number } | null; // لوكيشنه المتسجل - his saved location
+  newStatus: { status: "pending" | "approved" | "rejected"; reason: string } | null; // 🆕 لو اتسجل من التطبيق - when created from the app
   id: string;
   balance: number;
   months: { month: string; packets: number; amount: number }[]; // الشهر ده الأول + آخر 3 - this month first + the last 3

@@ -30,6 +30,8 @@ import { useMobileBack } from "@/lib/useMobileBack";
 import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type MonthSales, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
+import NewCustomersView from "./NewCustomersView";
+import { usePendingNewCustomers } from "../NewCustomerBell";
 import GlobalSearch from "./GlobalSearch";
 import MonthPicker from "./MonthPicker";
 import RepAvatar from "../RepAvatar";
@@ -436,7 +438,8 @@ function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<st
 // Navigation inside the page (the URL is updated so a refresh returns to the same place):
 //   (لا حاجة) = الخطوط · ?route=karim = صفحة خط · ?route=karim&view=areas|insights · ?view=all|areas|quality|insights|misfits
 //   &area=<key> &status=<status> &customer=<id>
-type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket";
+type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "newcustomers";
+// newcustomers = 🆕 العملاء الجدد من التطبيق (مستني / تمام / مرفوض + العمولة) - new customers from the app (approval + commission)
 // review = مراجعة وتصحيح، basket = السلة، print = تقرير الخط للطباعة - review, basket, print
 type RouteView = "areas" | "insights" | "review" | "basket" | "print";
 // seg = جملة / قطاعي جوه صفحة الخط (null = الكل) - wholesale / retail inside a route page (null = both)
@@ -449,7 +452,7 @@ type Nav = {
   list: ListKpi | null; // صفحة الخط: قايمة عملاء كارت مؤشر - a route page: a KPI card's customer list
 };
 const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null, list: null };
-const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket"]);
+const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "newcustomers"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
 const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
 
@@ -1167,6 +1170,7 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   review: "🛠️ مراجعة وتصحيح — كل الخطوط",
   basket: "🛠️ المراجعة — كل الخطوط",
   distributors: "🚛 الموزعين",
+  newcustomers: "🆕 العملاء الجدد",
 };
 
 // هيكل خفيف مكان الصفحة لحد ما بيانات العملاء توصل أول مرة (بعد كده بتيجي من الكاش على طول)
@@ -1224,6 +1228,7 @@ export default function CustomersPage() {
     return () => clearTimeout(t);
   }, [data, selectedMonth]);
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
+  const newCustomers = usePendingNewCustomers();
   const basketIdsRef = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("top");
@@ -2140,6 +2145,12 @@ export default function CustomersPage() {
           <h1 className="text-[24px] font-extrabold text-white flex items-center gap-2">
             <Users className="text-brandOrange" size={24} /> العملاء
           </h1>
+          {newCustomers.allowed && (
+            <button type="button" onClick={() => go({ view: "newcustomers" })} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-brandOrange/50 bg-card px-3 py-1 text-[14px] font-extrabold text-brandOrange hover:bg-brandOrange/10 max-[1023px]:min-h-[44px]">
+              🆕 العملاء الجدد
+              {newCustomers.pending > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{newCustomers.pending}</span>}
+            </button>
+          )}
           <p className="text-gray-500 text-[14px] max-[1023px]:basis-full">اختار خط عشان تشوف عملاؤه</p>
           {!mobile && (
             <span className="ms-auto">
@@ -2820,6 +2831,7 @@ export default function CustomersPage() {
         {view === "all" && <KpiRow rows={all} inactiveDays={inactiveDays} status={nav.status} onStatus={(s) => go({ view: "all", area: nav.area, status: s }, { replace: true })} split />}
         <div className="flex-1 min-h-0">
           {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} moves={moveApi} />}
+          {view === "newcustomers" && <NewCustomersView onOpen={openCustomer} known={rawById} />}
           {view === "distributors" && <DistributorsView rows={distributors} products={data.products} inactiveDays={inactiveDays} onOpen={openCustomer} />}
           {view === "review" && (
             <ReviewView
@@ -2891,6 +2903,7 @@ export default function CustomersPage() {
 
       {/* نفس هيدر الداشبورد (اللوجو والساعة وملء الشاشة و F) - the dashboard header */}
       <Header
+        onNewCustomers={() => go({ view: "newcustomers" })}
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
         besidePill={data ? <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} /> : undefined}

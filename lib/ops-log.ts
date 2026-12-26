@@ -214,6 +214,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return "edit_request";
     case "/api/rep/collection":
       return "collection";
+    case "/api/rep/location":
+      return "customer_location";
     case "/api/rep/loads":
       return "van_load";
     case "/api/rep/transfers":

@@ -51,6 +51,8 @@ export const OP_LABELS: Record<string, string> = {
   customer_note: "📝 ملاحظة عميل",
   customer_link: "🔗 ربط عميل",
   rep_customer: "👥 عميل جديد (المندوب)",
+  new_customer_decision: "🆕 تأكيد / رفض عميل جديد",
+  customer_location: "📍 تحديث لوكيشن عميل (المندوب)",
   customer_edit: "✏️ تعديل بيانات عميل (المندوب)",
   customer_hide: "➖ شال عميل من قايمته",
   customer_unhide: "↶ رجّع عميل لقايمته",

@@ -250,7 +250,7 @@ const CATEGORY: Record<string, TlCategory> = {
   tasweya_open: "vouchers", tasweya_move: "vouchers", tasweya_return: "vouchers", treasury_cleanup: "vouchers",
   van_load: "stock", van_load_decision: "stock", transfer_submit: "other",
   operator_exit: "production", kiln_status: "production", scale: "production", batch_edit: "production",
-  customer: "customers", customer_note: "customers", customer_link: "customers", rep_customer: "customers", customer_edit: "customers", customer_hide: "customers", customer_unhide: "customers", customer_export: "customers", customer_delete: "customers", debt_ok: "customers",
+  customer: "customers", customer_note: "customers", customer_link: "customers", rep_customer: "customers", new_customer_decision: "customers", customer_location: "customers", customer_edit: "customers", customer_hide: "customers", customer_unhide: "customers", customer_export: "customers", customer_delete: "customers", debt_ok: "customers",
 };
 const catOf = (r: OpRow): TlCategory => CATEGORY[r.action] ?? categoryOf(r) ?? "other";
 // المبلغ بيدخل في الإجمالي: العملية اللي بتعمل الفلوس نفسها - the amount counts: the action that made the money itself

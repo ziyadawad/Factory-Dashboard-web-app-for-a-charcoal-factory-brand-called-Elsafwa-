@@ -1,20 +1,19 @@
 "use client";
 
 // شاشة "عميل جديد": الاسم، الموبايل (اختياري، مصري)، المنطقة (خانة بحث واحدة: مناطق خطه الأول وبعدين الكل)، العنوان بالتفصيل،
-// "حدد موقعي" (GPS اختياري بمعاينة خريطة صغيرة)، ونوع العميل (🏪 جملة / 🛒 قطاعي). نفس الاسم أو الموبايل = "العميل ده موجود" ونختاره
+// «📍 ارفع لوكيشن العميل» (GPS إجباري بمعاينة خريطة صغيرة)، ونوع العميل (🏪 جملة / 🛒 قطاعي). نفس الاسم أو الموبايل = "العميل ده موجود" ونختاره
 // The "عميل جديد" screen: name, mobile (optional, Egyptian), area (one searchable field: his route's areas, then all),
-// detailed address, "حدد موقعي" (optional GPS with a small map preview) and the customer type. Same name or mobile =
+// detailed address, the required GPS location (with a small map preview) and the customer type. Same name or mobile =
 // "العميل ده موجود" with that customer to pick
 import { useState } from "react";
-import { Check, Loader2, LocateFixed, MapPin, Phone, Store, Tag, User, X } from "lucide-react";
+import { Check, Loader2, MapPin, Phone, Store, Tag, User, X } from "lucide-react";
 import { RepCustomer, RepNewCustomer, RepOptions } from "@/lib/rep-types";
 import { repFetch, RepFetchError } from "./api";
+import GpsPin, { pinBody, type Pin } from "./GpsPin";
 import AreaCombobox from "../customers/AreaCombobox";
 
 const EG_MOBILE = /^01[0125]\d{8}$/;
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\D/g, "");
-
-type Gps = NonNullable<RepNewCustomer["gps"]>;
 
 function Field({ icon, label, hint, children }: { icon: React.ReactNode; label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -50,43 +49,22 @@ export default function NewCustomer({
   const [area, setArea] = useState("");
   const [address, setAddress] = useState("");
   const [type, setType] = useState<"جملة" | "قطاعي">("قطاعي");
-  const [gps, setGps] = useState<Gps | null>(null);
-  const [locating, setLocating] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gps, setGps] = useState<Pin | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existing, setExisting] = useState<RepCustomer | null>(null);
 
   const digits = latin(phone);
   const phoneBad = digits.length > 0 && !EG_MOBILE.test(digits);
-  const ready = name.trim().length >= 2 && !phoneBad && area.trim().length > 0 && address.trim().length > 0 && !busy;
-
-  const locate = () => {
-    if (!navigator.geolocation) {
-      setGpsError("الموبايل ده مش بيدعم تحديد الموقع");
-      return;
-    }
-    setLocating(true);
-    setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (p) => {
-        setGps({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Number.isFinite(p.coords.accuracy) ? Math.round(p.coords.accuracy) : null });
-        setLocating(false);
-      },
-      (e) => {
-        setGpsError(e.code === e.PERMISSION_DENIED ? "اسمح للتطبيق بالموقع من إعدادات Chrome" : "مش قادر يحدد الموقع — اطلع مكان مفتوح وجرب تاني");
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 30_000 }
-    );
-  };
+  const ready = name.trim().length >= 2 && !phoneBad && area.trim().length > 0 && address.trim().length > 0 && gps !== null && !busy;
 
   const save = async () => {
+    if (!gps) return;
     setBusy(true);
     setError(null);
     setExisting(null);
     try {
-      const body: RepNewCustomer = { name, phone: digits, area, address, type, gps };
+      const body: RepNewCustomer = { name, phone: digits, area, address, type, gps: pinBody(gps) };
       const r = await repFetch<{ customer: RepCustomer; warning: string | null }>("/api/rep/customer", { json: body });
       options.customers.unshift(r.customer);
       onCreated(r.customer, r.warning);
@@ -99,10 +77,6 @@ export default function NewCustomer({
     }
   };
 
-  const d = 0.004;
-  const map = gps
-    ? `https://www.openstreetmap.org/export/embed.html?bbox=${gps.lng - d},${gps.lat - d},${gps.lng + d},${gps.lat + d}&layer=mapnik&marker=${gps.lat},${gps.lng}`
-    : null;
   const chip = (on: boolean) =>
     `h-11 rounded-full border px-4 text-[15px] font-bold whitespace-nowrap ${on ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`;
 
@@ -165,30 +139,12 @@ export default function NewCustomer({
           <Field icon={<Store size={18} />} label="العنوان بالتفصيل" hint="(مطلوب)">
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="الشارع / علامة مميزة" className={input} />
           </Field>
-          {/* حدد موقعي (اختياري) - pin my location (optional) */}
+          {/* 📍 لوكيشن العميل (إجباري) - the customer's location (required) */}
           <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={locate}
-              disabled={locating}
-              className={`flex h-14 items-center justify-center gap-2 rounded-2xl border text-[17px] font-extrabold ${gps ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-dashed border-brandBlue/60 bg-brandBlue/10 text-sky-300"}`}
-            >
-              {locating ? <Loader2 size={20} className="animate-spin" /> : <LocateFixed size={20} />}
-              {locating ? "بيحدد الموقع…" : gps ? "✓ الموقع اتحدد — حدد تاني" : "🗺️ حدد موقعي"}
-              <span className="text-[13px] font-semibold opacity-70">(اختياري)</span>
-            </button>
-            {gpsError && <span className="text-[14px] font-bold text-statusRed">{gpsError}</span>}
-            {gps && map && (
-              <div className="overflow-hidden rounded-2xl border border-cardBorder">
-                <iframe title="الموقع" src={map} className="pointer-events-none block h-40 w-full" loading="lazy" />
-                <p dir="ltr" className="flex justify-between bg-background/80 px-3 py-1.5 font-numbers text-[12px] text-gray-400">
-                  <span>
-                    {gps.lat.toFixed(5)}, {gps.lng.toFixed(5)}
-                  </span>
-                  {gps.accuracy !== null && <span>± {gps.accuracy} m</span>}
-                </p>
-              </div>
-            )}
+            <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-200">
+              <MapPin size={18} className="text-brandOrange" /> لوكيشن العميل <span className="text-[13px] font-semibold text-gray-400">(مطلوب — وانت عند المحل)</span>
+            </span>
+            <GpsPin value={gps} onChange={setGps} />
           </div>
         </section>
 
@@ -225,6 +181,7 @@ export default function NewCustomer({
         )}
         {error && <p className="rounded-2xl border border-statusRed/50 bg-statusRed/10 px-4 py-3 text-[16px] font-bold text-statusRed">⚠ {error}</p>}
 
+        {!gps && !busy && <p className="text-center text-[15px] font-bold text-statusAmber">📍 مش هينفع تسجّل العميل من غير اللوكيشن</p>}
         <button
           type="button"
           disabled={!ready}

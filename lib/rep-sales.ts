@@ -19,6 +19,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
+import { locationLine, statusLine } from "./customer-location";
 import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
 import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
@@ -265,7 +266,7 @@ async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepC
 }
 // تغيير في عملاء المندوب: قايمة الخط وكاش الأصناف/العملاء بتاعه بيتمسحوا - a change to the rep's customers: his route
 // list and his options cache are dropped
-const forgetRoute = (rep: RepConfig) => {
+export const forgetRoute = (rep: RepConfig) => {
   routeMemo.delete(rep.id);
   forgetOptions(rep);
 };
@@ -485,11 +486,14 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   const detail = clean(raw.address, 140);
   // جملة / قطاعي (بيقبل "🏪 جملة" كمان) - wholesale / retail (accepts "🏪 جملة" too)
   const seg: (typeof SEGMENTS)[number] = typeof raw.type === "string" && raw.type.includes("جملة") ? "جملة" : "قطاعي";
-  const gps = raw.gps && Number.isFinite(raw.gps.lat) && Number.isFinite(raw.gps.lng) && Math.abs(raw.gps.lat) <= 90 && Math.abs(raw.gps.lng) <= 180 ? raw.gps : null;
   if (name.length < 2) throw new RepError("اكتب اسم العميل / المحل");
   if (phone && !EG_MOBILE.test(phone)) throw new RepError("رقم الموبايل لازم يبقى 11 رقم ويبدأ بـ 010 / 011 / 012 / 015");
   if (!area) throw new RepError("اكتب المنطقة / المدينة");
   if (!detail) throw new RepError("اكتب العنوان بالتفصيل (الشارع / علامة مميزة)");
+  // 📍 من غير لوكيشن GPS دقيق مفيش تسجيل - no accurate GPS point = not saved
+  const { gpsOrThrow, nearCustomers } = await import("./rep-location");
+  const { confirmNewCustomer, dropReservation, reserveNewCustomer } = await import("./new-customers");
+  const gps = gpsOrThrow(raw.gps);
 
   // موجود؟ نفس الاسم + (نفس المنطقة أو نفس الموبايل) = نفس العميل (نفس قاعدة "أسماء متكررة")؛ نفس الاسم في منطقة تانية
   // وبموبايل تاني = محل تاني. Exists? Same name + (same area or same mobile) = the same customer (the duplicates rule)
@@ -521,13 +525,31 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   const doc: Record<string, unknown> = {
     customer_name: name,
     customer_type: "Individual",
-    customer_details: [`نوع العميل: ${seg}`, `من تطبيق المناديب — ${rep.name} (${rep.van})`].join("\n"),
+    customer_details: [`نوع العميل: ${seg}`, `من تطبيق المناديب — ${rep.name} (${rep.van})`, locationLine(gps, rep.name), statusLine("pending")].join("\n"),
   };
   if (phone) doc.mobile_no = phone;
   if (group) doc.customer_group = group;
   if (territory) doc.territory = territory;
   const auth = salesErpAuth();
-  const { data } = await erpPostAs<{ data: { name: string; customer_name: string } }>(auth, "/api/resource/Customer", doc);
+  // 🆕 طلب التأكيد بيتحجز الأول: لو قاعدة البيانات واقعة مفيش عميل بيتعمل من غير ما الإدارة تعرف - the approval request is
+  // reserved first: with the database down, no customer is created behind the office's back
+  const near = await nearCustomers(gps);
+  const ticket = await reserveNewCustomer({ name, phone: phone || null, area, address: detail, type: seg, repId: rep.id, repName: rep.name, gps, near }).catch((e) => {
+    console.error("[rep] new-customer request failed:", e instanceof Error ? e.message : e);
+    throw new RepError("تسجيل العميل مش متاح دلوقتي — جرّب تاني بعد دقيقة", 503);
+  });
+  let data: { name: string; customer_name: string };
+  try {
+    ({ data } = await erpPostAs<{ data: { name: string; customer_name: string } }>(auth, "/api/resource/Customer", doc));
+  } catch (error) {
+    // ERPNext رد ورفض = الحجز بيتشال؛ مش بيرد = ممكن يكون اتعمل، فبيتراجع بعدين - refused = drop it; no answer = he may exist, checked later
+    if (!erpDown(error)) await dropReservation(ticket).catch(() => {});
+    throw error;
+  }
+  await confirmNewCustomer(ticket, data.name).catch(async (e) => {
+    console.error("[rep] new-customer link failed:", e instanceof Error ? e.message : e);
+    await confirmNewCustomer(ticket, data.name).catch(() => {});
+  });
 
   // العنوان (لو فشل العميل بيفضل، والمندوب بيعرف) - the address (if it fails the customer stays and the rep is told)
   let warning: string | null = territoryWarning;
@@ -536,7 +558,7 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
       address_title: name,
       address_type: "Billing",
       address_line1: detail,
-      address_line2: gps ? `GPS: https://maps.google.com/?q=${gps.lat.toFixed(6)},${gps.lng.toFixed(6)}` : undefined,
+      address_line2: `GPS: https://maps.google.com/?q=${gps.lat.toFixed(6)},${gps.lng.toFixed(6)}`,
       city: area,
       country: app.country,
       phone: phone || undefined,

@@ -6,6 +6,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { customerDetails, customerRows } from "./customers";
 import { erpToday } from "./erp";
+import { newCustomerOf } from "./new-customers";
 import type { RepConfig } from "./rep-auth";
 import { customerBalance, RepError, routeBalances, routeCustomers } from "./rep-sales";
 import type { RepCustomerInfo, RepCustomerList, RepCustomerSheet } from "./rep-types";
@@ -46,7 +47,7 @@ export async function repCustomerList(rep: RepConfig): Promise<RepCustomerList> 
 export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepCustomerSheet> {
   const route = await routeCustomers(rep);
   if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
-  const [details, balance, { rows }] = await Promise.all([customerDetails(id), customerBalance(id).catch(() => null), customerRows()]);
+  const [details, balance, { rows }, fresh] = await Promise.all([customerDetails(id), customerBalance(id).catch(() => null), customerRows(), newCustomerOf(id).catch(() => null)]);
   const r = rows.find((x) => x.id === id);
   const months = (details?.months ?? []).slice(-4).reverse(); // الشهر ده + آخر 3 - this month + the last 3
   const pay = details?.payments?.find((p) => p.kind === "in") ?? null;
@@ -64,6 +65,8 @@ export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepC
       isReturn: i.isReturn,
     })),
     lastCollection: pay ? { date: pay.date, amount: pay.amount, mode: pay.mode } : details?.payments === null ? undefined : null,
+    gps: r?.gps ?? (fresh ? { lat: fresh.gps.lat, lng: fresh.gps.lng } : null),
+    newStatus: fresh ? { status: fresh.status, reason: fresh.reason } : null,
     created: r?.created ?? null,
     firstDate: r?.firstDate ?? null,
   };

@@ -11,6 +11,8 @@ import { MessageCircle, Pencil, Phone, Search, Trash2, UserPlus, X } from "lucid
 import type { RepCustomer, RepCustomerInfo, RepCustomerList, RepCustomerSheet, RepOptions } from "@/lib/rep-types";
 import { money, rememberEdit, repFetch } from "./api";
 import NewCustomer from "./NewCustomer";
+import GpsPin, { pinBody, type Pin } from "./GpsPin";
+import { STATUS_TEXT, type NearCustomer } from "@/lib/new-customers-types";
 import { waNumber } from "../customers/common";
 
 // شرايح صفحة العملاء (نفس الأسماء والقواعد: kpiDefs في CustomersPage) - the customers page's categories (same names and rules)
@@ -145,7 +147,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           setCustomers((l) => [c, ...l.filter((x) => x.id !== c.id)]);
           setCreating(false);
           setQ("");
-          onToast(warning ? `✓ اتسجل «${c.name}» — ${warning}` : `✓ اتسجل «${c.name}» على خطك`, warning ? "err" : "ok");
+          onToast(warning ? `✓ اتسجل «${c.name}» — ${warning}` : `✓ «${c.name}» اتسجل على خطك — ⏳ مستني تأكيد الإدارة`, warning ? "err" : "ok");
         }}
         onBack={() => setCreating(false)}
         onClose={() => setCreating(false)}
@@ -342,6 +344,8 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           onClose={() => setOpen(null)}
           onInvoice={onInvoice ? () => (setOpen(null), onInvoice(open)) : undefined}
           onCollect={onCollect ? () => (setOpen(null), onCollect(open)) : undefined}
+          canLocate={!options.rep.factory}
+          onToast={onToast}
         />
       )}
 
@@ -369,13 +373,36 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
 
 // 👤 لوحة العميل (قراية بس): الموبايل والعنوان، الرصيد، باكت الشهر وآخر 3 شهور، آخر الفواتير، آخر تحصيل، و«فاتورة جديدة» / «تحصيل»
 // The customer sheet (read only): phone and address, balance, packets this month and the last 3, last invoices, last collection
-function CustomerSheet({ customer: c, hasDetails, onClose, onInvoice, onCollect }: {
+function CustomerSheet({ customer: c, hasDetails, onClose, onInvoice, onCollect, canLocate, onToast }: {
   customer: RepCustomerInfo;
   hasDetails: boolean;
   onClose: () => void;
   onInvoice?: () => void;
   onCollect?: () => void;
+  canLocate: boolean;
+  onToast: (text: string, tone: "ok" | "err") => void;
 }) {
+  // 📍 تحديث لوكيشن عميل موجود (اختياري، نفس قواعد العميل الجديد) - updating an existing customer's location (optional, same rules)
+  const [locating, setLocating] = useState(false);
+  const [pin, setPin] = useState<Pin | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [locError, setLocError] = useState<string | null>(null);
+  const saveLocation = async () => {
+    if (!pin || saving) return;
+    setSaving(true);
+    setLocError(null);
+    try {
+      const r = await repFetch<{ gps: { lat: number; lng: number }; near: NearCustomer[] }>("/api/rep/location", { json: { id: c.id, gps: pinBody(pin) }, timeoutMs: 30_000 });
+      setSheet((s) => (s ? { ...s, gps: r.gps } : s));
+      setLocating(false);
+      setPin(null);
+      onToast(`✓ لوكيشن «${c.name}» اتحدّث`, "ok");
+    } catch (e) {
+      setLocError(e instanceof Error ? e.message : "حصلت مشكلة");
+    } finally {
+      setSaving(false);
+    }
+  };
   const [sheet, setSheet] = useState<RepCustomerSheet | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -419,6 +446,35 @@ function CustomerSheet({ customer: c, hasDetails, onClose, onInvoice, onCollect 
             <div className={box}>
               <p className="text-[15px] text-gray-200">📍 {c.address ?? c.area}</p>
               <p className="text-[13px] text-gray-400">{[c.area && `المنطقة: ${c.area}`, c.governorate && `المحافظة: ${c.governorate}`].filter(Boolean).join(" · ")}</p>
+            </div>
+          )}
+          {sheet?.newStatus && (
+            <p className={`${box} text-[15px] font-extrabold ${sheet.newStatus.status === "approved" ? "text-statusGreen" : sheet.newStatus.status === "rejected" ? "text-statusRed" : "text-statusAmber"}`}>
+              {STATUS_TEXT[sheet.newStatus.status]}
+              {sheet.newStatus.status === "rejected" && sheet.newStatus.reason && <span className="block text-[13px] font-semibold text-gray-300">السبب: {sheet.newStatus.reason}</span>}
+            </p>
+          )}
+          {sheet && canLocate && (
+            <div className="flex flex-col gap-2">
+              {!locating ? (
+                <button type="button" onClick={() => setLocating(true)} className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-brandBlue/50 bg-brandBlue/10 px-3 text-[16px] font-extrabold text-sky-300">
+                  📍 حدّث اللوكيشن
+                  <span className="text-[13px] font-semibold text-gray-400">{sheet.gps ? "(متسجل ✓)" : "(مش متسجل)"}</span>
+                </button>
+              ) : (
+                <>
+                  <GpsPin value={pin} onChange={setPin} customerId={c.id} label="📍 خد اللوكيشن دلوقتي" />
+                  {locError && <p className="text-[14px] font-bold text-statusRed">⚠️ {locError}</p>}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" disabled={!pin || saving} onClick={saveLocation} className="h-12 rounded-xl bg-statusGreen text-[16px] font-extrabold text-black disabled:opacity-45">
+                      {saving ? "بيحفظ…" : "✓ احفظ اللوكيشن"}
+                    </button>
+                    <button type="button" disabled={saving} onClick={() => (setLocating(false), setPin(null), setLocError(null))} className="h-12 rounded-xl border border-cardBorder text-[16px] font-bold text-gray-300">
+                      رجوع
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">
