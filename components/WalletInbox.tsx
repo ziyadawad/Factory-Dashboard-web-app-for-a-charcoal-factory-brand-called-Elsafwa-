@@ -222,7 +222,6 @@ export function RepCashSheet({ repId, repName, onClose }: { repId: string; repNa
   const lines: [string, number | undefined, string][] = [
     ["🧾 من المبيعات", t?.sale, "text-statusGreen"],
     ["💵 من التحصيلات", t?.collection, "text-statusGreen"],
-    ["💸 مصروفات (صرف)", t?.expense, "text-statusRed"],
     ["⬆️ اتورّد للخزنة الرئيسية", t?.settlement, "text-sky-300"],
     ["✏️ تعديلات وتحويلات تانية", other, "text-gray-300"],
   ];

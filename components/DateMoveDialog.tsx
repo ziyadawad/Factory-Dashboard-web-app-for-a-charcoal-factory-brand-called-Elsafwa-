@@ -13,7 +13,7 @@ import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 import { shortDate } from "./DatePick";
 import type { MoveResult } from "@/lib/date-move";
 
-export type MoveTargetInput = { kind: "collection" | "expense"; id: number } | { kind: "invoice"; name: string } | { doctype: string; name: string };
+export type MoveTargetInput = { kind: "collection"; id: number } | { kind: "invoice"; name: string } | { doctype: string; name: string };
 
 type Answer = { result?: MoveResult; error?: string; crossMonth?: boolean };
 async function post(body: Record<string, unknown>): Promise<Answer> {

@@ -1577,7 +1577,7 @@ export const dashboardConfig = {
       // The reps' boxes start from zero on start (Tue 22/12/2026). What was in a box before it, and any later money that is
       // not from an app invoice or a collection (a payment with no invoice, a manual adjustment, pre-system money), moves to
       // "تسوية خزنة - <rep>" (same group as the boxes) with a Journal Entry. A box holds only: app invoice cash + cash
-      // collections − deposits − expenses. From the تسوية screen (users.treasurers only): deposit to the main treasury or
+      // collections − deposits. From the تسوية screen (users.treasurers only): deposit to the main treasury or
       // return to the rep's box
       tasweya: {
         start: "2026-12-22",
@@ -1594,27 +1594,6 @@ export const dashboardConfig = {
       // after the invoice date (0 = today only); the main login edits any invoice. Discount JEs go to this account
       editDays: 3,
       discountAccount: "5244 - خصم مسموح به - AC",
-      // 💸 صرف (مصروفات شغل المندوب): من التطبيق بيتسجل "⏳ مستني التنزيل" بس (صورة، سبب، نوع، تاريخ) — مفيش أي قيد، وخزنة
-      // المندوب بتفضل زي ما هي (التقرير والكارت: صرف X، والنقدي اللي المفروض يسلّمه = الخزنة − X). من شاشة «⬆️ توريد»:
-      // «💸 تنزيل صرف» = قيد يومية جديد معتمد لكل صرف — مدين حساب المصروف حسب النوع / دائن الخزينة الرئيسية (1110)، بتاريخ الصرف.
-      // الحسابات = اللي الشركة بتستخدمها فعلا في مطالبات المصروفات (Expense Claim) لنفس الأنواع:
-      //   محروقات سيارات (1210 مطالبة) ← 5241 محروقات · غسيل سيارات / زيوت / كاوتش / بطارية / فلاتر ← 5242 مصاريف سيارات ·
-      //   مواصلات ← 5228 مواصلات · مصاريف متنوعة ← 5289 مصاريف متنوعة
-      // 💸 Rep work expenses: the app saves a PENDING record only (photo, reason, type, date) — no entry; the rep's box stays
-      // as it is (the report and the card: expenses X, the cash he hands over = box − X). From the deposit sheet: «💸 تنزيل
-      // صرف» = per expense a NEW submitted JE debit the type's expense account / credit the main treasury (1110), on the
-      // expense date. The accounts = the ones the company already books these types to in Expense Claims (see above)
-      expenses: {
-        enabled: true,
-        minReason: 5, // أقل عدد حروف لسبب الصرف - the shortest reason allowed
-        types: [
-          { id: "fuel", label: "⛽ بنزين", account: "5241 - محروقات - AC" },
-          { id: "wash", label: "🚿 غسيل عربية", account: "5242 - مصاريف سيارات - AC" },
-          { id: "repair", label: "🔧 صيانة وتصليح", account: "5242 - مصاريف سيارات - AC" },
-          { id: "parking", label: "🅿️ ركنة ومواصلات", account: "5228 - مواصلات - AC" },
-          { id: "other", label: "📦 أخرى", account: "5289 - مصاريف متنوعة - AC" },
-        ],
-      },
       // أصناف التطبيق = prices.products بأقسامها (prices.sections) — مفيش شكاير - the app items = prices.products by section; no sacks
       // طرق الدفع: كاش = خزنة المندوب، فودافون كاش = محافظ الكاش (wallets.accounts اللي kind "cash")، انستاباي = حسابات
       // البنك (kind "bank"). كل محفظة / حساب بيتربط بالـ Mode of Payment اللي حسابه الافتراضي في الشركة هو نفس الحساب

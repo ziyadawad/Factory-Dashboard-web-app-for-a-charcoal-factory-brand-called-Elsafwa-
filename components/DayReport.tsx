@@ -83,11 +83,10 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
   const small = (text: React.ReactNode) => <div style={{ fontSize: f(10.5), color: C.muted, fontWeight: 700, lineHeight: 1.4 }}>{text}</div>;
   const col = m.collections ?? { total: 0, count: 0, cash: 0, vodafone: 0, instapay: 0, other: 0 };
   const disc = m.discounts ?? { total: 0, invoices: 0, collections: 0 };
-  const exp = m.expenses ?? { total: 0, items: [] };
   const salesCash = m.salesCash ?? 0;
   const cashIn = salesCash + col.cash;
   const debt = m.debt ?? null;
-  // 🧮 نفس ترتيب عناوين شيت الإكسل: العدد · المبلغ · تحصيل نقدي · كل محفظة · آجل · مديونية · خصومات · صرف · (النقدي اللي
+  // 🧮 نفس ترتيب عناوين شيت الإكسل: العدد · المبلغ · تحصيل نقدي · كل محفظة · آجل · مديونية · خصومات · (النقدي اللي
   // المفروض يسلّمه + إجمالي الفلوس اللي دخلت تحت) - the Excel sheet's header order
   const boxes = [
     box("📦 إجمالي العدد", t.packets, t.packets ? C.text : C.muted, small(`${t.invoices} فاتورة`), "باكت"),
@@ -110,26 +109,6 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
       disc.total ? C.amber : C.muted,
       small(disc.total ? [disc.invoices ? `فواتير ${n(disc.invoices)}` : "", disc.collections ? `خصم تسوية ${n(disc.collections)}` : ""].filter(Boolean).join(" · ") + " (للعلم)" : "للعلم")
     ),
-    box(
-      "💸 صرف النهارده",
-      exp.total,
-      exp.total ? C.red : C.muted,
-      exp.items.length ? (
-        <div style={{ fontSize: f(10.5), fontWeight: 700, lineHeight: 1.4 }}>
-          <div style={{ color: C.muted }}>{exp.items.length} مصروف</div>
-          {exp.items.map((e) => (
-            <div key={e.receiptNo} style={{ display: "flex", justifyContent: "space-between", gap: f(6) }}>
-              <span style={{ whiteSpace: "normal" }}>
-                {e.type} <span style={{ color: C.muted }}>— {e.reason}</span>
-              </span>
-              <b>{n(e.amount)}</b>
-            </div>
-          ))}
-        </div>
-      ) : (
-        small("مفيش صرف")
-      )
-    ),
   ];
   // 💼 النقدي اللي المفروض يسلّمه (كبير ومتعلّم) + 💰 إجمالي الفلوس اللي دخلت - the cash he should hold (big) + all money in
   const held = (
@@ -138,7 +117,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
       <div style={{ fontSize: f(34), fontWeight: 900, color: C.amber, lineHeight: 1.2, whiteSpace: "nowrap" }}>
         {n(m.cash)} <span style={{ fontSize: f(14), fontWeight: 700, color: C.muted }}>ج.م</span>
       </div>
-      {small(`${n(salesCash)} نقدي البيع + ${n(col.cash)} تحصيل نقدي${exp.total ? ` − ${n(exp.total)} صرف` : ""}`)}
+      {small(`${n(salesCash)} نقدي البيع + ${n(col.cash)} تحصيل نقدي`)}
     </div>
   );
   const totalIn = m.totalIn ?? 0;

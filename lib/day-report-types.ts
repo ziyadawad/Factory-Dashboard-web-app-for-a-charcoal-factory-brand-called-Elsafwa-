@@ -5,12 +5,11 @@
 
 // 💰 الفلوس - the money
 export interface DayReportMoney {
-  cash: number; // 💵 نقدي معاه = نقدي البيع + نقدي التحصيل − الصرف - cash sales + cash collections − expenses
+  cash: number; // 💵 نقدي معاه = نقدي البيع + نقدي التحصيل - cash sales + cash collections
   vodafone: { total: number; wallets: { label: string; amount: number }[] }; // 📱 كل محفظة بمبلغها - each wallet with its amount
   instapay: number; // 🏦
   credit: number; // 📒 آجل النهارده: الباقي من بيع النهارده بس - the unpaid part of today's sales only
   other: number; // دفعات بحساب مش معروف (نادر) - payments to an unknown account (rare)
-  expenses: { total: number; items: { type: string; reason: string; amount: number; receiptNo: string }[] }; // 💸 صرف بكل سبب - each expense with its reason
   // 🧮 الإجماليات (نفس القواعد: التصحيحات على يوم الفاتورة، الملغي مش داخل) - the totals (same rules)
   salesCash: number; // 🧾 نقدي من بيع النهارده بس - cash from today's sales only
   collections: { total: number; count: number; cash: number; vodafone: number; instapay: number; other: number }; // 💵 تحصيلات (من غير بيع) بكل طريقة - collections per method

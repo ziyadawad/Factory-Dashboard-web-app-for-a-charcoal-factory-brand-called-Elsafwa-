@@ -45,13 +45,12 @@ function debtOf(rows: DayReportRow[]): DayReportMoney["debt"] {
 }
 
 // 🧮 كل الكروت + صف الإجمالي من الصفوف - every card + the total row, from the rows
-export function sumRows(rows: DayReportRow[], expenses: DayReportMoney["expenses"]["items"]): { money: DayReportMoney; totals: DayReport["totals"] } {
+export function sumRows(rows: DayReportRow[]): { money: DayReportMoney; totals: DayReport["totals"] } {
   const sales = rows.filter((r) => r.kind !== "collection");
   const cols = rows.filter((r) => r.kind === "collection");
   const by = (list: DayReportRow[], kind: DayPay["kind"]) => add(list, (r) => paysTotal(r.pays.filter((p) => p.kind === kind)));
   const wallets = new Map<string, number>();
   for (const r of rows) for (const p of r.pays) if (p.kind === "vodafone") wallets.set(p.wallet ?? "—", r2((wallets.get(p.wallet ?? "—") ?? 0) + p.amount));
-  const spent = r2(expenses.reduce((s, e) => s + e.amount, 0));
   const salesCash = by(sales, "cash");
   const col = { cash: by(cols, "cash"), vodafone: by(cols, "vodafone"), instapay: by(cols, "instapay"), other: by(cols, "other") };
   const cashIn = r2(salesCash + col.cash);
@@ -65,12 +64,11 @@ export function sumRows(rows: DayReportRow[], expenses: DayReportMoney["expenses
   const count = cols.filter((r) => r.paid > 0).length;
   return {
     money: {
-      cash: r2(cashIn - spent),
+      cash: cashIn,
       vodafone: { total: vodafone, wallets: Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount) },
       instapay,
       credit,
       other,
-      expenses: { total: spent, items: expenses },
       salesCash,
       collections: { total: collected, count, ...col },
       discounts: { total: r2(invoices + settled), invoices, collections: settled },
@@ -95,7 +93,7 @@ export function sumRows(rows: DayReportRow[], expenses: DayReportMoney["expenses
 // and amount = paid + credit, + the server's check against ERPNext (r.checks). Empty = all match
 export function selfCheck(r: DayReport): DayReportCheck[] {
   const out: DayReportCheck[] = [];
-  const { money: m, totals: t } = sumRows(r.rows, r.money.expenses.items);
+  const { money: m, totals: t } = sumRows(r.rows);
   const eq = (label: string, table: number, card: number) => {
     if (Math.abs(table - card) > 0.009) out.push({ label, table: r2(table), other: r2(card), diff: r2(table - card), against: "card" });
   };
@@ -110,7 +108,6 @@ export function selfCheck(r: DayReport): DayReportCheck[] {
   eq("📒 آجل", m.credit, c.credit);
   if (m.debt && c.debt) eq("👥 مديونية", m.debt.total, c.debt.total);
   eq("🏷️ خصومات", m.discounts.total, c.discounts.total);
-  eq("💸 صرف", m.expenses.total, c.expenses.total);
   eq("💼 النقدي اللي المفروض يسلّمه", m.cash, c.cash);
   eq("💰 إجمالي الفلوس اللي دخلت", m.totalIn, c.totalIn);
   // صف الإجمالي: عمود المدفوع = كل الفلوس اللي دخلت - the total row: the paid column = all the money in

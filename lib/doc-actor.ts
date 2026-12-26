@@ -1,9 +1,9 @@
 // 👤 «سجّلها» لأي مستند ERPNext: يوزر الداشبورد = «Dashboard · aya»، يوزر المناديب = «Sales App · المندوب»، الأوبريتر =
 // «Operator · …»، وأي يوزر ERPNext تاني = اسمه الكامل. اليوزر من: ختم الملاحظة «[aya]» (من دلوقتي) ← سجلاتنا في Neon (تأكيد
-// المحافظ / التوريد / الصرف) ← أول عملية ناجحة في سجل العمليات فيها المستند ← ملاحظات قديمة («— aya» / «(ziyad)») ← «؟».
+// المحافظ / التوريد) ← أول عملية ناجحة في سجل العمليات فيها المستند ← ملاحظات قديمة («— aya» / «(ziyad)») ← «؟».
 // قراية بس. "Recorded by" for any ERPNext document: the dashboard user = «Dashboard · aya», the reps' user = «Sales App ·
 // <rep>», the operator = «Operator · …», any other ERPNext user = their full name. The username comes from: the remark
-// stamp «[aya]» (from now on) ← our Neon records (wallet confirmations / deposits / expenses) ← the first successful operation
+// stamp «[aya]» (from now on) ← our Neon records (wallet confirmations / deposits) ← the first successful operation
 // in the operations log naming the document ← old remark endings («— aya» / «(ziyad)») ← «؟». Read only
 import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
@@ -39,16 +39,15 @@ async function fromOurLogs(names: string[]): Promise<Map<string, Who>> {
       return []; // جدول مش موجود لسه - a table not created yet
     }
   };
-  const [wallet, settle, expense, ops] = await Promise.all([
+  const [wallet, settle, ops] = await Promise.all([
     q(`SELECT transfer_pe AS name, confirmed_by AS who FROM wallet_confirmations WHERE transfer_pe = ANY($1::text[])`),
     q(`SELECT pe AS name, COALESCE(NULLIF(created_by, ''), decided_by) AS who FROM rep_treasury_settlements WHERE pe = ANY($1::text[])`),
-    q(`SELECT je AS name, down_by AS who FROM rep_expenses WHERE je = ANY($1::text[]) AND down_by IS NOT NULL`),
     q(`SELECT DISTINCT ON (d->>'name') d->>'name' AS name, actor AS who, actor_kind AS kind
          FROM ops_log, jsonb_array_elements(docs) d
         WHERE at >= '2026-12-20' AND d->>'name' = ANY($1::text[]) AND status = 'ok' AND method <> 'GET'
         ORDER BY d->>'name', at ASC`),
   ]);
-  for (const rows of [wallet, settle, expense]) for (const r of rows) if (r.name && r.who && !out.has(String(r.name))) out.set(String(r.name), { user: String(r.who), kind: "user" });
+  for (const rows of [wallet, settle]) for (const r of rows) if (r.name && r.who && !out.has(String(r.name))) out.set(String(r.name), { user: String(r.who), kind: "user" });
   for (const r of ops) if (r.name && r.who && !out.has(String(r.name))) out.set(String(r.name), { user: String(r.who), kind: String(r.kind ?? "user") });
   return out;
 }

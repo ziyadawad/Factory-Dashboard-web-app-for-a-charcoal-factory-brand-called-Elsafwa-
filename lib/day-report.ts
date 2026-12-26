@@ -249,8 +249,6 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const ids = day ? day.invoices.map((i) => i.id) : [];
 
   const PER = "`tabPayment Entry Reference`";
-  // 💸 صرف المندوب في اليوم (بعد فحص ERPNext) - the rep's expenses that day (after the ERPNext check)
-  const expensesP = factory ? Promise.resolve([]) : import("./rep-expenses").then((x) => x.expensesOfDay(rep.id, date)).catch(() => null);
   const editRows = await editsOfInvoices(ids).catch(() => {
     late.push("سجل تعديلات الفواتير");
     return new Map<string, EditRow[]>();
@@ -675,20 +673,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     }
   }
 
-  // 💸 صرف: بيتشال من النقدي اللي معاه - expenses come off the cash he holds
-  const exps = await expensesP;
-  if (exps === null) missing("سجل الصرف");
-  const spent: DayReport["money"]["expenses"]["items"] = [];
-  for (const e of (exps ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    // 📅 المتأخر على يومه هنا، ومعاه وقت التسجيل الحقيقي - a backdated one shows on its day, with the real entry time
-    const at = new Date(e.createdAt);
-    const late = e.late ? ` · 📅 متأخر (اتسجل ${new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(at)})` : "";
-    spent.push({ type: e.typeLabel, reason: `${e.reason}${late}`, amount: e.amount, receiptNo: e.receiptNo });
-  }
   // 🧮 الكروت وصف الإجمالي من نفس الصفوف اللي بتتعرض (مكان واحد: lib/day-report-math) - the cards and the total row, from the very
   // rows shown (one place: lib/day-report-math)
   const rows = [...orderedSales, ...collections];
-  const { money: m, totals } = sumRows(rows, spent);
+  const { money: m, totals } = sumRows(rows);
   return {
     rep: {
       id: rep.id,

@@ -1186,29 +1186,27 @@ export async function repDetails(warehouseOrName: string, month?: string | null,
       }),
     ]);
     const base = detailsFrom(rep, rows, selected, today, debts?.get(rep.warehouse) ?? null, names, months, edits, toolReturns);
-    // 💵 / 💸 كل يوم فيه حركة (تحصيل أو صرف من غير بيع كمان) - every day with any activity (collections / expenses without a sale too)
+    // 💵 كل يوم فيه تحصيل (من غير بيع كمان) - every day with a collection (without a sale too)
     const details = factory ? base : await withActivity(base, rep.id, `${selected}-01`, to);
     return factory ? { ...details, factorySplit: split } : details;
   };
   return opts.fresh ? load() : detailCache(`${rep.warehouse}|${selected}|${today}`, load);
 }
 
-// 💵 التحصيلات و💸 الصرف يوم بيوم (Neon، بعد فحص ERPNext) على أيام الجدول، واليوم اللي فيه تحصيل / صرف بس بيبقى صف لوحده
-// (باكت ومبيعات صفر). الفشل = الجدول زي ما هو من غيرهم
-// Collections and expenses per day (Neon, after the ERPNext check) on the table's days; a day with only collections /
-// expenses gets its own row (zero packets and sales). A failure = the table as it was, without them
+// 💵 التحصيلات يوم بيوم (Neon، بعد فحص ERPNext) على أيام الجدول، واليوم اللي فيه تحصيل بس بيبقى صف لوحده (باكت ومبيعات
+// صفر). الفشل = الجدول زي ما هو من غيرهم. Collections per day (Neon, after the ERPNext check) on the table's days; a day
+// with only collections gets its own row (zero packets and sales). A failure = the table as it was, without them
 type DayActivity = { amount: number; count: number };
 async function withActivity(d: RepDetails, repId: string, from: string, to: string): Promise<RepDetails> {
   try {
-    const [{ listLiveCollections, collectionRow, peUrlOf }, { expensesBetween }] = await Promise.all([import("./rep-sales"), import("./rep-expenses")]);
-    const [cols, exps] = await Promise.all([listLiveCollections(repId, from, to), expensesBetween(repId, from, to)]);
+    const { listLiveCollections, collectionRow, peUrlOf } = await import("./rep-sales");
+    const cols = await listLiveCollections(repId, from, to);
     const add = (m: Map<string, DayActivity>, day: string, amount: number) => {
       if (amount <= 0) return;
       const x = m.get(day) ?? { amount: 0, count: 0 };
       m.set(day, { amount: money(x.amount + amount), count: x.count + 1 });
     };
     const colBy = new Map<string, DayActivity>();
-    const expBy = new Map<string, DayActivity>();
     const rowsBy = new Map<string, ReturnType<typeof collectionRow>[]>();
     const peUrl = peUrlOf();
     for (const c of cols ?? []) {
@@ -1216,23 +1214,20 @@ async function withActivity(d: RepDetails, repId: string, from: string, to: stri
       add(colBy, row.date, row.amount);
       if (row.amount > 0 || row.gone) rowsBy.set(row.date, [...(rowsBy.get(row.date) ?? []), row]);
     }
-    for (const e of exps) add(expBy, e.date, e.amount);
     const width = d.total.columns.length;
     const days = new Map(d.days.map((day) => [day.date, { ...day }]));
-    for (const date of Array.from(new Set([...Array.from(rowsBy.keys()), ...Array.from(expBy.keys())]))) {
+    for (const date of Array.from(rowsBy.keys())) {
       if (date < from || date > to) continue;
       if (!days.has(date)) days.set(date, { date, columns: new Array<number>(width).fill(0), packets: 0, amount: 0, customers: 0, invoices: [] });
     }
     const list = Array.from(days.values()).sort((a, b) => b.date.localeCompare(a.date));
     for (const day of list) {
       const c = colBy.get(day.date);
-      const e = expBy.get(day.date);
       if (c) day.collections = c;
       if (rowsBy.has(day.date)) day.collectionRows = (rowsBy.get(day.date) ?? []).sort((a, b) => a.time.localeCompare(b.time));
-      if (e) day.expenses = e;
     }
     const sum = (m: Map<string, DayActivity>) => ({ amount: money(Array.from(m.values()).reduce((s, x) => s + x.amount, 0)), count: Array.from(m.values()).reduce((s, x) => s + x.count, 0) });
-    return { ...d, days: list, total: { ...d.total, collections: sum(colBy), expenses: sum(expBy) } };
+    return { ...d, days: list, total: { ...d.total, collections: sum(colBy) } };
   } catch (error) {
     console.error("[sales] day activity failed:", error instanceof Error ? error.message : error);
     return d;

@@ -30,7 +30,7 @@ export interface CashDay {
   remaining: number;
   done: boolean; // ✅ اتورّد - fully transferred
   transfers: CashDayTransfer[];
-  // 🧮 حركات تانية على الخزنة في اليوم ده مش نقدي يوم (قيود تسوية / يدوي / صرف) — مبتتحسبش - other box moves that are not day cash
+  // 🧮 حركات تانية على الخزنة في اليوم ده مش نقدي يوم (قيود تسوية / يدوي) — مبتتحسبش - other box moves that are not day cash
   other: number;
   // 🛡️ «تحصيل نقدي» في تقرير اليوم (لايف) — لو مختلف عن نقدي اليوم: اليوم مقفول للتوريد - the daily report's cash (live); different = blocked
   report: number | null;
@@ -65,8 +65,8 @@ export interface RepCashDays {
 }
 
 // 💵 نقدي اليوم = نقدي البيع + التحصيل النقدي بس (وتصحيحاتهم على يوم الفاتورة) — زي «تحصيل نقدي» في تقرير اليوم بالظبط. قيود
-// التسوية، النقل الافتتاحي، الصرف وأي قيد يدوي عمرهم ما بيتحسبوا نقدي يوم. The day's cash = sales cash + cash collections only
-// (and their corrections on the invoice day) — exactly the report's «تحصيل نقدي». تسوية JEs, opening moves, expenses and any
+// التسوية، النقل الافتتاحي وأي قيد يدوي عمرهم ما بيتحسبوا نقدي يوم. The day's cash = sales cash + cash collections only
+// (and their corrections on the invoice day) — exactly the report's «تحصيل نقدي». تسوية JEs, opening moves and any
 // manual entry never count as day cash
 const DAY_CASH_KINDS = new Set(["sale", "collection", "change", "edit", "fix"]);
 

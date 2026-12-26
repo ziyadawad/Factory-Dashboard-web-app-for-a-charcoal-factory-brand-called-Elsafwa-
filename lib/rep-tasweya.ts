@@ -11,7 +11,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { erpBalanceOn, erpDocUrl, erpPost, erpTasweyaJournal, erpToday } from "./erp";
 import { repById, isFactory, RepConfig } from "./rep-auth";
 import { RepError } from "./rep-sales";
-import { accountBalances, expenseRemark, postTransfer, treasuryAccounts } from "./rep-treasury";
+import { accountBalances, postTransfer, treasuryAccounts } from "./rep-treasury";
 
 const app = dashboardConfig.sales.repApp;
 type TasweyaConfig = { start: string; parent: string; accounts: Record<string, string> };
@@ -61,7 +61,7 @@ export function foldMap(rows: { voucher_type: string; voucher_no: string; debit:
 // ===== القواعد: إيه اللي يفضل في الخزنة - the rules: what stays in a box =====
 export type Gl = { voucher_type: string; voucher_no: string; debit: number; credit: number; posting_date: string; creation: string; remarks: string | null; owner: string };
 export type Verdict =
-  | { stay: true; kind: "sale" | "collection" | "withdrawal" | "expense" | "correction" | "tasweya" }
+  | { stay: true; kind: "sale" | "collection" | "withdrawal" | "correction" | "tasweya" }
   | { stay: false; move: number; why: string }; // move = اللي يتنقل (بإشارة الخزنة: + دخل، − خرج) - signed like the box
 // بيرجع لكل سطر في الخزنة (من start) الحكم، ومعاه بيانات الدفعات - a verdict for each box row (from start) plus the payment data
 export async function classify(rows: Gl[], mainAccount: string | null): Promise<Map<string, Verdict>> {
@@ -110,13 +110,12 @@ export async function classify(rows: Gl[], mainAccount: string | null): Promise<
         else out.set(g.voucher_no, { stay: false, move: net, why: net > 0 ? "تحويل داخل الخزنة مش من فاتورة" : "تحويل من الخزنة مش توريد" });
         continue;
       }
-      out.set(g.voucher_no, { stay: false, move: net, why: "دفع من الخزنة مش صرف" });
+      out.set(g.voucher_no, { stay: false, move: net, why: "دفع من الخزنة" });
       continue;
     }
     if (g.voucher_type === "Journal Entry") {
       const key = keyOf.get(g.voucher_no) ?? "";
       if (/^tsw-/.test(key) || tasweyaNote(g.remarks)) out.set(g.voucher_no, { stay: true, kind: "tasweya" });
-      else if (/^exp-/.test(key) || expenseRemark(g.remarks)) out.set(g.voucher_no, { stay: true, kind: "expense" });
       else if (/^edit-/.test(key) || /تعديل فاتورة/.test(g.remarks ?? "")) out.set(g.voucher_no, { stay: true, kind: "correction" });
       else out.set(g.voucher_no, { stay: false, move: net, why: "قيد يدوي" });
       continue;

@@ -14,7 +14,6 @@ import { X } from "lucide-react";
 import { DateButton } from "./DatePick";
 import type { LedgerEntry, LedgerKind, LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { ActivityEvent } from "@/lib/types";
-import type { RepReceipt } from "@/lib/rep-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { downloadPdf, downloadPng, printNode } from "./DayReport";
 import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
@@ -39,7 +38,6 @@ export const KIND_LABEL: Record<LedgerKind, string> = {
   settlement: "⬆️ سحب الإدارة",
   change: "✏️ تغيير طريقة دفع",
   edit: "✏️ تعديل فاتورة",
-  expense: "💸 صرف",
   in: "⬅️ داخل",
   out: "➡️ خارج",
 };
@@ -52,33 +50,31 @@ export const RANGES: [LedgerRange, string][] = [
 ];
 
 // ===== التصنيف والفلاتر - categories and filters =====
-// in = كل اللي مش سحب ولا صرف (بيع / تحصيل / تصحيحات / حركات تانية) عشان الافتتاحي + الصافي = النهائي بالظبط
-// in = everything but drawn / spent (sales / collections / corrections / other moves) so opening + net = final exactly
-type Cat = "in" | "draw" | "expense";
-const catOf = (e: LedgerEntry): Cat => (e.kind === "settlement" ? "draw" : e.kind === "expense" ? "expense" : "in");
-type TypeFilter = "all" | "in" | "sale" | "collection" | "draw" | "expense" | "other";
+// in = كل اللي مش سحب (بيع / تحصيل / تصحيحات / حركات تانية) عشان الافتتاحي + الصافي = النهائي بالظبط
+// in = everything but drawn (sales / collections / corrections / other moves) so opening + net = final exactly
+type Cat = "in" | "draw";
+const catOf = (e: LedgerEntry): Cat => (e.kind === "settlement" ? "draw" : "in");
+type TypeFilter = "all" | "in" | "sale" | "collection" | "draw" | "other";
 const TYPE_CHIPS: [TypeFilter, string][] = [
   ["all", "الكل"],
   ["sale", "🧾 مبيعات"],
   ["collection", "💵 تحصيل"],
   ["draw", "⬆️ سحب الإدارة"],
-  ["expense", "💸 صرف"],
   ["other", "↔️ تاني"],
 ];
 const typeOf = (e: LedgerEntry): Exclude<TypeFilter, "all" | "in"> =>
-  e.kind === "sale" ? "sale" : e.kind === "collection" ? "collection" : e.kind === "settlement" ? "draw" : e.kind === "expense" ? "expense" : "other";
-const TYPE_LABEL: Record<TypeFilter, string> = { all: "الكل", in: "⬇️ دخول", sale: "🧾 مبيعات", collection: "💵 تحصيل", draw: "⬆️ سحب الإدارة", expense: "💸 صرف", other: "↔️ تاني" };
+  e.kind === "sale" ? "sale" : e.kind === "collection" ? "collection" : e.kind === "settlement" ? "draw" : "other";
+const TYPE_LABEL: Record<TypeFilter, string> = { all: "الكل", in: "⬇️ دخول", sale: "🧾 مبيعات", collection: "💵 تحصيل", draw: "⬆️ سحب الإدارة", other: "↔️ تاني" };
 const sum = (list: LedgerEntry[]) => Math.round(list.reduce((s, e) => s + e.amount, 0) * 100) / 100;
 const dm = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 const when = (e: LedgerEntry) => `${dm(e.date)} ${e.time ? formatTime12(e.time, true) : ""}`;
 // سحب الإدارة: مين عمله بدل "الخزينة الرئيسية" - a drawing: who did it instead of "the main treasury"
-// 📅 السطر ده ينفع يتنقل ليوم تاني؟ (بيع / تحصيل / صرف، وتصحيح الفاتورة ليوم فاتورته؛ مش توريد) - can this row move to another day?
+// 📅 السطر ده ينفع يتنقل ليوم تاني؟ (بيع / تحصيل، وتصحيح الفاتورة ليوم فاتورته؛ مش توريد) - can this row move to another day?
 const moveTargetOf = (e: LedgerEntry): MoveTargetInput | null => {
   if (e.correction) {
     const doc = e.docs.find((x) => x.name === e.pe && (x.doctype === "Payment Entry" || x.doctype === "Journal Entry"));
     return doc ? { doctype: doc.doctype, name: doc.name } : null;
   }
-  if (e.kind === "expense") return e.open && "expense" in e.open ? { kind: "expense", id: e.open.expense } : null;
   if (e.kind !== "sale" && e.kind !== "collection") return null;
   const doc = e.docs.find((x) => x.name === e.pe) ?? e.docs[0];
   return doc && (doc.doctype === "Payment Entry" || doc.doctype === "Sales Invoice") ? { doctype: doc.doctype, name: doc.name } : null;
@@ -102,9 +98,8 @@ function boxesOf(l: RepLedger) {
   const inn = sum(all.filter((e) => catOf(e) === "in"));
   const corr = sum(all.filter((e) => catOf(e) === "in" && (e.correction || typeOf(e) === "other")));
   const draw = sum(all.filter((e) => catOf(e) === "draw"));
-  const exp = sum(all.filter((e) => catOf(e) === "expense"));
-  const net = Math.round((inn + draw + exp) * 100) / 100;
-  return { opening: l.opening, inn, corr, draw, exp, net, final: Math.round((l.opening + net) * 100) / 100 };
+  const net = Math.round((inn + draw) * 100) / 100;
+  return { opening: l.opening, inn, corr, draw, net, final: Math.round((l.opening + net) * 100) / 100 };
 }
 const periodText = (l: RepLedger, custom: boolean) => `${custom ? "" : `${RANGES.find(([r]) => r === l.range)?.[1] ?? ""} · `}${dmy(l.from)}${l.to !== l.from ? ` ← ${dmy(l.to)}` : ""}`;
 
@@ -120,12 +115,11 @@ function LedgerPage({ l, v, custom, pageRef }: { l: RepLedger; v: View; custom: 
         <div style={{ color: C.muted }}>{toEnglishDigits(l.account)}</div>
         <div style={{ marginInlineStart: "auto", color: C.muted }}>{periodText(l, custom)}</div>
       </div>
-      <div data-row style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, marginTop: 12 }}>
+      <div data-row style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6, marginTop: 12 }}>
         {[
           ["🏁 الافتتاحي", n(b.opening), C.text],
           ["⬇️ دخول", n(b.inn), C.green],
           ["⬆️ سحب الإدارة", n(b.draw), C.red],
-          ["💸 صرف المندوب", n(b.exp), C.red],
           ["🟰 صافي الفترة", signed(b.net), b.net >= 0 ? C.green : C.red],
           ["💼 النهائي", n(b.final), C.head],
         ].map(([label, value, color]) => (
@@ -151,8 +145,7 @@ function LedgerPage({ l, v, custom, pageRef }: { l: RepLedger; v: View; custom: 
             <thead>
               <tr>
                 <th colSpan={6} style={{ textAlign: "start", background: "#fff4ea", padding: "5px 8px", borderBottom: `2px solid ${C.head}`, fontSize: 13 }}>
-                  {dayName(d.date)} — أول اليوم <b>{n(d.opening)}</b> · دخول <span style={{ color: C.green }}>{n(c("in"))}</span> · سحب <span style={{ color: C.red }}>{n(c("draw"))}</span> · صرف{" "}
-                  <span style={{ color: C.red }}>{n(c("expense"))}</span> · آخر اليوم <b style={{ color: C.head }}>{n(d.closing)}</b>
+                  {dayName(d.date)} — أول اليوم <b>{n(d.opening)}</b> · دخول <span style={{ color: C.green }}>{n(c("in"))}</span> · سحب <span style={{ color: C.red }}>{n(c("draw"))}</span> · آخر اليوم <b style={{ color: C.head }}>{n(d.closing)}</b>
                 </th>
               </tr>
             </thead>
@@ -182,61 +175,6 @@ function LedgerPage({ l, v, custom, pageRef }: { l: RepLedger; v: View; custom: 
       })}
       <div data-row style={{ marginTop: 14, color: C.muted, fontSize: 10.5 }}>
         من ERPNext (GL) — اتعمل {new Date(l.generatedAt).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo" })}
-      </div>
-    </div>
-  );
-}
-
-// ===== 💸 تفاصيل صرف (الإيصال + الصورة) - an expense's details (the receipt + the photo) =====
-function ExpenseDetail({ id, onClose }: { id: number; onClose: () => void }) {
-  const [r, setR] = useState<RepReceipt | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [photo, setPhoto] = useState(true);
-  useEffect(() => {
-    fetch(`/api/sales/expenses?receipt=${id}`, { cache: "no-store" })
-      .then(async (res) => {
-        const j = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-        setR(j.receipt as RepReceipt);
-      })
-      .catch((e) => setErr(e instanceof Error ? e.message : "مش متاح"));
-  }, [id]);
-  return (
-    <div className="fixed inset-0 below-hdr z-[90] flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="تفاصيل الصرف">
-      <div className="w-full max-w-[520px] max-h-full overflow-auto rounded-2xl border border-cardBorder bg-card p-4 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2">
-          <h3 className="flex-1 text-[19px] font-extrabold text-white">
-            💸 {r?.expenseType ?? "صرف"}{" "}
-            <span dir="ltr" className="font-numbers text-[14px] text-gray-400">
-              {r?.name}
-            </span>
-          </h3>
-          <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-xl border border-cardBorder p-1.5 text-gray-300 hover:text-white">
-            <X size={20} />
-          </button>
-        </div>
-        {!r ? (
-          <p className="text-gray-400">{err ?? "جاري التحميل…"}</p>
-        ) : (
-          <>
-            <p className="font-numbers text-[26px] font-extrabold text-statusAmber">{n(r.total)} ج.م</p>
-            <p className="text-gray-200">📝 {toEnglishDigits(r.note ?? "")}</p>
-            <p className="text-[14px] text-gray-400">
-              📅 تاريخ الصرف: <b className="font-numbers text-gray-200">{r.expenseDate ? dm(r.expenseDate) : "—"}</b>
-              {r.late ? <span className="text-statusAmber"> · متأخر</span> : null} — وقت التسجيل:{" "}
-              <b className="font-numbers text-gray-200">{r.enteredAt ? `${dm(r.enteredAt)} ${r.enteredAt.slice(11, 16)}` : `${r.date} ${r.time}`}</b>
-            </p>
-            <p className="text-[14px] text-gray-400">
-              الخزنة: <span className="font-numbers">{r.previousBalance === null ? "—" : n(r.previousBalance)}</span> ← <span className="font-numbers">{r.newBalance === null ? "—" : n(r.newBalance)}</span>
-            </p>
-            {photo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={`/api/sales/expenses/photo?id=${id}`} alt="صورة البون" onError={() => setPhoto(false)} className="max-h-[50vh] w-full rounded-xl bg-black/30 object-contain" />
-            ) : (
-              <p className="text-[13px] text-gray-500">مفيش صورة بون</p>
-            )}
-          </>
-        )}
       </div>
     </div>
   );
@@ -275,7 +213,6 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
   const [from, setFrom] = useState(cairoToday());
   const [to, setTo] = useState(cairoToday());
   const [doc, setDoc] = useState<{ doctype: string; name: string; title: string } | null>(null);
-  const [expense, setExpense] = useState<number | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -323,8 +260,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
   };
   const openRow = (e: LedgerEntry) => {
     if (!e.open) return;
-    if ("expense" in e.open) setExpense(e.open.expense);
-    else setDoc({ ...e.open, title: `${e.correction ? "✏️ تصحيح" : TYPE_LABEL[typeOf(e)]} — ${toEnglishDigits(partyOf(e))}` });
+    setDoc({ ...e.open, title: `${e.correction ? "✏️ تصحيح" : TYPE_LABEL[typeOf(e)]} — ${toEnglishDigits(partyOf(e))}` });
   };
   const filterBy = (t: TypeFilter) => setView((v) => ({ ...v, type: v.type === t ? "all" : t }));
   const btn = "rounded-xl border border-cardBorder bg-background/70 px-3 py-1.5 font-bold text-gray-100 hover:text-white disabled:opacity-50";
@@ -378,12 +314,11 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
               {toEnglishDigits(data.account)} · {periodText(data, custom)}
             </p>
             {/* B. الخانات (الضغط بيفلتر الجدول) - the boxes (a click filters the table) */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
               <SummaryBox label="🏁 الرصيد الافتتاحي" value={n(b.opening)} tone="text-white" sub={`قبل ${dmy(data.from)} (فيه الرصيد السابق قبل النظام)`} on={false} onClick={() => setView((v) => ({ ...v, type: "all" }))} />
               <SummaryBox label="⬇️ دخول" value={n(b.inn)} tone="text-statusGreen" sub={b.corr ? `منها تصحيحات / حركات تانية ${signed(b.corr)}` : "مبيعات + تحصيلات نقدي"} on={view.type === "in"} onClick={() => filterBy("in")} />
               <SummaryBox label="⬆️ سحب الإدارة" value={n(b.draw)} tone="text-statusRed" sub="للخزينة الرئيسية" on={view.type === "draw"} onClick={() => filterBy("draw")} />
-              <SummaryBox label="💸 صرف المندوب" value={n(b.exp)} tone="text-statusRed" sub="من تاب الصرف" on={view.type === "expense"} onClick={() => filterBy("expense")} />
-              <SummaryBox label="🟰 صافي الفترة" value={signed(b.net)} tone={b.net >= 0 ? "text-statusGreen" : "text-statusRed"} sub="دخول − سحب − صرف" on={false} onClick={() => setView((v) => ({ ...v, type: "all" }))} />
+              <SummaryBox label="🟰 صافي الفترة" value={signed(b.net)} tone={b.net >= 0 ? "text-statusGreen" : "text-statusRed"} sub="دخول − سحب" on={false} onClick={() => setView((v) => ({ ...v, type: "all" }))} />
               <SummaryBox
                 label="💼 الرصيد النهائي"
                 value={n(b.final)}
@@ -443,7 +378,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
                         <tr className="bg-brandOrange/10">
                           <td colSpan={cols} className="px-2 py-1.5 text-[14px] font-bold text-gray-200">
                             {dayName(d.date)} — أول اليوم <span className="font-numbers text-white">{n(d.opening)}</span> · دخول <span className="font-numbers text-statusGreen">{n(c("in"))}</span> · سحب{" "}
-                            <span className="font-numbers text-statusRed">{n(c("draw"))}</span> · صرف <span className="font-numbers text-statusRed">{n(c("expense"))}</span> · آخر اليوم{" "}
+                            <span className="font-numbers text-statusRed">{n(c("draw"))}</span> · آخر اليوم{" "}
                             <span className="font-numbers text-brandOrange">{n(d.closing)}</span>
                           </td>
                         </tr>
@@ -487,7 +422,7 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
                             </td>
                             {!data.forRep && (
                               <td className="px-2 py-1.5">
-                                {/* 📅 تغيير التاريخ (الأدمن بس): بيع / تحصيل / صرف - a date move (admin only): sale / collection / expense */}
+                                {/* 📅 تغيير التاريخ (الأدمن بس): بيع / تحصيل - a date move (admin only): sale / collection */}
                                 {moveTargetOf(e) && <DateMoveButton target={moveTargetOf(e)!} compact className="float-end ms-1" />}
                                 {e.docs.map((x) =>
                                   x.url ? (
@@ -534,11 +469,6 @@ export function LedgerSheet({ title, load, onClose, initialRange = "today", head
             color="#FF7A00"
             onClose={() => setDoc(null)}
           />
-        </div>
-      )}
-      {expense !== null && (
-        <div onClick={(e) => e.stopPropagation()}>
-          <ExpenseDetail id={expense} onClose={() => setExpense(null)} />
         </div>
       )}
     </div>

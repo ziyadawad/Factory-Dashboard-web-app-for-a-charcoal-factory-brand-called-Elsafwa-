@@ -9,10 +9,8 @@
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { formatTime12 } from "@/lib/format";
 import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import type { QueuedInvoice } from "@/lib/rep-queue";
-import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { money, repFetch } from "./api";
 import { appKey } from "@/lib/rep-item-key";
 import { InvoiceEditPanel, type EditSender } from "../InvoicePayments";
@@ -671,145 +669,6 @@ export function CollectionHistory({ refreshKey, onDetails, onSettings }: { refre
   );
 }
 
-// 📜 مصروفاتي (تاب الصرف): شهر بشهر، إجمالي كل نوع، متجمعة باليوم؛ كل صرف: 📄 التفاصيل / 🖨️ طباعة لوحدهم
-// My expenses (the صرف tab): month by month, a total per type, grouped by day; each: details / print apart
-export type ExpensesList = { available: boolean; enabled: boolean; month: string; expenses: RepExpenseRow[]; total: number; byType: { type: string; label: string; amount: number; count: number }[] };
-function ExpenseCard({ e, busy, onOpen, onPrint }: { e: RepExpenseRow; busy: number | null; onOpen: (id: number) => void; onPrint: () => void }) {
-  const opener = useOpener();
-  const live = e.status === "posted" || e.status === "pending";
-  return (
-    <div className={`flex flex-col gap-1.5 rounded-2xl border p-3 text-start ${live ? "border-statusAmber/30 bg-card/80" : "border-statusRed/30 bg-card/60 opacity-80"}`}>
-      <span className="flex items-baseline gap-2">
-        <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{e.typeLabel}</span>
-        <span className="shrink-0 font-numbers text-[13px] text-gray-400">{formatTime12(e.time, true)}</span>
-      </span>
-      <span className="line-clamp-2 text-[14px] text-gray-300">📝 {e.reason}</span>
-      {e.late && <span className="text-[13px] font-bold text-statusAmber">{`📅 متأخر — اتسجل ${Number(e.enteredDate.slice(8, 10))}/${Number(e.enteredDate.slice(5, 7))} ${formatTime12(e.time, true)}`}</span>}
-      <span className="flex items-center gap-2">
-        <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{e.receiptNo}</span>
-        {e.photo && <span className="text-[12px] text-gray-400">📷</span>}
-        {e.fixes.some((f) => f.state === "posted" && !f.gone) && <span className="rounded-full border border-sky-400/50 px-1.5 text-[11px] font-bold text-sky-300">✏️ اتصحح</span>}
-        {e.status === "cancelled" && <span className="rounded-full bg-statusRed/15 px-1.5 text-[11px] font-bold text-statusRed">🚫 اتلغى</span>}
-        {e.status === "failed" && <span className="rounded-full bg-statusRed/15 px-1.5 text-[11px] font-bold text-statusRed">⚠ ما اتسجلش</span>}
-        {e.status === "posting" && <span className="rounded-full bg-sky-400/15 px-1.5 text-[11px] font-bold text-sky-300">بيتسجل…</span>}
-        <span className="flex-1" />
-        <b className={`font-numbers text-[19px] ${live ? "text-statusAmber" : "text-gray-500 line-through"}`}>−{money(e.amount)}</b>
-      </span>
-      {e.before !== null && e.after !== null && (
-        <span className="text-[13px] text-gray-400">
-          الخزنة <span className="font-numbers text-gray-200">{money(e.before)}</span> ← <span className="font-numbers font-bold text-white">{money(e.after)}</span>
-        </span>
-      )}
-      <span className="mt-1 grid grid-cols-2 gap-2">
-        <button type="button" disabled={busy !== null || !live} onClick={() => onOpen(e.id)} className="h-11 rounded-xl bg-brandOrange text-[15px] font-extrabold text-black disabled:opacity-50">
-          {busy === e.id ? "…" : "📄 التفاصيل"}
-        </button>
-        <button type="button" disabled={opener.printing !== null || !live} onClick={onPrint} className="h-11 rounded-xl bg-brandBlue text-[15px] font-extrabold text-white disabled:opacity-50">
-          {opener.printing === `exp:${e.id}` ? "بيطبع…" : "🖨️ طباعة"}
-        </button>
-      </span>
-      <PrintNoteLine k={`exp:${e.id}`} />
-    </div>
-  );
-}
-export function ExpenseHistory({ refreshKey, onDetails, onSettings }: { refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
-  const [month, setMonth] = useState(() => nowCairo().slice(0, 7));
-  const [data, setData] = useState<ExpensesList | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
-  const { printing, note, print } = usePrinter(onDetails);
-  const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
-  const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
-  useEffect(() => {
-    let live = true;
-    setError(null);
-    repFetch<ExpensesList>(`/api/rep/expense?month=${month}`)
-      .then((d) => live && setData(d))
-      .catch((e) => live && setError(e instanceof Error ? e.message : "مش متاح دلوقتي"));
-    return () => {
-      live = false;
-    };
-  }, [month, refreshKey]);
-  const receiptOf = async (id: number) => (await repFetch<{ receipt: RepReceipt }>(`/api/rep/expense?id=${id}`)).receipt;
-  const open = async (id: number) => {
-    setBusy(id);
-    setRowError(null);
-    try {
-      onDetails(await receiptOf(id), null);
-    } catch (e) {
-      setRowError(e instanceof Error ? e.message : "حصلت مشكلة");
-    } finally {
-      setBusy(null);
-    }
-  };
-  const shown = data?.month === month ? data : null;
-  const days = useMemo(() => {
-    const m = new Map<string, RepExpenseRow[]>();
-    for (const e of shown?.expenses ?? []) m.set(e.date, [...(m.get(e.date) ?? []), e]);
-    return Array.from(m.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [shown]);
-  if (data && !data.available) return null;
-  const count = shown?.byType.reduce((s, t) => s + t.count, 0) ?? 0;
-  return (
-    <OpenerContext.Provider value={opener}>
-      <NoteContext.Provider value={notes}>
-        <section className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 pt-2">
-            <p className="flex-1 text-[19px] font-extrabold text-white">📜 مصروفاتي</p>
-            <select
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              aria-label="الشهر"
-              className="h-10 rounded-xl border border-cardBorder bg-card px-2 text-[15px] font-bold text-white outline-none focus:border-brandOrange"
-            >
-              {lastMonths(12).map((m) => (
-                <option key={m} value={m}>
-                  {monthLabel(m)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {shown && (
-            <div className="flex flex-col gap-1.5 rounded-xl border border-cardBorder bg-card/60 px-3 py-2 text-[14px] text-gray-300">
-              <p className="flex items-baseline justify-between">
-                <span>إجمالي {monthLabel(month)}</span>
-                <span>
-                  <b className="font-numbers text-white">{count}</b> صرف · <b className="font-numbers text-[17px] text-statusAmber">{money(shown.total)}</b> ج.م
-                </span>
-              </p>
-              {shown.byType.length > 0 && (
-                <span className="flex flex-wrap gap-1.5">
-                  {shown.byType.map((t) => (
-                    <span key={t.type} className="rounded-md bg-statusAmber/10 px-1.5 py-0.5 text-[13px] font-bold text-statusAmber">
-                      {t.label} <span className="font-numbers">{money(t.amount)}</span>
-                    </span>
-                  ))}
-                </span>
-              )}
-            </div>
-          )}
-          {error && !shown && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
-          {!shown && !error && <p className="py-3 text-center text-[15px] text-gray-400">جاري التحميل…</p>}
-          {shown && days.length === 0 && <p className="py-3 text-center text-[15px] text-gray-400">مفيش صرف في {monthLabel(month)}</p>}
-          {days.map(([day, rows]) => (
-            <div key={day} className="flex flex-col gap-2">
-              <p className="flex items-baseline justify-between border-b border-white/10 pb-1 pt-1 text-[15px] font-extrabold text-gray-200">
-                <span dir="ltr" className="font-numbers">{day}</span>
-                <span className="font-numbers text-statusAmber">{money(rows.filter((r) => r.status === "posted").reduce((s, r) => s + r.amount, 0))} ج.م</span>
-              </p>
-              {rows.map((e) => (
-                <ExpenseCard key={e.id} e={e} busy={busy} onOpen={open} onPrint={() => print(`exp:${e.id}`, () => receiptOf(e.id))} />
-              ))}
-            </div>
-          ))}
-          {rowError && <p className="text-center text-[14px] font-bold text-statusRed">{rowError}</p>}
-        </section>
-      </NoteContext.Provider>
-    </OpenerContext.Provider>
-  );
-}
-
 // 📋 فواتير النهارده: كل إضافة تحت فاتورتها الأصلية وإجماليهم مع بعض - each add-on under its original, with their combined total
 function TodayRows({ invoices, onChanged, onAddTo }: {
   invoices: RepInvoiceRow[];
@@ -864,7 +723,7 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
   const days = useMemo(() => {
     const map = new Map<string, RepInvoiceRow[]>();
     for (const inv of data?.invoices ?? []) map.set(inv.date, [...(map.get(inv.date) ?? []), inv]);
-    // 💵 / 💸 يوم فيه تحصيل أو صرف بس = يوم في القايمة كمان - a day with only collections / expenses is listed too
+    // 💵 يوم فيه تحصيل بس = يوم في القايمة كمان - a day with only collections is listed too
     for (const date of Object.keys(data?.activity ?? {})) if (!map.has(date)) map.set(date, []);
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [data]);
@@ -878,16 +737,11 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
       </div>
       {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} />}
-      {data?.activityTotals && (data.activityTotals.collections.amount > 0 || data.activityTotals.expenses.amount > 0) && (
+      {data?.activityTotals && data.activityTotals.collections.amount > 0 && (
         <p className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-card/60 px-3 py-2 text-[15px] font-bold">
           {data.activityTotals.collections.amount > 0 && (
             <span className="text-emerald-300">
               💵 إجمالي التحصيلات: <b className="font-numbers">{money(data.activityTotals.collections.amount)}</b> ({data.activityTotals.collections.count})
-            </span>
-          )}
-          {data.activityTotals.expenses.amount > 0 && (
-            <span className="text-rose-300">
-              💸 إجمالي الصرف: <b className="font-numbers">{money(data.activityTotals.expenses.amount)}</b> ({data.activityTotals.expenses.count})
             </span>
           )}
         </p>
@@ -913,11 +767,6 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
                 {act.collections && (
                   <span className="text-emerald-300">
                     💵 تحصيلات: <b className="font-numbers">{money(act.collections.amount)}</b> ({act.collections.count})
-                  </span>
-                )}
-                {act.expenses && (
-                  <span className="text-rose-300">
-                    💸 صرف: <b className="font-numbers">{money(act.expenses.amount)}</b> ({act.expenses.count})
                   </span>
                 )}
               </p>

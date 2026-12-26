@@ -6,7 +6,6 @@ import { erpDocUrl } from "@/lib/erp";
 import { listAddons, markAddonsSeen } from "@/lib/invoice-addons";
 import { listEdits, markEditsSeen } from "@/lib/invoice-edit-store";
 import { logged } from "@/lib/ops-log";
-import { markExpensesSeen, recentExpenses } from "@/lib/rep-expenses";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +15,8 @@ export async function GET(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {
-    const [list, edits, expenses] = await Promise.all([listAddons(), listEdits().catch(() => null), recentExpenses().catch(() => null)]);
-    if (list === null) return NextResponse.json({ available: false, unseen: 0, addons: [], edits: [], expenses: [] }, { headers: NO_STORE });
+    const [list, edits] = await Promise.all([listAddons(), listEdits().catch(() => null)]);
+    if (list === null) return NextResponse.json({ available: false, unseen: 0, addons: [], edits: [] }, { headers: NO_STORE });
     // ✏️ تعديلات الفواتير (خصم / مرتجع / طريقة دفع / آجل) - invoice edits; still-posting ones aren't counted as news
     const editRows = (edits ?? []).filter((e) => e.status !== "posting" || Date.now() - Date.parse(e.at) > 5 * 60_000);
     let url: (name: string) => string | null = () => null;
@@ -28,11 +27,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         available: true,
-        unseen: list.filter((a) => !a.seenAt).length + editRows.filter((e) => !e.seenAt).length + (expenses ?? []).filter((e) => !e.seenAt).length,
+        unseen: list.filter((a) => !a.seenAt).length + editRows.filter((e) => !e.seenAt).length,
         addons: list.map((a) => ({ ...a, addonUrl: url(a.addon), originalUrl: url(a.original) })),
         edits: editRows.map((e) => ({ ...e, invoiceUrl: /^COL-/.test(e.invoice) ? null : url(e.invoice) })),
-        // 💸 صرف المناديب (كل صرف بيظهر هنا لحد «تم الاطلاع») - the reps' expenses (each shows until seen)
-        expenses: expenses ?? [],
       },
       { headers: NO_STORE }
     );
@@ -49,15 +46,14 @@ async function postHandler(request: NextRequest) {
   const unlogged = await auditShareWrite(request);
   if (unlogged) return unlogged;
   try {
-    const body = (await request.json().catch(() => ({}))) as { ids?: unknown; editIds?: unknown; expenseIds?: unknown; all?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { ids?: unknown; editIds?: unknown; all?: unknown };
     const pick = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300) : []);
     const ids = pick(body.ids);
     const editIds = pick(body.editIds);
-    const expenseIds = pick(body.expenseIds);
-    if (body.all !== true && ids.length === 0 && editIds.length === 0 && expenseIds.length === 0) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    if (body.all !== true && ids.length === 0 && editIds.length === 0) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     const by = actorName(request);
     const all = body.all === true;
-    const marked = (all || ids.length ? await markAddonsSeen(all ? null : ids, by) : 0) + (all || editIds.length ? await markEditsSeen(all ? null : editIds, by) : 0) + (all || expenseIds.length ? await markExpensesSeen(all ? null : expenseIds, by) : 0);
+    const marked = (all || ids.length ? await markAddonsSeen(all ? null : ids, by) : 0) + (all || editIds.length ? await markEditsSeen(all ? null : editIds, by) : 0);
     return NextResponse.json({ ok: true, marked }, { headers: NO_STORE });
   } catch (e) {
     console.error("[addons] seen failed:", e instanceof Error ? e.message : e);

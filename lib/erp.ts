@@ -179,8 +179,6 @@ function guardWrite(path: string, init: RequestInit) {
   if (method === "POST" && resource && !resource[2] && resource[1] === "Payment Entry" && internalChecked.has(String(body.reference_no ?? "")) && internalProblem(body) === null) return;
   // ✏️ تعديل فاتورة (خصم / مدفوع ← آجل): Journal Entry جديد بس، من erpEditJournal بس - a NEW Journal Entry, through erpEditJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && jeChecked.has(String(body.cheque_no ?? "")) && editJeProblem(body) === null) return;
-  // 💸 صرف مندوب (أو تصحيحه من الإدارة): Journal Entry جديد بس، من erpExpenseJournal بس - a rep expense (or its admin correction): a NEW JE, through erpExpenseJournal only
-  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && expenseChecked.has(String(body.cheque_no ?? "")) && expenseJeProblem(body) === null) return;
   // 🧾 التسوية: قيد بين خزنة مندوب وحساب التسوية بتاعه بس (سطرين)، من erpTasweyaJournal بس - a JE between a rep's box and
   // HIS تسوية account only (two lines), through erpTasweyaJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && tasweyaChecked.has(String(body.cheque_no ?? "")) && tasweyaJeProblem(body) === null) return;
@@ -361,10 +359,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
     const lines = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]).map((a) => String(a.account ?? "")) : [];
     const touches = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(main);
     const deposit = !salesUser && body.payment_type === "Internal Transfer" && body.paid_to === main && body.paid_from !== main && /^settle-/.test(String(body.reference_no ?? "")) && internalChecked.has(String(body.reference_no ?? ""));
-    // 💸 تنزيل صرف مندوب من شاشة التوريد: قيد مصروف / الخزينة الرئيسية، من erpExpenseJournal بس وبقواعده (الخزنة = الرئيسية)
-    // Posting a rep expense from the deposit sheet: expense / main treasury, through erpExpenseJournal only, by its rules
-    const expenseDown = !salesUser && expenseRules?.treasury === main && EXPENSE_KEY.test(String(body.cheque_no ?? "")) && expenseChecked.has(String(body.cheque_no ?? "")) && expenseJeProblem(body) === null;
-    if (touches && !deposit && !expenseDown) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
+    if (touches && !deposit) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
   }
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
@@ -456,59 +451,6 @@ export async function erpEditJournal(rules: EditJeRules, doc: Record<string, unk
     throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
   } finally {
     jeChecked.delete(key);
-  }
-}
-
-// ===== 💸 صرف مندوب: قيد يومية جديد (معتمد) - a rep expense: a NEW submitted Journal Entry =====
-// سطرين لـ 4 بس، من غير عميل ولا ربط بمستند، متوازن، وكل سطر على حساب مصروف مسموح (من الكونفج) أو خزنة المندوب ده بس، ولازم
-// سطر واحد على الأقل على حساب مصروف. المفتاح في cheque_no: exp-000123 (الصرف)، exp-000123-1 (تصحيح من الإدارة)
-// Two to four lines, no party, no reference, balanced; every line on an allowed expense account (config) or THIS rep's box
-// only, at least one on an expense account. The key in cheque_no: exp-000123 (the expense), exp-000123-1 (an admin correction)
-export const EXPENSE_KEY = /^exp-\d{6}(-\d{1,2})?$/;
-export type ExpenseJeRules = { treasury: string; expenseAccounts: string[] };
-const expenseChecked = new Set<string>(); // من erpExpenseJournal بس - through erpExpenseJournal only
-let expenseRules: ExpenseJeRules | null = null;
-function expenseJeProblem(body: Record<string, unknown>): string | null {
-  const rules = expenseRules;
-  if (!rules || !rules.treasury || !rules.expenseAccounts.length) return "مفيش قواعد";
-  if (body.amended_from || body.name) return "amend / اسم ممنوع";
-  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
-  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
-  if (!EXPENSE_KEY.test(String(body.cheque_no ?? ""))) return "المفتاح غلط";
-  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
-  if (rows.length < 2 || rows.length > 4) return "عدد السطور غلط";
-  let dr = 0;
-  let cr = 0;
-  for (const r of rows) {
-    const d = Number(r.debit_in_account_currency ?? 0);
-    const c = Number(r.credit_in_account_currency ?? 0);
-    if (!Number.isFinite(d) || !Number.isFinite(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return "مبلغ سطر غلط";
-    dr += d;
-    cr += c;
-    if (r.party_type || r.party || r.reference_type || r.reference_name) return "سطر فيه عميل / ربط";
-    const acc = String(r.account ?? "");
-    if (acc !== rules.treasury && !rules.expenseAccounts.includes(acc)) return "الحساب مش مسموح";
-  }
-  if (Math.abs(dr - cr) > 0.005 || dr <= 0 || dr > 1_000_000) return "القيد مش متوازن";
-  if (!rows.some((r) => rules.expenseAccounts.includes(String(r.account ?? "")))) return "لازم سطر على حساب مصروف";
-  return null;
-}
-// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
-export async function erpExpenseJournal(rules: ExpenseJeRules, doc: Record<string, unknown>): Promise<string> {
-  expenseRules = rules;
-  const problem = expenseJeProblem(doc);
-  const key = String(doc.cheque_no ?? "");
-  if (problem) throw new ErpWriteBlocked(`🔒 قيد الصرف ده مش مسموح: ${problem}`);
-  const { baseUrl } = erpSettings();
-  const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
-  expenseChecked.add(key);
-  try {
-    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
-    return String(body.data?.name ?? "");
-  } catch (error) {
-    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
-  } finally {
-    expenseChecked.delete(key);
   }
 }
 

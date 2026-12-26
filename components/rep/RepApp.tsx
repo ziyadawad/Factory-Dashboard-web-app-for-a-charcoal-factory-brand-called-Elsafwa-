@@ -19,7 +19,6 @@ import MyProfile from "./MyProfile";
 import MyTransfers, { openCount } from "./MyTransfers";
 import MyLoads from "./MyLoads";
 import Collect from "./Collect";
-import Expense from "./Expense";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
@@ -28,7 +27,7 @@ import { cairoDate, invoicePriceDate } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect" | "expense";
+type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect";
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -181,9 +180,7 @@ export default function RepApp() {
   }, []);
   // 💵 تحصيل مفتوح / بيتسجل / مستني الطباعة: التحديث يستنى - a collection open / saving / awaiting print: the update waits
   const [collectBusy, setCollectBusy] = useState(false);
-  // 💸 صرف مفتوح / بيتسجل / مستني الطباعة: نفس الكلام - an expense open / saving / awaiting print: the same
-  const [expenseBusy, setExpenseBusy] = useState(false);
-  const busyWithInvoice = collectBusy || expenseBusy || saving || !!saved || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
+  const busyWithInvoice = collectBusy || saving || !!saved || !!receipt || !!editing || !!duplicate || !!deleting || !!draft.customer || Object.values(draft.cart).some((q) => q > 0);
   useEffect(() => {
     if (updateReady && !busyWithInvoice) window.location.reload();
   }, [updateReady, busyWithInvoice]);
@@ -540,11 +537,10 @@ export default function RepApp() {
     ["today", "📋", "فواتيري النهارده"],
     ["loads", "🚚", "تحميل"],
     ["collect", "💵", "تحصيل"],
-    ["expense", "💸", "صرف"],
   ];
-  // 🏭 المصنع ملوش عربية ولا خزنة مندوب: من غير "تحميل" و"صرف" - the factory has no van and no rep box: no loads / expense
+  // 🏭 المصنع ملوش عربية ولا خزنة مندوب: من غير "تحميل" - the factory has no van and no rep box: no loads
   const factory = !!options?.rep.factory;
-  const shownTabs = factory ? tabs.filter(([id]) => id !== "loads" && id !== "expense") : tabs;
+  const shownTabs = factory ? tabs.filter(([id]) => id !== "loads") : tabs;
   const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
@@ -633,7 +629,7 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 ${factory ? "grid-cols-4" : "grid-cols-6"}`}>
+        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 ${factory ? "grid-cols-4" : "grid-cols-5"}`}>
           {shownTabs.map(([id, icon, label]) => (
             <button
               key={id}
@@ -788,23 +784,6 @@ export default function RepApp() {
         </div>
       ) : (
         tab === "collect" && <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب العملاء دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
-      )}
-      {/* 💸 صرف: برّه التاب المتغير زي التحصيل (الصرف المفتوح ميضيعش) - outside the keyed tab like collect */}
-      {options && !factory ? (
-        <div className={tab === "expense" ? "rep-tab-in" : "hidden"}>
-          <Expense
-            onBusy={setExpenseBusy}
-            onSettings={() => setTab("settings")}
-            onDetails={openDetails}
-            refreshKey={listVersion}
-            onSaved={() => {
-              setListVersion((v) => v + 1);
-              treasury.load();
-            }}
-          />
-        </div>
-      ) : (
-        tab === "expense" && <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب البيانات دلوقتي — اضغط 🔄 تحديث" : factory ? "المصنع ملوش صرف من التطبيق" : "جاري التحميل…"}</p>
       )}
       {toast && (
         <div role="status" className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>

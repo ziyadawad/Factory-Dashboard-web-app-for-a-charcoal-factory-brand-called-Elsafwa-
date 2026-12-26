@@ -146,7 +146,8 @@ export async function logOperation(op: OpInput): Promise<void> {
           op.http ?? null,
           clip(op.method, 10),
           clip(op.path, 200),
-          clip(op.summary, 500),
+          // عمر ما سطر يتسجل فاضي - a row is never recorded empty
+          clip(op.summary, 500).trim() || `${OP_LABELS[op.action] ?? op.action}${op.path ? ` — ${op.path}` : ""}`,
           Number.isFinite(op.amount as number) ? op.amount : null,
           Number.isFinite(op.qty as number) ? op.qty : null,
           op.invoice ? clip(op.invoice, 60) : null,
@@ -213,16 +214,27 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return "edit_request";
     case "/api/rep/collection":
       return "collection";
-    case "/api/rep/expense":
-      return "expense";
-    case "/api/sales/expense-edits":
-      return a === "preview" ? "other" : "expense_edit";
     case "/api/rep/loads":
       return "van_load";
     case "/api/rep/transfers":
       return "transfer_submit";
     case "/api/rep/customer":
-      return "rep_customer";
+      return method === "DELETE" ? "customer_hide" : body?.restore === true ? "customer_unhide" : method === "PATCH" ? "customer_edit" : "rep_customer";
+    // 🗑️ حذف فاتورة / 🧷 إلغاء دفعة فضلت بعد فاتورة ملغية - deleting an invoice / cancelling a payment left by a cancelled one
+    case "/api/sales/invoice-delete":
+      return body?.onlyGone === true ? "leftover_payment" : "invoice_delete";
+    case "/api/rep/invoice-amend":
+    case "/api/sales/invoice-amend":
+      return "invoice_amend";
+    case "/api/rep/pending-payments":
+    case "/api/sales/pending-payments":
+      return "pending_payment";
+    case "/api/customers/export":
+      return "customer_export";
+    case "/api/customers/review-migrate":
+      return "customer";
+    case "/api/wa/send/session":
+      return "wa_unlock";
     case "/api/rep/invoice-edits":
     case "/api/sales/invoice-edits":
       return kind === "discount" ? "discount_edit" : kind === "return" ? "return" : kind === "method" ? "payment_change" : kind === "to_credit" ? "to_credit" : kind === "to_paid" ? "to_paid" : "other";
@@ -232,8 +244,6 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return a === "preview" ? "other" : kind === "col_method" ? "collection_method" : kind === "col_amount" ? "collection_amount" : kind === "col_discount" ? "settlement_discount" : a === "restore" ? "collection_restore" : "other";
     case "/api/sales/treasuries/settle":
       return "settlement";
-    case "/api/sales/expenses/down":
-      return method === "POST" ? "expense_down" : "other";
     case "/api/sales/treasuries/tasweya":
       return body?.action === "deposit" ? "tasweya_deposit" : body?.action === "return" ? "tasweya_return" : "other";
     case "/api/sales/debt-review":
@@ -274,14 +284,14 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
   return "other";
 }
 
-// أسامي مستندات ERPNext في أي رد - ERPNext document names in any response
+// أسامي مستندات ERPNext في أي رد، بنسخها المعدلة (‎-1، ‎-2…) - ERPNext document names in any response, amended copies (-1, -2…) included
 const DOC_PATTERNS: [RegExp, string][] = [
-  [/\bACC-SINV-(?:RET-)?\d{4}-\d{3,6}\b/g, "Sales Invoice"],
-  [/\bACC-PAY-\d{4}-\d{3,6}\b/g, "Payment Entry"],
-  [/\bACC-JV-\d{4}-\d{3,6}\b/g, "Journal Entry"],
-  [/(?<!ACC-)\bJV-\d{4}-\d{3,6}\b/g, "Journal Entry"],
-  [/\bMAT-STE-\d{4}-\d{3,6}\b/g, "Stock Entry"],
-  [/\bMAT-DN-\d{4}-\d{3,6}\b/g, "Delivery Note"],
+  [/\bACC-SINV-(?:RET-)?\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Sales Invoice"],
+  [/\bACC-PAY-\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Payment Entry"],
+  [/\bACC-JV-\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Journal Entry"],
+  [/(?<!ACC-)\bJV-\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Journal Entry"],
+  [/\bMAT-STE-\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Stock Entry"],
+  [/\bMAT-DN-\d{4}-\d{3,6}(?:-\d{1,2})?\b/g, "Delivery Note"],
 ];
 export function docsIn(...values: unknown[]): OpDoc[] {
   const text = values.map((v) => (typeof v === "string" ? v : JSON.stringify(v ?? ""))).join(" ");
@@ -304,9 +314,11 @@ function summaryOf(action: string, body: Record<string, unknown> | null, res: Re
   const parts: string[] = [];
   const a = body?.action;
   if (typeof a === "string" && a) parts.push(a);
-  for (const k of ["status", "reason", "note", "name", "invoice", "line", "to", "target", "rep", "kiln"]) {
+  // الفاضي عمره ما بيتكتب («reason: » من غير حاجة) - an empty value is never written ("reason: " with nothing)
+  for (const k of ["status", "reason", "note", "name", "customer", "id", "invoice", "collection", "line", "to", "target", "rep", "kiln"]) {
     const v = body?.[k];
-    if ((typeof v === "string" || typeof v === "number") && String(v).length <= 80) parts.push(`${k}: ${v}`);
+    const text = typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+    if (text && text.length <= 80) parts.push(`${k}: ${text}`);
   }
   const err = res?.error;
   if (typeof err === "string") parts.push(`⚠ ${err}`);
@@ -414,13 +426,19 @@ async function record(request: NextRequest, path: string, method: string, body: 
 }
 
 // ===== صفحة الأدمن: القراية - the admin page: reading =====
+// سطور قديمة اتسجلت «عملية» / «عميل» بس: النوع الحقيقي من الطلب نفسه - old rows logged as just "other" / "rep_customer": the
+// real type, from the request itself
+const realAction = (r: Record<string, unknown>): string => {
+  const a = String(r.action);
+  return a === "other" || a === "rep_customer" ? actionOf(String(r.path ?? ""), String(r.method ?? ""), obj(r.request)) : a;
+};
 const toRow = (r: Record<string, unknown>): OpRow => ({
   id: Number(r.id),
   at: new Date(String(r.at)).toISOString(),
   actor: String(r.actor),
   actorKind: String(r.actor_kind) as ActorKind,
   source: String(r.source) as OpSource,
-  action: String(r.action),
+  action: realAction(r),
   status: String(r.status) as "ok" | "failed",
   http: r.http === null ? null : Number(r.http),
   method: String(r.method ?? ""),
@@ -438,40 +456,20 @@ const toRow = (r: Record<string, unknown>): OpRow => ({
   ip: String(r.ip ?? ""),
 });
 
-export type OpsQuery = { from: string; to: string; actor?: string; action?: string; q?: string; limit?: number };
-export async function listOperations(f: OpsQuery): Promise<{ rows: OpRow[]; actors: string[]; actions: string[] }> {
+// كل سطور الأيام دي (الأحدث الأول). الفلترة في الصفحة نفسها - every row of these days (newest first); filtering is the page's
+export const OPS_LIMIT = 6000;
+export async function listOperations(from: string, to: string): Promise<OpRow[]> {
   const sql = await opsDb();
-  if (!sql) return { rows: [], actors: [], actions: [] };
-  // الأيام بتوقيت القاهرة - days in Cairo time
+  if (!sql) return [];
   // [from 00:00، to+1 00:00) بالقاهرة (lib/cairo-day) - [from 00:00, to+1 00:00) in Cairo (lib/cairo-day)
-  const { start, end } = cairoBounds(f.from, f.to);
-  const params: unknown[] = [start, end];
-  const where = [`at >= $1::timestamptz`, `at < $2::timestamptz`];
-  if (f.actor) {
-    params.push(f.actor);
-    where.push(`actor = $${params.length}`);
-  }
-  if (f.action) {
-    params.push(f.action);
-    where.push(`action = $${params.length}`);
-  }
-  if (f.q) {
-    params.push(`%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
-    where.push(`(actor ILIKE $${params.length} OR summary ILIKE $${params.length} OR coalesce(invoice, '') ILIKE $${params.length} OR docs::text ILIKE $${params.length} OR path ILIKE $${params.length})`);
-  }
-  const limit = Math.min(Math.max(f.limit ?? 500, 1), 2000);
-  const [rows, facets, fails] = await Promise.all([
-    sql.query(`SELECT * FROM ${OPS_TABLE} WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ${limit}`, params) as Promise<Record<string, unknown>[]>,
-    sql.query(`SELECT array_agg(DISTINCT actor) AS actors, array_agg(DISTINCT action) AS actions FROM ${OPS_TABLE} WHERE ${where.slice(0, 2).join(" AND ")}`, [f.from, f.to]) as Promise<Record<string, unknown>[]>,
+  const { start, end } = cairoBounds(from, to);
+  const [rows, fails] = await Promise.all([
+    sql.query(`SELECT * FROM ${OPS_TABLE} WHERE at >= $1::timestamptz AND at < $2::timestamptz ORDER BY at DESC, id DESC LIMIT ${OPS_LIMIT}`, [start, end]) as Promise<Record<string, unknown>[]>,
     // دخول غلط كتير (3+ في ساعة لنفس الاسم) - many failed logins (3+ within an hour for the same name)
     sql.query(`SELECT actor, count(*)::int AS n FROM ${OPS_TABLE} WHERE action = 'login_fail' AND at > now() - interval '1 hour' GROUP BY actor HAVING count(*) >= 3`) as Promise<Record<string, unknown>[]>,
   ]);
   const many = new Set(fails.map((r) => String(r.actor)));
-  return {
-    rows: rows.map(toRow).map((r) => (r.action === "login_fail" && many.has(r.actor) ? { ...r, flags: [...r.flags, "many_failed_logins"] } : r)),
-    actors: ((facets[0]?.actors as string[]) ?? []).filter(Boolean).sort(),
-    actions: ((facets[0]?.actions as string[]) ?? []).filter(Boolean).sort(),
-  };
+  return rows.map(toRow).map((r) => (r.action === "login_fail" && many.has(r.actor) ? { ...r, flags: [...r.flags, "many_failed_logins"] } : r));
 }
 
 export async function operationById(id: number): Promise<OpRow | null> {

@@ -1503,15 +1503,14 @@ export async function repMonth(rep: RepConfig, monthRaw: unknown): Promise<RepMo
   const [invoices, activity] = await Promise.all([withCancelStatus(await repInvoiceRows(rep, `${month}-01`, to)), dayActivity(rep, `${month}-01`, to)]);
   return { month, invoices, totals: totalsOfRows(invoices), ...activity };
 }
-// 💵 / 💸 تحصيلاته وصرفه يوم بيوم (أيام من غير بيع كمان) + إجمالي الشهر. الفشل = من غيرهم - his collections and expenses
-// per day (days without a sale too) + the month's totals. A failure = without them
+// 💵 تحصيلاته يوم بيوم (أيام من غير بيع كمان) + إجمالي الشهر. الفشل = من غيرهم - his collections per day (days without a
+// sale too) + the month's total. A failure = without them
 async function dayActivity(rep: RepConfig, from: string, to: string): Promise<Pick<RepMonthInvoices, "activity" | "activityTotals">> {
   try {
-    const { expensesBetween } = await import("./rep-expenses");
-    const [cols, exps] = await Promise.all([collectionStoreAvailable() ? listLiveCollections(rep.id, from, to) : Promise.resolve(null), expensesBetween(rep.id, from, to)]);
+    const cols = collectionStoreAvailable() ? await listLiveCollections(rep.id, from, to) : null;
     const activity: NonNullable<RepMonthInvoices["activity"]> = {};
-    const totals = { collections: { amount: 0, count: 0 }, expenses: { amount: 0, count: 0 } };
-    const add = (date: string, kind: "collections" | "expenses", amount: number) => {
+    const totals = { collections: { amount: 0, count: 0 } };
+    const add = (date: string, kind: "collections", amount: number) => {
       if (amount <= 0) return;
       const day = (activity[date] ??= {});
       const x = (day[kind] ??= { amount: 0, count: 0 });
@@ -1524,7 +1523,6 @@ async function dayActivity(rep: RepConfig, from: string, to: string): Promise<Pi
       const row = collectionRow(c);
       add(row.date, "collections", row.amount);
     }
-    for (const e of exps) add(e.date, "expenses", e.amount);
     return { activity, activityTotals: totals };
   } catch (e) {
     console.error("[rep] day activity failed:", e instanceof Error ? e.message : e);

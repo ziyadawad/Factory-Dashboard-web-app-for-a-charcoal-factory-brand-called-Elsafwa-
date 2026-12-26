@@ -169,11 +169,7 @@ export interface RepReceipt {
   copy?: boolean; // 🖨️ إعادة طباعة: "نسخة" على الفاتورة - a reprint: marked "نسخة"
   paymentError?: string | null; // الفاتورة اتسجلت والدفعة لأ - the invoice saved but the payment didn't
   // 💵 إيصال تحصيل (من غير أصناف): total = المبلغ، والرصيد قبل ← بعد - a collection receipt (no items): total = the amount
-  kind?: "invoice" | "collection" | "expense"; // 💸 إيصال صرف: total = المبلغ، والرصيد = الخزنة قبل ← بعد - an expense: the box before → after
-  expenseType?: string; // 💸 نوع الصرف - the expense type
-  expenseDate?: string; // 📅 تاريخ الصرف YYYY-MM-DD - the expense date
-  enteredAt?: string; // وقت التسجيل "YYYY-MM-DD HH:mm" - the entry time
-  late?: boolean; // 📅 متأخر (تاريخ الصرف قبل يوم التسجيل) - backdated
+  kind?: "invoice" | "collection";
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits
@@ -258,9 +254,9 @@ export interface RepMonthInvoices {
   month: string; // YYYY-MM
   invoices: RepInvoiceRow[];
   totals: RepListTotals;
-  // 💵 / 💸 كل يوم فيه تحصيل / صرف (حتى من غير بيع) + إجمالي الشهر - every day with collections / expenses (even with no sale)
-  activity?: Record<string, { collections?: { amount: number; count: number }; expenses?: { amount: number; count: number } }>;
-  activityTotals?: { collections: { amount: number; count: number }; expenses: { amount: number; count: number } };
+  // 💵 كل يوم فيه تحصيل (حتى من غير بيع) + إجمالي الشهر - every day with collections (even with no sale) + the month's total
+  activity?: Record<string, { collections?: { amount: number; count: number } }>;
+  activityTotals?: { collections: { amount: number; count: number } };
 }
 
 // 👤 بروفايلي: بيانات المندوب بس (من غير مرتبات) - My profile: only this rep's data (no salary)

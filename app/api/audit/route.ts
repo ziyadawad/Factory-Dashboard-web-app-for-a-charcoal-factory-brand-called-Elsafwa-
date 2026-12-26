@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
-import { listOperations, logOperation, operationById, docsIn } from "@/lib/ops-log";
+import { logOperation, operationById, docsIn } from "@/lib/ops-log";
+import { timeline } from "@/lib/ops-timeline";
+import { withErpTimeout } from "@/lib/erp";
 import { adminCancel, AdminError, cancelPreview, deleteAppRecord, deleteLogRow } from "@/lib/audit-admin";
 import { ErpWriteBlocked } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { cairoToday } from "@/lib/cairo-day";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 // 🛡️ سجل العمليات: للأدمن بس (الـ middleware كمان بيرفض) - the operations log: admin only (the middleware refuses too)
 function adminOnly(request: NextRequest): { error: NextResponse } | { admin: string } {
@@ -19,7 +21,8 @@ function adminOnly(request: NextRequest): { error: NextResponse } | { admin: str
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-// GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&actor=&action=&q= - الأحدث الأول - newest first
+// GET ?from=YYYY-MM-DD&to=YYYY-MM-DD[&fresh=1] - الخط الزمني كله + المراجعة (الفلترة في الصفحة) - the whole timeline + the
+// reconciliation (the page filters)
 export async function GET(request: NextRequest) {
   const gate = adminOnly(request);
   if ("error" in gate) return gate.error;
@@ -28,8 +31,7 @@ export async function GET(request: NextRequest) {
   const from = DAY.test(p.get("from") ?? "") ? p.get("from")! : today;
   const to = DAY.test(p.get("to") ?? "") ? p.get("to")! : today;
   try {
-    const result = await listOperations({ from, to: to < from ? from : to, actor: p.get("actor")?.slice(0, 80) || undefined, action: p.get("action")?.slice(0, 40) || undefined, q: p.get("q")?.trim().slice(0, 80) || undefined });
-    return NextResponse.json({ from, to, ...result }, { headers: NO_STORE });
+    return NextResponse.json(await withErpTimeout(20_000, () => timeline(from, to < from ? from : to, p.get("fresh") === "1")), { headers: NO_STORE });
   } catch (error) {
     console.error("[audit] list failed:", error);
     return NextResponse.json({ error: "مش قادر أقرا السجل دلوقتي" }, { status: 503, headers: NO_STORE });

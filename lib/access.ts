@@ -86,8 +86,6 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       "/api/sales/receipt",
       "/api/sales/transfers/*",
       "/api/sales/collections",
-      "/api/sales/expenses",
-      "/api/sales/expenses/*",
       "/api/sales/cancel-requests",
       "/api/sales/addons",
       "/api/sales/van-loads",
@@ -126,13 +124,12 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
 const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
 // صفحة الأدمن بس - the admin page only
-const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete", "/api/sales/expense-edits"];
+const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete"];
 
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money
 export const MONEY_ACTIONS: { path: string; methods: string[]; label: string }[] = [
   { path: "/api/sales/treasuries/settle", methods: ["POST"], label: "⬆️ توريد للخزنة الرئيسية من خزنة مندوب" },
-  { path: "/api/sales/expenses/down", methods: ["POST"], label: "💸 تنزيل صرف مندوب (قيد على الخزنة الرئيسية)" },
   { path: "/api/sales/invoice-payments", methods: ["POST"], label: "تغيير طريقة الدفع" },
   { path: "/api/sales/invoice-edits", methods: ["POST"], label: "تعديل فاتورة (خصم / مرتجع / آجل / دفعة)" },
   { path: "/api/sales/collection-edits", methods: ["POST"], label: "تعديل تحصيل (طريقة الدفع / المبلغ / خصم تسوية)" },

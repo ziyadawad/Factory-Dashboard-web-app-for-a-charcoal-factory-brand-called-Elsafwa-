@@ -1,16 +1,15 @@
 // 🛡️ تفاصيل سطر سجل العمليات بالعربي من الطلب نفسه (العميل، الأصناف، المبالغ، طريقة الدفع، الوزن…) + تصنيفه
-// (فواتير / تحصيل / صرف / تعديلات / إلغاء / دخول) + هل هو عملية نظام (الميزان، دخول الأوبريتر…)
+// (فواتير / تحصيل / تعديلات / إلغاء / دخول) + هل هو عملية نظام (الميزان، دخول الأوبريتر…)
 // An operations-log row's details in Arabic, from the request itself (customer, items, amounts, payment method,
-// weight…) + its category (invoices / collections / expenses / edits / cancels / logins) + whether it is a system event
+// weight…) + its category (invoices / collections / edits / cancels / logins) + whether it is a system event
 // (the scale, the operator's logins…)
 import type { OpRow } from "./ops-log";
 import { OP_LABELS } from "./ops-labels";
 
-export type OpCategory = "invoices" | "collections" | "expenses" | "edits" | "cancels" | "logins";
+export type OpCategory = "invoices" | "collections" | "edits" | "cancels" | "logins";
 export const CATEGORY_LABELS: Record<OpCategory, string> = {
   invoices: "🧾 فواتير",
   collections: "💵 تحصيل",
-  expenses: "💸 صرف",
   edits: "✏️ تعديلات",
   cancels: "🗑️ إلغاء",
   logins: "🔑 دخول",
@@ -25,8 +24,10 @@ const CATEGORY_OF: Record<string, OpCategory> = {
   settlement_discount: "edits",
   debt_match: "edits",
   debt_zero: "edits",
-  expense: "expenses",
-  expense_edit: "edits",
+  invoice_amend: "edits",
+  invoice_payment_fix: "edits",
+  invoice_delete: "cancels",
+  leftover_payment: "cancels",
   edit_request: "edits",
   discount_edit: "edits",
   return: "edits",
@@ -38,13 +39,11 @@ const CATEGORY_OF: Record<string, OpCategory> = {
   cancel_request_decision: "cancels",
   collection_delete: "cancels",
   collection_gone: "cancels",
-  expense_gone: "cancels",
   transfer_delete: "cancels",
   order_cancel: "cancels",
   admin_cancel: "cancels",
   admin_delete: "cancels",
   date_move: "edits",
-  expense_down: "edits",
   customer_delete: "cancels",
   login: "logins",
   login_fail: "logins",
@@ -69,6 +68,7 @@ const arr = (v: unknown) => (Array.isArray(v) ? v : []);
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const KILN_STATUS: Record<string, string> = { working: "شغال", maintenance: "صيانة", stopped: "متوقف" };
 const METHODS: Record<string, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي", credit: "آجل", transfer: "تحويل" };
 const method = (m: string) => METHODS[m] ?? m;
 // "name:باكت وسط" ← "وسط" - "name:باكت وسط" → "وسط"
@@ -100,7 +100,9 @@ export function detailsOf(row: OpRow): string[] {
   const r = obj(row.request) ?? {};
   const label = OP_LABELS[row.action] ?? row.action;
   // الملخص لو فيه معلومة (مش مجرد اسم النوع) - the summary when it says something (not just the type's name)
-  const summary = row.summary && row.summary !== label && !/^(kiln|note|name|rep): ?\S*\s*$/.test(row.summary) && row.summary !== "approve" && row.summary !== "reject" ? row.summary : "";
+  // «kiln: فرن 1 · note: » = سطر آلي قديم من الطلب نفسه، التفاصيل تحت بتقوله بالعربي - an old machine-made line of the request; said in Arabic below
+  const machine = row.status === "ok" && /^(approve|reject|days|apply|direct)?( · )?([a-zA-Z]+: ?[^·]*( · )?)+$/.test(row.summary);
+  const summary = row.summary && !machine && row.summary !== label && !/^(kiln|note|name|rep): ?\S*\s*$/.test(row.summary) && row.summary !== "approve" && row.summary !== "reject" ? row.summary : "";
   const out: string[] = [];
   const push = (s: string) => s && !out.includes(s) && out.push(s);
   switch (row.action) {
@@ -117,10 +119,6 @@ export function detailsOf(row: OpRow): string[] {
     case "collection": {
       push([str(r.customer) && `👤 ${str(r.customer)}`, paymentsOf(r.payments) || (num(r.amount) !== null ? fmt(num(r.amount)!) : "")].filter(Boolean).join(" — "));
       if (str(r.note)) push(`📝 ${str(r.note)}`);
-      break;
-    }
-    case "expense": {
-      push([str(r.type) || str(r.kind), num(r.amount) !== null ? fmt(num(r.amount)!) : "", str(r.note) && `📝 ${str(r.note)}`].filter(Boolean).join(" — "));
       break;
     }
     case "scale": {
@@ -140,7 +138,7 @@ export function detailsOf(row: OpRow): string[] {
       break;
     }
     case "kiln_status": {
-      push([str(r.kiln), str(r.status) && `← ${str(r.status)}`, str(r.note) && `📝 ${str(r.note)}`, str(r.by) && `👷 ${str(r.by)}`].filter(Boolean).join(" · "));
+      push([str(r.kiln), str(r.status) && `الحالة: ${KILN_STATUS[str(r.status)] ?? str(r.status)}`, str(r.note) && `📝 ${str(r.note)}`, str(r.by) && `👷 ${str(r.by)}`].filter(Boolean).join(" · "));
       break;
     }
     case "van_load": {
@@ -155,6 +153,41 @@ export function detailsOf(row: OpRow): string[] {
     case "rep_customer": {
       push([str(r.name) && `👤 ${str(r.name)}`, str(r.type), str(r.area), str(r.address), str(r.phone)].filter(Boolean).join(" · "));
       break;
+    }
+    // ➖ شال / رجّع عميل من قايمته (السجل القديم كان بيكتب «reason: » فاضية) - hid / restored a customer in his list (old rows only said "reason: ")
+    case "customer_hide":
+    case "customer_unhide": {
+      push(`👤 ${str(r.id) || "عميل"} — ${row.action === "customer_hide" ? "اتشال من قايمة المندوب بس (ERPNext زي ما هو)" : "رجع لقايمة المندوب"}`);
+      push(row.action === "customer_hide" ? `السبب: ${str(r.reason) || "من غير سبب مكتوب"}` : "");
+      return out;
+    }
+    case "cancel_request": {
+      push(`طلب إلغاء ${str(r.name) || str(r.invoice) || row.invoice || "فاتورة"}`);
+      push(`السبب: ${str(r.reason) || "من غير سبب مكتوب"}`);
+      if (row.status === "failed") break;
+      return out;
+    }
+    case "transfer_submit": {
+      push(["المندوب بعت إن الآجل اتحول", method(str(r.method)), str(r.ref) && `المرجع: ${str(r.ref)}`, str(r.time) && `الساعة ${str(r.time)}`, r.photo ? "📷 صورة" : ""].filter(Boolean).join(" · "));
+      break;
+    }
+    case "cancel_request_decision":
+    case "transfer_decision": {
+      push([r.action === "approve" ? "✅ موافقة" : r.action === "reject" ? "❌ رفض" : str(r.action), num(r.id) !== null ? `طلب #${num(r.id)}` : "", str(r.reason) && `السبب: ${str(r.reason)}`].filter(Boolean).join(" · "));
+      break;
+    }
+    case "invoice_delete":
+    case "leftover_payment": {
+      push(`${str(r.invoice) || row.invoice || ""} — السبب: ${str(r.reason) || "من غير سبب مكتوب"}`);
+      if (row.status === "failed") break;
+      return out;
+    }
+    case "settlement": {
+      const days = [...arr(r.days), ...arr(r.returns)].map((d) => (num(obj(d)?.amount) !== null ? `${str(obj(d)?.date) || str(obj(d)?.je)}: ${fmt(num(obj(d)?.amount)!)}` : "")).filter(Boolean);
+      push(days.length ? `⬆️ ${days.join(" · ")}` : "⬆️ توريد لخزنة المصنع الرئيسية");
+      if (str(r.note)) push(`📝 ${str(r.note)}`);
+      if (row.status === "failed") break;
+      return out;
     }
     case "wallet_confirm": {
       const pes = arr(r.pes).map(str).filter(Boolean);

@@ -87,8 +87,8 @@ export function useIsTreasurer(): boolean {
   return !share && !viewer.legacy && !!viewer.name && list.includes(viewer.name.toLowerCase());
 }
 
-// ⬆️ التوريد للخزنة الرئيسية + 💸 تنزيل الصرف: مستخدمين "ALL" (مش لينك). السيرفر بيفحص تاني
-// Deposits into the main treasury + posting expenses: "ALL" users (no link). The server checks again
+// ⬆️ التوريد للخزنة الرئيسية: مستخدمين "ALL" (مش لينك). السيرفر بيفحص تاني
+// Deposits into the main treasury: "ALL" users (no link). The server checks again
 export function useCanDeposit(): boolean {
   const share = useContext(ShareScopeContext);
   const viewer = useContext(ViewerContext);

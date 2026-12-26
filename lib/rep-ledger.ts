@@ -11,12 +11,12 @@ import { erpBalanceOn, erpDocUrl, erpPost, erpToday } from "./erp";
 import { RepConfig } from "./rep-auth";
 import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
-import { accountBalances, expenseRemark, splitNote, treasuryAccounts } from "./rep-treasury";
+import { accountBalances, splitNote, treasuryAccounts } from "./rep-treasury";
 import { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } from "./correction-days";
 import { foldMap, tasweyaNote } from "./rep-tasweya";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
-export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "expense" | "in" | "out";
+export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "in" | "out";
 export interface LedgerEntry {
   time: string; // HH:MM
   kind: LedgerKind;
@@ -33,7 +33,7 @@ export interface LedgerEntry {
   by: string; // المندوب / سجّلها - who recorded it
   balanceAfter: number; // الرصيد بعدها - the balance after it
   docs: { doctype: string; name: string; url: string | null }[]; // مستندات ERPNext (الفاتورة + الدفعة) - the ERPNext documents
-  open: { doctype: string; name: string } | { expense: number } | null; // تفاصيلنا لما تدوس على السطر - our details on a click
+  open: { doctype: string; name: string } | null; // تفاصيلنا لما تدوس على السطر - our details on a click
   // 🧾 جزء من المستند اتحسب على التسوية (+ فلوس قديمة في توريد، − اتنقل) — المبلغ فوق من غيره - the part counted against the
   // تسوية (+ old money in a deposit, − moved); amount above is without it
   tasweya?: number;
@@ -247,9 +247,9 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     const invs = p ? invOf.get(p.name) ?? [] : [];
     const docs = [...invs.map((name) => ({ doctype: "Sales Invoice", name, url: url("Sales Invoice", name) })), ...e.docs];
     const correction = e.correction || ["fix", "change", "edit"].includes(e.kind);
-    // 📅 متأخر: بيع / تحصيل اتسجل بتاريخ قبل يوم تسجيله، أو صرف عليه علامة المتأخر - backdated
-    const late = !correction && (((e.kind === "sale" || e.kind === "collection") && posted(g) < enteredAt.slice(0, 10)) || (e.kind === "expense" && /📅 متأخر/.test(g.remarks ?? "")));
-    const open: LedgerEntry["open"] = forRep ? null : e.kind === "sale" && invs[0] ? { doctype: "Sales Invoice", name: invs[0] } : e.kind === "expense" && /^EXP-\d+$/.test(e.ref) ? { expense: Number(e.ref.slice(4)) } : e.open;
+    // 📅 متأخر: بيع / تحصيل اتسجل بتاريخ قبل يوم تسجيله - backdated
+    const late = !correction && (e.kind === "sale" || e.kind === "collection") && posted(g) < enteredAt.slice(0, 10);
+    const open: LedgerEntry["open"] = forRep ? null : e.kind === "sale" && invs[0] ? { doctype: "Sales Invoice", name: invs[0] } : e.open;
     // ⚠️ استلام في الخزنة من غير فاتورة ولا تحصيل (الفاتورة مش موجودة) - received with no invoice and no collection
     const orphan = e.kind === "sale" && invs.length === 0 && Math.abs(amount) > 0;
     // 🧾 جزء اتحسب على التسوية (فلوس قديمة في توريد / جزء من غير فاتورة) - a part counted against the تسوية
@@ -275,8 +275,6 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     if (tn?.kind === "opening") return { ...base, kind: "out", party: "🧾 التسوية", ref: g.voucher_no, note: "📦 اللي كان في الخزنة قبل البداية اتنقل للتسوية" };
     if (tn?.kind === "return") return { ...base, kind: "in", tasweyaReturn: true, party: "🧾 التسوية", ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].replace(/^Note:\s*/, "").slice(0, 120) };
     const editInv = /تعديل فاتورة (\S+)/.exec(g.remarks ?? "")?.[1];
-    const exp = g.voucher_type === "Journal Entry" ? expenseRemark(g.remarks) : null;
-    if (exp) return { ...base, kind: "expense", party: exp.type, ref: exp.no || g.voucher_no, note: exp.late ? `${exp.reason} · ${exp.late}` : exp.reason };
     if (g.voucher_type === "Journal Entry" && editInv) return { ...base, kind: "edit", party: g.party || "", ref: editInv, note: "مدفوع ← آجل (الفلوس ما وصلتش)" };
     return { ...base, kind: amount > 0 ? "in" : "out", party: g.party || shortAcc(g.against ?? ""), ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].slice(0, 120) };
   };
@@ -293,7 +291,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     }
   }
   if (range !== "settle") list_ = [...list_].sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || String(a.creation).localeCompare(String(b.creation)));
-  const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, edit: 0, expense: 0, in: 0, out: 0 };
+  const totals: Record<LedgerKind, number> = { sale: 0, collection: 0, fix: 0, settlement: 0, change: 0, edit: 0, in: 0, out: 0 };
   const days: LedgerDay[] = [];
   let running = opening;
   for (const g of list_) {

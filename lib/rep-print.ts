@@ -702,18 +702,16 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   }
   center(r.companyName, 26, 800);
   const collection = r.kind === "collection";
-  const expense = r.kind === "expense";
   if (collection) center("إيصال تحصيل", 26, 800);
-  if (expense) center("إيصال صرف", 26, 800);
   if (r.temporary) band("فاتورة مؤقتة — لسه ما اتسجلتش", 20);
   if (r.cancelled) center("— ملغية —", 24, 800);
   if (r.copy) band("— نسخة —", 22);
   if (r.edited) band("— معدّلة — الأرقام بعد التعديل", 20);
   line();
-  center(collection || expense ? "إيصال رقم" : "فاتورة رقم", 18);
+  center(collection ? "إيصال رقم" : "فاتورة رقم", 18);
   center(r.name, 22, 800, true);
   // ➕ فاتورة إضافة: مربوطة بالأصلية - an add-on invoice: linked to the original
-  if (r.addTo && !collection && !expense) {
+  if (r.addTo && !collection) {
     center("إضافة على فاتورة", 19, 800);
     center(r.addTo, 20, 800, true);
   }
@@ -723,7 +721,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   else row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
   // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر)، والطويل بيكمل تحته بعرض الورقة، والعنوان تحته
   // The customer: the name on the SAME row as «العميل:» (bold, bigger); a long one continues full width below; then the address
-  if (!expense) {
+  {
     const labelW = measure("العميل:", 19);
     const nameX = W - M - labelW - Math.round(8 * s);
     const nameMax = nameX - M;
@@ -745,21 +743,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
 
   // 💵 إيصال تحصيل: المديونية قبل · المدفوع (كل طريقة بمبلغها) · خصم تسوية · الباقي بعد (من غير أصناف)
   // A collection: the debt before · paid (every method with its amount) · settlement discount · the rest after (no items)
-  // 💸 إيصال صرف: النوع · المبلغ · السبب · الخزنة قبل ← بعد - an expense: type · amount · reason · the box before → after
-  if (expense) {
-    row("النوع", r.expenseType ?? "", 21, 400, 800);
-    // 📅 تاريخ الصرف + وقت التسجيل - the expense date + the entry time
-    if (r.expenseDate) row(r.late ? "📅 تاريخ الصرف (متأخر)" : "📅 تاريخ الصرف", `${Number(r.expenseDate.slice(8, 10))}/${Number(r.expenseDate.slice(5, 7))}/${r.expenseDate.slice(0, 4)}`, 20, 400, 800);
-    if (r.enteredAt) row("وقت التسجيل", `${Number(r.enteredAt.slice(8, 10))}/${Number(r.enteredAt.slice(5, 7))} ${r.enteredAt.slice(11, 16)}`, 18);
-    row("المبلغ", `${nf(r.total)} ج.م`, 25, 800);
-    row("الدفع", "نقدي من خزنة المندوب", 18);
-    if (r.note) para(`السبب: ${r.note}`, 19, 700);
-    if (r.previousBalance !== null || r.newBalance !== null) {
-      line(1);
-      if (r.previousBalance !== null) row("الخزنة قبل", nf(r.previousBalance), 20);
-      if (r.newBalance !== null) row("الخزنة بعد", `${nf(r.newBalance)} ج.م`, 23, 800);
-    }
-  } else if (collection) {
+  if (collection) {
     const bits = (text: string) => text.split(" · ").map((p) => p.trim().replace(/^رقم\s+/, "رقم: ")).filter(Boolean);
     if (r.previousBalance !== null) row("المديونية قبل", nf(r.previousBalance), 20);
     row("المدفوع", `${nf(r.paid)} ج.م`, 24, 800);
@@ -846,10 +830,10 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   }
   }
   // ✍️ إيصال التحصيل: سطر توقيع العميل - a collection receipt: the customer's signature line
-  if (collection || expense) {
+  if (collection) {
     line();
     y += Math.round(18 * s);
-    textRow([{ text: expense ? "توقيع المندوب:" : "توقيع العميل:", px: 19, weight: 700, x: W - M, align: "right" }]);
+    textRow([{ text: "توقيع العميل:", px: 19, weight: 700, x: W - M, align: "right" }]);
     y += Math.round(26 * s);
     c.fillRect(M, y, W - 2 * M, Math.max(1, Math.round(1.5 * s)));
     y += Math.round(10 * s);

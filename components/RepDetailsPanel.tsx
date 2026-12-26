@@ -63,9 +63,8 @@ function Cell({ value, strong = false, money = false, discount = 0 }: { value: n
   );
 }
 
-// 💵 / 💸 تحت مبلغ اليوم (أو إجمالي الشهر): التحصيلات والصرف بعددهم - under the day's (or month's) amount: collections
-// and expenses with their counts
-function ActivityLines({ collections, expenses, total = false }: { collections?: { amount: number; count: number }; expenses?: { amount: number; count: number }; total?: boolean }) {
+// 💵 تحت مبلغ اليوم (أو إجمالي الشهر): التحصيلات بعددها - under the day's (or month's) amount: collections with their count
+function ActivityLines({ collections, total = false }: { collections?: { amount: number; count: number }; total?: boolean }) {
   return (
     <>
       {collections && collections.amount > 0 && (
@@ -73,15 +72,10 @@ function ActivityLines({ collections, expenses, total = false }: { collections?:
           💵 {total ? "إجمالي التحصيلات" : "تحصيلات"}: <span dir="ltr" className="font-numbers">{formatNumber(Math.round(collections.amount))}</span> ({collections.count})
         </span>
       )}
-      {expenses && expenses.amount > 0 && (
-        <span className="block text-[12px] leading-[1.3] text-rose-300 whitespace-nowrap" title={total ? "إجمالي صرف المندوب" : "صرف المندوب اليوم"}>
-          💸 {total ? "إجمالي الصرف" : "صرف"}: <span dir="ltr" className="font-numbers">{formatNumber(Math.round(expenses.amount))}</span> ({expenses.count})
-        </span>
-      )}
     </>
   );
 }
-// مبلغ اليوم: يوم من غير بيع = 0 (مش "—") وتحته التحصيلات / الصرف - the day's amount: no sale = 0 (not "—"), with the lines
+// مبلغ اليوم: يوم من غير بيع = 0 (مش "—") وتحته التحصيلات - the day's amount: no sale = 0 (not "—"), with the lines
 function DayAmountCell({ day }: { day: RepDay }) {
   return (
     <td className={`px-2 text-center ${day.amount < 0 ? "text-statusRed" : day.amount ? "text-gray-100" : "text-gray-500"}`}>
@@ -93,7 +87,7 @@ function DayAmountCell({ day }: { day: RepDay }) {
           🏷️ خصم <span dir="ltr" className="font-numbers">{formatNumber(Math.round(day.discount ?? 0))}</span>
         </span>
       )}
-      <ActivityLines collections={day.collections} expenses={day.expenses} />
+      <ActivityLines collections={day.collections} />
     </td>
   );
 }
@@ -879,7 +873,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                         🏷️ خصومات <Num value={Math.round(data.total.discount ?? 0)} />
                       </span>
                     )}
-                    <ActivityLines collections={data.total.collections} expenses={data.total.expenses} total />
+                    <ActivityLines collections={data.total.collections} total />
                   </td>
                   <td className="px-2 text-center border-t-2 border-brandOrange/50">
                     <Num value={data.total.customers} className="text-gray-300" />

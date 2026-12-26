@@ -11,7 +11,6 @@ import useSWR, { useSWRConfig } from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
 import { useCanDeposit } from "@/lib/share-context";
-import type { RepExpenseRow } from "@/lib/rep-expenses";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { CashDay, RepCashDays } from "@/lib/cash-days";
@@ -31,14 +30,13 @@ export function RepLedgerSheet({ repId, repName, onClose, range = "today" }: { r
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
-// ⬆️ التوريد للخزنة الرئيسية + 💸 تنزيل الصرف: مستخدمين "ALL" (والسيرفر بيفحص تاني) - deposits + posting expenses: "ALL" users (the server checks again)
+// ⬆️ التوريد للخزنة الرئيسية: مستخدمين "ALL" (والسيرفر بيفحص تاني) - deposits: "ALL" users (the server checks again)
 export const useCanSettle = () => useCanDeposit();
 
 // ===== سطر الخزنة على كارت المندوب - the box line on a rep card =====
 // cashLabel: فيه مكان = "💰 المعاملات النقدية"، ضيق = 💰 بس (والاسم في التلميح) - room = the full label, narrow = the icon (name in the tooltip)
-// pending: ⏳ صرف لسه ما اتنزلش — الخزنة زي ما هي، وجنبها النقدي اللي المفروض يسلّمه - not-posted expenses: the box stays, the hand-over beside it
 // openDays: 📅 الأيام المفتوحة — الرصيد = مجموع المتبقي فيها - the open days: the balance = their remaining sum
-export function TreasuryBox({ balance: glBalance, openDays, pending, fontSize, numberSize, onSettle, onDetails, onCash, cashLabel = false }: { balance: number | null; openDays?: { count: number; total: number } | null; pending?: number; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void; cashLabel?: boolean }) {
+export function TreasuryBox({ balance: glBalance, openDays, fontSize, numberSize, onSettle, onDetails, onCash, cashLabel = false }: { balance: number | null; openDays?: { count: number; total: number } | null; fontSize: number; numberSize: number; onSettle?: () => void; onDetails?: () => void; onCash?: () => void; cashLabel?: boolean }) {
   const balance = openDays ? openDays.total : glBalance;
   return (
     // الجزء الرئيسي (الاسم + الرصيد + ‹) زرار بيفتح الكشف، و💰 / ⬆️ توريد زراير جنبه (مش جواه)
@@ -61,11 +59,6 @@ export function TreasuryBox({ balance: glBalance, openDays, pending, fontSize, n
             {openDays && (
               <span className={`font-semibold ${openDays.count ? "text-statusAmber" : "text-statusGreen"}`} title={`📅 أيام مفتوحة: ${openDays.count} · ${money(openDays.total)} ج.م`}>
                 · 📅 <span className="font-numbers font-extrabold">{openDays.count}</span> {openDays.count === 1 ? "يوم مفتوح" : "أيام مفتوحة"}
-              </span>
-            )}
-            {balance !== null && (pending ?? 0) > 0 && (
-              <span className="text-statusAmber font-semibold" title={`💸 صرف ${money(pending!)} لسه ما اتنزلش — النقدي اللي المفروض يسلّمه ${money(balance - pending!)}`}>
-                · صرف <span className="font-numbers font-extrabold">{money(pending!)}</span> · يسلّم <span className="font-numbers font-extrabold">{money(balance - pending!)}</span>
               </span>
             )}
           </>
@@ -117,15 +110,6 @@ export function TreasuryBox({ balance: glBalance, openDays, pending, fontSize, n
   );
 }
 
-// ===== 💸 تنزيل صرف المندوب (جوه شاشة التوريد) - posting the rep's expenses (inside the deposit sheet) =====
-type PendingList = { expenses: RepExpenseRow[]; total: number };
-async function loadPending(rep: string): Promise<PendingList> {
-  const res = await fetch(`/api/sales/expenses/down?rep=${encodeURIComponent(rep)}`, { cache: "no-store" });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(errText(json, res.status));
-  return json as PendingList;
-}
-const dmOf = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 // 📅 يوم القاهرة + n يوم (YYYY-MM-DD) - Cairo's date + n days
 const cairoDay = (n: number) => {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
@@ -135,71 +119,8 @@ const cairoDay = (n: number) => {
 };
 // 🧯 «السبب (الكود)» من رد الـ API - "reason (code)" from an API reply
 const errText = (json: { error?: string; code?: string }, status: number) => `${json.error ?? `HTTP ${status}`}${json.code ? ` (${json.code})` : ` (HTTP_${status})`}`;
-function ExpensesDown({ repId, list, error, reload, onDone }: { repId: string; list: PendingList | null | undefined; error?: string | null; reload: () => void; onDone: () => void }) {
-  const [busy, setBusy] = useState<number | "all" | null>(null);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const lock = useRef(false);
-  const down = async (ids: number[], which: number | "all") => {
-    if (lock.current || !ids.length) return;
-    lock.current = true;
-    setBusy(which);
-    setMsg(null);
-    try {
-      const res = await fetch("/api/sales/expenses/down", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rep: repId, ids }) });
-      const json = (await res.json().catch(() => ({}))) as { error?: string; posted?: RepExpenseRow[]; failed?: { receiptNo: string; error: string }[] };
-      if (!res.ok && !json.posted?.length) throw new Error(json.error ?? json.failed?.map((f) => `${f.receiptNo}: ${f.error}`).join("، ") ?? `HTTP ${res.status}`);
-      const posted = json.posted ?? [];
-      const failed = json.failed ?? [];
-      setMsg({ ok: failed.length === 0, text: `${posted.length ? `✅ اتنزل ${posted.length}: ${money(posted.reduce((s, e) => s + e.amount, 0))} ج.م` : ""}${failed.length ? ` ⚠️ ${failed.map((f) => `${f.receiptNo}: ${f.error}`).join("، ")}` : ""}`.trim() });
-      onDone();
-    } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : "حصلت مشكلة" });
-    } finally {
-      lock.current = false;
-      setBusy(null);
-      reload();
-    }
-  };
-  if (list === undefined) return <p className="text-[15px] text-gray-400">بيجيب الصرف…</p>;
-  if (list === null) return <p className="text-[15px] font-bold text-statusRed">⚠️ الصرف مش متاح: {error ?? "سبب مش معروف (UNKNOWN)"}</p>;
-  return (
-    <div className="flex flex-col gap-2">
-      {list.expenses.length === 0 ? (
-        <p className="text-[15px] text-gray-400">مفيش صرف مستني التنزيل</p>
-      ) : (
-        <>
-          <div className="flex max-h-[220px] flex-col gap-1.5 overflow-auto">
-            {list.expenses.map((e) => (
-              <div key={e.id} className="flex items-center gap-2 rounded-xl border border-cardBorder bg-background/60 px-3 py-1.5">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-bold text-white">
-                    {e.typeLabel} <span className="text-gray-400">— {e.reason}</span>
-                  </span>
-                  <span className="font-numbers text-[12px] text-gray-500" dir="ltr">
-                    {e.receiptNo} · {dmOf(e.date)}
-                  </span>
-                </span>
-                <b className="shrink-0 font-numbers text-[17px] text-statusAmber">{money(e.amount)}</b>
-                <button type="button" disabled={busy !== null || e.status !== "pending"} onClick={() => down([e.id], e.id)} className="shrink-0 rounded-lg border border-statusAmber/60 px-2 py-0.5 text-[13px] font-extrabold text-statusAmber hover:bg-statusAmber/15 disabled:opacity-40">
-                  {busy === e.id ? "…" : e.status === "pending" ? "💸 نزّل" : "بيتنزل…"}
-                </button>
-              </div>
-            ))}
-          </div>
-          <button type="button" disabled={busy !== null} onClick={() => down(list.expenses.filter((e) => e.status === "pending").map((e) => e.id), "all")} className="rounded-xl border border-statusAmber/60 bg-statusAmber/10 py-2 text-[16px] font-extrabold text-statusAmber disabled:opacity-50">
-            {busy === "all" ? "بيتنزل…" : `💸 نزّل الكل (${money(list.total)} ج.م)`}
-          </button>
-        </>
-      )}
-      {msg && <p className={`text-[14px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.text}</p>}
-      <p className="text-[12px] text-gray-500">لكل صرف قيد يومية: مدين حساب المصروف (حسب النوع) / دائن الخزينة الرئيسية، بتاريخ الصرف</p>
-    </div>
-  );
-}
-
 // ===== ⬆️ توريد للخزنة الرئيسية (مستخدمين "ALL") - a deposit into the main treasury ("ALL" users) =====
-// a. ⬇️ وارد: تحويل داخلي من خزنة المندوب للخزينة الرئيسية بالمبلغ كله. b. 💸 تنزيل صرف: الصرف المستني كل واحد بقيد
-// a. Incoming: an Internal Transfer of the full amount, box → main treasury. b. Posting expenses: each pending one by a JE
+// ⬇️ وارد: تحويل داخلي من خزنة المندوب للخزينة الرئيسية بالمبلغ كله - an Internal Transfer of the full amount, box → main treasury
 export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repId: string; repName: string; balance: number | null; onClose: () => void; onDone: () => void }) {
   const { mutate } = useSWRConfig();
   const days = useSWR<RepCashDays>(daysKey(repId), getDays);
@@ -216,19 +137,6 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
       live = false;
     };
   }, [breakdown, full, days.data, repId]);
-  const [pending, setPending] = useState<PendingList | null | undefined>(undefined);
-  const [pendingErr, setPendingErr] = useState<string | null>(null);
-  const [pendingTick, setPendingTick] = useState(0);
-  useEffect(() => {
-    let live = true;
-    loadPending(repId)
-      .then((d) => live && (setPending(d), setPendingErr(null)))
-      .catch((e) => live && (setPending(null), setPendingErr(e instanceof Error ? e.message : String(e))));
-    return () => {
-      live = false;
-    };
-  }, [repId, pendingTick]);
-  const pendingTotal = pending?.total ?? 0;
   // ☑️ الأيام المفتوحة (الأقدم الأول)، كلها متعلّمة في الأول - the open days (oldest first), all checked at first
   const openDays = days.data?.blocked ? [] : (days.data?.open ?? []).filter((d) => d.remaining > 0.009 && !d.mismatch);
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
@@ -321,12 +229,6 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
                 ⚠️ {/^\d{4}-/.test(f.day) ? dayLabel(f.day) : `↩️ ${f.day}`}: {f.error}
               </p>
             ))}
-            {pendingTotal > 0 && (
-              <>
-                <h3 className="border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
-                <ExpensesDown repId={repId} list={pending} error={pendingErr} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
-              </>
-            )}
             <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder py-2 text-[17px] font-bold text-gray-200">
               تمام
             </button>
@@ -336,11 +238,6 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             <p className="text-[17px] text-gray-300">
               رصيد خزنته (الأيام المفتوحة):{" "}
               <b className="font-numbers text-[22px] text-statusGreen">{days.data ? money(days.data.openTotal) : balance === null ? "—" : money(balance)}</b> ج.م
-              {days.data && pendingTotal > 0 && (
-                <span className="block text-[15px] text-statusAmber">
-                  💸 صرف لسه ما اتنزلش {money(pendingTotal)} (منفصل — مش متخصم من الأيام) ← النقدي اللي المفروض يسلّمه <b className="font-numbers">{money(days.data.openTotal - pendingTotal)}</b> ج.م
-                </span>
-              )}
             </p>
             <h3 className="text-[18px] font-extrabold text-white">⬇️ وارد — الأيام المفتوحة</h3>
             {days.error ? (
@@ -422,8 +319,6 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             )}
             {breakdown && <SettleBreakdown l={full} onFull={() => setDetails(true)} />}
             {details && <RepLedgerSheet repId={repId} repName={repName} range="month" onClose={() => setDetails(false)} />}
-            <h3 className="mt-1 border-t border-cardBorder pt-3 text-[18px] font-extrabold text-white">💸 تنزيل صرف</h3>
-            <ExpensesDown repId={repId} list={pending} error={pendingErr} reload={() => setPendingTick((t) => t + 1)} onDone={onDone} />
           </>
         )}
       </div>
