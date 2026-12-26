@@ -17,6 +17,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import type { TransfersData } from "./TransfersPanel";
 import CollectionsPanel from "./CollectionsPanel";
 import CollectionSheet from "./CollectionSheet";
+import { RestoreButton } from "./CollectionDialogs";
 import { PickBox, PickedBar, togglePick, type Picked } from "./CollectionPick";
 import DateMoveDialog, { type MoveItem } from "./DateMoveDialog";
 import { useCanMoveDates } from "@/lib/share-context";
@@ -1195,24 +1196,30 @@ function DayCollections({ rows, date, width, picked, onPick, onMove, onOpen }: {
   return (
     <>
       {rows.map((c) => (
-        <tr key={c.id} onClick={() => onOpen(c)} className="cursor-pointer bg-emerald-400/[0.06] text-[15px] leading-[1.9] hover:bg-white/5">
+        <tr key={c.id} onClick={() => onOpen(c)} className={`cursor-pointer text-[15px] leading-[1.9] ${c.gone ? "bg-statusRed/15 hover:bg-statusRed/25" : "bg-emerald-400/[0.06] hover:bg-white/5"}`}>
           <td className={`ps-3 pe-2 ${td} max-w-[260px] text-gray-300`} title={`${toEnglishDigits(c.customerName)} — ${c.receiptNo}`}>
             <span className="flex items-center gap-1">
-              <span className="w-8 shrink-0 max-[1023px]:w-11">{canMove && c.status === "posted" && <PickBox checked={chosen.includes(c)} name={c.customerName} onChange={() => onPick(togglePick(picked, date, c.id))} />}</span>
+              <span className="w-8 shrink-0 max-[1023px]:w-11">{canMove && c.amount > 0 && !c.gone && c.status === "posted" && <PickBox checked={chosen.includes(c)} name={c.customerName} onChange={() => onPick(togglePick(picked, date, c.id))} />}</span>
               <span className="min-w-0 truncate">
                 <b className="text-emerald-300">💵 تحصيل</b> — {toEnglishDigits(c.customerName)}
                 {/* 📱 الموبايل: المبلغ والطريقة تحت الاسم (باقي الأعمدة بالسحب) - phones: amount and method under the name */}
                 <span className="block truncate text-[13px] leading-[1.6] lg:hidden">
-                  <b className="font-numbers text-emerald-300">{formatNumber(Math.round(c.amount))}</b> · {methodOf(c)}
+                  {c.gone ? <b className="text-statusRed">⚠️ {formatNumber(Math.round(c.gone))} ملغي من غير بديل</b> : <><b className="font-numbers text-emerald-300">{formatNumber(Math.round(c.amount))}</b> · {methodOf(c)}</>}
                 </span>
               </span>
             </span>
           </td>
           <td colSpan={width + 1} className={`px-2 text-center text-[14px] text-gray-300 ${td}`}>
-            {methodOf(c)}
+            {c.gone ? (
+              <span className="inline-flex flex-wrap items-center justify-center gap-2 font-extrabold text-statusRed">
+                ⚠️ ملغي من غير بديل{c.amount > 0 ? ` (${formatNumber(Math.round(c.gone))})` : ""} <RestoreButton c={c} />
+              </span>
+            ) : (
+              methodOf(c)
+            )}
           </td>
           <td className={`px-2 text-center font-bold text-emerald-300 ${td}`}>
-            <Num value={Math.round(c.amount)} />
+            {c.gone && !c.amount ? <s className="text-statusRed"><Num value={Math.round(c.gone)} /></s> : <Num value={Math.round(c.amount)} />}
           </td>
           <td className={`px-2 ${td}`} />
           <td className={`px-2 text-center whitespace-nowrap text-gray-300 text-[14px] ${td}`}>

@@ -77,7 +77,7 @@ export async function deletePreview(id: number): Promise<DeletePreview & { steps
   const previews: (CancelPreview & { role: string })[] = [];
   for (const s of steps) previews.push({ ...(await cancelPreview(s.doctype, s.name)), role: s.role });
   const warnings: string[] = [];
-  if (!steps.length) warnings.push("مفيش مستند سليم في ERPNext للتحصيل ده");
+  if (!steps.length) warnings.push(c.parts.some((p) => p.gone) ? "دفعته ملغية أصلا في ERPNext — الحذف هيشيله من القوايم بس" : "مفيش مستند سليم في ERPNext للتحصيل ده");
 
   // الفواتير اللي هترجع مش مدفوعة (من الـ Payment Entries) - invoices that become unpaid again (from the PEs)
   const inv = new Map<string, { name: string; amount: number; url: string }>();
@@ -135,14 +135,15 @@ export async function deletePreview(id: number): Promise<DeletePreview & { steps
     invoices: Array.from(inv.values()),
     accounts: accounts.map((a) => ({ ...a, account: short(a.account) })),
     warnings,
-    canDelete: docs.length > 0 && docs.every((d) => d.canCancel),
+    // ملغي أصلا في ERPNext: الحذف = يتشال من القوايم بس - already cancelled in ERPNext: deleting only takes it off the lists
+    canDelete: docs.length > 0 ? docs.every((d) => d.canCancel) : c.parts.some((p) => p.gone),
     steps,
   };
 }
 
-// الحذف: معاينة جديدة على طول ← إلغاء بالترتيب. لو حاجة وقفت في النص: اللي اتلغى بيتقال (والتحصيل بيتشال لوحده لما كل
-// أجزائه تبقى ملغية) - the delete: a fresh preview right before → cancel in order. If it stops midway, what was cancelled is
-// reported (the collection drops on its own once all its parts are cancelled)
+// الحذف: معاينة جديدة على طول ← إلغاء بالترتيب. لو حاجة وقفت في النص: اللي اتلغى بيتقال (والتحصيل بيفضل باين «ملغي من غير
+// بديل» لحد ما الحذف يكمل) - the delete: a fresh preview right before → cancel in order. If it stops midway, what was cancelled is
+// reported (the collection stays listed as cancelled until the delete completes)
 export async function deleteCollection(id: number, confirm: unknown, admin: string): Promise<{ preview: DeletePreview; cancelled: string[] }> {
   if (typeof confirm !== "string" || confirm.trim() !== "تأكيد") throw new AdminError('اكتب "تأكيد" عشان تحذف');
   const preview = await deletePreview(id);

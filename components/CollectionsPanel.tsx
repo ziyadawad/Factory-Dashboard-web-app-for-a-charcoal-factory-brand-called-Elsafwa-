@@ -19,7 +19,7 @@ import { useCanMoney, useCanMoveDates, useShareScope, useViewer } from "@/lib/sh
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
 import DateMoveDialog, { DateMoveButton, type MoveItem } from "./DateMoveDialog";
-import { DeleteDialog, EditDialog } from "./CollectionDialogs";
+import { DeleteDialog, EditDialog, RestoreButton } from "./CollectionDialogs";
 import CollectionSheet from "./CollectionSheet";
 import { PickBox, PickedBar, togglePick } from "./CollectionPick";
 import { ReceiptPrintButton } from "./ReceiptPrint";
@@ -191,7 +191,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [onClose, editing, deleting, opened]);
   const shown = data?.q === query ? data : null;
-  const rows = useMemo(() => (shown?.collections ?? []).filter((r) => r.amount > 0 || r.failed > 0), [shown]);
+  const rows = useMemo(() => (shown?.collections ?? []).filter((r) => r.amount > 0 || r.failed > 0 || !!r.gone), [shown]);
   const methods = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of rows) for (const p of r.parts) if (p.state === "posted" && p.amount > 0) m.set(methodKey(p), (m.get(methodKey(p)) ?? 0) + p.amount);
@@ -325,11 +325,11 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                       key={c.id}
                       // الأزرار واللينكات اللي جوه السطر بتشتغل لوحدها - the row's own buttons and links keep working
                       onClick={(e) => !(e.target as HTMLElement).closest("button,a,input,label") && setOpened(c)}
-                      className="cursor-pointer bg-background/50 align-top hover:bg-white/5"
+                      className={`cursor-pointer align-top ${c.gone ? "bg-statusRed/15 hover:bg-statusRed/25" : "bg-background/50 hover:bg-white/5"}`}
                     >
                       <td className="rounded-s-xl px-2 py-2 font-numbers text-gray-300">
                         <span className="flex items-center gap-1.5 whitespace-nowrap">
-                          {canMove && c.amount > 0 && c.status === "posted" && <PickBox checked={picked.day === d && picked.ids.includes(c.id)} name={c.customerName} onChange={() => setPicked((p) => togglePick(p, d, c.id))} />}
+                          {canMove && c.amount > 0 && !c.gone && c.status === "posted" && <PickBox checked={picked.day === d && picked.ids.includes(c.id)} name={c.customerName} onChange={() => setPicked((p) => togglePick(p, d, c.id))} />}
                           {formatTime12(c.time, true)}
                         </span>
                         <span dir="ltr" className="block text-[12px] text-gray-500">{c.receiptNo}</span>
@@ -341,7 +341,7 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                         {c.note && <span className="block text-[13px] text-gray-400">📝 {c.note}</span>}
                       </td>
                       <td className="px-2 py-2 font-numbers text-[17px] font-extrabold text-statusGreen">
-                        {money(c.amount > 0 ? c.amount : c.failed)}
+                        {c.gone && !c.amount ? <s className="text-statusRed">{money(c.gone)}</s> : money(c.amount > 0 ? c.amount : c.failed)}
                         {(c.discount ?? 0) > 0 && <span className="block text-[13px] font-bold text-statusAmber">🏷️ خصم {money(c.discount!)}</span>}
                         {(c.discountFailed ?? 0) > 0 && <span className="block text-[12px] font-bold text-statusRed">⚠ خصم {money(c.discountFailed!)} ما اتسجلش</span>}
                       </td>
@@ -372,23 +372,24 @@ export default function CollectionsPanel({ repId, repName, onClose }: { repId: s
                         <span className="flex flex-col items-start gap-1.5">
                           <span
                             className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[13px] font-extrabold ${
-                              c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+                              c.gone ? "bg-statusRed/25 text-statusRed" : c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
                             }`}
                           >
-                            {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+                            {c.gone ? "⚠️ ملغي من غير بديل" : c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
                           </span>
                           {(c.edits?.length ?? 0) > 0 && (
                             <button type="button" onClick={() => setOpenEdits(openEdits === c.id ? null : c.id)} className="whitespace-nowrap rounded-full border border-sky-400/50 px-2 text-[13px] font-bold text-sky-300">
                               ✏️ التعديلات ({c.edits!.length})
                             </button>
                           )}
-                          {isAdmin && c.amount > 0 && (
+                          <RestoreButton c={c} />
+                          {isAdmin && (c.amount > 0 || !!c.gone) && (
                             <button type="button" onClick={() => setDeleting(c)} className="whitespace-nowrap rounded-full border border-statusRed/60 bg-statusRed/10 px-2.5 text-[13px] font-extrabold text-statusRed hover:bg-statusRed/20">
                               🗑️ حذف
                             </button>
                           )}
-                          {c.amount > 0 && c.status === "posted" && <DateMoveButton target={{ kind: "collection", id: c.id }} className="rounded-full" />}
-                          {canMoney && c.amount > 0 && (
+                          {c.amount > 0 && !c.gone && c.status === "posted" && <DateMoveButton target={{ kind: "collection", id: c.id }} className="rounded-full" />}
+                          {canMoney && c.amount > 0 && !c.gone && (
                             <button type="button" onClick={() => setEditing(c)} className="whitespace-nowrap rounded-full border border-brandOrange/60 bg-brandOrange/10 px-2.5 text-[13px] font-extrabold text-brandOrange hover:bg-brandOrange/20">
                               ✏️ تعديل
                             </button>

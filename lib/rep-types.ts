@@ -204,8 +204,9 @@ export interface RepCollectionRow {
   amount: number; // اللي اتسجل (عليه Payment Entry) - what was recorded (has a Payment Entry)
   posted: number;
   failed: number; // متسجلش - not recorded
+  gone?: number; // ⚠️ مبلغ دفعته ملغية / ممسوحة في ERPNext من غير بديل (مش داخل في amount) - payments cancelled / deleted in ERPNext with no replacement (not in amount)
   // index = رقم الجزء في التحصيل (للتعديل)، via = جه من تعديل، reduced = اتشال منه بقيد - the part index (for edits), from an edit, lowered by a JE
-  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null; account?: string | null; index?: number; target?: string | null; via?: string; reduced?: number }[];
+  parts: { method: string; label: string; amount: number; state: "posted" | "failed" | "pending"; pe: string | null; peUrl?: string | null; account?: string | null; index?: number; target?: string | null; via?: string; reduced?: number; gone?: "cancelled" | "deleted"; was?: number }[];
   status: "posted" | "partial" | "failed" | "posting";
   note: string;
   area?: string; // 📍 منطقة العميل - the customer's area

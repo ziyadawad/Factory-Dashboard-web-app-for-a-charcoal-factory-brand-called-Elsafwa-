@@ -10,7 +10,7 @@ import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStat
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import {
-  collectionByUuid, collectionStoreAvailable, finishCollection, getCollection, listCollections, lockCollection, markCollectionCancelled, saveCollectionParts,
+  collectionByUuid, collectionStoreAvailable, finishCollection, getCollection, listCollections, lockCollection, saveCollectionParts,
   type CollectionMethod, type CollectionPart, type RepCollection,
 } from "./rep-collections";
 import { redis, redisSettings } from "./redis";
@@ -2113,80 +2113,105 @@ async function queueCollectionRow(c: RepCollection): Promise<void> {
   );
 }
 
-// 🔎 التحصيلات بعد فحص ERPNext: الـ Payment Entry اللي اتلغى / اتمسح مبيتحسبش (الجزء بيبقى صفر)، والتحصيل اللي كل
-// أجزائه راحت = اتلغى: بيتشال من كل القوايم والأرقام والتقارير، ويتعلم "cancelled" في Neon (مش بيتمسح) + سطر في سجل
-// العمليات "اتلغت في ERPNext". الفحص متخزن دقيقة (lib/erp-alive). ERPNext مردش = محدش بيتشال
-// Collections after an ERPNext check: a cancelled / deleted PE doesn't count (the part becomes zero); a collection whose
-// parts are all gone = cancelled: dropped from every list, number and report, marked "cancelled" in Neon (never deleted)
-// + an admin-log line "اتلغت في ERPNext". The check is cached a minute (lib/erp-alive). No answer = nothing dropped
-export async function liveCollections(cols: RepCollection[]): Promise<RepCollection[]> {
+// 🔎 التحصيلات بعد فحص ERPNext. تحصيل عمره ما بيختفي: لو دفعته باينة ملغية / ممسوحة ←
+//   1) نقرا صفه من القاعدة على طول (ممكن الكاش المشترك قديم: اتنقل / اتعدّل من برّه الموقع)، ونمسح الكاش
+//   2) لو لسه ملغية وليها بديل (amend) شغال في ERPNext ← السجل بيتربط بيه
+//   3) مفيش بديل ← بيفضل في القايمة بصفر وعلامة gone (الشاشات: «⚠️ ملغي من غير بديل» + زرار رجوع). بيتشال بالـ 🗑️ بس
+// ERPNext مردش = زي ما هو. الفحص متخزن دقيقة (lib/erp-alive)
+// Collections after an ERPNext check. A collection never vanishes: when its payment looks cancelled / deleted → 1) its row is
+// re-read straight from the database (the shared cache may be old: moved / edited from outside the site) and the cache is
+// dropped; 2) still cancelled but with a live amended copy in ERPNext → the record is linked to it; 3) no replacement → it stays
+// listed, counting zero, marked gone (screens: "cancelled with no replacement" + a restore button). Only 🗑️ removes it.
+// No answer from ERPNext = left as is. The check is cached a minute (lib/erp-alive)
+const isLost = (c: RepCollection) => c.parts.some((p) => p.gone);
+async function checkPayments(cols: RepCollection[]): Promise<RepCollection[]> {
   const { docStates, isGone } = await import("./erp-alive");
   const open = cols.filter((c) => c.status !== "cancelled");
   const pes = open.flatMap((c) => c.parts.filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string));
   const states = pes.length ? await docStates("Payment Entry", pes) : new Map();
-  const out: RepCollection[] = [];
-  for (const c of open) {
-    let goneAny = false;
+  return open.map((c) => {
     const parts = c.parts.map((p) => {
       const st = p.state === "posted" && p.pe ? states.get(p.pe) : undefined;
       // 📅 بيتنقل دلوقتي (إلغاء + amend): الدفعة القديمة اتلغت والجديدة جاية - being moved: the old PE is cancelled, the new one is coming
-      if (!isGone(st) || c.moving) return p;
-      goneAny = true;
-      return { ...p, amount: 0, gone: st as "cancelled" | "deleted" };
+      return !isGone(st) || c.moving ? p : { ...p, amount: 0, was: p.amount, gone: st as "cancelled" | "deleted" };
     });
-    if (!goneAny) {
-      out.push(c);
-      continue;
-    }
-    const posted = parts.filter((p) => p.state === "posted");
-    if (posted.length && posted.every((p) => p.gone)) {
-      void collectionGone(c);
-      continue;
-    }
-    out.push({ ...c, parts, amount: money(posted.reduce((s, p) => s + p.amount, 0)) });
-  }
-  return out;
+    const x = { ...c, parts };
+    return isLost(x) ? { ...x, amount: money(parts.filter((p) => p.state === "posted").reduce((t, p) => t + p.amount, 0)) } : c;
+  });
 }
-// مرة واحدة: Neon ← cancelled + سطر في سجل العمليات - once: Neon → cancelled + one admin-log line
-async function collectionGone(c: RepCollection) {
+export async function liveCollections(cols: RepCollection[]): Promise<RepCollection[]> {
+  const first = await checkPayments(cols);
+  const lost = first.filter(isLost);
+  if (!lost.length) return first;
+  const { forgetCollectionReads, freshCollections } = await import("./rep-collections");
+  const given = new Map(cols.map((c) => [c.id, c]));
+  const fresh = await freshCollections(lost.map((c) => c.id)).catch((e) => {
+    console.error("[rep] fresh collections failed:", e instanceof Error ? e.message : e);
+    return new Map<number, RepCollection>();
+  });
+  const rows = lost.map((c) => fresh.get(c.id) ?? (given.get(c.id) as RepCollection));
+  const same = (a: RepCollection, b: RepCollection) => a.status === b.status && a.movedDay === b.movedDay && a.updatedAt === b.updatedAt;
+  if (rows.some((r) => !same(r, given.get(r.id) as RepCollection))) await forgetCollectionReads();
+  const second = new Map<number, RepCollection>();
+  for (const c of await checkPayments(rows)) second.set(c.id, isLost(c) ? await relinked(c, rows.find((r) => r.id === c.id) as RepCollection) : c);
+  // اللي اتحذف بالـ 🗑️ في النص (status = cancelled) بس هو اللي بيتشال - only one deleted meanwhile (status = cancelled) drops
+  return first.flatMap((c) => (isLost(c) ? second.get(c.id) ?? [] : c));
+}
+// 🔗 البديل في ERPNext (‎-1 ← ‎-2 …) - the replacement in ERPNext
+async function relinked(lost: RepCollection, raw: RepCollection): Promise<RepCollection> {
   try {
-    // 🔁 نقرا الصف من تاني ونفحص دفعاته الحالية: لو اتغيّرت (amend / تصحيح) وفيها حاجة شغالة = منلغيش
-    // Re-read the row and check its CURRENT payments: changed meanwhile (an amend / a fix) with a live one = don't cancel
-    const { getCollection } = await import("./rep-collections");
-    const { docStates, isGone } = await import("./erp-alive");
-    const now = await getCollection(c.id);
-    const pes = (now?.parts ?? []).filter((p) => p.state === "posted" && p.pe).map((p) => p.pe as string);
-    if (!now || now.status === "cancelled" || now.moving || !pes.length) return; // 📅 بيتنقل = مش ملغي - being moved = not cancelled
-    const states = await docStates("Payment Entry", pes, { fresh: true }); // من ERPNext على طول (من غير كاش) - straight from ERPNext (no cache)
-    if (!pes.every((pe) => isGone(states.get(pe)))) return;
-    if (!(await markCollectionCancelled(c.id, "اتلغت في ERPNext"))) return;
-    const { logOperation } = await import("./ops-log");
-    const docs = c.parts.filter((p) => p.pe).map((p) => ({ doctype: "Payment Entry", name: p.pe as string }));
-    await logOperation({
-      actor: "ERPNext",
-      actorKind: "device",
-      source: "dashboard",
-      action: "collection_gone",
-      status: "ok",
-      summary: `💵 التحصيل ${c.receiptNo} (${c.customerName}، ${c.amount.toLocaleString("en-US")} ج.م، ${c.repName}) اتلغت في ERPNext — اتشال من كل الأرقام`,
-      amount: c.amount,
-      invoice: c.receiptNo,
-      docs,
-    });
+    const { latestDoc } = await import("./erp-amend-safe");
+    const { erpGetRaw } = await import("./erp");
+    let found = 0;
+    let day: string | null = null;
+    const parts: CollectionPart[] = [];
+    for (const [i, p] of Array.from(lost.parts.entries())) {
+      const old = raw.parts[i];
+      const at = p.gone === "cancelled" && p.pe ? await latestDoc("Payment Entry", p.pe) : p.pe;
+      const doc = at && at !== p.pe ? await erpGetRaw<Record<string, unknown>>("Payment Entry", at) : null;
+      if (!doc || Number(doc.docstatus) !== 1) {
+        parts.push(p.gone ? p : old);
+        continue;
+      }
+      found += 1;
+      day = String(doc.posting_date ?? "").slice(0, 10) || null;
+      // المبلغ زي ما هو (ممكن يكون جزء منه اتحوّل)، إلا لو البديل نفسه بمبلغ تاني: بالفرق - the amount stays (part of it may have been
+      // moved to another method) unless the replacement itself is for another amount: by the difference
+      const was = await erpGetRaw<Record<string, unknown>>("Payment Entry", p.pe as string);
+      parts.push({ ...old, pe: at, amount: money(Math.max(0, old.amount + num(doc.paid_amount) - num(was.paid_amount))) });
+    }
+    if (!found) return lost;
+    const own = raw.movedDay ?? cairoParts(raw.createdAt).date;
+    const stored = parts.map((p, i) => (p.gone ? raw.parts[i] : p));
+    const moved = day && day !== own ? day : null;
+    const { relinkCollection } = await import("./rep-collections");
+    const { renamePayment } = await import("./cash-cut");
+    await relinkCollection(raw, stored, moved);
+    for (const [i, p] of Array.from(stored.entries())) if (p.pe && raw.parts[i].pe && p.pe !== raw.parts[i].pe) await renamePayment(raw.parts[i].pe as string, p.pe);
+    return { ...raw, parts, movedDay: moved ?? raw.movedDay, amount: money(parts.filter((p) => p.state === "posted").reduce((t, p) => t + p.amount, 0)) };
   } catch (e) {
-    console.error(`[rep] collection ${c.receiptNo} gone mark failed:`, e instanceof Error ? e.message : e);
+    // مش عارفين فيه بديل ولا لأ = منقولش ملغي - unknown whether a replacement exists = don't call it cancelled
+    console.error(`[rep] replacement of ${lost.receiptNo} not checked:`, e instanceof Error ? e.message : e);
+    return raw;
   }
 }
 // تحصيل واحد بعد الفحص (الملغي = خطأ) - one collection after the check (a cancelled one = an error)
 export async function liveOne(c: RepCollection): Promise<RepCollection> {
   const [live] = c.status === "cancelled" ? [] : await liveCollections([c]);
   if (!live) throw new RepError(`🚫 التحصيل ${c.receiptNo} اتلغى`, 410);
+  if (isLost(live)) throw new RepError(`⚠️ التحصيل ${c.receiptNo} دفعته ملغية في ERPNext من غير بديل — رجّعه الأول`, 410);
   return live;
 }
 // تحصيلات فترة بعد الفحص - a period's collections after the check
 export async function listLiveCollections(repId: string | null, from: string, to: string): Promise<RepCollection[] | null> {
   const cols = await listCollections(repId, from, to);
-  return cols ? liveCollections(cols) : null;
+  if (!cols) return null;
+  const live = await liveCollections(cols);
+  // 📅 حاجة طلعت في يوم تاني غير اللي في الكاش: القايمة بتتقري من جديد (الكاش اتمسح) - something is on another day than the cached
+  // read said: the list is read again (the cache was dropped)
+  const before = new Map(cols.map((c) => [c.id, c.movedDay ?? null]));
+  if (live.every((c) => (c.movedDay ?? null) === before.get(c.id))) return live;
+  return liveCollections((await listCollections(repId, from, to)) ?? []);
 }
 
 // صف للقايمة (المندوب / الداشبورد) - a list row (the rep / the dashboard)
@@ -2195,14 +2220,15 @@ export function collectionRow(c: RepCollection, peUrl?: (name: string) => string
   const date = c.movedDay ?? entered; // 📅 اتنقل = اليوم الجديد - moved = the new day
   const parts = c.parts.map((p, index) => ({
     method: p.method, label: partText(p), amount: p.amount, state: p.state, pe: p.pe, peUrl: p.pe ? peUrl?.(p.pe) ?? null : null, ...(peUrl ? { account: p.account ?? null } : {}), index, target: p.target,
-    ...(p.via ? { via: p.via } : {}), ...(p.reduced ? { reduced: p.reduced } : {}),
+    ...(p.via ? { via: p.via } : {}), ...(p.reduced ? { reduced: p.reduced } : {}), ...(p.gone ? { gone: p.gone, was: p.was } : {}),
   }));
   const discount = edits ? money(edits.filter((e) => e.kind === "col_discount" && e.status === "done").reduce((s, e) => s + e.amount, 0)) : 0;
   const posted = money(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0));
+  const gone = money(c.parts.reduce((s, p) => s + (p.gone ? p.was ?? 0 : 0), 0));
   const failed = money(parts.filter((p) => p.state !== "posted").reduce((s, p) => s + p.amount, 0));
   return {
     id: c.id, receiptNo: c.receiptNo, date, entered, time, repId: c.repId, repName: c.repName, customer: c.customer, customerName: c.customerName,
-    amount: posted, posted, failed, parts,
+    amount: posted, posted, failed, ...(gone > 0 ? { gone } : {}), parts,
     status: c.status === "posting" ? "posting" : posted <= 0 ? "failed" : failed > 0 ? "partial" : "posted",
     note: c.note,
     area: c.area,
@@ -2281,7 +2307,7 @@ export async function dashboardCollection(id: number): Promise<RepCollectionRow>
   const c = Number.isInteger(id) && id > 0 ? await getCollection(id) : null;
   if (!c) throw new RepError("التحصيل ده مش موجود", 404);
   const live = c.status === "cancelled" ? [] : await liveCollections([c]);
-  if (!live[0]) throw new RepError(`التحصيل ${c.receiptNo} اتلغى`, 404);
+  if (!live[0]) throw new RepError(`التحصيل ${c.receiptNo} اتحذف`, 404);
   return (await rowsOf(live, peUrlOf()))[0];
 }
 // لينك الدفعة في ERPNext (لو العنوان متظبط) - the payment's ERPNext link (when the address is set)

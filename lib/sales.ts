@@ -1214,12 +1214,12 @@ async function withActivity(d: RepDetails, repId: string, from: string, to: stri
     for (const c of cols ?? []) {
       const row = collectionRow(c, peUrl);
       add(colBy, row.date, row.amount);
-      if (row.amount > 0) rowsBy.set(row.date, [...(rowsBy.get(row.date) ?? []), row]);
+      if (row.amount > 0 || row.gone) rowsBy.set(row.date, [...(rowsBy.get(row.date) ?? []), row]);
     }
     for (const e of exps) add(expBy, e.date, e.amount);
     const width = d.total.columns.length;
     const days = new Map(d.days.map((day) => [day.date, { ...day }]));
-    for (const date of Array.from(new Set([...Array.from(colBy.keys()), ...Array.from(expBy.keys())]))) {
+    for (const date of Array.from(new Set([...Array.from(rowsBy.keys()), ...Array.from(expBy.keys())]))) {
       if (date < from || date > to) continue;
       if (!days.has(date)) days.set(date, { date, columns: new Array<number>(width).fill(0), packets: 0, amount: 0, customers: 0, invoices: [] });
     }
@@ -1228,7 +1228,7 @@ async function withActivity(d: RepDetails, repId: string, from: string, to: stri
       const c = colBy.get(day.date);
       const e = expBy.get(day.date);
       if (c) day.collections = c;
-      if (c) day.collectionRows = (rowsBy.get(day.date) ?? []).sort((a, b) => a.time.localeCompare(b.time));
+      if (rowsBy.has(day.date)) day.collectionRows = (rowsBy.get(day.date) ?? []).sort((a, b) => a.time.localeCompare(b.time));
       if (e) day.expenses = e;
     }
     const sum = (m: Map<string, DayActivity>) => ({ amount: money(Array.from(m.values()).reduce((s, x) => s + x.amount, 0)), count: Array.from(m.values()).reduce((s, x) => s + x.count, 0) });

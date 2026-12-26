@@ -13,6 +13,7 @@ export const OP_LABELS: Record<string, string> = {
   collection_method: "💳 تحصيل — تغيير طريقة الدفع",
   collection_amount: "✏️ تحصيل — تعديل المبلغ",
   settlement_discount: "🏷️ خصم تسوية",
+  collection_restore: "↩️ رجوع تحصيل ملغي",
   collection_delete: "🗑️ حذف تحصيل",
   collection_gone: "🚫 تحصيل اتلغت في ERPNext",
   expense: "💸 صرف (مصروف مندوب)",

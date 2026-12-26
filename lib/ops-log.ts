@@ -229,7 +229,7 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
     case "/api/sales/invoice-payments":
       return "payment_change";
     case "/api/sales/collection-edits":
-      return a === "preview" ? "other" : kind === "col_method" ? "collection_method" : kind === "col_amount" ? "collection_amount" : kind === "col_discount" ? "settlement_discount" : "other";
+      return a === "preview" ? "other" : kind === "col_method" ? "collection_method" : kind === "col_amount" ? "collection_amount" : kind === "col_discount" ? "settlement_discount" : a === "restore" ? "collection_restore" : "other";
     case "/api/sales/treasuries/settle":
       return "settlement";
     case "/api/sales/expenses/down":

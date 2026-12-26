@@ -5,7 +5,7 @@
 // method, the Payment Entry name, receipt number, time). Keyed by the phone's uuid: a retry never makes two. Each payment
 // part has its own state: posted = a Payment Entry was made, failed = not recorded, pending = ERPNext didn't answer (a
 // retry looks the marker up first). A collection is always money received
-import { neon, NeonQueryFunction } from "./neon-db";
+import { forgetReads, neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 
 export type CollectionMethod = "cash" | "vodafone" | "instapay";
@@ -24,6 +24,7 @@ export interface CollectionPart {
   reduced?: number; // ✏️ اتشال منه بقيد (تعديل المبلغ بالنقص) - taken off it by a JE (amount lowered)
   edit?: number; // التعديل اللي عمل الجزء ده - the edit that made this part
   applied?: number[]; // التعديلات اللي اتطبقت عليه (عشان الإعادة متطبقهاش مرتين) - edits applied to it (a retry never applies twice)
+  was?: number; // مبلغه قبل ما دفعته تروح (وقت القراية) - its amount before its payment went (on read)
   gone?: "cancelled" | "deleted"; // 🚫 الـ Payment Entry اتلغى / اتمسح في ERPNext (وقت القراية، مش متخزن) - the PE is gone in ERPNext (on read, not stored)
 }
 // cancelled = اتلغى (من 🗑️ حذف، أو الـ Payment Entry اتلغى في ERPNext): الصف بيفضل للسجل ومش بيدخل أي رقم
@@ -148,6 +149,28 @@ export async function getCollection(id: number): Promise<RepCollection | null> {
   if (!sql) return null;
   const rows = (await sql.query(`SELECT * FROM rep_collections WHERE id = $1`, [id])) as Record<string, unknown>[];
   return rows[0] ? toCollection(rows[0]) : null;
+}
+
+// من القاعدة على طول (من غير الكاش المشترك) - straight from the database (skipping the shared cache)
+export async function freshCollections(ids: number[]): Promise<Map<number, RepCollection>> {
+  const sql = await db();
+  if (!sql || !ids.length) return new Map();
+  const rows = (await sql.query(`SELECT * FROM rep_collections WHERE id = ANY($1::bigint[])`, [ids], {})) as Record<string, unknown>[];
+  return new Map(rows.map((r) => [Number(r.id), toCollection(r)]));
+}
+export async function forgetCollectionReads(): Promise<void> {
+  const url = basketDatabaseUrl();
+  if (url) await forgetReads(url, ["rep_collections"]);
+}
+// 🔗 الدفعة اتلغت وليها بديل في ERPNext: السجل بيشاور عليه (لو الصف لسه زي ما قريناه) - a cancelled payment has a replacement in
+// ERPNext: the record points at it (only if the row is still as we read it)
+export async function relinkCollection(c: RepCollection, parts: CollectionPart[], day: string | null): Promise<void> {
+  const sql = await db();
+  if (!sql) return;
+  await sql.query(
+    `UPDATE rep_collections SET parts = $2::jsonb, amount = $3, moved_day = COALESCE($4::date, moved_day), updated_at = now() WHERE id = $1 AND parts = $5::jsonb`,
+    [c.id, JSON.stringify(parts), r2(parts.filter((p) => p.state === "posted").reduce((s, p) => s + p.amount, 0)), day, JSON.stringify(c.parts)]
+  );
 }
 
 // 🔒 قفل التسجيل: صف جديد "posting"، أو صف فشل قبل كده / قفل قديم (أكتر من 90 ثانية = السيرفر وقع في النص). لو حد تاني

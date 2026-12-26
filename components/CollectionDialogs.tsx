@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { toEnglishDigits } from "@/lib/format";
+import { useCanMoney } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -203,6 +204,37 @@ type DelPreview = {
   warnings: string[];
   canDelete: boolean;
 };
+// ↩️ رجوع تحصيل دفعته ملغية من غير بديل (مستخدمين ALL): ضغطتين - restoring a cancelled collection (ALL users): two taps
+export function RestoreButton({ c, className = "" }: { c: RepCollectionRow; className?: string }) {
+  const can = useCanMoney();
+  const [state, setState] = useState<"idle" | "sure" | "busy" | "done">("idle");
+  const [error, setError] = useState<string | null>(null);
+  if (!can || !c.gone || !c.parts.some((p) => p.gone === "cancelled")) return null;
+  const run = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (state === "idle") return setState("sure");
+    setState("busy");
+    setError(null);
+    try {
+      const res = await fetch("/api/sales/collection-edits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "restore", collection: c.id }) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+      setState("done");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setState("idle");
+    }
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <button type="button" disabled={state === "busy" || state === "done"} onClick={run} className={`whitespace-nowrap rounded-lg border border-statusRed bg-statusRed/20 px-2.5 py-0.5 text-[14px] font-extrabold text-white hover:bg-statusRed/40 disabled:opacity-60 max-[1023px]:min-h-[44px] ${className}`}>
+        {state === "sure" ? "✅ اضغط تاني للتأكيد" : state === "busy" ? "⏳ بيرجع…" : state === "done" ? "✅ رجع" : "↩️ رجّعه"}
+      </button>
+      {error && <span className="text-[13px] font-bold text-statusRed">⛔ {error}</span>}
+    </span>
+  );
+}
+
 export function DeleteDialog({ c, onClose, onDone }: { c: RepCollectionRow; onClose: () => void; onDone: () => void }) {
   const [preview, setPreview] = useState<DelPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -226,7 +258,7 @@ export function DeleteDialog({ c, onClose, onDone }: { c: RepCollectionRow; onCl
     setError(null);
     try {
       const j = await post({ action: "delete", confirm });
-      setDone(`✅ اتلغى في ERPNext: ${(j.cancelled ?? []).join("، ")}`);
+      setDone(j.cancelled?.length ? `✅ اتلغى في ERPNext: ${j.cancelled.join("، ")}` : "✅ اتشال من القوايم");
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -246,13 +278,13 @@ export function DeleteDialog({ c, onClose, onDone }: { c: RepCollectionRow; onCl
           </button>
         </div>
         <p className="text-[15px] text-gray-300">
-          {toEnglishDigits(c.customerName)} · <b className="font-numbers text-statusGreen">{money(c.amount)}</b> ج.م · {toEnglishDigits(c.repName)}
+          {toEnglishDigits(c.customerName)} · <b className="font-numbers text-statusGreen">{money(c.amount || c.gone || 0)}</b> ج.م · {toEnglishDigits(c.repName)}
         </p>
         {!preview && !error && <p className="text-gray-400">بيحضّر المعاينة…</p>}
         {preview && (
           <div className="flex flex-col gap-2 text-[15px]">
             <div className="rounded-xl border border-cardBorder bg-background/50 p-3">
-              <p className="mb-1 font-extrabold text-white">هيتلغي في ERPNext (بالترتيب):</p>
+              <p className="mb-1 font-extrabold text-white">{preview.docs.length ? "هيتلغي في ERPNext (بالترتيب):" : "مفيش حاجة هتتلغي في ERPNext — هيتشال من القوايم بس"}</p>
               {preview.docs.map((d) => (
                 <p key={d.name} className="flex flex-wrap items-center gap-2">
                   <a href={d.url} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-sky-300 hover:underline">
@@ -307,7 +339,7 @@ export function DeleteDialog({ c, onClose, onDone }: { c: RepCollectionRow; onCl
         <div className="flex gap-2">
           {preview?.canDelete && !done && (
             <button type="button" disabled={busy || confirm.trim() !== "تأكيد"} onClick={run} className="h-12 flex-1 rounded-xl bg-statusRed text-[17px] font-extrabold text-white disabled:opacity-50">
-              {busy ? "…" : "🗑️ حذف (إلغاء في ERPNext)"}
+              {busy ? "…" : preview.docs.length ? "🗑️ حذف (إلغاء في ERPNext)" : "🗑️ شيله من القوايم"}
             </button>
           )}
           <button type="button" onClick={onClose} className="h-12 rounded-xl border border-cardBorder px-5 text-[16px] font-bold text-gray-300">

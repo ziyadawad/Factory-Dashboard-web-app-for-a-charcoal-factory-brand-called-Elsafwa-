@@ -152,6 +152,21 @@ export async function queueWrite(url: string, text: string, params: unknown[], l
 }
 type QueryFn = (text: string, params?: unknown[], opts?: unknown) => Promise<unknown>;
 
+// 🧹 قراية قديمة اتكشفت (حد كتب في القاعدة من برّه الموقع: سكريبت مثلا، ومقدرش يمسح الكاش المشترك): نمسح كاش الجداول دي
+// A stale read was detected (someone wrote to the database from outside the site, e.g. a script, which can't expire the shared
+// cache): drop these tables' cached reads
+export async function forgetReads(url: string, tables: string[]): Promise<void> {
+  const db = hash(url.replace(/:[^:@/]*@/, "@")).slice(0, 8);
+  const now = Date.now();
+  for (const t of tables) recentWrite.set(t, now);
+  if (nextCache()) {
+    for (const t of tables)
+      try {
+        revalidateTag(tagOf(db, t));
+      } catch {}
+  } else await getCache().expireTag(tables.map((t) => tagOf(db, t))).catch(() => undefined);
+}
+
 export function neon(url: string): Raw {
   const raw = rawNeon(url);
   // الأصلي قبل ما نبدّله (وإلا direct بينادي نفسه) - the original, captured before the override (else direct calls itself)

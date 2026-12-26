@@ -15,7 +15,7 @@ import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { shortDate } from "./DatePick";
 import { DateMoveButton } from "./DateMoveDialog";
-import { DeleteDialog, EditDialog } from "./CollectionDialogs";
+import { DeleteDialog, EditDialog, RestoreButton } from "./CollectionDialogs";
 import { ReceiptPrintButton } from "./ReceiptPrint";
 
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -60,7 +60,7 @@ export default function CollectionSheet({ id, row = null, onClose }: { id: numbe
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, []);
 
-  const posted = !!c && c.amount > 0 && c.status === "posted";
+  const posted = !!c && c.amount > 0 && c.status === "posted" && !c.gone;
   const btn = "inline-flex h-11 items-center justify-center whitespace-nowrap rounded-xl border px-4 text-[15px] font-extrabold";
   const line = (label: string, value: React.ReactNode) => (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-white/5 py-1.5">
@@ -83,14 +83,23 @@ export default function CollectionSheet({ id, row = null, onClose }: { id: numbe
         {error && <p className="font-bold text-statusRed">{error}</p>}
         {c && (
           <>
-            <p className="font-numbers text-[32px] font-extrabold leading-tight text-statusGreen">
-              {money(c.amount > 0 ? c.amount : c.failed)} <span className="text-[16px] text-gray-400">ج.م</span>
+            {!!c.gone && (
+              <div className="flex flex-col items-start gap-2 rounded-xl border border-statusRed/60 bg-statusRed/10 px-3 py-2 text-[15px] text-statusRed">
+                <b>
+                  ⚠️ ملغي من غير بديل: <span className="font-numbers">{money(c.gone)}</span> ج.م دفعته ملغية في ERPNext، ومش محسوبة في أي إجمالي.
+                </b>
+                <RestoreButton c={c} />
+              </div>
+            )}
+            <p className={`font-numbers text-[32px] font-extrabold leading-tight ${c.gone && !c.amount ? "text-statusRed line-through" : "text-statusGreen"}`}>
+              {money(c.amount > 0 ? c.amount : c.gone || c.failed)} <span className="text-[16px] text-gray-400">ج.م</span>
             </p>
             <div className="text-[15px]">
               {c.parts.map((p, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/5 py-1.5">
-                  <span className={`font-bold ${p.state === "posted" ? "text-gray-100" : "text-statusRed"}`}>
-                    {toEnglishDigits(p.label)} <span className="font-numbers">{money(p.amount)}</span>
+                  <span className={`font-bold ${p.state === "posted" && !p.gone ? "text-gray-100" : "text-statusRed"}`}>
+                    {p.gone && "⚠️ "}
+                    {toEnglishDigits(p.label)} <span className="font-numbers">{money(p.gone ? p.was ?? 0 : p.amount)}</span>
                   </span>
                   {p.account && <span className="text-[13px] text-gray-400">{toEnglishDigits(p.account.replace(/\s*-\s*[^-]+$/, ""))}</span>}
                   <span className="flex-1" />
@@ -124,7 +133,7 @@ export default function CollectionSheet({ id, row = null, onClose }: { id: numbe
             ))}
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               {posted && <DateMoveButton target={{ kind: "collection", id: c.id }} className={`${btn} col-span-2`} />}
-              {canMoney && c.amount > 0 && (
+              {canMoney && c.amount > 0 && !c.gone && (
                 <>
                   <button type="button" onClick={() => setDialog("col_method")} className={`${btn} border-brandOrange/60 bg-brandOrange/10 text-brandOrange`}>
                     💳 تغيير طريقة الدفع
@@ -134,8 +143,8 @@ export default function CollectionSheet({ id, row = null, onClose }: { id: numbe
                   </button>
                 </>
               )}
-              <ReceiptPrintButton url={`/api/sales/collections?receipt=${c.id}`} className={`${btn} border-cardBorder text-gray-200 hover:text-white`} />
-              {viewer.admin && !share && c.amount > 0 && (
+              {!c.gone && <ReceiptPrintButton url={`/api/sales/collections?receipt=${c.id}`} className={`${btn} border-cardBorder text-gray-200 hover:text-white`} />}
+              {viewer.admin && !share && (c.amount > 0 || !!c.gone) && (
                 <button type="button" onClick={() => setDialog("delete")} className={`${btn} border-statusRed/60 bg-statusRed/10 text-statusRed`}>
                   🗑️ حذف
                 </button>

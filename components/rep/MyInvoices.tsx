@@ -538,17 +538,17 @@ function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollecti
         <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
         <span
           className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
-            c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
+            c.gone ? "bg-statusRed/15 text-statusRed" : c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"
           }`}
         >
-          {c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
+          {c.gone ? "⚠️ ملغي" : c.status === "posted" ? "✅ اتسجل" : c.status === "posting" ? "بيتسجل…" : c.status === "partial" ? "⚠ جزء ما اتسجلش" : "⚠ ما اتسجلش"}
         </span>
       </span>
       <span className="flex items-center gap-2">
         <span dir="ltr" className="font-numbers text-[12px] text-gray-500">{c.receiptNo}</span>
         {(c.edits?.length ?? 0) > 0 && <span className="rounded-full border border-sky-400/50 px-1.5 text-[11px] font-bold text-sky-300">✏️ معدّل</span>}
         <span className="flex-1" />
-        <b className="font-numbers text-[19px] text-statusGreen">{money(c.amount > 0 ? c.amount : c.failed)}</b>
+        <b className={`font-numbers text-[19px] ${c.gone && !c.amount ? "text-statusRed line-through" : "text-statusGreen"}`}>{money(c.amount > 0 ? c.amount : c.gone || c.failed)}</b>
       </span>
       <span className="flex flex-wrap gap-1">
         {c.parts

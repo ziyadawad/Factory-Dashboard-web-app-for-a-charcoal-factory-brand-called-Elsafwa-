@@ -5,6 +5,7 @@ import { shareScopeOf } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
 import { applyCollectionEdit, planCollectionEdit, publicPlan } from "@/lib/collection-edits";
+import { restoreCollection } from "@/lib/collection-restore";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,8 @@ async function postHandler(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const actor = { by: actorName(request) };
     if (body.action === "preview") return NextResponse.json({ preview: publicPlan(await withErpTimeout(25_000, () => planCollectionEdit(body, actor))) }, { headers: NO_STORE });
+    // ↩️ رجوع تحصيل دفعته اتلغت من غير بديل - restoring a collection whose payment was cancelled with no replacement
+    if (body.action === "restore") return NextResponse.json({ restored: await withErpTimeout(40_000, () => restoreCollection(Number(body.collection), actor.by)) }, { headers: NO_STORE });
     if (body.action !== "apply") throw new RepError("طلب غلط");
     return NextResponse.json(await withErpTimeout(40_000, () => applyCollectionEdit(body, actor)), { headers: NO_STORE });
   } catch (e) {

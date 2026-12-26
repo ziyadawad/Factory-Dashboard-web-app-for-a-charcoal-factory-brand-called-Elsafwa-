@@ -247,7 +247,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         })
       : Promise.resolve([]),
     paymentSetup().catch(() => null),
-    // 💵 التحصيلات بعد فحص ERPNext (الملغية / الممسوحة مش داخلة) - collections after the ERPNext check (gone ones excluded)
+    // 💵 التحصيلات بعد فحص ERPNext (الملغية من غير بديل بتبان ومش محسوبة) - collections after the ERPNext check (cancelled ones are shown, not counted)
     collectionStoreAvailable() ? listLiveCollections(rep.id, date, date).catch(() => null) : Promise.resolve(null),
     factory ? Promise.resolve(null) : stockAt(rep.warehouse, date).catch(() => null),
     factory ? Promise.resolve(null) : dayFlows(rep.warehouse, date).catch(() => null),
@@ -420,13 +420,13 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   const edits = cols ? await collectionEditsOf(cols.map((c) => c.receiptNo)) : new Map();
   const collections: (DayReportRow & { cust: string })[] = (cols ?? [])
     .map((c) => ({ c, r: collectionRow(c, undefined, edits.get(c.receiptNo) ?? []) }))
-    .filter(({ r }) => r.amount > 0)
+    .filter(({ r }) => r.amount > 0 || r.gone)
     .map(({ c, r }) => {
       const list: Pay[] = c.parts
         .filter((p) => p.state === "posted" && p.amount > 0)
         .map((p) => ({ kind: p.method, wallet: p.method === "cash" ? null : p.targetLabel.split(" — ").slice(1).join(" — ") || null, amount: money(p.amount) }));
       list.forEach((p) => addMoney(p, "collection"));
-      m.collections.count += 1;
+      if (r.amount > 0) m.collections.count += 1;
       if ((r.discount ?? 0) > 0) m.discounts.collections = money(m.discounts.collections + (r.discount ?? 0));
       return {
         kind: "collection" as const,
@@ -438,14 +438,15 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         packets: null,
         amount: null,
         paid: r.amount,
-        payText: payText(list) || "—",
+        // ⚠️ دفعته ملغية في ERPNext من غير بديل: بتبان ومش محسوبة - its payment is cancelled with no replacement: shown, not counted
+        payText: [payText(list), r.gone ? `⚠️ ${fmt(r.gone)} ملغي من غير بديل` : ""].filter(Boolean).join(" + ") || "—",
         discount: r.discount ?? 0,
         credit: null,
         debtBefore: null,
         debtAfter: null,
         addOnOf: null,
         edited: null,
-        check: Math.abs(list.reduce((t, p) => t + p.amount, 0) - r.amount) > 0.01 ? `التحصيل ${fmt(r.amount)} بس المتسجل في ERPNext ${fmt(list.reduce((t, p) => t + p.amount, 0))}` : null,
+        check: r.gone ? `${fmt(r.gone)} ج.م ملغي في ERPNext من غير بديل — مش محسوب` : Math.abs(list.reduce((t, p) => t + p.amount, 0) - r.amount) > 0.01 ? `التحصيل ${fmt(r.amount)} بس المتسجل في ERPNext ${fmt(list.reduce((t, p) => t + p.amount, 0))}` : null,
       };
     })
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -628,7 +629,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       paid: money([...sales, ...collections].reduce((s, r) => s + r.paid, 0)),
       credit: money(sales.reduce((s, r) => s + (r.credit ?? 0), 0)),
       collections: money(collections.reduce((s, r) => s + r.paid, 0)),
-      collectionsCount: collections.length,
+      collectionsCount: collections.filter((r) => r.paid > 0).length,
       invoices: live.length,
     },
     fixes,
