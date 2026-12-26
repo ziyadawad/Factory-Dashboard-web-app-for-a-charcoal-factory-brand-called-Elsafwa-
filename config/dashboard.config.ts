@@ -700,6 +700,30 @@ export const dashboardConfig = {
   // files to /api/wa/upload with x-it-secret (schema in docs/whatsapp-agent.md). Messages in Neon Postgres
   // (DATABASE_URL), files in Vercel Blob (private)
   // ============================================================
+  // ===== 📑 تقارير جاهزة (في صفحة الواتساب): 5 تقارير يومية بشكل شيتات الإكسيل =====
+  // users = اللي بيشوفوها وينزلوها بس (والـ API كمان). التعديل / الإخفاء للأدمن (users.admin) بس. كل يوم بيتحفظ منه أرقام بس في Neon
+  // Ready reports (on the WhatsApp page): 5 daily reports in the Excel sheets' look. users = the only ones who see and
+  // download them (the API too). Overrides / hiding: users.admin only. Each day keeps numbers only in Neon
+  readyReports: {
+    users: ["ziyad", "hamada", "ashraf"] as string[],
+    startDay: "2026-12-26", // أول يوم في الأرشيف - the archive's first day
+    // جملة = فاتورة فيها كام باكت على الأقل (أقل من كده = قطاعي) - wholesale = an invoice with at least this many packets
+    wholesaleMinPackets: 10,
+    sackStock: "3 كيلو", // «الأكياس» في التقارير = صنف الـ 3 كيلو، برّه عدد الباكت - the reports' "bags", outside the packet count
+    pressedStock: "فحم مضغوط",
+    // الموزعين بترتيب التقارير. customers = أسامي العميل في ERPNext، branches = وكمان فروعه («الاسم - …»)، always = عموده ثابت في تفاصيل المبيعات
+    // The distributors in report order. customers = his ERPNext customer ids, branches = his branches too ("name - …"), always = a fixed column in the details report
+    distributors: [
+      { key: "amr", name: "عمرو خاطر", customers: ["عمرو خاطر"], always: true },
+      { key: "adel", name: "محمد عادل حمزة", customers: ["محمد عادل حمزة"], branches: true, always: true },
+      { key: "osama", name: "أسامة شبرا", customers: ["اسامه شبرا"], always: true },
+      { key: "ahmed", name: "احمد حسان", customers: ["احمد حسان"], always: true },
+      { key: "azbawy", name: "حمادة العزباوي", customers: ["حماده العزباوي", "حماده العزباوي تعبئة"], always: false },
+    ] as { key: string; name: string; customers: string[]; branches?: boolean; always: boolean }[],
+    detailsOrder: ["amr", "ahmed", "osama", "adel", "azbawy"], // ترتيب أعمدة الموزعين في تفاصيل المبيعات - the distributor columns' order in the details report
+    dayRows: 7, // أكتر عدد صفوف في يومي الموزعين (اللي زيادة بيتجمع في «المصنع») - most rows in the distributors' daily report
+  },
+
   whatsapp: {
     // الرسايل بتتمسح لوحدها بعد text يوم، والصور والملفات والفويسات بعد media يوم
     // Messages are deleted automatically after `text` days; images, files and voice notes after `media` days

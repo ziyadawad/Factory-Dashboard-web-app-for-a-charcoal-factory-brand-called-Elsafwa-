@@ -242,6 +242,11 @@ export const canMoveDates = (viewer: Pick<Viewer, "all" | "legacy" | "screens">)
 // Confirming reps' wallet receipts: anyone with the wallets page — never a share link. Logged (who / when)
 export const WALLET_CONFIRM_API = "/api/wallets/receipts";
 export const canConfirmWallets = (viewer: Pick<Viewer, "all" | "legacy" | "screens">) => !viewer.legacy && (viewer.all || viewer.screens.includes("wallets"));
+// 📑 تقارير جاهزة: الأسامي اللي في readyReports.users بس (مش كل الـ "ALL" ولا لينكات)، والتعديل / الإخفاء للأدمن بس (بيتفحص في الـ route)
+// Ready reports: only the names in readyReports.users (not every "ALL" user, no links); overrides / hiding: admin only (checked in the route)
+export const READY_REPORTS_API = "/api/ready-reports";
+export const canReadyReports = (viewer: Pick<Viewer, "name" | "legacy">) =>
+  viewer === DEV_VIEWER || (!viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name));
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -266,6 +271,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === DATE_MOVE_API) return canMoveDates(viewer) || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
+  if (path === READY_REPORTS_API) return canReadyReports(viewer);
   if (path === WALLET_CONFIRM_API && method.toUpperCase() === "POST") return canConfirmWallets(viewer);
   if (viewer.all) return true;
   if (COMMON_APIS.some((api) => matches(api, path))) return true;
@@ -342,6 +348,7 @@ const OWN_AUTH = [
   "/api/wa/upload",
   "/api/customers/import-drafts",
   "/api/scale/pending",
+  "/api/ready-reports/cron", // ⏰ Vercel Cron: مبيرجعش أي أرقام - returns no numbers
 ];
 export function ownAuthApi(path: string, method: string): boolean {
   if (OWN_AUTH.some((api) => matches(api, path))) return true;

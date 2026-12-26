@@ -20,6 +20,7 @@ import { SendLogButton } from "./WaSendBox";
 import { sectionOf } from "@/lib/wa-sections";
 import { WaFlash, WaSpotGroup } from "@/lib/wa-alert";
 import { useOnGoHome } from "@/lib/go-home";
+import ReadyReports, { useCanReadyReports } from "@/components/ready-reports/ReadyReports";
 import {
   asWaGroup,
   pinIndex,
@@ -250,13 +251,15 @@ export default function WhatsAppPage({
   const [seenState, setSeenState] = useState<{ seen: Record<string, string>; baseline: string } | null>(null);
   const [allMessagesOpen, setAllMessagesOpen] = useState(false);
   const [sendLogOpen, setSendLogOpen] = useState(false);
+  const readyReports = useCanReadyReports(); // 📑 تقارير جاهزة: ziyad / hamada / ashraf بس - those three only
+  const [reportsOpen, setReportsOpen] = useState(false);
   useEffect(() => setSeenState(loadSeen()), []);
   useOnGoHome(() => {
     setOpen(null);
     setAllMessagesOpen(false);
     setSendLogOpen(false);
   });
-  useEffect(() => onOverlayChange(open !== null || allMessagesOpen || sendLogOpen), [open, allMessagesOpen, sendLogOpen, onOverlayChange]);
+  useEffect(() => onOverlayChange(open !== null || allMessagesOpen || sendLogOpen || reportsOpen), [open, allMessagesOpen, sendLogOpen, reportsOpen, onOverlayChange]);
   // الصفحة اتقفلت (صفحة تانية) = الشات يتقفل - leaving the page closes the chat
   useEffect(() => {
     if (!active) {
@@ -394,6 +397,12 @@ export default function WhatsAppPage({
         </span>
       </div>
 
+      <div className={readyReports ? "flex-1 min-h-0 flex gap-3 min-[1600px]:gap-4 max-[1023px]:flex-col" : "contents"}>
+      {readyReports && (
+        <div className="w-[290px] shrink-0 min-h-0 max-[1023px]:w-full">
+          <ReadyReports active={active} onOverlayChange={setReportsOpen} />
+        </div>
+      )}
       {setupError ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 text-center">
           <AlertTriangle size={40} className="text-statusAmber" />
@@ -409,7 +418,7 @@ export default function WhatsAppPage({
         // Columns side by side (from the right), each at least 300px: on a narrow screen (1366) a horizontal snap scroll
         <div
           data-m-stack
-          className="flex-1 min-h-0 grid grid-flow-col gap-3 min-[1600px]:gap-4 overflow-x-auto overflow-y-hidden snap-x snap-mandatory"
+          className="flex-1 min-h-0 min-w-0 grid grid-flow-col gap-3 min-[1600px]:gap-4 overflow-x-auto overflow-y-hidden snap-x snap-mandatory"
           style={{ gridAutoColumns: "minmax(300px, 1fr)" }}
         >
           {columns.map(({ section, list }) => (
@@ -419,6 +428,7 @@ export default function WhatsAppPage({
           ))}
         </div>
       )}
+      </div>
 
       {open && <WhatsAppChat group={open} active={active} onClose={closeChat} />}
       {allMessagesOpen && <AllMessagesModal open={allMessagesOpen} onClose={() => setAllMessagesOpen(false)} />}
