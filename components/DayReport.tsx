@@ -13,6 +13,8 @@ import { X } from "lucide-react";
 import type { DayReport as Report } from "@/lib/day-report-types";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { openExportPreview } from "./ExportPreview";
+import { DeleteDialog } from "./InvoiceAmend";
+import { useCanMoney } from "@/lib/share-context";
 import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
 
 const W = 794; // A4 بـ 96dpi - A4 at 96 dpi
@@ -275,7 +277,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
             {cols.map((x) => (
               <tr key={x.id} style={{ background: "#effaf3" }} data-row>
                 <td style={{ ...tdStart, fontWeight: 800 }}>
-                  <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span> {toEnglishDigits(x.customer)}
+                  {!/⚠️ دفعة/.test(x.customer) && <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span>} {toEnglishDigits(x.customer)}
                 </td>
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
@@ -408,6 +410,8 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   const [fitted, setFitted] = useState(false); // الصفحة اتظبطت على الحجم - the page settled on its size
   const exportAfter = useRef<"png" | "pdf" | "print" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
   const [density, setDensity] = useState(0);
+  const canMoney = useCanMoney();
+  const [fixing, setFixing] = useState<string | null>(null); // 🧷 الفاتورة الملغية اللي سابت الدفعة - the gone invoice that left the payment
   const [fit, setFit] = useState(0.5);
   const [pageH, setPageH] = useState(H);
   const page = useRef<HTMLDivElement>(null);
@@ -466,10 +470,10 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   }, []);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !fixing && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+  }, [onClose, fixing]);
 
   // 👁️ صورة / PDF / طباعة: نجيب التقرير من جديد الأول، وبعد ما يترسم ويتظبط نفتح المعاينة (التنزيل من جواها)
   // Image / PDF / print: fetch the report again first, then once drawn and fitted open the preview (download from inside)
@@ -531,6 +535,25 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
           <X size={24} />
         </button>
       </div>
+      {/* 🧷 زرار التصليح بره الصفحة (عشان ميطلعش في الصورة / الـ PDF) - the fix button sits outside the page (never in the image / PDF) */}
+      {canMoney &&
+        report?.rows
+          .filter((x) => x.fix)
+          .map((x) => (
+            <div key={x.id} className="shrink-0 flex flex-wrap items-center justify-center gap-2 bg-statusRed/15 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+              <span className="text-[15px] font-bold text-red-200">
+                {toEnglishDigits(x.customer)} · <span dir="ltr">{x.fix!.payment}</span>
+              </span>
+              <button type="button" disabled={loading || !!busy} onClick={() => setFixing(x.fix!.invoice)} className="h-10 rounded-xl bg-statusRed px-4 text-[15px] font-extrabold text-white disabled:opacity-50">
+                🔧 صلّح
+              </button>
+            </div>
+          ))}
+      {fixing && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <DeleteDialog invoice={fixing} onlyGone onClose={() => setFixing(null)} onDone={() => setNonce((x) => x + 1)} />
+        </div>
+      )}
       {report && pages > 1 && (
         <p className="shrink-0 bg-amber-500/15 text-amber-300 text-center text-[14px] font-bold py-1" onClick={(e) => e.stopPropagation()}>
           اليوم طويل: الـ PDF هيطلع {pages} صفحات والصورة أطول

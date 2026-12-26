@@ -23,6 +23,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { neon } from "./neon-db";
 import { mainTreasuryAccount } from "./wallet-holding";
 import { stripActor } from "./actor-context";
+import { editJournals } from "./leftover-money";
 import type { RepPayMethod } from "./rep-types";
 
 type Doc = Record<string, unknown>;
@@ -178,10 +179,13 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
       problems.push(`مش قادر أقرا المستندات المربوطة بـ ${n} من ERPNext — جرّب تاني`);
     }
   }
-  const [peRefs, jeRefs] = await Promise.all([
+  const [peRefs, jeLinked, jeEdits] = await Promise.all([
     list<{ name: string }>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]], fields: ["name"], group_by: "`tabPayment Entry`.name" }),
     list<{ name: string }>({ doctype: "Journal Entry", filters: [["docstatus", "=", 1], ["Journal Entry Account", "reference_name", "in", names]], fields: ["name"], group_by: "`tabJournal Entry`.name" }),
+    // 🏷️ خصم على فاتورة مدفوعة = قيد مش مربوط بيها: لازم يتشاف هو كمان - a paid invoice's discount JE isn't linked: seen too
+    Promise.all(names.map((n) => editJournals(n))).then((x) => x.flat()),
   ]);
+  const jeRefs = Array.from(new Set([...jeLinked, ...jeEdits].map((j) => j.name)), (name) => ({ name }));
   for (const j of jeRefs) problems.push(`الفاتورة عليها قيد ${j.name} (تعديل قديم: خصم / آجل) — مينفعش تتعدل من هنا`);
   for (const { name } of peRefs) {
     const pe = await erpGetRaw("Payment Entry", name);

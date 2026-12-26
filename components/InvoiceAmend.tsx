@@ -299,23 +299,24 @@ export function AmendDialog({ invoice, send, merge = false, canDate = false, can
 }
 
 // ===== 🗑️ الحذف - the delete =====
-export function DeleteDialog({ invoice, onClose, onDone }: { invoice: string; onClose: () => void; onDone?: () => void }) {
+// onlyGone: 🧷 تصليح دفعة سابتها فاتورة ملغية (من التقرير) - fixing a payment a gone invoice left (from the report)
+export function DeleteDialog({ invoice, onlyGone = false, onClose, onDone }: { invoice: string; onlyGone?: boolean; onClose: () => void; onDone?: () => void }) {
   const [preview, setPreview] = useState<DeletePreview | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, unknown> | null>(null);
   const [reason, setReason] = useState("");
   useEffect(() => {
-    dashboardDelete({ action: "preview", invoice })
+    dashboardDelete({ action: "preview", invoice, onlyGone })
       .then((o) => setPreview(o.preview as DeletePreview))
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
-  }, [invoice]);
+  }, [invoice, onlyGone]);
   const apply = async () => {
     setBusy(true);
     setError(null);
     try {
-      const out = await dashboardDelete({ action: "apply", invoice, reason });
+      const out = await dashboardDelete({ action: "apply", invoice, reason, onlyGone });
       setDone(out);
       refreshAll();
       if (out.ok) onDone?.();
@@ -327,7 +328,7 @@ export function DeleteDialog({ invoice, onClose, onDone }: { invoice: string; on
   };
   const gone = preview && (preview.state === "cancelled" || preview.state === "deleted");
   return (
-    <Shell title={`🗑️ حذف ${invoice}`} onClose={onClose}>
+    <Shell title={onlyGone ? `🧷 تصليح فلوس ${invoice}` : `🗑️ حذف ${invoice}`} onClose={onClose}>
       {busy && !preview && <p className="text-center text-gray-400 py-6">بيسأل ERPNext…</p>}
       {done ? (
         <div className="flex flex-col gap-3">
@@ -341,12 +342,12 @@ export function DeleteDialog({ invoice, onClose, onDone }: { invoice: string; on
       ) : (
         preview && (
           <>
-            {!gone && (
+            {(!gone || preview.leftovers) && (
               <p className="text-gray-300">
                 <b className="text-white">{preview.customer}</b> · {preview.rep ?? "—"} · <span className="font-numbers">{preview.date}</span> · <b className="font-numbers text-brandOrange">{money(preview.total)}</b>
               </p>
             )}
-            {!gone && preview.cancel.length > 0 && (
+            {preview.cancel.length > 0 && (
               <div className="rounded-xl border border-statusRed/40 bg-statusRed/[0.05] p-3 flex flex-col gap-1">
                 <b className="text-statusRed">هيتلغى في ERPNext بالترتيب:</b>
                 {preview.cancel.map((c, i) => (
@@ -363,10 +364,10 @@ export function DeleteDialog({ invoice, onClose, onDone }: { invoice: string; on
             )}
             <Notes list={preview.notes} />
             <Problems list={preview.problems} />
-            {!gone && <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب" className="rounded-lg border border-cardBorder bg-background px-3 py-2 text-white" />}
+            {(!gone || preview.leftovers) && <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب" className="rounded-lg border border-cardBorder bg-background px-3 py-2 text-white" />}
             {error && <p className="font-bold text-statusRed">{error}</p>}
-            <button type="button" disabled={busy || preview.problems.length > 0} onClick={apply} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] h-12 rounded-xl bg-statusRed text-white text-[18px] font-extrabold disabled:opacity-40">
-              {busy ? "…" : gone ? "🧹 شيلها من الأبلكيشن" : "🗑️ الغيها في ERPNext واشيلها"}
+            <button type="button" disabled={busy || preview.problems.length > 0 || (onlyGone && !preview.leftovers)} onClick={apply} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] h-12 rounded-xl bg-statusRed text-white text-[18px] font-extrabold disabled:opacity-40">
+              {busy ? "…" : preview.leftovers ? "🗑️ الغي الفلوس المتسابة في ERPNext" : gone ? "🧹 شيلها من الأبلكيشن" : "🗑️ الغيها في ERPNext واشيلها"}
             </button>
           </>
         )

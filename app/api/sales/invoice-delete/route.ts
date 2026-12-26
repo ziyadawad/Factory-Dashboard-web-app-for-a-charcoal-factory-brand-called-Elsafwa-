@@ -17,11 +17,12 @@ async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {
-    const body = (await request.json().catch(() => ({}))) as { action?: unknown; invoice?: unknown; reason?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { action?: unknown; invoice?: unknown; reason?: unknown; onlyGone?: unknown };
     const invoice = String(body.invoice ?? "");
-    if (body.action === "preview") return NextResponse.json({ preview: await withErpTimeout(25_000, () => deletePreview(invoice)) }, { headers: NO_STORE });
+    const opts = { onlyGone: body.onlyGone === true }; // 🧷 زرار التصليح في التقرير - the report's fix button
+    if (body.action === "preview") return NextResponse.json({ preview: await withErpTimeout(25_000, () => deletePreview(invoice, opts)) }, { headers: NO_STORE });
     if (body.action !== "apply") throw new RepError("طلب غلط");
-    const out = await withErpTimeout(25_000, () => applyDelete(invoice, actorName(request), String(body.reason ?? "").slice(0, 200)));
+    const out = await withErpTimeout(25_000, () => applyDelete(invoice, actorName(request), String(body.reason ?? "").slice(0, 200), opts));
     return NextResponse.json(out, { status: out.ok ? 200 : 502, headers: NO_STORE });
   } catch (e) {
     if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });

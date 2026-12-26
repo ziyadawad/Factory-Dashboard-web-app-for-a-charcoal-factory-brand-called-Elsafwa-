@@ -18,6 +18,7 @@ import { collectionStoreAvailable } from "./rep-collections";
 import { treasuryAccounts } from "./rep-treasury";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
 import { adjustments, applyToCredit, editsOfInvoices, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
+import { originInvoice } from "./leftover-money";
 import { CORRECTION_REF, EDIT_MARK, dm } from "./correction-days";
 import { addonOriginalOf } from "./invoice-addons";
 import type { DayReport, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
@@ -170,12 +171,12 @@ async function repPhone(employee: string | undefined): Promise<string | null> {
 async function orphanPayments(repId: string, date: string, known: Set<string>) {
   const account = (await treasuryAccounts()).reps.find((x) => x.repId === repId)?.account;
   if (!account) return [];
-  type P = { name: string; party: string; party_name: string; paid_amount: number; unallocated_amount: number; reference_no: string | null; creation: string; amended_from: string | null };
+  type P = { name: string; party: string; party_name: string; paid_amount: number; unallocated_amount: number; reference_no: string | null; remarks: string | null; creation: string; amended_from: string | null };
   const rows = (
     await list<P>({
       doctype: "Payment Entry",
       filters: [["docstatus", "=", 1], ["payment_type", "=", "Receive"], ["posting_date", "=", date], ["paid_to", "=", account]],
-      fields: ["name", "party", "party_name", "paid_amount", "unallocated_amount", "reference_no", "creation", "amended_from"],
+      fields: ["name", "party", "party_name", "paid_amount", "unallocated_amount", "reference_no", "remarks", "creation", "amended_from"],
     })
   ).filter((p) => num(p.paid_amount) > 0 && Math.abs(num(p.unallocated_amount) - num(p.paid_amount)) < 0.01 && !/^COL-/i.test(String(p.reference_no ?? "").trim()) && !known.has(p.name));
   const first = new Map<string, string>(); // name → أول creation - the first creation
@@ -192,7 +193,7 @@ async function orphanPayments(repId: string, date: string, known: Set<string>) {
     }
     want = next;
   }
-  return rows.map((p) => ({ name: p.name, customer: p.party, customerName: p.party_name || p.party, amount: money(num(p.paid_amount)), time: String(first.get(p.name) ?? p.creation).slice(11, 16) }));
+  return rows.map((p) => ({ name: p.name, customer: p.party, customerName: p.party_name || p.party, amount: money(num(p.paid_amount)), time: String(first.get(p.name) ?? p.creation).slice(11, 16), origin: originInvoice(p) }));
 }
 
 export async function repDayReport(repRaw: string, date: string): Promise<DayReport> {
@@ -456,18 +457,30 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   // اللي لسه ما اتنقلش بيفضل بعلامة عشان حد ينقله - moved to the تسوية: not in the report at all (only the rep's تسوية
   // screen); not moved yet: still flagged so someone moves it
   const open = orphans.filter((o) => !movedKeys.has(o.name));
+  // 🧷 العميل عليه فاتورة النهارده = الدفعة دي زيادة / مكررة عليها (المدفوعة الأول). التصليح: إلغاء فلوس الفاتورة الأصلية الملغية
+  // The customer has an invoice today = an extra / duplicate payment on it (a paid one first). The fix: cancel what the gone original left
+  const saleFor = (customer: string) => {
+    const mine = sales.filter((s) => s.kind === "sale" && s.cust === customer);
+    return mine.find((s) => !s.credit) ?? mine[0] ?? null;
+  };
+  const { docStates, isGone } = await import("./erp-alive");
+  const origins = open.length ? await docStates("Sales Invoice", open.map((o) => o.origin ?? "")) : new Map();
+  const extra: string[] = [];
   for (const o of open) {
+    const sale = saleFor(o.customer);
+    if (sale) extra.push(`${o.name} على ${sale.id}`);
     collections.push({
+      fix: o.origin && isGone(origins.get(o.origin)) ? { invoice: o.origin, payment: o.name } : null,
       kind: "collection",
       id: o.name,
       time: o.time,
-      customer: `${o.customerName} ⚠️ دفعة من غير فاتورة — ⚠️ لازم تتنقل للتسوية`,
+      customer: sale ? `${o.customerName} ⚠️ دفعة زيادة/مكررة على فاتورة ${sale.id}` : `${o.customerName} ⚠️ دفعة من غير فاتورة — ⚠️ لازم تتنقل للتسوية`,
       cust: o.customer,
       items: null,
       packets: null,
       amount: null,
       paid: 0, // مش محسوبة في مجموع الجدول - kept out of the table's total
-      payText: `${fmt(o.amount)} نقدي — مش محسوبة (🧾 التسوية)`,
+      payText: `${fmt(o.amount)} نقدي — مش محسوبة (${sale ? "زيادة" : "🧾 التسوية"})`,
       discount: 0,
       credit: null,
       debtBefore: null,
@@ -478,7 +491,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   }
   if (open.length) {
     collections.sort((a, b) => a.time.localeCompare(b.time));
-    notes.push(`${open.length} دفعة نقدي في خزنته من غير فاتورة (${open.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
+    const loose = open.filter((o) => !saleFor(o.customer));
+    if (extra.length) notes.push(`${extra.length} دفعة زيادة/مكررة في خزنته (${extra.join("، ")}) — لازم تتلغي أو تتراجع، ومش محسوبة في النقدي اللي المفروض معاه`);
+    if (loose.length) notes.push(`${loose.length} دفعة نقدي في خزنته من غير فاتورة (${loose.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
   }
   m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
   if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);

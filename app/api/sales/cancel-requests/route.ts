@@ -60,6 +60,15 @@ async function postHandler(request: NextRequest) {
           { status: 409, headers: NO_STORE }
         );
       }
+      // 🧷 ERPNext بيفك الدفعة من الفاتورة الملغية بس مبيلغيهاش: الطلب ميتقفلش وفلوسها لسه متسجلة
+      // ERPNext only unlinks a cancelled invoice's payment: the request can't close while its money is still posted
+      const { hasLeftovers, leftoversOf, leftoverText } = await import("@/lib/leftover-money");
+      const left = await leftoversOf(req.invoice);
+      if (hasLeftovers(left))
+        return NextResponse.json(
+          { error: `الفاتورة اتلغت بس ${leftoverText(left)} لسه متسجلين — اضغط «🗑️ الغيها من الداشبورد» عشان يتلغوا معاها`, leftovers: true },
+          { status: 409, headers: NO_STORE }
+        );
     }
     const decided = await decideCancelRequest(id, body.action === "approve" ? "approved" : "rejected");
     if (!decided) return NextResponse.json({ error: "الطلب ده اتقرر فيه خلاص" }, { status: 409, headers: NO_STORE });

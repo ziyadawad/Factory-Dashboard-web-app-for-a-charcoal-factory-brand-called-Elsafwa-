@@ -48,6 +48,8 @@ export interface DayReportRow {
   addOnOf: string | null; // ➕ إضافة على فاتورة - an add-on to an invoice
   // ✏️ معدّلة: اللي اتغير في الفاتورة بعد اليوم ده (الخصم، آجل ← مدفوع، الطريقة، مرتجع، دفعة بعدين) - what changed after that day
   edited: string[] | null;
+  // 🧷 دفعة زيادة سابتها فاتورة ملغية: رقم الفاتورة الملغية (زرار التصليح) - an extra payment a gone invoice left: that invoice (the fix button)
+  fix?: { invoice: string; payment: string } | null;
 }
 
 export interface DayReport {
