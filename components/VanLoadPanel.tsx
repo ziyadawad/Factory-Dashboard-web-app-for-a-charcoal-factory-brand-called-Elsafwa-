@@ -213,17 +213,28 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
   };
 
   const sections = data ? (data.sections.length ? data.sections : [""]).map((title, k) => ({ title, items: data.products.filter((p) => (data.sections.length ? (p.section ?? 0) === k : true)) })) : [];
+  // 📱 زرار الحفظ: على الديسكتوب آخر الفورم، وعلى الموبايل / التابلت شريط ثابت تحت - the save button: at the form's end on desktop, a fixed bottom bar on phones / tablets
+  const saveButton = (cls: string) => (
+    <button
+      type="button"
+      disabled={!chosen.length || over.length > 0 || !!busy}
+      onClick={save}
+      className={`rounded-xl text-[18px] font-extrabold text-white disabled:opacity-40 ${cls} ${curKind === "load" ? "bg-brandOrange" : "bg-sky-500"}`}
+    >
+      {busy === "save" ? "جاري التسجيل في ERPNext…" : editing ? `✅ اعتماد بالتعديل (${n0(total)})` : curKind === "load" ? `🚚 حمّل ${n0(total)} في العربية` : `↩️ فرّغ ${n0(total)} من العربية`}
+    </button>
+  );
   const btn = "rounded-xl border px-3 py-1.5 text-[15px] font-extrabold disabled:opacity-40";
 
   return (
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="تحميل العربية">
-      <div className="relative w-full max-w-[1100px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="m-bar-head relative w-full max-w-[1100px] max-h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-cardBorder px-5 py-4 flex-wrap">
-          <h2 className="text-[24px] font-extrabold text-white">🚚 تحميل العربية{data ? ` — ${toEnglishDigits(data.rep.name)}` : ""}</h2>
+          <h2 className="max-[1023px]:text-[19px] text-[24px] font-extrabold text-white">🚚 تحميل العربية{data ? ` — ${toEnglishDigits(data.rep.name)}` : ""}</h2>
           {data && <span className="rounded-full border border-brandOrange/50 bg-brandOrange/10 px-3 text-[15px] font-bold text-brandOrange">{toEnglishDigits(data.rep.warehouse)}</span>}
           {pending.length > 0 && <span className="rounded-full bg-statusRed px-3 text-[15px] font-extrabold text-white font-numbers">{pending.length} طلب مستني</span>}
           <span className="flex-1" />
-          <button type="button" onClick={() => sheet.mutate()} aria-label="تحديث" title="تحديث الأرصدة" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
+          <button type="button" onClick={() => sheet.mutate()} aria-label="تحديث" title="تحديث الأرصدة" className="max-[1023px]:grid max-[1023px]:shrink-0 max-[1023px]:place-items-center p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
             <RefreshCw className={`w-5 h-5 ${sheet.isValidating ? "animate-spin" : ""}`} />
           </button>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
@@ -231,7 +242,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 max-[639px]:p-3 flex flex-col gap-4">
           {sheet.error && !data && <p className="text-center text-statusRed text-lg py-6">{String(sheet.error.message ?? sheet.error)}</p>}
           {!data && !sheet.error && <p className="text-center text-gray-400 text-lg py-6">جاري التحميل…</p>}
           {msg && <p className={`rounded-xl border px-4 py-2 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
@@ -276,7 +287,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
 
           {/* ===== الفورم: تحميل / تفريغ مباشر أو تعديل طلب - the form: a direct load / unload, or editing a request ===== */}
           {data && (
-            <section className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-background/40 p-4">
+            <section className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-background/40 p-4 max-[639px]:p-2.5">
               <div className="flex flex-wrap items-center gap-3">
                 {editing ? (
                   <p className="flex-1 text-[17px] font-extrabold text-sky-300">
@@ -286,17 +297,17 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                     </button>
                   </p>
                 ) : (
-                  <div className="flex rounded-xl border border-cardBorder overflow-hidden">
+                  <div className="flex max-[1023px]:w-full rounded-xl border border-cardBorder overflow-hidden">
                     {(["load", "unload"] as const).map((k) => (
-                      <button key={k} type="button" onClick={() => setKind(k)} className={`px-4 py-1.5 text-[16px] font-extrabold ${kind === k ? (k === "load" ? "bg-brandOrange text-white" : "bg-sky-500 text-white") : "text-gray-300"}`}>
+                      <button key={k} type="button" onClick={() => setKind(k)} className={`max-[1023px]:flex-1 max-[639px]:px-1 max-[639px]:text-[14px] px-4 py-1.5 text-[16px] font-extrabold ${kind === k ? (k === "load" ? "bg-brandOrange text-white" : "bg-sky-500 text-white") : "text-gray-300"}`}>
                         {k === "load" ? "🚚 تحميل (مخزن ← عربية)" : "↩️ تفريغ (عربية ← مخزن)"}
                       </button>
                     ))}
                   </div>
                 )}
-                <label className="flex items-center gap-2 text-[15px] text-gray-300">
-                  {curKind === "load" ? "من مخزن" : "لمخزن"}
-                  <select value={data.source} onChange={(e) => setSource(e.target.value)} className="rounded-lg border border-cardBorder bg-background px-2 py-1 text-[15px] font-bold text-white outline-none focus:border-brandOrange">
+                <label className="flex max-[1023px]:w-full max-[639px]:flex-col max-[639px]:items-stretch max-[639px]:gap-1 items-center gap-2 text-[15px] text-gray-300">
+                  <span className="shrink-0">{curKind === "load" ? "من مخزن" : "لمخزن"}</span>
+                  <select value={data.source} onChange={(e) => setSource(e.target.value)} className="max-[1023px]:min-h-[44px] max-[1023px]:min-w-0 max-[1023px]:flex-1 max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 text-[15px] font-bold text-white outline-none focus:border-brandOrange">
                     {data.sources.map((s) => (
                       <option key={s} value={s}>
                         {toEnglishDigits(s)}
@@ -312,14 +323,15 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
               {sections.map((sec) => (
                 <div key={sec.title} className="flex flex-col gap-2">
                   {sec.title && <h4 className="text-[15px] font-bold text-gray-400">{sec.title}</h4>}
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* 📱 تحت 1024: كارت في الصف، واتنين بس لو كل كارت ≥ 320px - below 1024: one card per row, two only when each gets ≥ 320px */}
+                  <div className="grid grid-cols-2 max-[1023px]:grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-2">
                     {sec.items.map((p) => {
                       const q = qty[p.code] ?? 0;
                       const max = availableOf(p);
                       const set = (v: number) => setQty((s) => ({ ...s, [p.code]: Math.max(0, Math.min(100_000, Math.round(v) || 0)) }));
                       return (
-                        <div key={p.code} className={`flex items-center gap-2 rounded-xl border p-2 ${q > max ? "border-statusRed bg-statusRed/10" : q > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/60"}`}>
-                          <div className="h-12 w-12 shrink-0 rounded-lg bg-white/[0.06] flex items-center justify-center overflow-hidden">
+                        <div key={p.code} data-product-card className={`flex max-[1023px]:min-w-0 max-[1023px]:flex-wrap items-center gap-2 rounded-xl border p-2 ${q > max ? "border-statusRed bg-statusRed/10" : q > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/60"}`}>
+                          <div className="h-12 w-12 max-[1023px]:h-14 max-[1023px]:w-14 shrink-0 rounded-lg bg-white/[0.06] flex items-center justify-center overflow-hidden">
                             {p.image ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img src={p.image} alt="" className="h-full w-full object-contain" />
@@ -327,9 +339,13 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                               <span className="text-[24px]">{p.icon ?? "📦"}</span>
                             )}
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[16px] font-extrabold text-white">{toEnglishDigits(p.name)}</p>
-                            <p className="text-[13px] text-gray-400 truncate">
+                          {/* 64px = الصورة + المسافة: الاسم بياخد باقي الصف الأول، والأزرار في الصف التاني - 64px = image + gap: the name fills row one, the buttons go to row two */}
+                          <div className="min-w-0 flex-1 max-[1023px]:basis-[calc(100%-64px)]">
+                            <p className="truncate max-[1023px]:whitespace-normal max-[1023px]:leading-snug text-[16px] font-extrabold text-white">{toEnglishDigits(p.name)}</p>
+                            <p className="text-[13px] max-[1023px]:text-[14px] text-gray-400 truncate">
+                              <span className="lg:hidden">
+                                في العربية <b className="font-numbers text-gray-100">{n0(p.van)}</b> ·{" "}
+                              </span>
                               في المخزن <b className="font-numbers text-gray-100">{n0(p.source)}</b>
                             </p>
                             {q > 0 && (
@@ -338,27 +354,27 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                               </p>
                             )}
                           </div>
-                          <button type="button" disabled={q <= 0} onClick={() => set(q - 1)} className="h-9 w-9 rounded-lg border border-cardBorder flex items-center justify-center text-white disabled:opacity-30" aria-label="ناقص">
+                          <button type="button" disabled={q <= 0} onClick={() => set(q - 1)} className="h-9 w-9 max-[1023px]:h-11 max-[1023px]:w-11 max-[1023px]:shrink-0 rounded-lg border border-cardBorder flex items-center justify-center text-white disabled:opacity-30" aria-label="ناقص">
                             <Minus size={16} />
                           </button>
-                          <div className="flex flex-col items-center">
+                          <div className="flex flex-col items-center max-[1023px]:min-w-0 max-[1023px]:flex-1">
                           <input
                             value={q || ""}
                             onChange={(e) => set(Number(e.target.value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "")))}
                             inputMode="numeric"
                             placeholder="0"
-                            className="w-16 rounded-lg border border-cardBorder bg-background py-1 text-center font-numbers text-[18px] font-extrabold text-white outline-none focus:border-brandOrange"
+                            className="w-16 max-[1023px]:h-11 max-[1023px]:w-full rounded-lg border border-cardBorder bg-background py-1 text-center font-numbers text-[18px] font-extrabold text-white outline-none focus:border-brandOrange"
                           />
-                          <span className="mt-0.5 whitespace-nowrap text-[11px] text-gray-400">
+                          <span className="max-[1023px]:hidden mt-0.5 whitespace-nowrap text-[11px] text-gray-400">
                             في العربية <b className="font-numbers text-gray-100">{n0(p.van)}</b>
                           </span>
                           </div>
-                          <button type="button" onClick={() => set(q + 1)} className="h-9 w-9 rounded-lg bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
+                          <button type="button" onClick={() => set(q + 1)} className="h-9 w-9 max-[1023px]:h-11 max-[1023px]:w-11 max-[1023px]:shrink-0 rounded-lg bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
                             <Plus size={16} />
                           </button>
-                          <div className="flex gap-1">
+                          <div className="flex shrink-0 gap-1 max-[1023px]:gap-2">
                             {QUICK.map((n) => (
-                              <button key={n} type="button" onClick={() => set(q + n)} className="h-9 min-w-[38px] rounded-lg border border-cardBorder px-1 font-numbers text-[13px] font-bold text-gray-200 hover:bg-white/5">
+                              <button key={n} type="button" onClick={() => set(q + n)} className={`${n > 10 ? "max-[1023px]:hidden" : ""} h-9 min-w-[38px] max-[1023px]:h-11 max-[1023px]:text-[15px] rounded-lg border border-cardBorder px-1 font-numbers text-[13px] font-bold text-gray-200 hover:bg-white/5`}>
                                 {n}+
                               </button>
                             ))}
@@ -379,14 +395,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                 </p>
               )}
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  disabled={!chosen.length || over.length > 0 || !!busy}
-                  onClick={save}
-                  className={`rounded-xl px-6 py-2.5 text-[18px] font-extrabold text-white disabled:opacity-40 ${curKind === "load" ? "bg-brandOrange" : "bg-sky-500"}`}
-                >
-                  {busy === "save" ? "جاري التسجيل في ERPNext…" : editing ? `✅ اعتماد بالتعديل (${n0(total)})` : curKind === "load" ? `🚚 حمّل ${n0(total)} في العربية` : `↩️ فرّغ ${n0(total)} من العربية`}
-                </button>
+                {saveButton("max-[1023px]:hidden px-6 py-2.5")}
                 <p className="text-[13px] text-gray-500">بيعمل Stock Entry (Material Transfer) جديد ويعمله submit. الغلط بيتصلح بحركة عكسية، مش بالإلغاء.</p>
               </div>
             </section>
@@ -404,6 +413,16 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
             </section>
           )}
         </div>
+        {/* 📱 الشريط الثابت تحت: الإجمالي + التأكيد - the fixed bottom bar: the total + confirm */}
+        {data && (
+          <div data-save-bar className="lg:hidden shrink-0 flex items-center gap-3 border-t border-cardBorder bg-card px-3 py-2.5">
+            <span className="shrink-0 text-[14px] leading-tight text-gray-300">
+              الإجمالي
+              <b className={`block font-numbers text-[20px] ${over.length ? "text-statusRed" : "text-brandOrange"}`}>{n0(total)} باكت</b>
+            </span>
+            {saveButton("min-w-0 flex-1 px-3 h-12 max-[639px]:text-[16px]")}
+          </div>
+        )}
       </div>
     </div>
   );

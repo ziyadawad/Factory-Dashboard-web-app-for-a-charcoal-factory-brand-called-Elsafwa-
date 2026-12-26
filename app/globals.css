@@ -3188,3 +3188,26 @@ html.m-pre:not(.m-hyd) {
     min-width: 44px;
   }
 }
+/* 📱 شيت عليه m-bar-head: الهيدر سطر واحد جوه الشريط اللي فوق (العنوان … + تحديث + ✕) بدل ما ينزل تحته
+   A sheet marked m-bar-head: its header is one row inside the top bar (title … + refresh + ✕) instead of below it */
+@media (max-width: 1023px), (max-width: 1099px) and (orientation: portrait) {
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > .m-bar-head:first-child {
+    padding-top: env(safe-area-inset-top) !important;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > .m-bar-head:first-child > :first-child {
+    flex: 0 0 56px;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 0 12px 0 60px;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > .m-bar-head:first-child > :first-child h2 {
+    flex: 1 1 0%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  [role="dialog"][aria-modal="true"]:not(.m-keep) > .m-bar-head:first-child > :first-child > span {
+    display: none;
+  }
+}

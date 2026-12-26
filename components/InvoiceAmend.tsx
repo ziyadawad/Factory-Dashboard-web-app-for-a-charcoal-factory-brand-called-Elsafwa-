@@ -192,15 +192,16 @@ export function AmendDialog({ invoice, send, merge = false, canDate = false, can
                 <b className="text-brandOrange">الأصناف</b>
                 {rows.map((r, i) => (
                   <div key={r.code} className="flex flex-wrap items-center gap-2">
-                    <span className="flex-1 min-w-[120px] font-bold text-white">{r.name}</span>
-                    <label className="flex items-center gap-1 text-gray-400">
+                    {/* 📱 الموبايل: الاسم سطر، والكمية + السعر + 🗑️ سطر تحته - phone: the name on one line; qty + rate + 🗑️ below it */}
+                    <span className="max-[639px]:basis-full flex-1 min-w-[120px] font-bold text-white">{r.name}</span>
+                    <label className="flex max-[639px]:min-w-0 max-[639px]:flex-1 items-center gap-1 text-gray-400">
                       كمية
-                      <input type="number" min={0} step="1" inputMode="decimal" value={r.qty} onChange={(e) => setRow(i, { qty: Number(e.target.value) })} className="w-20 rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
+                      <input type="number" min={0} step="1" inputMode="decimal" value={r.qty} onChange={(e) => setRow(i, { qty: Number(e.target.value) })} className="w-20 max-[639px]:w-full max-[639px]:min-w-0 max-[1023px]:h-11 max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
                     </label>
                     {canRate ? (
-                      <label className="flex items-center gap-1 text-gray-400">
+                      <label className="flex max-[639px]:min-w-0 max-[639px]:flex-1 items-center gap-1 text-gray-400">
                         سعر
-                        <input type="number" min={0} step="0.01" inputMode="decimal" value={r.rate ?? ""} onChange={(e) => setRow(i, { rate: e.target.value === "" ? null : Number(e.target.value) })} className="w-24 rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
+                        <input type="number" min={0} step="0.01" inputMode="decimal" value={r.rate ?? ""} onChange={(e) => setRow(i, { rate: e.target.value === "" ? null : Number(e.target.value) })} className="w-24 max-[639px]:w-full max-[639px]:min-w-0 max-[1023px]:h-11 max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
                       </label>
                     ) : (
                       <span className="font-numbers text-gray-300">{money(preview.after.lines.find((l) => l.code === r.code)?.rate ?? 0)}</span>
@@ -236,15 +237,15 @@ export function AmendDialog({ invoice, send, merge = false, canDate = false, can
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-gray-400">🏷️ خصم</span>
-                  <input type="number" min={0} step="0.01" value={disc?.value ?? 0} onChange={(e) => setDisc({ mode: disc?.mode ?? "amount", value: Number(e.target.value) })} className="w-24 rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
-                  <select value={disc?.mode ?? "amount"} onChange={(e) => setDisc({ mode: e.target.value as "amount" | "percent", value: disc?.value ?? 0 })} className="rounded-lg border border-cardBorder bg-background px-2 py-1 text-white">
+                  <input type="number" min={0} step="0.01" value={disc?.value ?? 0} onChange={(e) => setDisc({ mode: disc?.mode ?? "amount", value: Number(e.target.value) })} className="w-24 max-[1023px]:h-11 max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
+                  <select value={disc?.mode ?? "amount"} onChange={(e) => setDisc({ mode: e.target.value as "amount" | "percent", value: disc?.value ?? 0 })} className="max-[1023px]:min-h-[44px] max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 text-white">
                     <option value="amount">ج.م</option>
                     <option value="percent">%</option>
                   </select>
                   {canDate && (
                     <label className="flex items-center gap-1 text-gray-400">
                       📅
-                      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
+                      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="max-[1023px]:min-h-[44px] max-[1023px]:text-[16px] rounded-lg border border-cardBorder bg-background px-2 py-1 font-numbers text-white" />
                     </label>
                   )}
                 </div>

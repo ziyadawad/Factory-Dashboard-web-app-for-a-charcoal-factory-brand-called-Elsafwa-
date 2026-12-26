@@ -53,16 +53,16 @@ function LoadProductCard({ p, qty, onQty, quick, inVan }: { p: RepProduct; qty: 
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <button type="button" disabled={qty <= 0} onClick={() => set(qty - 1)} className="h-12 w-12 rounded-xl border border-cardBorder bg-background/60 flex items-center justify-center text-white disabled:opacity-40" aria-label="ناقص">
+        <button type="button" disabled={qty <= 0} onClick={() => set(qty - 1)} className="h-12 w-12 max-[380px]:w-11 shrink-0 rounded-xl border border-cardBorder bg-background/60 flex items-center justify-center text-white disabled:opacity-40" aria-label="ناقص">
           <Minus size={22} />
         </button>
-        <span className="min-w-[56px] text-center font-numbers text-[26px] font-extrabold text-white">{qty}</span>
-        <button type="button" onClick={() => set(qty + 1)} className="h-12 w-12 rounded-xl bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
+        <span className="min-w-[56px] max-[380px]:min-w-0 max-[380px]:flex-1 text-center font-numbers text-[26px] font-extrabold text-white">{qty}</span>
+        <button type="button" onClick={() => set(qty + 1)} className="h-12 w-12 max-[380px]:w-11 shrink-0 rounded-xl bg-brandOrange text-white flex items-center justify-center" aria-label="زيادة">
           <Plus size={22} />
         </button>
-        <div className="ms-auto flex gap-1.5">
+        <div className="ms-auto flex shrink-0 gap-1.5">
           {quick.map((n) => (
-            <button key={n} type="button" onClick={() => set(qty + n)} className="h-12 min-w-[46px] rounded-xl border border-cardBorder bg-background/60 px-2 font-numbers text-[16px] font-bold text-gray-100">
+            <button key={n} type="button" onClick={() => set(qty + n)} className="h-12 min-w-[46px] max-[380px]:min-w-[44px] max-[380px]:px-1 rounded-xl border border-cardBorder bg-background/60 px-2 font-numbers text-[16px] font-bold text-gray-100">
               +{n}
             </button>
           ))}
