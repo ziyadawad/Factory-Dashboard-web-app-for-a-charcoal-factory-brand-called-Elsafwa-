@@ -1,5 +1,7 @@
 // ✏️ تعديل فاتورة متسجلة من غير موافقة ومن غير إلغاء: كل تعديل = مستند تصحيح جديد جنب الفاتورة، والفاتورة نفسها عمرها ما بتتلمس.
 //   🏷️ الخصم ↑ X: قيد (مدين الخصم المسموح به / دائن العميل على الفاتورة دي — اللي يزيد عن الباقي رصيد للعميل)
+//   💵 فاتورة مدفوعة: النقدي بيقل بنفس المبلغ في نفس الخطوة (lib/cash-cut.ts)؛ المحفظة / اللي اتورّد = رصيد للعميل
+//      a paid invoice: its cash goes down by the same amount in the same step; wallet / deposited money = a credit
 //   🏷️ الخصم ↓ X: القيد العكسي (مدين العميل على الفاتورة / دائن الخصم المسموح به) — بيبقى آجل على الفاتورة
 //   ↩️ مرتجع: Sales Invoice is_return على الأصلية، نفس مخزن العربية ونفس الأسعار، update_stock (اللي اتدفع زيادة = رصيد للعميل)
 //   💳 نقدي ↔ محفظة ↔ انستاباي: Internal Transfer (منطق تغيير طريقة الدفع الموجود)
@@ -14,11 +16,13 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpEditJournal, erpOutcomeUnknown, erpPost, erpPostAs, erpReturnInvoice, ErpUnavailableError, salesErpAuth } from "./erp";
 import { correctionDay } from "./correction-days";
+import { healMoves } from "./date-move";
 import { FACTORY, isFactory, RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, erpReasonAr, forgetRepLists, paymentForInvoice, payTargets, RepError } from "./rep-sales";
 import { allowedAccounts, changePayment, invoicePayments, lineText, planChange, type InvoicePayments } from "./invoice-payments";
 import { EDITS_TABLE, editsDb, KIND_TEXT, publicEdit, toEdit, type EditDetails, type EditDoc, type EditKind, type EditRow, type EditTotals, type InvoiceEdit } from "./invoice-edit-store";
 import { packetsOf, productOfItem } from "./sales";
+import { cutText, planCashCuts, withCashCuts, type CashCut } from "./cash-cut";
 
 const app = dashboardConfig.sales.repApp;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -85,7 +89,10 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
     const x = Math.abs(delta);
     const onInvoice = up ? r2(Math.min(x, Math.max(0, data.outstanding))) : x;
     const unallocated = up ? r2(x - onInvoice) : 0;
-    if (unallocated > 0) warnings.push(`${fmt(unallocated)} ج.م من الخصم أكبر من الباقي على الفاتورة — هيتسجل رصيد للعميل (مفيش فلوس بترجع)`);
+    const cash = await planCashCuts(invoice, data.lines, unallocated);
+    const cut = cutOf(cash);
+    const kept = r2(unallocated - cut);
+    if (kept > 0) warnings.push(keptText(kept));
     if (!up && before.remaining <= 0.004) warnings.push(`الفاتورة كانت مدفوعة كلها — ${fmt(x)} ج.م هيبقوا آجل على الفاتورة`);
     return {
       data,
@@ -97,12 +104,13 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
         docs: [
           `Journal Entry واحد (معتمد): ${up ? "مدين" : "دائن"} «${discountAccount()}» ${fmt(x)}`,
           up
-            ? `دائن العميل «${data.customer}» ${fmt(onInvoice)} على الفاتورة ${invoice}${unallocated > 0 ? ` + ${fmt(unallocated)} رصيد للعميل (من غير فاتورة)` : ""}`
+            ? `دائن العميل «${data.customer}» ${fmt(onInvoice + cut)} على الفاتورة ${invoice}${kept > 0 ? ` + ${fmt(kept)} رصيد للعميل (من غير فاتورة)` : ""}`
             : `مدين العميل «${data.customer}» ${fmt(x)} على الفاتورة ${invoice}`,
+          ...cash.map(cutText),
         ],
         before,
-        after: { total: r2(before.total - delta), discount: next, paid: before.paid, remaining: r2(before.remaining - delta) },
-        details: { unallocated, to: String(next) },
+        after: { total: r2(before.total - delta), discount: next, paid: r2(before.paid - cut), remaining: r2(before.remaining - delta + cut) },
+        details: { unallocated: kept, to: String(next), ...(cash.length ? { cash } : {}) },
         warnings,
       },
     };
@@ -128,7 +136,11 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
     const products = productOfItem();
     const packets = r2(lines.reduce((s, l) => s + (products.has(l.code) ? packetsOf(l.code, l.qty) : 0), 0));
     const self = value > Math.max(0, data.outstanding) + 0.01;
-    if (self) warnings.push(`الفاتورة مدفوع منها أكتر من الباقي بعد المرتجع — ${fmt(value - Math.max(0, data.outstanding))} ج.م هيفضلوا رصيد للعميل (مفيش فلوس بترجع كاش)`);
+    const over = self ? r2(value - Math.max(0, data.outstanding)) : 0;
+    const cash = await planCashCuts(invoice, data.lines, over);
+    const cut = cutOf(cash);
+    const kept = r2(over - cut);
+    if (kept > 0.009) warnings.push(keptText(kept));
     return {
       data,
       plan: {
@@ -138,11 +150,12 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
         summary: `${KIND_TEXT.return}: ${lines.map((l) => `${l.name} × ${l.qty}`).join("، ")} = ${fmt(value)}`,
         docs: [
           `Sales Invoice مرتجع (Credit Note، معتمد) على ${invoice} — نفس مخزن العربية «${[...dashboardConfig.sales.reps, FACTORY].find((r) => r.id === data.rep!.id)?.warehouse ?? data.rep.name}» ونفس الأسعار${pct > 0 ? ` وخصم ${r2(pct)}%` : ""}، والبضاعة بترجع العربية`,
-          self ? "المرتجع شايل رصيده لوحده (رصيد للعميل)" : `بيقلل الباقي على ${invoice}`,
+          kept > 0.009 ? "المرتجع شايل رصيده لوحده (رصيد للعميل)" : `بيقلل الباقي على ${invoice}`,
+          ...cash.map(cutText),
         ],
         before,
-        after: { total: r2(before.total - value), discount: r2(before.discount - r2(gross - value)), paid: before.paid, remaining: r2(before.remaining - value) },
-        details: { items: lines, packets },
+        after: { total: r2(before.total - value), discount: r2(before.discount - r2(gross - value)), paid: r2(before.paid - cut), remaining: r2(before.remaining - value + cut) },
+        details: { items: lines, packets, ...(cash.length ? { cash } : {}) },
         warnings,
       },
     };
@@ -212,6 +225,9 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
   };
 }
 
+const cutOf = (cash: CashCut[]) => r2(cash.reduce((t, c) => t + c.before - c.after, 0));
+const keptText = (n: number) => `⚠️ ${fmt(n)} ج.م هيفضلوا رصيد للعميل: مدفوعين بمحفظة / تحصيل أو النقدي اتورّد خلاص — بلّغ الإدارة`;
+
 // المستند المتجهز من ERPNext من غير الأسامي المؤقتة - ERPNext's mapped doc without its temporary names
 const clean = (d: Record<string, unknown>) => {
   const out: Record<string, unknown> = {};
@@ -268,7 +284,18 @@ async function post(row: EditRow, actor: Actor): Promise<EditDoc[]> {
   const found = await findDoc(row);
   if (found) return found;
   const req = (row.details.request ?? {}) as EditRequest & { account?: string };
-  const { plan, data } = await planEdit(req, actor);
+  const first = await planEdit(req, actor);
+  const cash = first.plan.details.cash ?? [];
+  if (!cash.length) return postDoc(row, actor, req, first);
+  // 💵 النقدي بيقل الأول، وبعده الخصم / المرتجع بينزل كله على الفاتورة (المعاينة بتتحسب تاني) - the cash goes down first, then the
+  // discount / return lands wholly on the invoice (the plan is computed again)
+  return withCashCuts(row.invoice, cash, first.plan.summary, (e) => erpOutcomeUnknown(e) || e instanceof ErpUnavailableError, async () => {
+    const again = await planEdit(req, actor);
+    if (again.plan.details.cash?.length) throw new RepError("الدفعات اتغيرت دلوقتي — افتح الفاتورة تاني", 409);
+    return postDoc(row, actor, req, again);
+  });
+}
+async function postDoc(row: EditRow, actor: Actor, req: EditRequest & { account?: string }, { plan, data }: Awaited<ReturnType<typeof planEdit>>): Promise<EditDoc[]> {
   const rep = [...dashboardConfig.sales.reps, FACTORY].find((r) => r.id === data.rep!.id)!;
   const who = actor.rep ? `المندوب ${actor.rep.name}` : "الإدارة";
   const remarks = `تعديل فاتورة ${row.invoice} (${who}): ${plan.summary} ${marker(row.id)}`;
@@ -422,6 +449,8 @@ export async function applyEdit(body: EditRequest, actor: Actor): Promise<{ edit
     if (!claimed[0]) throw new RepError("بيتسجل دلوقتي — استنى ثواني وافتح الفاتورة تاني", 409);
     return { edit: await run(toEdit(claimed[0]), actor), payments: await view(existing.invoice) };
   }
+  // ↩️ دفعة وقفت في النص من تعديل قبل كده بترجع الأول - a payment left half-way by an earlier edit is put back first
+  if (body.kind === "discount" || body.kind === "return") await healMoves();
   const { plan, data } = await planEdit(body, actor);
   // الطلب بيتحفظ عشان الإعادة تعمل نفس المستند - the request is kept so a retry makes the same document
   const request: Record<string, unknown> = { kind: body.kind, invoice: plan.invoice, discount: body.discount, items: body.items, line: body.line, amount: body.amount, to: body.to, target: body.target, source: body.source, ...(plan.details.request ?? {}) };

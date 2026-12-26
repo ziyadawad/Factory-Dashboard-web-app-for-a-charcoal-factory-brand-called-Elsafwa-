@@ -145,6 +145,7 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
   const cols = r.rows.filter((x) => x.kind === "collection");
   // ✏️ الفواتير اللي اتعدلت بعد اليوم: رقم صغير جنب العميل والتفاصيل تحت الجدول - invoices changed after the day: a mark + footnotes
   const editedRows = sales.filter((x) => x.edited?.length);
+  const wrong = r.rows.filter((x) => x.check); // ⚠️ المبلغ ≠ المدفوع + آجل - amount ≠ paid + credit
   const mark = (x: Report["rows"][number]) => editedRows.indexOf(x) + 1;
 
   return (
@@ -252,9 +253,10 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
           </thead>
           <tbody>
             {sales.map((x, i) => (
-              <tr key={x.id} style={{ background: x.kind === "return" ? "#fff1f1" : x.addOnOf ? "#fff7ed" : i % 2 ? C.zebra : "#fff" }} data-row>
+              <tr key={x.id} style={{ background: x.check || x.kind === "return" ? "#fff1f1" : x.addOnOf ? "#fff7ed" : i % 2 ? C.zebra : "#fff" }} data-row>
                 <td style={{ ...tdStart, fontWeight: 800 }}>
                   {x.addOnOf && <span style={{ color: C.orange, fontWeight: 900 }}>↳ </span>}
+                  {x.check && <span style={{ color: C.red }}>⚠️ </span>}
                   {toEnglishDigits(x.customer)}
                   {x.kind === "return" && <span style={{ color: C.red, fontWeight: 900 }}> (مرتجع)</span>}
                   {!!x.edited?.length && (
@@ -277,7 +279,8 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
             {cols.map((x) => (
               <tr key={x.id} style={{ background: "#effaf3" }} data-row>
                 <td style={{ ...tdStart, fontWeight: 800 }}>
-                  {!/⚠️ دفعة/.test(x.customer) && <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span>} {toEnglishDigits(x.customer)}
+                  {!/⚠️ دفعة/.test(x.customer) && <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span>} {x.check && <span style={{ color: C.red }}>⚠️ </span>}
+                  {toEnglishDigits(x.customer)}
                 </td>
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
@@ -310,6 +313,16 @@ function Page({ r, density, pageRef }: { r: Report; density: number; pageRef: Re
         </table>
       )}
 
+      {wrong.length > 0 && (
+        <div style={{ fontSize: f(11.5), color: C.red, fontWeight: 700, marginTop: f(6), lineHeight: 1.6 }} data-row>
+          <b>⚠️ أرقام مش مظبوطة (المبلغ لازم = المدفوع + آجل):</b>
+          {wrong.map((x) => (
+            <div key={x.id}>
+              {toEnglishDigits(x.customer)} ({x.id}): {x.check}
+            </div>
+          ))}
+        </div>
+      )}
       {editedRows.length > 0 && (
         <div style={{ fontSize: f(10.5), color: C.muted, marginTop: f(6), lineHeight: 1.6 }} data-row>
           <b style={{ color: C.amber }}>✏️ اتعدلت بعد اليوم ده (الأرقام فوق بحالتها دلوقتي):</b>
@@ -537,16 +550,15 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
       </div>
       {/* 🧷 زرار التصليح بره الصفحة (عشان ميطلعش في الصورة / الـ PDF) - the fix button sits outside the page (never in the image / PDF) */}
       {canMoney &&
-        report?.rows
-          .filter((x) => x.fix)
-          .map((x) => (
-            <div key={x.id} className="shrink-0 flex flex-wrap items-center justify-center gap-2 bg-statusRed/15 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+        report?.fixes.map((x) => (
+            <div key={x.payment} className="shrink-0 flex flex-wrap items-center justify-center gap-2 bg-statusRed/15 px-3 py-2" onClick={(e) => e.stopPropagation()}>
               <span className="text-[15px] font-bold text-red-200">
-                {toEnglishDigits(x.customer)} · <span dir="ltr">{x.fix!.payment}</span>
+                🧷 دفعة زيادة: {toEnglishDigits(x.customer)} · <span className="font-numbers">{x.amount.toLocaleString("en-US")}</span> · <span dir="ltr">{x.payment}</span>
+                {!x.invoice && " — تتلغى من سجل العمليات"}
               </span>
-              <button type="button" disabled={loading || !!busy} onClick={() => setFixing(x.fix!.invoice)} className="h-10 rounded-xl bg-statusRed px-4 text-[15px] font-extrabold text-white disabled:opacity-50">
+              {x.invoice && <button type="button" disabled={loading || !!busy} onClick={() => setFixing(x.invoice)} className="h-10 rounded-xl bg-statusRed px-4 text-[15px] font-extrabold text-white disabled:opacity-50">
                 🔧 صلّح
-              </button>
+              </button>}
             </div>
           ))}
       {fixing && (

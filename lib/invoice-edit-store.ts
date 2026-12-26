@@ -25,6 +25,7 @@ export interface EditDetails {
   from?: string;
   to?: string;
   unallocated?: number; // خصم زاد عن الباقي = رصيد للعميل - discount beyond the remaining = a customer credit
+  cash?: { pe: string; before: number; after: number }[]; // 💵 النقدي اللي قل مع التعديل - the cash that went down with the edit
   request?: Record<string, unknown>; // الطلب نفسه (للإعادة) - the request itself (for a retry)
   // ✏️ تعديل / 🔗 دمج: قبل ← بعد (الأصناف، الدفعات) - an edit / merge: before → after (items, payments)
   amend?: {
@@ -215,12 +216,16 @@ export async function discountDeltasBetween(from: string, to: string): Promise<{
   const sql = await editsDb().catch(() => null);
   if (!sql) return { byRep, total: 0 };
   const rows = (await sql.query(
-    `SELECT rep_id, sum(amount) AS amount FROM ${EDITS_TABLE} WHERE kind = 'discount' AND status = 'done' AND invoice_date >= $1 AND invoice_date <= $2 GROUP BY rep_id`,
+    `SELECT rep_id, amount, docs FROM ${EDITS_TABLE} WHERE kind = 'discount' AND status = 'done' AND invoice_date >= $1 AND invoice_date <= $2`,
     [from, to]
-  )) as { rep_id: string; amount: string }[];
+  )) as { rep_id: string; amount: string; docs: { name: string }[] | null }[];
+  // 🚫 قيد الخصم اتلغى في ERPNext = مبيتحسبش - the discount JE was cancelled in ERPNext = not counted
+  const { docStates, isGone } = await import("./erp-alive");
+  const states = await docStates("Journal Entry", rows.flatMap((r) => (r.docs ?? []).map((d) => d.name)));
   let total = 0;
   for (const r of rows) {
-    byRep.set(r.rep_id, r2(num(r.amount)));
+    if (r.docs?.length && r.docs.every((d) => isGone(states.get(d.name)))) continue;
+    byRep.set(r.rep_id, r2((byRep.get(r.rep_id) ?? 0) + num(r.amount)));
     total += num(r.amount);
   }
   return { byRep, total: r2(total) };

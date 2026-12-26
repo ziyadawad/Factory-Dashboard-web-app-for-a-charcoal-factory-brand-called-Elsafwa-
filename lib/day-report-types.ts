@@ -48,8 +48,17 @@ export interface DayReportRow {
   addOnOf: string | null; // ➕ إضافة على فاتورة - an add-on to an invoice
   // ✏️ معدّلة: اللي اتغير في الفاتورة بعد اليوم ده (الخصم، آجل ← مدفوع، الطريقة، مرتجع، دفعة بعدين) - what changed after that day
   edited: string[] | null;
-  // 🧷 دفعة زيادة سابتها فاتورة ملغية: رقم الفاتورة الملغية (زرار التصليح) - an extra payment a gone invoice left: that invoice (the fix button)
-  fix?: { invoice: string; payment: string } | null;
+  // ⚠️ المبلغ مش بيساوي المدفوع + آجل: الفرق بالكلام (null = مظبوط) - amount ≠ paid + credit: the difference in words (null = fine)
+  check?: string | null;
+}
+// 🧷 دفعة زيادة / مكررة في خزنته: مش سطر في التقرير، بتبان فوقه بس للي يقدر يصلّحها. invoice = الفاتورة الملغية اللي سابتها
+// An extra / duplicate payment in his box: never a report row, only listed above it for whoever can fix it. invoice = the gone one that left it
+export interface DayReportFix {
+  payment: string;
+  customer: string;
+  amount: number;
+  on: string | null; // الفاتورة اللي هي زيادة عليها - the invoice it duplicates
+  invoice: string | null;
 }
 
 export interface DayReport {
@@ -60,5 +69,6 @@ export interface DayReport {
   stock: { rows: DayReportStockRow[]; total: Omit<DayReportStockRow, "label"> } | null; // null = المصنع / مش متاح - the factory / unavailable
   rows: DayReportRow[]; // البيع بالوقت، وبعده التحصيلات بالوقت - sales by time, then collections by time
   totals: { packets: number; amount: number; paid: number; credit: number; collections: number; collectionsCount: number; invoices: number };
+  fixes: DayReportFix[];
   notes: string[]; // حاجات مش متاحة - parts that couldn't be read
 }

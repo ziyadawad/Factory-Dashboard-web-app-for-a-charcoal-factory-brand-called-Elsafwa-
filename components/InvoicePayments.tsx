@@ -13,7 +13,7 @@ import { ExternalLink } from "lucide-react";
 import type { InvoicePayments as Data, PayLine, PayTargetOption } from "@/lib/invoice-payments";
 import type { EditPlan } from "@/lib/invoice-edits";
 import type { EditTotals } from "@/lib/invoice-edit-store";
-import { useCanMoney } from "@/lib/share-context";
+import { useCanMoney, useCanMoveDates } from "@/lib/share-context";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { AmendDialog, dashboardAmend, DeleteDialog } from "./InvoiceAmend";
 import { DateMoveButton } from "./DateMoveDialog";
@@ -490,7 +490,7 @@ function ReturnForm({ data, send, onClose, onDone }: { data: Data; send: EditSen
       onDone={onDone}
       body={() => (chosen.length ? { kind: "return", invoice: data.invoice, items: chosen.map((code) => ({ code, qty: qty[code] })) } : null)}
     >
-      <p className="text-[14px] text-gray-400">البضاعة بترجع لنفس العربية بنفس سعر الفاتورة. اللي اتدفع زيادة بيفضل رصيد للعميل (مفيش فلوس بترجع كاش).</p>
+      <p className="text-[14px] text-gray-400">البضاعة بترجع لنفس العربية بنفس سعر الفاتورة. لو الفاتورة مدفوعة نقدي: النقدي بيقل بنفس المبلغ (بيرجع للعميل كاش). المحفظة بتفضل رصيد للعميل.</p>
       {byCode.size === 0 && <p className="text-gray-400">مفيش أصناف تترجع</p>}
       <ul className="flex flex-col gap-2">
         {Array.from(byCode.entries()).map(([code, it]) => {
@@ -624,6 +624,7 @@ function DashboardInvoiceTools({ invoice, data, onChanged }: { invoice: string; 
 // ===== الصندوق في تفاصيل الفاتورة (الداشبورد) - the box in the invoice details (dashboard) =====
 export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
   const canMoney = useCanMoney();
+  const canMove = useCanMoveDates(); // 📅 لوحده لمستخدمين مبيعات المناديب (من غير باقي الأزرار) - alone for the sales page's users
   const { data, error, mutate } = useSWR<Data>(`/api/sales/invoice-payments?name=${encodeURIComponent(invoice)}`, fetcher, { revalidateOnFocus: false });
   return (
     <div className="rounded-xl border border-cardBorder p-3 flex flex-col gap-2">
@@ -633,7 +634,16 @@ export default function InvoicePaymentsBox({ invoice }: { invoice: string }) {
       ) : (
         // لينك المشاركة: عرض بس - share links: view only
         <>
-          {canMoney && <DashboardInvoiceTools invoice={invoice} data={data} onChanged={() => mutate()} />}
+          {data.invoice !== invoice && (
+            <p className="rounded-lg border border-sky-400/40 bg-sky-400/10 px-3 py-1.5 text-[14px] text-sky-200">
+              🔗 الفاتورة دي بقت <b dir="ltr" className="font-numbers">{data.invoice}</b> — يوم <span className="font-numbers">{day(data.date)}</span>
+            </p>
+          )}
+          {canMoney ? (
+            <DashboardInvoiceTools invoice={data.invoice} data={data} onChanged={() => mutate()} />
+          ) : (
+            canMove && !data.isReturn && !data.cancelled && <DateMoveButton target={{ kind: "invoice", name: data.invoice }} className="h-11 self-start rounded-xl px-4 text-[15px]" />
+          )}
           <InvoiceEditPanel data={data} send={canMoney ? dashboardSender : undefined} onChanged={() => mutate()} />
         </>
       )}

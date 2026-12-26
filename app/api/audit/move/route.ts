@@ -3,9 +3,10 @@ import { NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
 import { logOperation } from "@/lib/ops-log";
-import { ErpWriteBlocked } from "@/lib/erp";
+import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
+import { arabicErpError } from "@/lib/erp-amend-safe";
 import { clientIp } from "@/lib/login-limit";
-import { MoveError, movePreview, moveOperation, resolveTarget } from "@/lib/date-move";
+import { healMoves, MoveError, movePreview, moveOperation, resolveTarget } from "@/lib/date-move";
 import { canMoveDates } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
@@ -30,14 +31,17 @@ export async function POST(request: NextRequest) {
   const date = String(body.date ?? "");
   const base = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/audit/move", ip: clientIp(request) };
   try {
-    const target = await resolveTarget(body);
-    if (action === "preview") return NextResponse.json({ preview: await movePreview(target, date) }, { headers: NO_STORE });
+    // ↩️ حاجة وقفت في النص قبل كده بترجع الأول - anything left half-way is put back first
+    const healed = await withErpTimeout(15_000, healMoves);
+    if (healed.length) await logOperation({ ...base, actor: "system", action: "date_move", status: "ok", http: 200, summary: `↩️ رجع لوحده بعد تغيير وقف في النص: ${healed.join("، ")}` });
+    const target = await withErpTimeout(15_000, () => resolveTarget(body));
+    if (action === "preview") return NextResponse.json({ preview: await withErpTimeout(15_000, () => movePreview(target, date)) }, { headers: NO_STORE });
     if (action !== "apply") return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     // السبب اختياري (الزرار بيقول مين ومن يوم لـ يوم) - the reason is optional (the log says who and from → to)
     const reason = (typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, 200) : "") || `بواسطة ${viewer.name}`;
     let result;
     try {
-      result = await moveOperation(target, date, reason, body.crossMonth === true);
+      result = await withErpTimeout(15_000, () => moveOperation(target, date, reason, body.crossMonth === true));
     } catch (error) {
       await logOperation({ ...base, action: "date_move", status: "failed", http: error instanceof MoveError ? error.status : 500, summary: `📅 تغيير تاريخ اترفض: ${error instanceof Error ? error.message.slice(0, 300) : ""}`, request: { target, date, reason } });
       throw error;
@@ -58,9 +62,9 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ result }, { status: result.ok ? 200 : 502, headers: NO_STORE });
   } catch (error) {
-    if (error instanceof MoveError) return NextResponse.json({ error: error.message }, { status: error.status, headers: NO_STORE });
+    if (error instanceof MoveError) return NextResponse.json({ error: error.message, crossMonth: error.crossMonth || undefined }, { status: error.status, headers: NO_STORE });
     if (error instanceof ErpWriteBlocked) return NextResponse.json({ error: error.message }, { status: 403, headers: NO_STORE });
     console.error("[date-move] failed:", error);
-    return NextResponse.json({ error: `ERPNext: ${error instanceof Error ? error.message.slice(0, 300) : "خطأ"}` }, { status: 502, headers: NO_STORE });
+    return NextResponse.json({ error: arabicErpError(error) }, { status: 502, headers: NO_STORE });
   }
 }

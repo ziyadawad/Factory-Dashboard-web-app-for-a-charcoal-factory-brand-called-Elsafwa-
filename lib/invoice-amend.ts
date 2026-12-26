@@ -10,9 +10,10 @@
 // is amended with the NET items (same rates, same total). Every check runs before any write (the preview is the same
 // computation); a failure after the cancel = everything goes back from the saved copies.
 import { dashboardConfig } from "@/config/dashboard.config";
-import { erpAdminCancel, erpAmendMoved, erpDocUrl, erpGetRaw, erpPost, erpToday, salesErpAuth } from "./erp";
-import { markGone } from "./erp-alive";
+import { erpDocUrl, erpGetRaw, erpPost, erpToday, salesErpAuth } from "./erp";
+import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn } from "./erp-amend-safe";
 import { copyOf } from "./date-move";
+import { heldCash, resized } from "./cash-cut";
 import { FACTORY, isFactory, repById, type RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentForInvoice, payMarker, payTargets, prices, RepError, vanStock } from "./rep-sales";
 import { priceInvoice } from "./price-book";
@@ -82,6 +83,7 @@ interface Plan extends AmendPreview {
   si: Doc; // الأصلية (مترجمة) - the original (translated)
   snaps: Map<string, { doctype: string; doc: Doc; translate: boolean }>;
   newDoc: Doc;
+  cuts: Map<string, number>; // 💵 الدفعة النقدي ← مبلغها الجديد (0 = بتتلغى) - cash payment → its new amount (0 = cancelled)
   alloc: Map<string, number>; // الدفعة ← المبلغ على الفاتورة الجديدة - payment → amount on the new invoice
   extraTarget: Awaited<ReturnType<typeof payTargets>>["cash"] | null;
   repCfg: RepConfig | null;
@@ -267,15 +269,22 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   const alloc = new Map<string, number>();
   let left = newTotal;
   const payments: AmendPreview["payments"] = [];
-  for (const [name, pe] of Array.from(pes.entries()).sort((a, b) => String(a[1].posting_date).localeCompare(String(b[1].posting_date)))) {
+  // المحفظة الأول والنقدي بعدها: اللي يزيد بيطلع من النقدي (لو لسه في خزنة المندوب) - wallets first, cash after: any extra comes
+  // off the cash (while it is still in the rep's box)
+  const held = oldPaid > newTotal + 0.009 ? await heldCash(Array.from(pes, ([name, pe]) => ({ name, account: String(pe.paid_to ?? ""), date: String(pe.posting_date).slice(0, 10) }))) : new Set<string>();
+  const cuts = new Map<string, number>();
+  for (const [name, pe] of Array.from(pes.entries()).sort((a, b) => Number(held.has(a[0])) - Number(held.has(b[0])) || String(a[1].posting_date).localeCompare(String(b[1].posting_date)))) {
     const had = paidOf(pe);
     const take = r2(Math.max(0, Math.min(had, left)));
     left = r2(left - take);
     alloc.set(name, take);
+    // دفعة كلها على الفاتورة بس - only a payment wholly on the invoice
+    if (held.has(name) && had - take > 0.009 && Math.abs(num(pe.paid_amount) - had) < 0.01) cuts.set(name, take);
     payments.push({ pe: name, date: String(pe.posting_date).slice(0, 10), amount: r2(num(pe.paid_amount)), before: had, after: take, url: urlOf("Payment Entry", name) });
   }
   const allocated = r2(newTotal - left);
-  const credit = r2(Math.max(0, oldPaid - allocated)); // اتدفع زيادة = رصيد للعميل - paid above = a customer credit
+  const cutTotal = r2(Array.from(cuts).reduce((t, [n, now]) => t + paidOf(pes.get(n)!) - now, 0));
+  const credit = r2(Math.max(0, oldPaid - allocated - cutTotal)); // اتدفع زيادة = رصيد للعميل - paid above = a customer credit
   // الزيادة: آجل أو دفعة جديدة - the increase: credit or a new payment
   let extra: AmendPreview["after"]["extra"] = null;
   let extraTarget: Plan["extraTarget"] = null;
@@ -300,9 +309,10 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     if (t) targetsOut = { cash: !!t.cash && !t.cash.problem, instapay: !!t.instapay[0] && !t.instapay[0].problem, vodafone: t.vodafone.filter((w) => !w.problem).map((w) => ({ id: w.id, label: w.label })) };
   }
   const balance = await partyBalance(String(si.customer));
-  const expected = r2(balance - oldTotal + newTotal - extraPaid);
+  const expected = r2(balance - oldTotal + newTotal - extraPaid + cutTotal);
   if (Math.abs(newTotal - oldTotal) < 0.009 && !merge && JSON.stringify(mergeLines(afterLines)) === JSON.stringify(beforeLines) && newDate === oldDate) problems.push("مفيش تغيير");
-  if (credit > 0) notes.push(`💚 اتدفع ${fmt(oldPaid)} والإجمالي الجديد ${fmt(newTotal)}: ${fmt(credit)} رصيد للعميل (فاضل في الدفعة)`);
+  if (cutTotal > 0) notes.push(`💵 النقدي هيقل ${fmt(cutTotal)} من خزنة المندوب في نفس الخطوة (رجعوا للعميل كاش)`);
+  if (credit > 0) notes.push(`⚠️ ${fmt(credit)} هيفضلوا رصيد للعميل: مدفوعين بمحفظة أو النقدي اتورّد خلاص — بلّغ الإدارة`);
   if (left > 0.009 && !extra) notes.push(`📒 ${fmt(left)} آجل على الفاتورة`);
   if (newDate !== oldDate) notes.push(`📅 الفاتورة هتبقى يوم ${newDate.split("-").reverse().join("/")} — الدفعات فاضلة في أيامها (الفلوس اتقبضت يومها). لنقل الفلوس كمان: 📅 تغيير التاريخ`);
   if (merge) notes.push(`🔗 ${[...returns, ...addons].join("، ")} هيتلغوا والفاتورة هتبقى بالصافي — نفس الإجمالي ${fmt(oldTotal)}`);
@@ -330,6 +340,15 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     else newDoc.discount_amount = discount;
   }
   newDoc.due_date = newDate;
+  // 📦 يوم تاني أو كمية أكبر: المخزن لازم يكفي وقتها، والفحص قبل ما أي حاجة تتلغى - another day or a bigger quantity: the stock must
+  // suffice at that time, checked before anything is cancelled
+  if (!problems.length && (newDate !== oldDate || stock.length)) {
+    const now = newDate === erpToday() ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()) : null;
+    const rows = newDoc.items as Doc[];
+    const fit = await stockTimeOn(names, rows.map((i) => ({ item: String(i.item_code), warehouse: String(i.warehouse ?? wh), qty: num(i.qty) * (num(i.conversion_factor) || 1) })), newDate, String(newDoc.posting_time ?? "00:00:00"), now);
+    if (fit.problem) problems.push(fit.problem);
+    newDoc.posting_time = fit.time;
+  }
 
   const cancel = [
     ...Array.from(pes.keys()).map((n) => ({ doctype: "Payment Entry", name: n, url: urlOf("Payment Entry", n) })),
@@ -359,6 +378,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     si,
     snaps,
     newDoc,
+    cuts,
     alloc,
     extraTarget,
     repCfg,
@@ -366,12 +386,14 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   };
 }
 const publicOf = (p: Plan): AmendPreview => {
-  const { si: _si, snaps: _s, newDoc: _n, alloc: _a, extraTarget: _e, repCfg: _r, groupNames: _g, ...pub } = p;
-  void _si; void _s; void _n; void _a; void _e; void _r; void _g;
+  const { si: _si, snaps: _s, newDoc: _n, alloc: _a, cuts: _c, extraTarget: _e, repCfg: _r, groupNames: _g, ...pub } = p;
+  void _si; void _s; void _n; void _a; void _c; void _e; void _r; void _g;
   return pub;
 };
+// 🔗 ملغية وليها نسخة ‎-1 / -2: الشغل على آخر نسخة معتمدة - cancelled with a -1 / -2 copy: work on the latest submitted one
+const onLatest = async (req: AmendRequest): Promise<AmendRequest> => (NAME.test(String(req.invoice ?? "")) ? { ...req, invoice: await latestDoc("Sales Invoice", req.invoice) } : req);
 export async function amendPreview(req: AmendRequest, actor: Actor): Promise<AmendPreview> {
-  return publicOf(await buildPlan(req, actor));
+  return publicOf(await buildPlan(await onLatest(req), actor));
 }
 
 // ===== ✅ التنفيذ - the edit =====
@@ -384,7 +406,8 @@ export interface AmendResult {
   preview: AmendPreview;
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export async function applyAmend(req: AmendRequest, actor: Actor): Promise<AmendResult> {
+export async function applyAmend(asked: AmendRequest, actor: Actor): Promise<AmendResult> {
+  const req = await onLatest(asked);
   const plan = await buildPlan(req, actor);
   if (plan.problems.length) throw new RepError(plan.problems.join(" · "), 409);
   const preview = publicOf(plan);
@@ -405,6 +428,12 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
     throw e;
   }
 
+  // 🧷 السجل قبل أول إلغاء: لو السيرفر وقع في النص كله بيرجع - the record before the first cancel: a crash half-way is put back
+  const lockKey = `amend:${req.invoice}`;
+  if (!(await beginChange(lockKey, restoreOrder(plan, plan.cancel).map((d) => ({ doctype: d.doctype, name: d.name }))))) {
+    await sql.query(`UPDATE ${EDITS_TABLE} SET status = 'failed', error = 'locked' WHERE id = $1`, [editId]);
+    throw new RepError("الفاتورة دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
+  }
   const refMap = new Map<string, string>();
   const done: { doctype: string; name: string }[] = [];
   const cancelled: { doctype: string; name: string }[] = [];
@@ -413,19 +442,18 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
   try {
     // 1) الإلغاء بالترتيب: الدفعات ← المرتجع ← الإضافة ← الفاتورة (واحدة ورا التانية) - cancel in order, one by one
     for (const d of plan.cancel) {
-      await erpAdminCancel(d.doctype, d.name);
-      markGone(d.doctype, d.name);
+      await cancelSafely(d.doctype, d.name);
       cancelled.push(d);
       await pause(250);
     }
     // 2) الفاتورة الجديدة - the new invoice
     try {
-      const made = await erpAmendMoved("Sales Invoice", plan.newDoc, true);
+      const made = await amendSafely("Sales Invoice", plan.newDoc, true);
       newInvoice = made.name;
       refMap.set(req.invoice, made.name);
       done.push({ doctype: "Sales Invoice", name: made.name });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = arabicErpError(e);
     }
     if (!newInvoice) {
       // ↩️ رجوع كل حاجة زي ما كانت (الأصلية، المرتجع، الإضافة، الدفعات) - everything back as it was
@@ -434,7 +462,11 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
       // 3) نفس الدفعات على الفاتورة الجديدة - the same payments on the new invoice
       for (const [name, amount] of Array.from(plan.alloc.entries())) {
         const snap = plan.snaps.get(name)!.doc;
-        const copy = copyOf(snap, String(snap.posting_date).slice(0, 10), `✏️ اترجعت على ${newInvoice} بعد ${plan.merge ? "الدمج" : "تعديل الفاتورة"}`, String(snap.posting_date).slice(0, 10), new Map());
+        const cut = plan.cuts.get(name);
+        if (cut !== undefined && cut <= 0.009) continue; // 💵 كلها رجعت للعميل كاش - all of it went back to the customer in cash
+        const day = String(snap.posting_date).slice(0, 10);
+        const note = `✏️ اترجعت على ${newInvoice} بعد ${plan.merge ? "الدمج" : "تعديل الفاتورة"}${cut === undefined ? "" : ` (النقدي ${fmt(num(snap.paid_amount))} ← ${fmt(cut)})`}`;
+        const copy = cut === undefined ? copyOf(snap, day, note, day, new Map()) : resized(snap, cut, note, newInvoice);
         const ref = ((snap.references as Doc[]) ?? []).find((x) => plan.groupNames.has(String(x.reference_name)));
         copy.references = amount > 0.009 && ref ? [{ reference_doctype: "Sales Invoice", reference_name: newInvoice, allocated_amount: amount }] : [];
         delete copy.unallocated_amount;
@@ -442,11 +474,11 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
         delete copy.base_total_allocated_amount;
         delete copy.difference_amount;
         try {
-          const made = await erpAmendMoved("Payment Entry", copy);
+          const made = await amendSafely("Payment Entry", copy);
           refMap.set(name, made.name);
           done.push({ doctype: "Payment Entry", name: made.name });
         } catch (e) {
-          error = `${error ? `${error} · ` : ""}⚠️ الدفعة ${name} اتلغت ومرجعتش (افتحها في ERPNext ودوس Amend وبعدها Submit): ${e instanceof Error ? e.message : String(e)}`;
+          error = `${error ? `${error} · ` : ""}⚠️ الدفعة ${name} اتلغت ومرجعتش (افتحها في ERPNext ودوس Amend وبعدها Submit): ${arabicErpError(e)}`;
         }
         await pause(250);
       }
@@ -471,8 +503,11 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
     }
   } catch (e) {
     // وقع في الإلغاء نفسه: اللي اتلغى يرجع - failed during the cancels: what was cancelled comes back
-    error = `${e instanceof Error ? e.message : String(e)} — ${cancelled.length ? await restore(plan, cancelled, refMap) : "مفيش حاجة اتغيرت"}`;
+    error = `${arabicErpError(e)} — ${cancelled.length ? await restore(plan, cancelled, refMap) : "مفيش حاجة اتغيرت"}`;
   }
+
+  // مستند لسه ملغي من غير نسخة = السجل بيفضل عشان يرجع - a doc still without a copy = the record stays so it is put back
+  if (cancelled.every((d) => refMap.has(d.name) || (newInvoice && (plan.cuts.get(d.name) ?? 1) <= 0.009) || plan.merged.returns.includes(d.name) || plan.merged.addons.includes(d.name))) await endChange(lockKey).catch(() => {});
 
   // 5) Neon بيمشي ورا الرقم الجديد - Neon follows the new number
   if (newInvoice) {
@@ -498,18 +533,18 @@ export async function applyAmend(req: AmendRequest, actor: Actor): Promise<Amend
 }
 
 // ↩️ كل اللي اتلغى بيرجع من النسخ المحفوظة (الفاتورة الأول، بعدها المرتجع / الإضافة، بعدها الدفعات) - restore from the saved copies
+const restoreOrder = <T extends { doctype: string; name: string }>(plan: Plan, docs: T[]): T[] => [...docs.filter((d) => d.name === plan.invoice), ...docs.filter((d) => d.doctype === "Sales Invoice" && d.name !== plan.invoice), ...docs.filter((d) => d.doctype === "Payment Entry")];
 async function restore(plan: Plan, cancelled: { doctype: string; name: string }[], refMap: Map<string, string>): Promise<string> {
   const back: string[] = [];
   const failed: string[] = [];
-  const order = [...cancelled.filter((d) => d.name === plan.invoice), ...cancelled.filter((d) => d.doctype === "Sales Invoice" && d.name !== plan.invoice), ...cancelled.filter((d) => d.doctype === "Payment Entry")];
-  for (const d of order) {
+  for (const d of restoreOrder(plan, cancelled)) {
     const s = plan.snaps.get(d.name)!;
     const date = String(s.doc.posting_date).slice(0, 10);
     const copy = copyOf(s.doc, date, "↩️ رجع زي ما كان بعد فشل التعديل", date, refMap);
     if (d.doctype === "Sales Invoice" && copy.return_against && refMap.has(String(copy.return_against))) copy.return_against = refMap.get(String(copy.return_against));
     if (d.doctype === "Sales Invoice" && typeof copy.remarks === "string") for (const [o, n] of Array.from(refMap)) copy.remarks = (copy.remarks as string).split(o).join(n);
     try {
-      const made = await erpAmendMoved(d.doctype, copy, s.translate);
+      const made = await amendSafely(d.doctype, copy, s.translate);
       refMap.set(d.name, made.name);
       back.push(`${d.name} ← ${made.name}`);
     } catch (e) {

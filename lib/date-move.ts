@@ -9,8 +9,9 @@
 // shows. The preview only reads
 import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
-import { erpAdminCancel, erpAmendMoved, erpDocUrl, erpGetRaw, erpPost, erpToday } from "./erp";
-import { markGone } from "./erp-alive";
+import { erpDocUrl, erpGetRaw, erpPost, erpToday } from "./erp";
+import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, healHalfDone, latestDoc, stockTimeOn } from "./erp-amend-safe";
+import { editJournals } from "./leftover-money";
 import { getCollection, moveCollectionDay, setCollectionMoving, type RepCollection } from "./rep-collections";
 import { expenseById, expenseByJe, moveExpenseDay, setExpenseMoving, type RepExpense } from "./rep-expenses";
 import { treasuryAccounts } from "./rep-treasury";
@@ -19,7 +20,7 @@ import { correctionInvoice, invoiceDates } from "./correction-days";
 import { stripActor } from "./actor-context";
 
 export class MoveError extends Error {
-  constructor(message: string, public status = 400) {
+  constructor(message: string, public status = 400, public crossMonth = false) {
     super(message);
   }
 }
@@ -32,6 +33,8 @@ export interface MoveDoc {
   doctype: string;
   name: string;
   date: string;
+  to: string; // اليوم بعد النقل (دفعة من يوم تاني بتفضل في يومها) - its day after the move (another day's payment keeps its own)
+  stays?: boolean; // دفعة من يوم تاني: مبتتنقلش - another day's payment: not moved
   amount: number;
   url: string | null;
 }
@@ -60,6 +63,8 @@ interface Plan extends MovePreview {
   snapshots: Map<string, Doc>; // name ← المستند كامل - the whole doc
   collection: RepCollection | null;
   expense: RepExpense | null;
+  time: string | null; // ساعة الفاتورة في اليوم الجديد (المخزن يكفي فيها) - the invoice's time on the new day (stock suffices)
+  warehouse: string; // مخزن الفاتورة (مندوبها) - the invoice's warehouse (its rep)
   invoice: string | null; // الفاتورة اللي بتتنقل (والدفعات بعدها) - the moved invoice (its payments follow)
 }
 
@@ -97,13 +102,20 @@ async function rowsIf(table: string, where: string, args: unknown[]): Promise<nu
 // ===== 🎯 العملية - the operation =====
 // من الشيت (kind + id / name) أو من سطر في كشف الخزنة / السجل (doctype + name) - from a sheet, or a ledger / log row
 export async function resolveTarget(body: Record<string, unknown>): Promise<MoveTarget> {
+  const t = await rawTarget(body);
+  // 🔗 ملغي وليه نسخة ‎-1 / -2: بنشتغل على آخر نسخة معتمدة - cancelled with a -1 / -2 copy: work on the latest submitted one
+  if (t.kind === "invoice") return { ...t, name: await latestDoc("Sales Invoice", t.name) };
+  return t;
+}
+async function rawTarget(body: Record<string, unknown>): Promise<MoveTarget> {
   const kind = String(body.kind ?? "");
   if (kind === "collection" && Number.isInteger(Number(body.id)) && Number(body.id) > 0) return { kind, id: Number(body.id) };
   if (kind === "expense" && Number.isInteger(Number(body.id)) && Number(body.id) > 0) return { kind, id: Number(body.id) };
   if (kind === "invoice" && /^[A-Za-z0-9-]{3,60}$/.test(String(body.name ?? ""))) return { kind, name: String(body.name) };
   const doctype = String(body.doctype ?? "");
-  const name = String(body.name ?? "");
+  let name = String(body.name ?? "");
   if (!/^[A-Za-z0-9-]{3,60}$/.test(name)) throw new MoveError("مستند غلط");
+  if (doctype === "Payment Entry" || doctype === "Journal Entry") name = await latestDoc(doctype, name);
   if (kind === "correction" && (doctype === "Payment Entry" || doctype === "Journal Entry")) return { kind, doctype, name };
   if (doctype === "Sales Invoice") return { kind: "invoice", name };
   // ✏️ مستند تصحيح فاتورة: بيتنقل لوحده ليوم الفاتورة - an invoice correction document moves alone to the invoice's day
@@ -141,12 +153,26 @@ export async function movePreview(target: MoveTarget, newDate: string): Promise<
 // اللي بيروح للمتصفح (من غير المستندات كاملة) - what goes to the browser (without the whole documents)
 const publicOf = (p: Plan): MovePreview => ({ target: p.target, kind: p.kind, title: p.title, oldDate: p.oldDate, newDate: p.newDate, crossMonth: p.crossMonth, docs: p.docs, customer: p.customer, treasury: p.treasury, problems: p.problems, notes: p.notes });
 
+const EDITS = /^[a-z_]{3,40}$/.test(process.env.INVOICE_EDITS_TABLE ?? "") ? process.env.INVOICE_EDITS_TABLE! : "invoice_edits";
+// الأرقام القديمة لنفس الفاتورة (X ← X-1 ← X-2) - the same invoice's earlier numbers
+function ancestorsOf(name: string, from: string): string[] {
+  const out: string[] = [];
+  for (let at = from; at && at !== name && out.length < 20; ) {
+    out.push(at);
+    const m = /^(.+-\d{4}-\d+)-(\d+)$/.exec(at);
+    at = m ? (Number(m[2]) > 1 ? `${m[1]}-${Number(m[2]) - 1}` : m[1]) : "";
+  }
+  return out;
+}
+// الرد ممكن يبقى قايمة أو مجموعات بالنوع (حسب نسخة ERPNext) - the answer is a list or groups by type (depends on the version)
+async function linkedDocs(doctype: string, name: string): Promise<{ doctype: string; name: string }[]> {
+  const docs = (await erpPost<{ message: { docs?: unknown } | null }>("/api/method/frappe.desk.form.linked_with.get_submitted_linked_docs", { doctype, name })).message?.docs;
+  if (Array.isArray(docs)) return docs.map((d) => ({ doctype: String((d as Doc).doctype), name: String((d as Doc).name) }));
+  return Object.entries((docs ?? {}) as Record<string, { name: string }[]>).flatMap(([dt, rows]) => (rows ?? []).map((x) => ({ doctype: dt, name: x.name })));
+}
 async function linkedOutside(doctype: string, name: string, ours: Set<string>): Promise<string[] | null> {
   try {
-    const r = await erpPost<{ message: { docs?: Record<string, { name: string }[]> } | null }>("/api/method/frappe.desk.form.linked_with.get_submitted_linked_docs", { doctype, name });
-    const out: string[] = [];
-    for (const [dt, rows] of Object.entries(r.message?.docs ?? {})) for (const x of rows ?? []) if (!(dt === doctype && x.name === name) && !ours.has(x.name)) out.push(`${dt} ${x.name}`);
-    return out;
+    return (await linkedDocs(doctype, name)).filter((x) => x.name !== name && !ours.has(x.name)).map((x) => `${x.doctype} ${x.name}`);
   } catch {
     return null;
   }
@@ -166,12 +192,14 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
   let collection: RepCollection | null = null;
   let expense: RepExpense | null = null;
   let invoice: string | null = null;
+  let time: string | null = null;
+  let warehouse = "";
 
   const take = async (doctype: string, name: string) => {
     const d = await erpGetRaw(doctype, name);
     snapshots.set(name, d);
     const amount = doctype === "Payment Entry" ? num(d.paid_amount) : doctype === "Journal Entry" ? num(d.total_debit) : num(d.grand_total);
-    docs.push({ doctype, name, date: String(d.posting_date ?? "").slice(0, 10), amount: r2(amount), url: urlOf(doctype, name) });
+    docs.push({ doctype, name, date: String(d.posting_date ?? "").slice(0, 10), to: newDate, amount: r2(amount), url: urlOf(doctype, name) });
     if (Number(d.docstatus) !== 1) problems.push(`${doctype} ${name} مش معتمد (docstatus ${d.docstatus}) — مينفعش يتنقل`);
     return d;
   };
@@ -194,6 +222,7 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
   if (target.kind === "collection") {
     collection = await getCollection(target.id);
     if (!collection) throw new MoveError("التحصيل ده مش موجود", 404);
+    collection = { ...collection, parts: await Promise.all(collection.parts.map(async (p) => (p.state === "posted" && p.pe ? { ...p, pe: await latestDoc("Payment Entry", p.pe) } : p))) };
     const c = collection;
     title = `💵 تحصيل ${c.receiptNo} — ${c.customerName} — ${fmt(c.amount)}`;
     customer = c.customer;
@@ -228,6 +257,7 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
   } else if (target.kind === "expense") {
     expense = await expenseById(target.id);
     if (!expense) throw new MoveError("الصرف ده مش موجود", 404);
+    if (expense.je) expense = { ...expense, je: await latestDoc("Journal Entry", expense.je) };
     const e = expense;
     title = `💸 صرف ${e.receiptNo} — ${e.typeLabel} — ${fmt(e.amount)} (${e.repName})`;
     // ⏳ صرف لسه ما اتنزلش (مفيش قيد): التاريخ بيتغير في السجل بس - a pending expense (no JE): only its record's date changes
@@ -241,48 +271,87 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
     customer = String(si.customer ?? "");
     title = `🧾 فاتورة ${target.name} — ${String(si.customer_name ?? si.customer ?? "")} — ${fmt(num(si.grand_total))}`;
     if (Number(si.is_return) === 1) problems.push("دي فاتورة مرتجع — مينفعش تتنقل لوحدها");
-    // الدفعات المربوطة: دفعات يوم الفاتورة على الفاتورة دي بس بتتنقل معاها، أي حاجة تانية = وقف
-    // The linked payments: same-day payments on this invoice only move with it; anything else = stop
-    let linked: Record<string, { name: string }[]> | null = null;
-    try {
-      linked = (await erpPost<{ message: { docs?: Record<string, { name: string }[]> } | null }>("/api/method/frappe.desk.form.linked_with.get_submitted_linked_docs", { doctype: "Sales Invoice", name: target.name })).message?.docs ?? {};
-    } catch {
-      problems.push("مش قادر أقرا المستندات المربوطة بالفاتورة من ERPNext — جرّب تاني");
-    }
+    warehouse = String(((si.items as Doc[]) ?? [])[0]?.warehouse ?? si.set_warehouse ?? "");
     const day = String(si.posting_date ?? "").slice(0, 10);
-    for (const [dt, rows] of Object.entries(linked ?? {})) {
-      for (const r of rows ?? []) {
-        if (dt === "Sales Invoice" && r.name === target.name) continue;
-        if (dt !== "Payment Entry") {
-          problems.push(`الفاتورة مربوط بيها ${dt} ${r.name} (تعديل / مرتجع / قيد) — مينفعش تتنقل`);
-          continue;
-        }
-        const pe = await erpGetRaw("Payment Entry", r.name);
-        const refs = ((pe.references as Doc[]) ?? []);
-        const onlyThis = refs.length > 0 && refs.every((x) => x.reference_doctype === "Sales Invoice" && x.reference_name === target.name);
-        const isCollection = /^COL-/.test(String(pe.reference_no ?? "")) || /\[rep-collection:|^تحصيل - /.test(stripActor(String(pe.remarks ?? "")));
-        if (!onlyThis || isCollection) problems.push(`الدفعة ${r.name} نازلة على فواتير تانية / تحصيل — مينفعش تتنقل مع الفاتورة`);
-        else if (String(pe.posting_date ?? "").slice(0, 10) !== day) problems.push(`الدفعة ${r.name} اتسجلت يوم ${dmy(String(pe.posting_date).slice(0, 10))} (مش يوم الفاتورة) — مينفعش تتنقل مع الفاتورة`);
-        else {
-          snapshots.set(r.name, pe);
-          docs.unshift({ doctype: "Payment Entry", name: r.name, date: day, amount: r2(num(pe.paid_amount)), url: urlOf("Payment Entry", r.name) });
-        }
+    // ⚠️ get_submitted_linked_docs في ERPNext مبيرجّعش الدفعات أبدا (مستثناة من الإلغاء التلقائي)، وإلغاء الفاتورة كان بيفكها في
+    // السر (ACC-SINV-2026-08431): الدفعات والقيود والمرتجعات بتتسأل بنفسها
+    // ERPNext's get_submitted_linked_docs never returns payments (exempt from auto-cancel), and cancelling the invoice
+    // silently detached them: payments, journals and returns are asked for directly
+    const old = ancestorsOf(target.name, String(si.amended_from ?? ""));
+    const [linked, peRefs, jeRefs, edits, returns, orphans] = await Promise.all([
+      linkedDocs("Sales Invoice", target.name).catch(() => null),
+      list<{ name: string }>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "=", target.name]], fields: ["name"] }),
+      list<{ name: string }>({ doctype: "Journal Entry", filters: [["docstatus", "=", 1], ["Journal Entry Account", "reference_name", "=", target.name]], fields: ["name"] }),
+      editJournals(target.name),
+      list<{ name: string }>({ doctype: "Sales Invoice", filters: [["docstatus", "=", 1], ["is_return", "=", 1], ["return_against", "=", target.name]], fields: ["name"] }),
+      list<{ name: string; paid_amount: number; unallocated_amount: number }>({ doctype: "Payment Entry", filters: [["docstatus", "=", 1], ["party", "=", customer], ["unallocated_amount", ">", 0], ["reference_no", "in", [target.name, ...old]]], fields: ["name", "paid_amount", "unallocated_amount"] }),
+    ]);
+    if (linked === null) problems.push("مش قادر أقرا المستندات المربوطة بالفاتورة من ERPNext — جرّب تاني");
+    const others = new Map<string, string>();
+    for (const d of linked ?? []) if (d.doctype !== "Payment Entry") others.set(d.name, d.doctype);
+    for (const j of [...jeRefs, ...edits]) others.set(j.name, "Journal Entry");
+    for (const r of returns) others.set(r.name, "Sales Invoice");
+    others.delete(target.name);
+    for (const [name, dt] of Array.from(others)) problems.push(`الفاتورة مربوط بيها ${dt} ${name} (تعديل / مرتجع / قيد) — مينفعش تتنقل`);
+    const addPayment = (name: string, pe: Doc, to: string) => {
+      snapshots.set(name, pe);
+      docs.unshift({ doctype: "Payment Entry", name, date: String(pe.posting_date ?? "").slice(0, 10), to, stays: String(pe.posting_date ?? "").slice(0, 10) !== day, amount: r2(num(pe.paid_amount)), url: urlOf("Payment Entry", name) });
+    };
+    const isCollection = (pe: Doc) => /^COL-/.test(String(pe.reference_no ?? "")) || /\[rep-collection:|^تحصيل - /.test(stripActor(String(pe.remarks ?? "")));
+    for (const { name, pe } of await Promise.all(Array.from(new Set(peRefs.map((p) => p.name)), async (name) => ({ name, pe: await erpGetRaw("Payment Entry", name) })))) {
+      const refs = (pe.references as Doc[]) ?? [];
+      const onlyThis = refs.length > 0 && refs.every((x) => x.reference_doctype === "Sales Invoice" && x.reference_name === target.name);
+      const peDay = String(pe.posting_date ?? "").slice(0, 10);
+      if (!onlyThis || isCollection(pe)) problems.push(`الدفعة ${name} نازلة على فواتير تانية / تحصيل — مينفعش تتنقل مع الفاتورة`);
+      else {
+        // دفعة اتقبضت في يوم تاني: فلوسها بتفضل في يومها وبتترجع على النسخة الجديدة بس - received on another day: the money keeps
+        // its day and is only put back on the new copy
+        if (peDay !== day) notes.push(`💳 الدفعة ${name} هتفضل في يومها (${dmy(peDay)}) وتترجع على الفاتورة`);
+        addPayment(name, pe, peDay === day ? newDate : peDay);
       }
+    }
+    // 🧷 دفعة الفاتورة دي اتفكت منها قبل كده (إلغاء + amend قديم): بترجع عليها لو لسه عليها فلوس - this invoice's payment, detached
+    // by an earlier cancel + amend: goes back on it when the invoice still owes
+    let owed = r2(num(si.outstanding_amount));
+    for (const o of orphans) {
+      const free = r2(num(o.unallocated_amount));
+      const pe = await erpGetRaw("Payment Entry", o.name);
+      const peDay = String(pe.posting_date ?? "").slice(0, 10);
+      if (isCollection(pe) || ((pe.references as Doc[]) ?? []).length || Math.abs(free - r2(num(o.paid_amount))) > 0.009) continue;
+      if (owed < free - 0.009) {
+        notes.push(`⚠️ الدفعة ${o.name} (${fmt(free)}) مش على أي فاتورة والفاتورة دي مدفوعة — شكلها مكررة، راجعها`);
+        continue;
+      }
+      owed = r2(owed - free);
+      for (const k of ["unallocated_amount", "total_allocated_amount", "base_total_allocated_amount", "difference_amount"]) delete pe[k];
+      pe.references = [{ reference_doctype: "Sales Invoice", reference_name: target.name, allocated_amount: free }];
+      notes.push(`🔗 الدفعة ${o.name} (${fmt(free)}) كانت اتفكت من الفاتورة — هترجع عليها`);
+      addPayment(o.name, pe, peDay === day ? newDate : peDay);
+    }
+    // 📦 المخزن لازم يكفي في اليوم الجديد: بيتفحص قبل ما أي حاجة تتلغى - the stock must suffice on the new day: checked before any cancel
+    if (Number(si.docstatus) === 1 && newDate !== day) {
+      const now = newDate === today ? new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()) : null;
+      const fit = await stockTimeOn([target.name], null, newDate, String(si.posting_time ?? "00:00:00"), now);
+      if (fit.problem) problems.push(fit.problem);
+      time = fit.time;
     }
     // سجلات الأبلكيشن على الفاتورة (إضافة / إلغاء / تحويل / تعديل / تغيير دفع) - app records on the invoice
     const checks: [string, string, string][] = [
       ["rep_invoice_addons", "addon = $1 OR original = $1", "إضافة على فاتورة"],
       ["rep_cancel_requests", "invoice = $1", "طلب إلغاء"],
       ["rep_transfers", "invoice = $1", "تحويل آجل"],
-      [process.env.INVOICE_EDITS_TABLE && /^[a-z_]{3,40}$/.test(process.env.INVOICE_EDITS_TABLE) ? process.env.INVOICE_EDITS_TABLE : "invoice_edits", "invoice = $1", "تعديل فاتورة"],
+      // تعديل خلص = الفاتورة نفسها اتصلحت (وقيوده / مرتجعه بيتفحصوا فوق)، والسجل بيتنقل على الرقم الجديد - a finished edit is fine (its JE / return is checked above)
+      [EDITS, "invoice = $1 AND status = 'posting'", "تعديل بيتسجل دلوقتي"],
       [process.env.PAYMENT_CHANGES_TABLE && /^[a-z_]{3,40}$/.test(process.env.PAYMENT_CHANGES_TABLE) ? process.env.PAYMENT_CHANGES_TABLE : "invoice_payment_changes", "invoice = $1", "تغيير طريقة الدفع"],
     ];
-    for (const [table, where, label] of checks) if (await rowsIf(table, where, [target.name])) problems.push(`الفاتورة عليها ${label} في الأبلكيشن — مينفعش تتنقل`);
-    await walletCheck(docs.filter((d) => d.doctype === "Payment Entry").map((d) => d.name));
+    const found = await Promise.all(checks.map(([table, where]) => rowsIf(table, where, [target.name])));
+    checks.forEach(([, , label], i) => found[i] && problems.push(`الفاتورة عليها ${label} في الأبلكيشن — مينفعش تتنقل`));
+    await walletCheck(docs.filter((d) => d.doctype === "Payment Entry" && !d.stays).map((d) => d.name));
   }
 
   // كل المستندات من يوم واحد - all the documents from one day
-  const days = Array.from(new Set(docs.map((d) => d.date)));
+  const moving = docs.filter((d) => !d.stays);
+  const days = Array.from(new Set(moving.map((d) => d.date)));
   oldDate = days[0] ?? oldDate;
   if (days.length > 1) problems.push(`مستندات العملية بتواريخ مختلفة (${days.map(dmy).join("، ")}) — مينفعش تتنقل مرة واحدة`);
   if (oldDate === newDate) problems.push("العملية أصلا في اليوم ده");
@@ -301,20 +370,25 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
 
   // مستند تاني مربوط بالدفعات / القيد (برّه العملية) = وقف - another submitted doc linked to them = stop
   const ours = new Set(docs.map((d) => d.name));
-  for (const d of docs.filter((x) => x.doctype !== "Sales Invoice")) {
-    const extra = await linkedOutside(d.doctype, d.name, ours);
+  const [outside, custName, custBalance, impact] = await Promise.all([
+    Promise.all(docs.filter((x) => x.doctype !== "Sales Invoice").map(async (d) => ({ d, extra: await linkedOutside(d.doctype, d.name, ours) }))),
+    customer ? list<{ customer_name: string }>({ doctype: "Customer", filters: [["name", "=", customer]], fields: ["customer_name"] }) : null,
+    customer ? partyBalance(customer) : 0,
+    oldDate && oldDate !== newDate ? treasuryImpact(moving.map((d) => d.name), oldDate, newDate) : [],
+  ]);
+  for (const { d, extra } of outside) {
     if (extra === null) problems.push(`مش قادر أقرا المستندات المربوطة بـ ${d.name} — جرّب تاني`);
     else if (extra.length) problems.push(`${d.name} مربوط بيه: ${extra.join("، ")} — مينفعش يتنقل`);
   }
 
   // 👤 رصيد العميل دلوقتي (لازم يفضل زي ما هو بعد النقل) - the customer's balance now (must stay the same)
   let cust: MovePreview["customer"] = null;
-  if (customer) cust = { id: customer, name: String((await list<{ customer_name: string }>({ doctype: "Customer", filters: [["name", "=", customer]], fields: ["customer_name"] }))[0]?.customer_name ?? customer), balance: await partyBalance(customer) };
+  if (customer) cust = { id: customer, name: String(custName?.[0]?.customer_name ?? customer), balance: custBalance };
 
-  const treasury = oldDate && oldDate !== newDate ? await treasuryImpact(docs.map((d) => d.name), oldDate, newDate) : [];
+  const treasury = impact;
   for (const t of treasury.filter((x) => !x.ok)) problems.push(`💼 خزنة ${t.repName} هتبقى بالسالب يوم ${dmy(t.worstDay ?? "")}: ${fmt(t.worstAfter ?? 0)} ج.م`);
 
-  return { target, kind: target.kind, title, oldDate, newDate, crossMonth, docs, customer: cust, treasury, problems, notes, snapshots, collection, expense, invoice };
+  return { target, kind: target.kind, title, oldDate, newDate, crossMonth, docs, customer: cust, treasury, problems, notes, snapshots, collection, expense, time, warehouse, invoice };
 }
 
 async function partyBalance(customer: string): Promise<number> {
@@ -419,7 +493,7 @@ export interface MoveResult {
 export async function moveOperation(target: MoveTarget, newDate: string, reason: string, crossMonthOk: boolean): Promise<MoveResult> {
   const plan = await buildPlan(target, newDate);
   if (plan.problems.length) throw new MoveError(plan.problems.join(" · "), 409);
-  if (plan.crossMonth && !crossMonthOk) throw new MoveError("النقل بين شهرين محتاج موافقة (العمولة وإجماليات الشهر)", 409);
+  if (plan.crossMonth && !crossMonthOk) throw new MoveError("النقل بين شهرين محتاج موافقة (العمولة وإجماليات الشهرين هيتغيروا)", 409, true);
   const preview = publicOf(plan);
   // ⏳ صرف لسه ما اتنزلش: مفيش ERPNext، التاريخ في السجل بس - a pending expense: no ERPNext, the record's date only
   if (plan.expense && plan.expense.status === "pending") {
@@ -433,43 +507,61 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   const refMap = new Map<string, string>();
   let error: string | null = null;
 
+  // 🧷 السجل قبل أول إلغاء (نفس المستند من مكانين في نفس الوقت = وقف) - the record before the first cancel (also the lock)
+  const order = [...plan.docs].reverse(); // الفاتورة الأول وبعدها الدفعات - the invoice first, then its payments
+  const lockKey = `move:${plan.docs[plan.docs.length - 1].name}`;
+  if (!(await beginChange(lockKey, order.map((d) => ({ doctype: d.doctype, name: d.name }))))) throw new MoveError("العملية دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
+  let lost = false; // مستند ملغي ومرجعش: السجل بيفضل والمرة الجاية ترجّعه - a cancelled doc that didn't come back: the record stays
+
   if (plan.collection) await setCollectionMoving(plan.collection.id, true);
   if (plan.expense) await setExpenseMoving(plan.expense.id, true);
   try {
-    // 1) الإلغاء بالترتيب (الدفعات قبل الفاتورة) - cancel in order (payments before the invoice)
-    const cancelled: MoveDoc[] = [];
-    for (const d of plan.docs) {
-      await erpAdminCancel(d.doctype, d.name);
-      markGone(d.doctype, d.name);
-      cancelled.push(d);
-    }
-    // 2) الـ amend بالعكس (الفاتورة الأول وبعدها الدفعات مربوطة بالنسخة الجديدة). فشل = الباقي يرجع ليومه
-    // Amend in reverse (the invoice first, then the payments linked to its new copy). A failure = the rest go back to their day
+    // 1) الإلغاء بالترتيب (الدفعات قبل الفاتورة)؛ وقع في النص = اللي اتلغى يرجع - cancel in order (payments before the invoice);
+    // a failure half-way = what was cancelled comes back
+    const cancelled = new Set<string>();
     let failed = false;
-    for (const d of [...cancelled].reverse()) {
+    for (const d of plan.docs) {
+      try {
+        await cancelSafely(d.doctype, d.name);
+        cancelled.add(d.name);
+      } catch (e) {
+        failed = true;
+        error = arabicErpError(e);
+        break;
+      }
+    }
+    // 2) الـ amend بالعكس (الفاتورة الأول وبعدها الدفعات مربوطة بالنسخة الجديدة). فشل = كله يرجع ليومه من النسخة المحفوظة
+    // Amend in reverse (the invoice first, then the payments linked to its new copy). A failure = back to its day from the snapshot
+    for (const d of order.filter((x) => cancelled.has(x.name))) {
       const snap = plan.snapshots.get(d.name) as Doc;
       if (!failed) {
         try {
-          const made = await erpAmendMoved(d.doctype, copyOf(snap, newDate, note, plan.oldDate, refMap));
+          const copy = copyOf(snap, d.to, !d.stays ? note : `📅 اترجعت على الفاتورة بعد نقلها لـ ${dmy(newDate)}`, d.date, refMap);
+          if (d.doctype === "Sales Invoice" && plan.time) copy.posting_time = plan.time;
+          const made = await amendSafely(d.doctype, copy);
           refMap.set(d.name, made.name);
-          moved.push({ doctype: d.doctype, old: d.name, new: made.name, date: newDate });
+          moved.push({ doctype: d.doctype, old: d.name, new: made.name, date: d.to });
           continue;
         } catch (e) {
-          failed = true;
-          error = e instanceof Error ? e.message : String(e);
+          // الفاتورة اتنقلت والدفعة وقعت: الدفعات الباقية لسه بتحاول - the invoice moved and a payment failed: the rest still try
+          if (d.doctype === "Sales Invoice" || plan.docs.length === 1 || !moved.length) failed = true;
+          error = arabicErpError(e);
         }
       }
       try {
-        const made = await erpAmendMoved(d.doctype, copyOf(snap, plan.oldDate, back, plan.oldDate, refMap));
+        const made = await amendSafely(d.doctype, copyOf(snap, d.date, back, d.date, refMap));
         refMap.set(d.name, made.name);
-        recovered.push({ doctype: d.doctype, old: d.name, new: made.name, date: plan.oldDate });
+        recovered.push({ doctype: d.doctype, old: d.name, new: made.name, date: d.date });
       } catch (e) {
-        error = `${error ?? ""} · ⚠️ ${d.name} اتلغى ومرجعش (افتحه في ERPNext ودوس Amend وبعدها Submit): ${e instanceof Error ? e.message : String(e)}`.replace(/^ · /, "");
+        lost = true;
+        error = `${error ?? ""} · ⚠️ ${d.name} اتلغى ولسه مرجعش — هيرجع لوحده مع أول تغيير جاي (أو من ERPNext: Amend وبعدها Submit): ${arabicErpError(e)}`.replace(/^ · /, "");
       }
     }
+    if (recovered.length && !moved.length && !lost) error = `${error} — كل حاجة رجعت ليومها ${dmy(plan.oldDate)}`;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   } finally {
+    if (!lost) await endChange(lockKey).catch((e) => console.error("[date-move] record not cleared:", e));
     // 3) Neon بالأرقام الجديدة (أو القديمة لو مفيش حاجة اتعملت) - Neon gets the new numbers (or keeps the old ones)
     const all = [...moved, ...recovered];
     const nameOf = (old: string) => all.find((m) => m.old === old)?.new ?? old;
@@ -487,14 +579,17 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
         if (exists[0]?.t) await sql.query(`UPDATE wallet_confirmations SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
       }
       // ✏️ سجلات التعديل في Neon بتشاور على المستند الجديد (من غيرها التعديل يبان "اتلغى") - the edit records point at the new doc
-      if (plan.target.kind === "correction" && all.length) {
+      if ((plan.target.kind === "correction" || plan.invoice) && all.length) {
         const sql = sqlOf();
         for (const m of all) {
-          for (const table of ["invoice_edits", "invoice_payment_changes"]) {
+          for (const table of [EDITS, "invoice_payment_changes"]) {
             const exists = (await sql.query(`SELECT to_regclass($1) AS t`, [table])) as { t: string | null }[];
             if (!exists[0]?.t) continue;
-            if (table === "invoice_edits") await sql.query(`UPDATE invoice_edits SET docs = replace(docs::text, $1, $2)::jsonb WHERE docs::text LIKE '%' || $1 || '%'`, [JSON.stringify(m.old), JSON.stringify(m.new)]);
+            if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET details = jsonb_set(details, '{line}', to_jsonb($2::text)) WHERE details->>'line' = $1`, [m.old, m.new]);
+            else await sql.query(`UPDATE invoice_payment_changes SET source = $2 WHERE source = $1`, [m.old, m.new]);
+            if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET docs = replace(docs::text, $1, $2)::jsonb WHERE docs::text LIKE '%' || $1 || '%'`, [JSON.stringify(m.old), JSON.stringify(m.new)]);
             else await sql.query(`UPDATE invoice_payment_changes SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
+            if (m.doctype === "Sales Invoice") await sql.query(`UPDATE ${table} SET invoice = $2 WHERE invoice = $1`, [m.old, m.new]);
           }
         }
       }
@@ -508,6 +603,11 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
     }
   }
 
+  // 🔄 قوايم المندوب (كاش دقيقة) بتتقري من جديد - the rep's lists (cached for a minute) are read again
+  const { dashboardConfig } = await import("@/config/dashboard.config");
+  const rep = plan.warehouse ? dashboardConfig.sales.reps.find((r) => r.warehouse === plan.warehouse) : null;
+  if (rep) (await import("./rep-sales")).forgetRepLists(rep.id);
+
   // 4) رصيد العميل لازم يفضل زي ما هو - the customer's balance must stay the same
   let customer: MoveResult["customer"] = null;
   if (plan.customer) {
@@ -517,3 +617,6 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   }
   return { ok: !error && moved.length === plan.docs.length, moved, recovered, error, customer, preview };
 }
+
+// ↩️ أي تغيير وقف في النص قبل كده (نقل أو تعديل) بيرجع قبل ما نبدأ واحد جديد - anything a move / edit left half-way is put back first
+export const healMoves = () => healHalfDone((snap, date, note, refMap) => copyOf(snap, date, note, date, refMap), (doctype, name) => erpGetRaw(doctype, name));

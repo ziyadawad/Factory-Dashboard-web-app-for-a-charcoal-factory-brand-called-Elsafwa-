@@ -17,11 +17,11 @@ import { collectionRow, listLiveCollections, paymentSetup, TRANSFER_MARK, wallet
 import { collectionStoreAvailable } from "./rep-collections";
 import { treasuryAccounts } from "./rep-treasury";
 import { applyChanges, changesOfInvoices } from "./invoice-payments";
-import { adjustments, applyToCredit, editsOfInvoices, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
-import { originInvoice } from "./leftover-money";
+import { adjustments, applyToCredit, editsOfInvoices, remainingAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
+import { isCollectionPayment, originInvoice } from "./leftover-money";
 import { CORRECTION_REF, EDIT_MARK, dm } from "./correction-days";
 import { addonOriginalOf } from "./invoice-addons";
-import type { DayReport, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
+import type { DayReport, DayReportFix, DayReportMoney, DayReportRow, DayReportStockRow } from "./day-report-types";
 
 const money = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -232,17 +232,17 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     : Promise.resolve([]);
   const [heads, pays, setup, cols, closing, flows, changes, adjs, phone, rets] = await Promise.all([
     ids.length
-      ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number }>({
+      ? list<{ name: string; posting_time: string; customer: string; remarks: string | null; is_pos: number; paid_amount: number; discount_amount: number; outstanding_amount: number }>({
           doctype: "Sales Invoice",
           filters: [["name", "in", ids]],
-          fields: ["name", "posting_time", "customer", "remarks", "is_pos", "paid_amount", "discount_amount"],
+          fields: ["name", "posting_time", "customer", "remarks", "is_pos", "paid_amount", "discount_amount", "outstanding_amount"],
         })
       : Promise.resolve([]),
     ids.length
-      ? list<{ name: string; ref: string; posting_date: string; reference_no: string | null; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
+      ? list<{ name: string; ref: string; posting_date: string; reference_no: string | null; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; unallocated_amount: number; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", ids]],
-          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "reference_no", "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "posting_date", "reference_no", "mode_of_payment", "paid_to", "remarks", "unallocated_amount", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         })
       : Promise.resolve([]),
@@ -367,6 +367,17 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       }
       for (const p of all.filter((x) => !x.counted && x.amount > 0.004)) changedLater.push(`+${payText([p])} ${dm(p.date)} — ${p.transfer ? "تحويل اتأكد" : "دفعة بعد اليوم"} (مش محسوبة في فلوس اليوم)`);
 
+      // ⚠️ المبلغ = المدفوع + آجل، والآجل زي الباقي في ERPNext، والدفعة مش فاضل منها حاجة بره الفاتورة
+      // The amount = paid + credit, the credit = ERPNext's remaining, and nothing of its payments is left outside the invoice
+      const problems: string[] = [];
+      if (!inv.isReturn) {
+        const free = money(pays.filter((p) => p.ref === inv.id && !isCollectionPayment(p)).reduce((t, p) => t + num(p.unallocated_amount), 0));
+        const left = h ? remainingAfter(num(h.outstanding_amount), adjs.get(inv.id)) : null;
+        if (paid - amount > 0.01) problems.push(`المدفوع ${fmt(paid)} أكتر من المبلغ ${fmt(amount)} بـ ${fmt(paid - amount)}`);
+        else if (left !== null && Math.abs(amount - paid - left) > 0.01) problems.push(`المبلغ ${fmt(amount)} − المدفوع ${fmt(paid)} = ${fmt(amount - paid)} بس الباقي في ERPNext ${fmt(left)}`);
+        if (free > 0.01) problems.push(`${fmt(free)} من دفعاتها مش على أي فاتورة (رصيد)`);
+      }
+
       const items = details.columns
         .map((label, i) => [label, inv.columns[i] ?? 0] as const)
         .filter(([, v]) => v)
@@ -390,6 +401,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         debtAfter: null,
         addOnOf: addonOriginalOf(h?.remarks ?? null),
         edited: changedLater.length ? changedLater : null,
+        check: problems.length ? problems.join(" · ") : null,
       };
     });
   // 📒 آجل النهارده: الباقي من بيع اليوم بعد فلوس اليوم (والتصحيحات) - today's credit: what the day's money (with corrections) left
@@ -433,6 +445,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         debtAfter: null,
         addOnOf: null,
         edited: null,
+        check: Math.abs(list.reduce((t, p) => t + p.amount, 0) - r.amount) > 0.01 ? `التحصيل ${fmt(r.amount)} بس المتسجل في ERPNext ${fmt(list.reduce((t, p) => t + p.amount, 0))}` : null,
       };
     })
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -465,22 +478,28 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   };
   const { docStates, isGone } = await import("./erp-alive");
   const origins = open.length ? await docStates("Sales Invoice", open.map((o) => o.origin ?? "")) : new Map();
-  const extra: string[] = [];
+  // 🚫 الزيادة / المكررة عمرها ما بتبقى سطر في التقرير: في قايمة التصليح بس - an extra / duplicate is never a report row: only in the fix list
+  const fixes: DayReportFix[] = [];
+  const loose: typeof open = [];
   for (const o of open) {
     const sale = saleFor(o.customer);
-    if (sale) extra.push(`${o.name} على ${sale.id}`);
+    const gone = o.origin && isGone(origins.get(o.origin)) ? o.origin : null;
+    if (sale || gone) {
+      fixes.push({ payment: o.name, customer: o.customerName, amount: o.amount, on: sale?.id ?? null, invoice: gone });
+      continue;
+    }
+    loose.push(o);
     collections.push({
-      fix: o.origin && isGone(origins.get(o.origin)) ? { invoice: o.origin, payment: o.name } : null,
       kind: "collection",
       id: o.name,
       time: o.time,
-      customer: sale ? `${o.customerName} ⚠️ دفعة زيادة/مكررة على فاتورة ${sale.id}` : `${o.customerName} ⚠️ دفعة من غير فاتورة — ⚠️ لازم تتنقل للتسوية`,
+      customer: `${o.customerName} ⚠️ دفعة من غير فاتورة — ⚠️ لازم تتنقل للتسوية`,
       cust: o.customer,
       items: null,
       packets: null,
       amount: null,
       paid: 0, // مش محسوبة في مجموع الجدول - kept out of the table's total
-      payText: `${fmt(o.amount)} نقدي — مش محسوبة (${sale ? "زيادة" : "🧾 التسوية"})`,
+      payText: `${fmt(o.amount)} نقدي — مش محسوبة (🧾 التسوية)`,
       discount: 0,
       credit: null,
       debtBefore: null,
@@ -489,11 +508,9 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       edited: null,
     });
   }
-  if (open.length) {
+  if (loose.length) {
     collections.sort((a, b) => a.time.localeCompare(b.time));
-    const loose = open.filter((o) => !saleFor(o.customer));
-    if (extra.length) notes.push(`${extra.length} دفعة زيادة/مكررة في خزنته (${extra.join("، ")}) — لازم تتلغي أو تتراجع، ومش محسوبة في النقدي اللي المفروض معاه`);
-    if (loose.length) notes.push(`${loose.length} دفعة نقدي في خزنته من غير فاتورة (${loose.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
+    notes.push(`${loose.length} دفعة نقدي في خزنته من غير فاتورة (${loose.map((o) => o.name).join("، ")}) — لازم تتنقل للتسوية، ومش محسوبة في النقدي اللي المفروض معاه`);
   }
   m.vodafone.wallets = Array.from(wallets, ([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
   if (m.other > 0) notes.push(`دفعات بحساب مش معروف: ${fmt(m.other)} ج.م`);
@@ -614,6 +631,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
       collectionsCount: collections.length,
       invoices: live.length,
     },
+    fixes,
     notes,
   };
 }

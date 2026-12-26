@@ -5,6 +5,7 @@ import { shareScopeOf, viewerAuthError } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
 import { changePayment, invoicePayments, planChange } from "@/lib/invoice-payments";
+import { latestDoc } from "@/lib/erp-amend-safe";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +23,14 @@ export async function GET(request: NextRequest) {
   const denied = viewerAuthError(request);
   if (denied) return denied;
   try {
-    const data = await withErpTimeout(20_000, () => invoicePayments(request.nextUrl.searchParams.get("name") ?? ""));
+    const data = await withErpTimeout(20_000, () => (async () => {
+      const name = request.nextUrl.searchParams.get("name") ?? "";
+      const got = await invoicePayments(name);
+      if (!got.cancelled) return got;
+      // 🔗 اتنقلت / اتعدلت من شاشة تانية: بيبان الرقم الجديد بدل "ملغية" - moved / edited elsewhere: the new number, not "cancelled"
+      const live = await latestDoc("Sales Invoice", name);
+      return live === name ? got : invoicePayments(live);
+    })());
     // لينك المشاركة: من غير الطرق اللي ممكن نغيّر ليها - share links: without the change targets
     return NextResponse.json(shareScopeOf(request) ? { ...data, targets: [] } : data, { headers: NO_STORE });
   } catch (e) {
