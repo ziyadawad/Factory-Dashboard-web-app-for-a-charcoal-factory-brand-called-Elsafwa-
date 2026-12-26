@@ -166,6 +166,7 @@ function DistributorCard({ d, offline, sizes }: { d: DistributorSales; offline: 
               fontSize={big ? sizes.featuredChipFontSize : tall ? sizes.tallChipFontSize : sizes.chipFontSize}
               accent={big ? "text-brandYellow" : "text-sky-300"}
               center={centered}
+              wrap
             />
           </div>
 

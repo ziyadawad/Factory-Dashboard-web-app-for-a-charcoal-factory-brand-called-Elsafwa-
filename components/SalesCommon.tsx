@@ -40,19 +40,20 @@ export function daysAgoText(days: number): string {
 }
 
 // كبسولات المنتجات (ربع / نص / كيلو / 2 كيلو / 3 كيلو)، في سطر واحد - product chips, one line
-export function ProductChips({ products, fontSize, accent, center = false }: {
+export function ProductChips({ products, fontSize, accent, center = false, wrap = false }: {
   products: ProductPackets[];
   fontSize: number;
   accent: string;
   center?: boolean;
+  wrap?: boolean; // الصف بينزل سطر تاني بدل ما يوسّع العمود - a 2nd line instead of widening the column
 }) {
   return (
-    <div data-chips className={`flex gap-1.5 ${center ? "flex-wrap justify-center" : ""}`}>
+    <div data-chips className={`flex gap-1.5 ${center ? "flex-wrap justify-center" : wrap ? "flex-wrap" : ""}`}>
       {products.map((p) => (
         <div
           key={p.label}
           className={`flex items-center justify-center gap-1.5 rounded-lg border border-cardBorder bg-background/70 px-2 leading-[1.75] whitespace-nowrap ${
-            center ? "" : "flex-1 min-w-0"
+            center ? "" : wrap ? "flex-auto" : "flex-1 min-w-0"
           }`}
           style={{ fontSize }}
         >

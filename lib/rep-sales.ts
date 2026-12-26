@@ -424,7 +424,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
       const rate = priceMap.get(i.code)?.rate ?? null;
       return {
         ...i, code: itemKey(i.code), rate, uom: priceMap.get(i.code)?.uom ?? "", stock: Math.max(0, stock.get(i.code) ?? 0),
-        // الأصناف اللي مش مقاسات باكت (زي كرتونة الفحم المضغوط) = 0 باكت - non-packet items (the compressed carton) = 0 packets
+        // الأصناف اللي مش في sales.products = 0 باكت (كرتونة الفحم المضغوط = 1) - items not in sales.products = 0 packets (the compressed carton = 1)
         packets: packetItems.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
         registered: (existing === null || existing.has(i.code)) && ((rate !== null && rate > 0) || (!!version && versionPrice(version, i.code) !== null)),
       };
@@ -1398,7 +1398,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       ])
     : [[], [], null, null, new Map<string, InvoiceAdjustment>()];
   const packets = new Map<string, number>();
-  // الباكت من مقاسات الباكت بس (الفحم المضغوط مش باكت) - packets from the packet sizes only (compressed charcoal isn't)
+  // الباكت من sales.products بس (المضغوط منهم) - packets from sales.products only (compressed charcoal included)
   const packetItems = productOfItem();
   for (const l of lines) if (packetItems.has(l.item_code)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
   const labelOf = (account: string | null, mode: string | null) => {

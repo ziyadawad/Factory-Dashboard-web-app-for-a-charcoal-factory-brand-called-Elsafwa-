@@ -913,7 +913,7 @@ function detailsFrom(
   const cartonIndex = cartonOfItem();
   const width = sales.products.length + sales.cartons.length;
   const blank = () => new Array<number>(width).fill(0);
-  // أصناف /prices اللي مش مقاسات باكت (كرتونة الفحم المضغوط) - /prices items that aren't packet sizes (compressed carton)
+  // أصناف /prices اللي مش في sales.products (مفيش دلوقتي: المضغوط بقى باكت) - /prices items not in sales.products (none now: the compressed carton counts as a packet)
   const extraName = new Map(dashboardConfig.prices.products.filter((p) => !products.has(p.itemCode)).map((p) => [p.itemCode, p.name]));
   const extraQty = new Map<string, Map<string, number>>(); // فاتورة ← صنف ← كمية - invoice → item → qty
 

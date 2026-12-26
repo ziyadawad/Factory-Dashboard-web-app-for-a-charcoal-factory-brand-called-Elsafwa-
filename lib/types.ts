@@ -589,9 +589,9 @@ export interface RepDetails {
   days: RepDay[]; // الأحدث فوق - newest first
   total: { columns: number[]; packets: number; amount: number; customers: number; discount?: number; collections?: { amount: number; count: number } };
   debt: RepDebt | null; // null = طلب المديونية فشل - the debt request failed
-  // أصناف /prices اللي مش مقاسات باكت (كرتونة الفحم المضغوط): عددها لوحدها، ومبلغ وعدد الفواتير اللي فيها هي بس
+  // أصناف /prices اللي مش في sales.products: عددها لوحدها، ومبلغ وعدد الفواتير اللي فيها هي بس
   // (مش داخلين في packets ولا columns ولا total، فأرقام الداشبورد زي ما هي)
-  // /prices items that aren't packet sizes (the compressed carton): their own count, plus the amount and number of the
+  // /prices items not in sales.products: their own count, plus the amount and number of the
   // invoices holding only them (not in packets, columns or total, so the dashboard's numbers are unchanged)
   extras?: { items: { code: string; label: string; qty: number }[]; amount: number; invoices: number };
   factorySplit?: FactorySplit | null; // 🏭 المصنع بس - the factory only

@@ -1428,6 +1428,9 @@ export const dashboardConfig = {
       { label: "كيلو", stockName: "كيلو" },
       { label: "2 كيلو", stockName: "2 كيلو" },
       { label: "3 كيلو", stockName: "3 كيلو" },
+      // 🧱 كرتونة الفحم المضغوط: الكرتونة = باكت واحد، زي شيت الإكسيل (المصنع والمناديب، وكل الشهور)
+      // The compressed-charcoal carton: 1 carton = 1 packet, as in the Excel sheet (factory and reps, every month)
+      { label: "مضغوط", stockName: "فحم مضغوط" },
     ] as { label: string; stockName: string }[],
 
     // الكراتين (الصف التاني في كارت المندوب): عدد الكراتين بوحدة الصنف نفسه (مش متحولة لباكت)

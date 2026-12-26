@@ -136,8 +136,8 @@ function salesOf(details: Details): RepProfile["sales"] {
   const products = [
     ...regularLabels().map((label, i) => ({ label, packets: r2(cols[i] ?? 0) })),
     ...cartonLabels().map((label, i) => ({ label, packets: r2(cols[n + i] ?? 0) })),
-    // الأصناف اللي مش باكت (كرتونة الفحم المضغوط) صنف لوحدها بعددها، ومش داخلة في الباكت
-    // Non-packet items (the compressed carton) as their own item by count, never in the packets
+    // الأصناف اللي مش باكت (مش في sales.products) صنف لوحدها بعددها، ومش داخلة في الباكت
+    // Non-packet items (not in sales.products) as their own item by count, never in the packets
     ...(details.extras?.items ?? []).map((x) => ({ label: x.label, packets: r2(x.qty) })),
   ];
   const packets = r2(details.total.packets);
