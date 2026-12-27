@@ -83,6 +83,8 @@ async function load(): Promise<DebtorsData> {
 
 let memo: { at: number; value: DebtorsData } | null = null;
 let loading: Promise<DebtorsData> | null = null;
+// بعد أي عملية من شاشة التفاصيل: الدواير تتقرا جديدة - after an action from the details screen: the circles are read fresh
+export const forgetDebtors = () => void (memo = null);
 export async function debtors(): Promise<DebtorsData> {
   if (memo && !noCache() && Date.now() - memo.at < cfg.cacheSeconds * 1000) return memo.value;
   loading ??= load()

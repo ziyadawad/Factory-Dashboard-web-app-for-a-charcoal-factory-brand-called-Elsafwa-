@@ -123,7 +123,7 @@ function piecesOf(s: Statement, logo: string, details: boolean): Piece[] {
   const c = s.customer;
   const out: Piece[] = [];
   const block = (key: string, node: ReactNode) => out.push({ key, row: false, node });
-  const info: [string, string][] = [
+  const info: [string, string][] = s.debtor ? [["الحساب", "مدينون متنوعون"]] : [
     ["الكود", c.id],
     ["التليفون", c.phone ?? "—"],
     ["المندوب", c.rep ?? "—"],
@@ -138,7 +138,7 @@ function piecesOf(s: Statement, logo: string, details: boolean): Piece[] {
         <img src={logo} alt="" style={{ width: 64, height: 78, objectFit: "contain" }} />
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 23, fontWeight: 900, lineHeight: 1.4 }}>مصنع الصفوة للفحم</div>
-          <div style={{ fontSize: 16, fontWeight: 900, color: C.orange }}>كشف حساب عميل</div>
+          <div style={{ fontSize: 16, fontWeight: 900, color: C.orange }}>{s.debtor ? "كشف حساب — مدينون متنوعون" : "كشف حساب عميل"}</div>
         </div>
         <div style={{ textAlign: "end", fontSize: 12, fontWeight: 700, color: C.muted, lineHeight: 1.7 }}>
           <div style={{ fontSize: 14.5, fontWeight: 900, color: C.text }}>
@@ -185,7 +185,7 @@ function piecesOf(s: Statement, logo: string, details: boolean): Piece[] {
       r.key,
       <tr style={{ background: bg }}>
         <td style={{ ...td, whiteSpace: "nowrap", fontWeight: 700 }}>{dmy(r.date)}</td>
-        <td style={{ ...td, fontWeight: 900, color: KIND_COLOR[r.kind], whiteSpace: "nowrap", fontSize: r.kind === "opening" ? 9 : 11.5 }}>{STATEMENT_KIND_LABEL[r.kind]}</td>
+        <td style={{ ...td, fontWeight: 900, color: KIND_COLOR[r.kind], whiteSpace: "nowrap", fontSize: r.kind === "opening" ? 9 : 11.5 }}>{r.label ?? STATEMENT_KIND_LABEL[r.kind]}</td>
         <td dir="ltr" style={{ ...td, fontSize: 10, whiteSpace: "nowrap", color: C.muted, fontWeight: 700 }}>
           {r.doc}
         </td>
@@ -255,6 +255,19 @@ function piecesOf(s: Statement, logo: string, details: boolean): Piece[] {
     </div>
   );
   const card: CSSProperties = { flex: 1, minWidth: 0, border: `1.5px solid ${C.line}`, borderRadius: 9, background: C.card, padding: "6px 12px 8px" };
+  if (s.debtor) {
+    block(
+      "totals",
+      <div style={{ paddingTop: 12 }}>
+        <div style={card}>
+          {line("إجمالي اللي اتصرفله", `${n(t.sales)} ج.م`)}
+          {line("إجمالي اللي دفعه", `${n(t.paid)} ج.م`, false, C.green)}
+          {t.settlements !== 0 && line(`تسويات (${t.settlements > 0 ? "عليه" : "له"})`, `${n(Math.abs(t.settlements))} ج.م`, false, C.amber)}
+        </div>
+      </div>
+    );
+    return out;
+  }
   block(
     "totals",
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", paddingTop: 12 }}>
@@ -412,7 +425,7 @@ async function imagesOf(shots: string[]): Promise<Blob[]> {
 type Kind = "pdf" | "xlsx" | "both" | "png" | "print" | "share-pdf" | "share-png" | "share-xlsx";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-export default function CustomerStatement({ who, name, onClose }: { who: { id: string } | { invoice: string }; name: string; onClose: () => void }) {
+export default function CustomerStatement({ who, name, onClose }: { who: { id: string } | { invoice: string } | { debtor: string }; name: string; onClose: () => void }) {
   const today = cairoToday();
   const [period, setPeriod] = useState<PeriodId>("month");
   const [month, setMonth] = useState(prevMonth(today.slice(0, 7)));
@@ -437,7 +450,8 @@ export default function CustomerStatement({ who, name, onClose }: { who: { id: s
   useEffect(() => setMounted(true), []);
 
   const { from, to } = rangeOf(period, month, range.from, range.to);
-  const query = `${"id" in who ? `id=${encodeURIComponent(who.id)}` : `invoice=${encodeURIComponent(who.invoice)}`}&from=${from}&to=${to}`;
+  const api = "debtor" in who ? "/api/debtors/statement" : "/api/customers/statement";
+  const query = `${"debtor" in who ? `party=${encodeURIComponent(who.debtor)}` : "id" in who ? `id=${encodeURIComponent(who.id)}` : `invoice=${encodeURIComponent(who.invoice)}`}&from=${from}&to=${to}`;
   useEffect(() => {
     const ctl = new AbortController();
     setS(null);
@@ -445,7 +459,7 @@ export default function CustomerStatement({ who, name, onClose }: { who: { id: s
     setError(null);
     setNote(null);
     setReady(null);
-    fetch(`/api/customers/statement?${query}`, { cache: "no-store", signal: ctl.signal })
+    fetch(`${api}?${query}`, { cache: "no-store", signal: ctl.signal })
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error ?? "الكشف مش متاح دلوقتي — جرب تاني");
@@ -453,7 +467,7 @@ export default function CustomerStatement({ who, name, onClose }: { who: { id: s
       })
       .catch((e) => !ctl.signal.aborted && setError(e instanceof TypeError ? "غير متصل — جرب تاني بعد شوية" : e.message));
     return () => ctl.abort();
-  }, [query, nonce]);
+  }, [api, query, nonce]);
 
   // اللوجو كـ data URL عشان الآيفون يصوره من أول مرة - the logo as a data URL so iPhones capture it the first time
   useEffect(() => {
@@ -542,7 +556,7 @@ export default function CustomerStatement({ who, name, onClose }: { who: { id: s
       setBusy("بيجهز ملف Excel…");
       // نفس الفترة اللي على الشاشة بالظبط - exactly the period on screen
       const id = encodeURIComponent(s.customer.id);
-      const res = await fetch(`/api/customers/statement?id=${id}&from=${s.from}&to=${s.to}&format=xlsx${details ? "&items=1" : ""}`, { cache: "no-store" });
+      const res = await fetch(`${api}?${s.debtor ? "party" : "id"}=${id}&from=${s.from}&to=${s.to}&format=xlsx${details ? "&items=1" : ""}`, { cache: "no-store" });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "ملف Excel ما اتعملش");
       return new Blob([await res.arrayBuffer()], { type: XLSX });
     };
@@ -626,9 +640,9 @@ export default function CustomerStatement({ who, name, onClose }: { who: { id: s
               لحد <DateButton value={range.to} min={range.from} max={today} onChange={(d) => d && setRange((r) => ({ ...r, to: d }))} title="لحد تاريخ" />
             </span>
           )}
-          <button type="button" role="switch" aria-checked={details} disabled={!!busy} onClick={() => setDetails((v) => !v)} className={`${chip(details)} sm:ms-auto`}>
+          {!("debtor" in who) && <button type="button" role="switch" aria-checked={details} disabled={!!busy} onClick={() => setDetails((v) => !v)} className={`${chip(details)} sm:ms-auto`}>
             {details ? "☑" : "☐"} تفاصيل الأصناف
-          </button>
+          </button>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" disabled={blocked} onClick={() => run("pdf")} className={`${btn} bg-brandOrange text-white`}>

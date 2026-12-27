@@ -55,7 +55,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     sections: ["wallets"],
     apis: ["/api/account/details?wallet", "/api/wallets/receipts"], // حسابات المحافظ بس + 📥 دخول من المناديب - wallet accounts only + rep receipts
   },
-  debtors: { title: "المدينون المتنوعون", tiles: ["debtors"], pages: [], routes: [], views: ["debtors"], treasury: false, sections: [], apis: ["/api/debtors"] },
+  debtors: { title: "المدينون المتنوعون", tiles: ["debtors"], pages: [], routes: [], views: ["debtors"], treasury: false, sections: [], apis: ["/api/debtors/*"] },
   charity: { title: "الصدقات", tiles: ["charity"], pages: ["charity"], routes: [], views: [], treasury: false, sections: ["charity"], apis: ["/api/charity/details"] },
   suppliers: { title: "الموردين", tiles: ["suppliers"], pages: ["suppliers"], routes: [], views: [], treasury: false, sections: [], apis: ["/api/suppliers/*"] },
   production: {
@@ -138,6 +138,7 @@ export const MONEY_ACTIONS: { path: string; methods: string[]; label: string }[]
   { path: "/api/sales/collection-edits", methods: ["POST"], label: "تعديل تحصيل (طريقة الدفع / المبلغ / خصم تسوية)" },
   { path: "/api/sales/debt-review", methods: ["POST"], label: "📋 مديونيات مش في الكشف (تعديل / تصفير / تمام)" },
   { path: "/api/sales/transfers", methods: ["POST", "DELETE"], label: "تأكيد / رفض / مسح طلب تحويل آجل" },
+  { path: "/api/debtors/action", methods: ["GET", "POST"], label: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)" },
 ];
 // عمليات بتتعرف من الـ body (السيرفر بيفحصها في الـ route): مسح / دمج عميل من ERPNext - body-level (checked in the route)
 export const ALL_ONLY_BODY_ACTIONS: Record<string, string[]> = {
@@ -179,6 +180,8 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
+    case "debtors_edit":
+      return !viewer.legacy && viewer.all && has("debtors");
     case "van_loads":
     case "orders":
       return viewer.all || has("sales");

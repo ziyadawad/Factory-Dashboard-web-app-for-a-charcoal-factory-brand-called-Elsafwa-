@@ -7,10 +7,12 @@
 // account / party (name and balance inside, the month summary circle style). The circle count varies: columns are
 // computed from the space so circles are as big as possible, centered, no scroll. Data from /api/debtors (the tile's
 // own key) every minute
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import useSWR from "swr";
 import { formatTime12 } from "@/lib/format";
 import type { DebtorsData } from "@/lib/debtors";
+import { useShareScope } from "@/lib/share-context";
+import DebtorSheet from "./DebtorSheet";
 
 export const DEBTORS_KEY = "/api/debtors";
 const REFRESH_MS = 60_000;
@@ -72,22 +74,27 @@ export default function DebtorsView() {
     errorRetryInterval: 30_000,
   });
   const items = data?.items ?? [];
+  // الضغط على دايرة = تفاصيلها (مش على لينك المشاركة) - a tap on a circle opens its details (not on a share link)
+  const [open, setOpen] = useState<string | null>(null);
+  const clickable = !useShareScope() && data?.mode === "parties";
   const max = Math.max(1, ...items.map((i) => Math.abs(i.balance)));
 
   // الأعمدة والمقاس من مساحة الشبكة - columns and size from the grid's space
   const gridRef = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [box, setBox] = useState({ w: 0, h: 0, mobile: false });
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight });
+    const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight, mobile: !!el.closest(".m-view") });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const gap = Math.max(10, Math.round(box.h * 0.02));
-  const { cols, size } = bestLayout(items.length, box.w, box.h, gap);
+  // 📱 الموبايل: الصفحة بتنزل بالسكرول ومفيش ارتفاع ثابت، فالأعمدة من العرض بس - mobile: the page scrolls and has no fixed height, so columns come from the width alone
+  const gap = box.mobile ? 10 : Math.max(10, Math.round(box.h * 0.02));
+  const phoneCols = box.w < 560 ? 2 : box.w < 900 ? 3 : 4;
+  const { cols, size } = box.mobile ? { cols: phoneCols, size: Math.floor((box.w - (phoneCols - 1) * gap) / phoneCols) } : bestLayout(items.length, box.w, box.h, gap);
 
   return (
     <div className="ms-root">
@@ -100,7 +107,7 @@ export default function DebtorsView() {
         </span>
         {data && <span className="ms-bar-updated">لحد النهارده · آخر تحديث {formatTime12(data.updatedAt)}</span>}
       </div>
-      <div ref={gridRef} className="dv-grid" style={{ "--gap": `${gap}px`, "--cols": cols, "--size": `${size}px` } as CSSProperties}>
+      <div ref={gridRef} className="dv-grid" style={{ flex: box.mobile ? "none" : undefined, "--gap": `${gap}px`, "--cols": cols, "--size": `${size}px` } as CSSProperties}>
         {!data && !error && <span className="lt-skel" aria-busy="true" />}
         {data && items.length === 0 && <span className="dv-empty">مفيش أرصدة</span>}
         <div className="dv-wrap">
@@ -109,7 +116,7 @@ export default function DebtorsView() {
             const color = COLORS[i % COLORS.length];
             const value = fmt(item.balance);
             return (
-              <div key={item.name} className="dv-cell" style={{ "--accent": color, "--i": i } as CSSProperties}>
+              <div key={item.name} className="dv-cell" style={{ "--accent": color, "--i": i, cursor: clickable ? "pointer" : undefined } as CSSProperties} {...(clickable && { role: "button", tabIndex: 0, "aria-label": `تفاصيل ${item.name}`, onClick: () => setOpen(item.name), onKeyDown: (e: KeyboardEvent) => e.key === "Enter" && setOpen(item.name) })}>
                 <div className="mc-ring">
                   <span aria-hidden className="mc-ring-glow" />
                   <Ring frac={Math.abs(item.balance) / max} color={color} />
@@ -126,6 +133,7 @@ export default function DebtorsView() {
           })}
         </div>
       </div>
+      {open && <DebtorSheet party={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }

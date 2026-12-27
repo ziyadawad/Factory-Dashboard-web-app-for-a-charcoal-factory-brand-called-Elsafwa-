@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "orders" | "ready_reports" | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
+  | "debtors_edit" | "orders" | "ready_reports" | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -68,6 +68,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "transfers", title: "💸 تأكيد / رفض تحويل آجل", apis: ["/api/sales/transfers"], money: true },
   { id: "van_loads", title: "🚚 موافقة / رفض تحميل", apis: ["/api/sales/van-loads"], money: false },
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
+  { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
   { id: "ready_reports", title: "📑 التقارير الجاهزة", apis: ["/api/ready-reports"], read: true, money: false },
   { id: "customer_edit", title: "👥 تعديل بيانات العملاء", apis: ["/api/customers/basket", "/api/customers/notes", "/api/customers/link-sheet", "/api/customers/review-migrate"], notBody: ["erpDelete", "merge", "linked"], money: false },

@@ -250,6 +250,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return body?.action === "deposit" ? "tasweya_deposit" : body?.action === "return" ? "tasweya_return" : "other";
     case "/api/sales/debt-review":
       return a === "set" ? "debt_match" : a === "zero" ? "debt_zero" : a === "ok" ? "debt_ok" : "other";
+    case "/api/debtors/action":
+      return ["pay", "give", "edit", "cancel", "settle"].includes(a) ? `debtor_${a}` : "other";
     case "/api/wallets/receipts":
       return "wallet_confirm";
     case "/api/sales/transfers":

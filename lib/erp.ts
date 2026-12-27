@@ -194,6 +194,9 @@ function guardWrite(path: string, init: RequestInit) {
   // Matching customer debts + a wallet's holding account: through erpCreateSetupAccount / erpDebtMatchJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && setupAccountChecked && setupAccountProblem(body) === null) return;
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtMatchProblem(body) === null) return;
+  // 💳 المدينون المتنوعون (دفع / صرف / تسوية): قيد جديد بسطرين، من erpDebtorJournal بس - sundry debtors (repay / give / settle): a
+  // NEW two-line JE, through erpDebtorJournal only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtorProblem(body) === null) return;
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
@@ -387,7 +390,11 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
     const lines = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]).map((a) => String(a.account ?? "")) : [];
     const touches = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(main);
     const deposit = !salesUser && body.payment_type === "Internal Transfer" && body.paid_to === main && body.paid_from !== main && /^settle-/.test(String(body.reference_no ?? "")) && internalChecked.has(String(body.reference_no ?? ""));
-    if (touches && !deposit) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
+    // 💳 قيود المدينين المتنوعين: جديدة من erpDebtorJournal بس، أو نسخة amend لمستند على حساب المدينين (تعديل من شاشتهم)
+    // Sundry-debtor entries: new ones through erpDebtorJournal only, or the amend copy of a document on the debtors account
+    const onDebtors = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(dashboardConfig.home.debtors.account);
+    const debtor = !salesUser && onDebtors && !!res && !res[2] && ((res[1] === "Journal Entry" && debtorProblem(body) === null) || (!!body.amended_from && amendOk(res[1], body, init)));
+    if (touches && !deposit && !debtor) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
   }
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
@@ -707,6 +714,52 @@ export async function erpDebtMatchJournal(rules: DebtMatchRules, doc: Record<str
     throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
   } finally {
     debtMatchRules.delete(key);
+  }
+}
+
+// ===== 💳 المدينون المتنوعون: قيد جديد (معتمد) بسطرين - sundry debtors: a NEW submitted two-line JE =====
+// سطر الطرف على حساب المدينين (config) + سطر المقابل (خزنة / بنك / حساب تسوية) من غير طرف. نفس شكل القيود اللي بتتعمل يدوي،
+// والمفتاح في cheque_no: debtor-… (الإعادة بترجّع نفس القيد)
+// The party's line on the debtors account (config) + the other side (a treasury / bank / settlement account) with no party.
+// The same shape as the entries made by hand; the key in cheque_no: debtor-… (a retry returns the same JE)
+export const DEBTOR_KEY = /^debtor-[A-Za-z0-9-]{8,60}$/;
+export type DebtorRules = { party: string; other: string };
+const debtorRules = new Map<string, DebtorRules>(); // من erpDebtorJournal بس - through erpDebtorJournal only
+function debtorProblem(body: Record<string, unknown>): string | null {
+  const key = String(body.cheque_no ?? "");
+  const rules = debtorRules.get(key);
+  const debtors = dashboardConfig.home.debtors.account;
+  if (!rules || !rules.party || !rules.other || rules.other === debtors || !DEBTOR_KEY.test(key)) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (rows.length !== 2) return "لازم سطرين";
+  const [mine, other] = [rows.find((r) => r.account === debtors), rows.find((r) => r.account === rules.other)];
+  if (!mine || !other) return "الحسابات مش مسموحة";
+  if (mine.party !== rules.party || !mine.party_type || other.party || other.party_type) return "الطرف غلط";
+  if (rows.some((r) => r.reference_type || r.reference_name)) return "سطر فيه ربط";
+  const v = (r: Record<string, unknown>, k: string) => Number(r[`${k}_in_account_currency`] ?? 0);
+  const [d, c] = [v(mine, "debit"), v(mine, "credit")];
+  if (!(d >= 0) || !(c >= 0) || d > 0 === c > 0 || d + c > 50_000_000) return "المبلغ غلط";
+  if (Math.abs(v(other, "credit") - d) > 0.001 || Math.abs(v(other, "debit") - c) > 0.001) return "القيد مش متوازن";
+  return null;
+}
+// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpDebtorJournal(rules: DebtorRules, doc: Record<string, unknown>): Promise<string> {
+  const key = String(doc.cheque_no ?? "");
+  debtorRules.set(key, rules);
+  try {
+    const problem = debtorProblem(doc);
+    if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
+    const { baseUrl } = erpSettings();
+    const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    debtorRules.delete(key);
   }
 }
 

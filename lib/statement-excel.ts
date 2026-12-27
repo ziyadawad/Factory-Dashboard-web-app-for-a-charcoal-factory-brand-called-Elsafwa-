@@ -73,7 +73,14 @@ export async function statementWorkbook(s: Statement, withItems: boolean): Promi
         });
       }
     };
-    info([
+    if (s.debtor)
+      info([
+        ["الاسم", s.customer.name],
+        ["اتطبع", issuedAt().dateTime],
+        ["من", date(s.from)],
+        ["لحد", date(s.to)],
+      ]);
+    else info([
       ["العميل", s.customer.name],
       ["الكود", s.customer.id],
       ["التليفون", s.customer.phone ?? "—"],
@@ -94,11 +101,11 @@ export async function statementWorkbook(s: Statement, withItems: boolean): Promi
     return { ws, put, table };
   };
 
-  const main = sheetOf("كشف حساب", "كشف حساب عميل", [13, 13, 24, 46, 15, 15, 16]);
+  const main = sheetOf("كشف حساب", s.debtor ? "كشف حساب — مدينون متنوعون" : "كشف حساب عميل", [13, 13, 24, 46, 15, 15, 16]);
   main.table(["التاريخ", "نوع الحركة", "رقم المستند", "البيان", "مدين (عليه)", "دائن (دفع)", "الرصيد بعده"]);
   main.put([date(s.from), "رصيد أول المدة", null, null, null, null, s.opening], { bold: true, fillWith: C.infoFill });
   s.rows.forEach((r, i) =>
-    main.put([date(r.date), STATEMENT_KIND_LABEL[r.kind], r.doc, r.text, r.debit || null, r.credit || null, r.balance], { fillWith: i % 2 ? C.zebra : undefined, height: r.text.length > 48 ? 34 : 20 })
+    main.put([date(r.date), r.label ?? STATEMENT_KIND_LABEL[r.kind], r.doc, r.text, r.debit || null, r.credit || null, r.balance], { fillWith: i % 2 ? C.zebra : undefined, height: r.text.length > 48 ? 34 : 20 })
   );
   main.put(["الإجمالي", null, null, `${s.rows.length} حركة`, s.totals.debit, s.totals.credit, null], { bold: true, fillWith: C.infoFill });
   main.put([date(s.to), "رصيد آخر المدة", null, s.closing < 0 ? "له عندنا" : s.closing > 0 ? "عليه" : "خالص", null, null, s.closing], { bold: true, fillWith: C.navy, color: C.white, size: 13, height: 26 });
@@ -106,6 +113,12 @@ export async function statementWorkbook(s: Statement, withItems: boolean): Promi
   main.ws.addRow([]).height = 8;
   const t = s.totals;
   const line = (label: string, value: number, strong = true) => main.put([null, null, null, label, value, null, null], { bold: strong });
+  if (s.debtor) {
+    line("إجمالي اللي اتصرفله", t.sales);
+    line("إجمالي اللي دفعه", t.paid);
+    if (t.settlements) line("تسويات (بالموجب = عليه)", t.settlements);
+    return { buffer: (await workbook.xlsx.writeBuffer()) as ArrayBuffer, fileName: `${statementFileName(s)}.xlsx` };
+  }
   line(`إجمالي المبيعات (${t.invoices} فاتورة)`, t.sales);
   line(`إجمالي الباكتات${t.returnedPackets ? " (بعد المرتجع)" : ""}`, t.packets);
   t.otherUnits.forEach((u) => line(`إجمالي ${u.unit === "شيكارة" ? "الشكاير" : u.unit}`, u.qty, false));

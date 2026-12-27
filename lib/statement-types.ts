@@ -14,6 +14,7 @@ export type StatementRow = {
   key: string;
   date: string; // YYYY-MM-DD
   kind: StatementKind;
+  label?: string; // اسم النوع لو غير المعتاد (كشف مدين) - the type's name when not the usual one (a debtor's statement)
   doc: string;
   text: string; // البيان - the description
   debit: number; // مدين (عليه) - owed by him
@@ -24,6 +25,7 @@ export type StatementRow = {
   itemsDiscount: number; // خصم على الفاتورة نفسها - a discount on the invoice itself
 };
 export type Statement = {
+  debtor?: true; // 💳 كشف مدين متنوع، مش عميل - a sundry debtor's statement, not a customer's
   customer: { id: string; name: string; phone: string | null; address: string | null; area: string | null; rep: string | null };
   from: string;
   to: string;
