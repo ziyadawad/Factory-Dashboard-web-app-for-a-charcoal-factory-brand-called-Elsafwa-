@@ -4,6 +4,7 @@ import { viewerAuthError, shareScopeOf } from "@/lib/share";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { pendingPayments, retryPendingPayments } from "@/lib/pending-payments";
 import { logged } from "@/lib/ops-log";
+import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,7 +16,7 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   try {
     const list = await pendingPayments();
-    if (list.some((p) => p.state === "pending")) waitUntil(retryPendingPayments().catch((e) => console.error("[pending-pay] background:", e instanceof Error ? e.message : e)));
+    if (!viewAsNow() && list.some((p) => p.state === "pending")) waitUntil(retryPendingPayments().catch((e) => console.error("[pending-pay] background:", e instanceof Error ? e.message : e)));
     return NextResponse.json({ payments: list.filter((p) => p.state === "pending") }, { headers: NO_STORE });
   } catch (e) {
     console.error("[pending-pay] list failed:", e instanceof Error ? e.message : e);

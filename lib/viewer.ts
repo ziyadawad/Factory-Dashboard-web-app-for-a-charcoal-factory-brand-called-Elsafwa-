@@ -2,19 +2,24 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { apiAllowed, can, LEGACY_VIEWER, sectionOn, seesControl, viewerFromTokenSync, viewerScope, withControl, type Viewer } from "./access";
+import { apiAllowed, can, LEGACY_VIEWER, sectionOn, seesControl, viewerScope, withControl, type Viewer } from "./access";
 import { ACTIONS, type ActionId, type UserControl } from "./perms";
 import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { signSession } from "./session";
-import { CONTROL_HEADER, DASHBOARD_COOKIE } from "./session-token";
+import { CONTROL_HEADER } from "./session-token";
 import { shareScopeOf } from "./share";
 import { SHARE_PATH } from "./share-scopes";
+import { VIEW_AS_BLOCKED, viewAsUser } from "./view-as";
+import { realViewer, viewAsOf } from "./view-as-server";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
 
-const tokenViewer = (value: string | undefined) => viewerFromTokenSync(value, signSession);
+// 👁️ في المعاينة: المستخدم اللي بنشوف بعينه (مندوب = مش داخل الداشبورد) - in a preview: the user being previewed (a rep = not signed in here)
+function tokenViewer(jar: Parameters<typeof realViewer>[0]): Viewer | null {
+  const va = viewAsOf(jar);
+  return va ? viewAsUser(va) : realViewer(jar);
+}
 // ⚙️ الفرق اللي الـ middleware حطه (وبيمسح أي نسخة جاية من برّه) - the differences set by the middleware (which drops any outside copy)
 function headerControl(request: NextRequest): UserControl | null {
   const raw = request.headers.get(CONTROL_HEADER);
@@ -25,10 +30,10 @@ function headerControl(request: NextRequest): UserControl | null {
     return null;
   }
 }
-export const viewerOf = (request: NextRequest): Viewer | null => withControl(tokenViewer(request.cookies.get(DASHBOARD_COOKIE)?.value), headerControl(request));
+export const viewerOf = (request: NextRequest): Viewer | null => withControl(tokenViewer(request.cookies), headerControl(request));
 // الصفحات (server components): الفرق من المخزن نفسه - pages: the differences straight from the store
 export async function pageViewer(): Promise<Viewer | null> {
-  const viewer = tokenViewer(cookies().get(DASHBOARD_COOKIE)?.value);
+  const viewer = tokenViewer(cookies());
   return viewer ? withControl(viewer, (await controlSnapshot()).users[viewer.name]) : null;
 }
 
@@ -40,7 +45,7 @@ export function debtHidden(request: NextRequest): boolean {
 // 🔒 فحص تاني لكل كتابة (من logged): أحدث صلاحيات من المخزن + نوع العملية من الـ body. null = مسموح
 // A second check on every write (from logged): the newest permissions from the store + the body's action. null = allowed
 export async function writeRefused(request: NextRequest, path: string, action: string | undefined): Promise<NextResponse | null> {
-  const viewer = tokenViewer(request.cookies.get(DASHBOARD_COOKIE)?.value);
+  const viewer = tokenViewer(request.cookies);
   if (!viewer || viewer.admin || viewer.legacy) return null;
   const stored = (await controlSnapshotOrNull())?.users[viewer.name];
   if (!stored) return null;
@@ -48,6 +53,9 @@ export async function writeRefused(request: NextRequest, path: string, action: s
   if (now && apiAllowed(now, path, request.method, request.nextUrl.searchParams, action ?? "")) return null;
   return NextResponse.json({ error: now ? "🔒 العملية دي مش من صلاحياتك" : "الحساب ده متوقف — كلم الأدمن" }, { status: now ? 403 : 401, headers: NO_STORE });
 }
+
+// 👁️ فحص تاني لكل كتابة من logged: المعاينة مبتنفذش حاجة - a second check on every write from logged: a preview executes nothing
+export const viewAsRefused = (request: NextRequest): NextResponse | null => (viewAsOf(request.cookies) ? NextResponse.json({ error: VIEW_AS_BLOCKED, viewAs: true }, { status: 403, headers: NO_STORE }) : null);
 
 // الاسم اللي بيتسجل: اسم المستخدم، أو "share:<النطاق>" للينك، أو "legacy" - the recorded name
 export function actorName(request: NextRequest): string {

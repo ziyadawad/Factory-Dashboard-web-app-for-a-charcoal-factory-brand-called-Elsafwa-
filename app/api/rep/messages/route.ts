@@ -5,6 +5,7 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { repAuth } from "@/lib/rep-auth";
 import { repJson } from "@/lib/rep-http";
+import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -19,7 +20,7 @@ const failed = (e: unknown) => {
 export async function GET(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
-  await markSeen(`rep:${rep.id}`);
+  if (!viewAsNow()) await markSeen(`rep:${rep.id}`); // 👁️ المعاينة متغيرش «آخر ظهور» - a preview never changes "last seen"
   try {
     const [settings, snap] = await Promise.all([controlSettings(), controlSnapshot()]);
     const photo = snap.users[`rep:${rep.id}`]?.photo ?? null;

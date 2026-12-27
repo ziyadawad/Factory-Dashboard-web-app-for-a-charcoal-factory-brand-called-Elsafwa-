@@ -317,7 +317,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       const pin = window.localStorage.getItem(PIN_KEY) === "1";
       // راجعين من تفاصيل عميل (مش ريفريش): نفضل على نفس الصفحة، ومن غير تقليب زي ما كانت - back from a customer's details
       // (not a reload): stay on the same page, still without rotation
-      if (mode === "home" && cameBackRef.current && index !== home) setLaunch(Date.now());
+      if (mode === "home" && (cameBackRef.current || new URLSearchParams(window.location.search).has("ctl")) && index !== home) setLaunch(Date.now());
       else if (home >= 0 && mode === "home" && !pin && index !== home) {
         index = home;
         const url = new URL(window.location.href);

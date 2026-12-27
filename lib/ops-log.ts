@@ -9,7 +9,7 @@ import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { clientIp } from "./login-limit";
 import { shareScopeOf } from "./share";
-import { realPath, viewerOf, writeRefused } from "./viewer";
+import { realPath, viewerOf, viewAsRefused, writeRefused } from "./viewer";
 import { repFromCookie, REP_COOKIE } from "./rep-auth";
 import { OPERATOR_COOKIE, operatorSessionValid } from "./operator-auth";
 import { erpDocUrl } from "./erp";
@@ -352,6 +352,8 @@ const isPreview = (body: Record<string, unknown> | null) => body?.action === "pr
 // A wrapper around a write route: records the action after it finishes (done / failed). The route itself is unchanged
 export function logged<C>(handler: (request: NextRequest, context: C) => Promise<Response> | Response) {
   return async (request: NextRequest, context: C): Promise<Response> => {
+    const preview = viewAsRefused(request);
+    if (preview) return preview;
     const path = realPath(request);
     const method = request.method;
     let body: Record<string, unknown> | null = null;

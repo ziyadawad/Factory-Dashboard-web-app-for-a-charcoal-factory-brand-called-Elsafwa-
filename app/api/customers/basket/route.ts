@@ -17,6 +17,7 @@ import { customerTransactions, erpDelete, erpMergeCustomer, erpPost, ErpError, E
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 import { logged } from "@/lib/ops-log";
+import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -89,8 +90,9 @@ export async function GET(request: NextRequest) {
         if (m?.state === "hold" && missing.every((t) => m.tabs?.includes(t))) continue;
         add.push({ id: r.id, tabs: missing });
       }
-      if (add.length) await store.holdMissing(add);
-      if (back.length) {
+      const readOnly = viewAsNow(); // 👁️
+      if (add.length && !readOnly) await store.holdMissing(add);
+      if (back.length && !readOnly) {
         await store.unkeep(back);
         await store.log(back.map((b) => ({ route: rows.find((r) => r.id === b.id)?.repId ?? "", customerId: b.id, action: "↩ رجع للمراجعة", detail: `اتعمله استرجاع وهو لسه ناقصه: ${b.tabs.map((t) => MISSING_AR[t] ?? t).join(" و")}`, by: "الداشبورد" }))).catch(() => {});
       }

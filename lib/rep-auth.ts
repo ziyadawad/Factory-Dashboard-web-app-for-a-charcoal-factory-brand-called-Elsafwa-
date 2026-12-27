@@ -9,6 +9,8 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { NO_STORE } from "./api-auth";
 import { LOCKED_MESSAGE, startAttempt } from "./login-limit";
 import { sessionMatches, signSession } from "./session";
+import { viewAsRep } from "./view-as";
+import { viewAsOf } from "./view-as-server";
 
 export const REP_COOKIE = "rep-session";
 const app = dashboardConfig.sales.repApp;
@@ -147,6 +149,14 @@ export function repFromCookie(value: string | undefined): RepConfig | null {
   return rep;
 }
 
+// 👁️ في معاينة الأدمن: المندوب اللي بنشوف بعينه (من غير رقم سري)، وإلا الكوكي - in the admin's preview: the previewed rep (no PIN), else the cookie
+export function currentRep(jar: Parameters<typeof viewAsOf>[0]): RepConfig | null {
+  const va = viewAsOf(jar);
+  if (!va) return repFromCookie(jar.get(REP_COOKIE)?.value);
+  const id = viewAsRep(va);
+  return id ? repById(id) : null;
+}
+
 export function setRepCookie(response: NextResponse, rep: RepConfig) {
   response.cookies.set(REP_COOKIE, `${rep.id}.${signSession(tokenText(rep.id, repPins()[rep.id]))}`, {
     httpOnly: true,
@@ -164,7 +174,7 @@ export function clearRepCookie(response: NextResponse) {
 // المندوب أو رد الخطأ - the rep, or the error response
 export function repAuth(request: NextRequest): { rep: RepConfig; error: null } | { rep: null; error: NextResponse } {
   if (!repsConfigured()) return { rep: null, error: NextResponse.json({ error: "REP_PINS مش متظبط على السيرفر" }, { status: 503, headers: NO_STORE }) };
-  const rep = repFromCookie(request.cookies.get(REP_COOKIE)?.value);
+  const rep = currentRep(request.cookies);
   if (!rep) return { rep: null, error: NextResponse.json({ error: "login required" }, { status: 401, headers: NO_STORE }) };
   return { rep, error: null };
 }

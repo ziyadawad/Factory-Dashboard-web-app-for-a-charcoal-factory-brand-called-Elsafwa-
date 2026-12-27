@@ -3,7 +3,9 @@ import { cookies } from "next/headers";
 import { dashboardConfig } from "@/config/dashboard.config";
 import RepApp from "@/components/rep/RepApp";
 import RepLogin from "@/components/rep/RepLogin";
-import { REP_COOKIE, repFromCookie, repPins, repsConfigured } from "@/lib/rep-auth";
+import ViewAsGuard from "@/components/view-as/ViewAsGuard";
+import { currentRep, repPins, repsConfigured } from "@/lib/rep-auth";
+import { viewAsOf } from "@/lib/view-as-server";
 
 // تطبيق "فواتير مصنع الصفوة": برّه تقليب صفحات التلفزيون وليه رقم سري لكل مندوب وللمصنع (الـ middleware سايبه)
 // The rep invoices app: outside the TV rotation, a PIN per rep (the middleware leaves it alone)
@@ -29,12 +31,13 @@ export const viewport: Viewport = {
 
 export default async function RepPage() {
   const cookieStore = await cookies();
-  const rep = repFromCookie(cookieStore.get(REP_COOKIE)?.value);
-  if (rep) return <RepApp />;
+  const rep = currentRep(cookieStore);
+  const start = viewAsOf(cookieStore)?.start ?? null;
+  if (rep) return <ViewAsGuard start={start}><RepApp /></ViewAsGuard>;
   const pins = repPins();
   const reps = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, ready: !!pins[r.id] }));
   // 🏭 الكارت الخامس: المصنع (بيع مباشر) - the 5th card: the factory (direct sales)
   const f = dashboardConfig.sales.factory;
   const factory = { id: f.id, name: f.name, van: f.subtitle, ready: !!pins[f.id], factory: true };
-  return <RepLogin configured={repsConfigured()} reps={[...reps, factory]} />;
+  return <ViewAsGuard start={start}><RepLogin configured={repsConfigured()} reps={[...reps, factory]} /></ViewAsGuard>;
 }

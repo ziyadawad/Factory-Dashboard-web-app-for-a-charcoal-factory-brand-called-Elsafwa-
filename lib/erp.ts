@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stampDoc } from "./actor-context";
+import { VIEW_AS_BLOCKED } from "./view-as";
+import { viewAsNow } from "./view-as-server";
 import { cairoToday } from "./cairo-day";
 import { mainTreasuryAccount } from "./wallet-holding";
 import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
@@ -373,6 +375,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if (method === "GET") return;
   const plain = decodeURIComponent(path.split("?")[0]);
   if (READ_METHODS.test(plain)) return;
+  if (viewAsNow()) throw new ErpWriteBlocked(VIEW_AS_BLOCKED); // 👁️ آخر خط: المعاينة عمرها ما تكتب في ERPNext - last line: a preview never writes to ERPNext
   let body: Record<string, unknown> = {};
   try {
     body = typeof init.body === "string" ? JSON.parse(init.body) : {};

@@ -16,7 +16,9 @@ const nextConfig = {
   async headers() {
     return [
       { source: "/prices/:file(.+\\.webp)", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
-      ...["/rep/:path*", "/prices/:path*", "/api/rep/:path*"].map((source) => ({ source, headers: securityHeaders })),
+      ...["/prices/:path*", "/api/rep/:path*"].map((source) => ({ source, headers: securityHeaders })),
+      // 👁️ معاينة تطبيق المناديب بتفتحه في إطار من نفس الموقع بس - the admin's preview frames the rep app, from this site only
+      { source: "/rep/:path*", headers: securityHeaders.map((h) => (h.key === "X-Frame-Options" ? { ...h, value: "SAMEORIGIN" } : h)) },
     ];
   },
   // exceljs (كشوف Excel) بيتحمّل من node_modules على السيرفر من غير bundling - loaded from node_modules, not bundled

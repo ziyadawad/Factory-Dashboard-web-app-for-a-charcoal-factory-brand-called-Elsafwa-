@@ -7,6 +7,7 @@
 // the user's avatar (menu: name, Administrator badge, control page if allowed, sign out). The page's buttons (van loads,
 // QR, month picker…) sit in a thin horizontally-scrolling row under it. The desktop never uses it
 import { ReactNode, useEffect, useRef, useState } from "react";
+import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
 import { LogOut, Maximize2, Minimize2, SlidersHorizontal, UserRound } from "lucide-react";
 import RefreshButton from "./RefreshButton";
@@ -83,6 +84,7 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
   const profile = viewer.admin ? viewer.profile : null;
   const logout = async () => {
     if (busy || !window.confirm("تخرج من الداشبورد؟")) return;
+    if (inPreview()) return void fetch("/api/auth/logout", { method: "POST" }); // 👁️ المعاينة مبتخرّجش: الرسالة بس - a preview never signs out: the message only
     setBusy(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });

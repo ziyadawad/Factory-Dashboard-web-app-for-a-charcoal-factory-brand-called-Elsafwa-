@@ -5,6 +5,7 @@
 // The phone's invoice queue (IndexedDB): when ERPNext doesn't answer, the invoice is kept here, printed "مؤقتة" and sent
 // later on its own. The same uuid = the server never makes it twice (even if it was saved and the reply was lost)
 import { dashboardConfig } from "@/config/dashboard.config";
+import { inPreview } from "./view-as-client";
 import { RepInvoiceRequest, RepReceipt } from "./rep-types";
 
 export type QueuedInvoice = {
@@ -41,6 +42,7 @@ async function run<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => I
 }
 
 export async function queued(): Promise<QueuedInvoice[]> {
+  if (inPreview()) return []; // 👁️ طابور الجهاز ده بتاع صاحبه - this device's queue belongs to its owner
   try {
     const all = await run<QueuedInvoice[]>("readonly", (s) => s.getAll() as IDBRequest<QueuedInvoice[]>);
     return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -48,8 +50,9 @@ export async function queued(): Promise<QueuedInvoice[]> {
     return [];
   }
 }
-export const putQueued = (item: QueuedInvoice) => run("readwrite", (s) => s.put(item));
-export const dropQueued = (uuid: string) => run("readwrite", (s) => s.delete(uuid));
+// 👁️ المعاينة متحطش ولا تشيل حاجة من الطابور - a preview never adds to or removes from the queue
+export const putQueued = async (item: QueuedInvoice): Promise<unknown> => (inPreview() ? undefined : run("readwrite", (s) => s.put(item)));
+export const dropQueued = async (uuid: string): Promise<unknown> => (inPreview() ? undefined : run("readwrite", (s) => s.delete(uuid)));
 
 export function newUuid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -92,7 +95,7 @@ export async function flushQueue(
         // من الطابور: التكرار اتأكد قبل كده على الموبايل - from the queue: the duplicate was already confirmed on the phone
         body: JSON.stringify({ ...item.request, confirmDuplicate: true, queued: true }),
       });
-      const body = (await res.json().catch(() => ({}))) as { receipt?: RepReceipt; error?: string; queue?: boolean; purge?: boolean };
+      const body = (await res.json().catch(() => ({}))) as { receipt?: RepReceipt; error?: string; queue?: boolean; purge?: boolean; viewAs?: boolean };
       if (res.ok && body.receipt) {
         await dropQueued(item.uuid);
         sent++;
@@ -103,7 +106,7 @@ export async function flushQueue(
         await dropQueued(item.uuid); // فاتورة تجربة - a test invoice
         continue;
       }
-      if (res.status === 401 || body.queue || res.status === 503 || res.status === 504) break; // لسه مش متاح - not available yet
+      if (res.status === 401 || body.queue || body.viewAs || res.status === 503 || res.status === 504) break; // لسه مش متاح - not available yet
       failed++;
       await putQueued({ ...item, status: "failed", error: body.error ?? `HTTP ${res.status}`, tries: item.tries + 1 });
     } catch {

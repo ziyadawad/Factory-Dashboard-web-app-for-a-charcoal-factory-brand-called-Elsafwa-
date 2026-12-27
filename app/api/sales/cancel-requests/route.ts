@@ -4,6 +4,7 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { decideCancelRequest, getCancelRequest, listCancelRequests } from "@/lib/cancel-requests";
 import { erpDocUrl } from "@/lib/erp";
 import { logged } from "@/lib/ops-log";
+import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export async function GET(request: NextRequest) {
   try {
     // 🔄 اللي اتلغت / اتمسحت في ERPNext بتتقفل الأول (كل 5 دقايق بالكتير) - those gone in ERPNext are closed first (every 5 min at most)
     const { syncGoneInvoices } = await import("@/lib/invoice-delete");
-    const closed = await Promise.race([syncGoneInvoices(), new Promise<number>((r) => setTimeout(() => r(0), 8_000))]).catch(() => 0);
+    const closed = viewAsNow() ? 0 : await Promise.race([syncGoneInvoices(), new Promise<number>((r) => setTimeout(() => r(0), 8_000))]).catch(() => 0);
     void closed;
     const list = await listCancelRequests();
     if (list === null) return NextResponse.json({ available: false, requests: [] }, { headers: NO_STORE });

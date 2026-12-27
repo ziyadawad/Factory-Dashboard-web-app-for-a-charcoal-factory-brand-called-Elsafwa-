@@ -27,6 +27,7 @@ import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecen
 import { TreasuryCard, useRepTreasury } from "./MyTreasury";
 import { cairoDate, invoicePriceDate, setExtraVersions } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
+import { inPreview } from "@/lib/view-as-client";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
 type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect";
@@ -301,7 +302,7 @@ export default function RepApp() {
     window.addEventListener("offline", onNet);
     window.addEventListener("online", onNet);
     const tick = setInterval(() => setClock(Date.now()), 60_000);
-    navigator.serviceWorker?.register("/rep-sw.js", { scope: "/rep" }).catch(() => {});
+    if (!inPreview()) navigator.serviceWorker?.register("/rep-sw.js", { scope: "/rep" }).catch(() => {});
     const onPrompt = (e: Event) => {
       e.preventDefault();
       setInstall(e as InstallEvent);
@@ -528,6 +529,7 @@ export default function RepApp() {
   };
 
   const logout = async () => {
+    if (inPreview()) return void fetch("/api/rep/login", { method: "DELETE" }); // 👁️ الرسالة بس - the message only
     // عملائه متفضلش على الموبايل لمندوب تاني - his customers never stay on the phone for another rep
     try {
       window.localStorage.removeItem(OPTIONS_KEY);

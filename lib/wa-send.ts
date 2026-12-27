@@ -12,6 +12,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { viewAsNow } from "./view-as-server";
 import { WaError, waQuery as q } from "./wa-store";
 import { WaOutboxItem, WaSendLogEntry, WaSendSession } from "./types";
 
@@ -36,7 +37,8 @@ export function newSessionCookie(): { value: string; expiresAt: string; maxAge: 
 // الكوكي صالح؟ (التوقيع صح ولسه مخلصش) - is the cookie valid (correct signature, not expired)?
 export function sessionOf(request: NextRequest): WaSendSession {
   if (!sendConfigured()) return { configured: false, unlocked: false, expiresAt: null, lockedUntil: null };
-  const raw = request.cookies.get(SEND_COOKIE)?.value ?? "";
+  // 👁️ في المعاينة: فتح الإرسال بتاع الأدمن مش بتاع المستخدم - in a preview the admin's own unlock is not the user's
+  const raw = viewAsNow() ? "" : request.cookies.get(SEND_COOKIE)?.value ?? "";
   const dot = raw.indexOf(".");
   const exp = dot > 0 ? raw.slice(0, dot) : "";
   const ok = !!exp && /^\d+$/.test(exp) && Number(exp) > Date.now() && sameBytes(Buffer.from(raw.slice(dot + 1)), Buffer.from(sign(exp)));

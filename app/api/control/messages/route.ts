@@ -6,6 +6,7 @@ import { userNames } from "@/lib/control-users";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation, type OpInput } from "@/lib/ops-log";
 import { shareScopeOf } from "@/lib/share";
+import { viewAsNow } from "@/lib/view-as-server";
 import { viewerOf } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ function me(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const viewer = me(request);
   if (!viewer) return json({ error: "login required" }, 401);
-  await markSeen(viewer.name);
+  if (!viewAsNow()) await markSeen(viewer.name); // 👁️ المعاينة متغيرش «آخر ظهور» - a preview never changes "last seen"
   try {
     return json(await messagesFor(viewer.name));
   } catch (e) {

@@ -4,7 +4,7 @@
 // بس (والسيرفر بيرفض أي كتابة منهم)
 // Page 9, "Factory management": users, messages, prices, the operations log (as it was) and settings. The admin edits,
 // the others only view (and the server refuses their writes)
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ControlPayload } from "@/lib/control-types";
 import type { SectionId } from "@/lib/perms";
 import { useViewer } from "@/lib/share-context";
@@ -30,6 +30,17 @@ export default function ControlPage({ active }: { active: boolean }) {
   const tabs = TABS.filter((t) => !viewer.hide.includes(t.id));
   const [picked, setPicked] = useState<SectionId | null>(null);
   const [to, setTo] = useState<string | null>(null);
+  // ?ctl=settings | user:<id> (راجعين من المعاينة): التاب بيتفتح مرة واحدة - back from a preview: opens that tab once
+  const [user, setUser] = useState<string | null>(null);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const ctl = url.searchParams.get("ctl");
+    if (!ctl) return;
+    setPicked(ctl === "settings" ? "control.settings" : "control.users");
+    if (ctl.startsWith("user:")) setUser(ctl.slice(5));
+    url.searchParams.delete("ctl");
+    window.history.replaceState(null, "", url);
+  }, []);
   const tab = tabs.find((t) => t.id === picked)?.id ?? tabs[0]?.id ?? null;
   const { data, error, mutate } = usePolling<ControlPayload>("/api/control", getJson, 60_000, active && tab !== "control.log", { keepPreviousData: true, revalidateOnFocus: true });
   const unread = useMessages().unread.length;
@@ -60,7 +71,7 @@ export default function ControlPage({ active }: { active: boolean }) {
         ) : needs && !data ? (
           <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>
         ) : tab === "control.users" ? (
-          <UsersTab data={data!} onChanged={() => mutate()} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
+          <UsersTab key={user ?? ""} first={user} data={data!} onChanged={() => mutate()} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
         ) : tab === "control.messages" ? (
           <MessagesTab admin={viewer.admin} users={data?.users ?? []} to={to} />
         ) : tab === "control.prices" ? (

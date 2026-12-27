@@ -10,6 +10,7 @@ import { cellLabel, EDITABLE, REPORTS, snapshotValue, reportModel, type Cell, ty
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { clientIp } from "@/lib/wa-send";
+import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
     let snapshot = have;
     if (!snapshot) {
       snapshot = await withErpTimeout(50_000, () => generate(day, live ? actorName(request) : "auto"));
-      if (!live && archived(day)) await saveSnapshot(snapshot);
+      if (!live && archived(day) && !viewAsNow()) await saveSnapshot(snapshot);
     }
     // 👁️ المخفي مبيتبعتش لغير الأدمن أصلا - hidden reports are never sent to anyone but the admin
     if (!g.admin) {

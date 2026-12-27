@@ -46,8 +46,8 @@ const PRESETS: { id: string; title: string; hint: string; make: (u: ControlUser,
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
 const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length;
 
-export default function UsersTab({ data, onChanged, onMessage }: { data: ControlPayload; onChanged: () => Promise<unknown>; onMessage: ((id: string) => void) | null }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+export default function UsersTab({ data, first, onChanged, onMessage }: { first: string | null; data: ControlPayload; onChanged: () => Promise<unknown>; onMessage: ((id: string) => void) | null }) {
+  const [openId, setOpenId] = useState<string | null>(first);
   const opened = data.users.find((u) => u.id === openId) ?? null;
   const groups = [
     { title: "🖥️ مستخدمين الداشبورد", list: data.users.filter((u) => u.kind !== "rep") },

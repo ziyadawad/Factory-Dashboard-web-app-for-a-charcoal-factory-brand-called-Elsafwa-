@@ -94,7 +94,7 @@ export function pathIs(api: string, path: string): boolean {
   const root = api.slice(0, -2);
   return path === root || path.startsWith(`${root}/`);
 }
-const isWrite = (method: string) => !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+export const isWrite = (method: string) => !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
 // العمليات اللي الطلب ده بيعملها. action = undefined: الـ body لسه مش معروف (الـ middleware) → اللي بتتعرف من الـ body بتتساب للسيرفر
 // The actions a request performs. action undefined = the body isn't known yet (the middleware): body-level ones are left to the server
 export function actionsOf(path: string, method: string, action?: string): ActionDef[] {

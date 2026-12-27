@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { ControlPayload } from "@/lib/control-types";
 import { SETTINGS, type ControlSettings, type SettingDef } from "@/lib/perms";
 import { NEW_CUSTOMERS_URL } from "../NewCustomerBell";
+import ViewAsSection from "./ViewAsSection";
 import { btnMain, btnPlain, card, errorText, field, postJson, Toggle } from "./ui";
 
 export default function SettingsTab({ data, onChanged }: { data: ControlPayload; onChanged: () => Promise<unknown> }) {
@@ -45,6 +46,7 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
       </div>
+      {data.admin && <ViewAsSection users={data.users} me={data.me} />}
     </div>
   );
 }

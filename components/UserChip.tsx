@@ -7,6 +7,7 @@
 // page in place of the small name, with a small "⚙️ إدارة المصنع" button beside it. The size (fit) comes from the header:
 // full = everything, compact = photo + name, photo = the photo only. Every other user: the small name + sign out as before
 import { useEffect, useRef, useState } from "react";
+import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
 import { LogOut, UserRound } from "lucide-react";
 import { useShareScope, useViewer } from "@/lib/share-context";
@@ -40,6 +41,7 @@ export default function UserChip({
   if (share || !viewer.name) return null;
   const logout = async () => {
     if (busy || !window.confirm("تخرج من الداشبورد؟")) return;
+    if (inPreview()) return void fetch("/api/auth/logout", { method: "POST" }); // 👁️ المعاينة مبتخرّجش: الرسالة بس - a preview never signs out: the message only
     setBusy(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });

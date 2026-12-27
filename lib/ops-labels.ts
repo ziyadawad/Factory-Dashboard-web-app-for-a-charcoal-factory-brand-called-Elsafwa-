@@ -74,6 +74,8 @@ export const OP_LABELS: Record<string, string> = {
   admin_delete: "🛡️ مسح سجل (الأدمن)",
   date_move: "📅 تغيير تاريخ عملية",
   control_user: "⚙️ صلاحيات مستخدم",
+  view_as_start: "👁️ بدأ معاينة بعين مستخدم",
+  view_as_end: "👁️ خلّص معاينة بعين مستخدم",
   control_photo: "🖼️ صورة مستخدم",
   control_settings: "🛠️ إعدادات النظام",
   price_change: "💲 تغيير سعر بيع",
