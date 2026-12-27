@@ -1,12 +1,12 @@
 "use client";
 
 // 🖨️ تقرير يوم المندوب: صفحة A4 واحدة (فاتحة للطباعة، عربي RTL بخط Cairo) بتتعرض معاينة وبتتنزل صورة PNG أو PDF.
-// الصفحة بتتصور في المتصفح (html-to-image، الخط متضمن) فالعربي بيطلع زي الشاشة بالظبط في الملفين. اليوم الطويل: الصفوف
-// والخط بيصغروا لحد ما يدخل صفحة واحدة، ولو مستحيل: صورة أطول / PDF على أكتر من صفحة (القطع بين الصفوف). قراية بس
+// الصفحة بتتصور في المتصفح (html-to-image، الخط متضمن) فالعربي بيطلع زي الشاشة بالظبط في الملفين. اليوم الطويل: الجداول
+// بتفضل بمقاسها وبتكمل في صفحة تانية برأس الجدول (القطع بين الصفوف)، والصورة بتطلع أطول. قراية بس
 // A rep's daily report: one A4 page (light, print-friendly, Arabic RTL in Cairo) shown as a preview and downloaded as a
 // PNG or a PDF. The page is captured in the browser (html-to-image, the font embedded), so the Arabic reads exactly as on
-// screen in both files. A long day shrinks rows and type until it fits one page; if it can't: a taller image / a PDF
-// over more pages (cut between rows). Read only
+// screen in both files. A long day: the tables keep their size and continue on page 2 with the header repeated (cut
+// between rows); the image is taller. Read only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRefreshSignal } from "@/lib/refresh-bus";
 import { X } from "lucide-react";
@@ -23,7 +23,9 @@ const W = 794; // A4 بـ 96dpi - A4 at 96 dpi
 const H = 1123;
 const FONT = "'Cairo Variable', 'Cairo Numbers', Arial, sans-serif";
 const COMPANY = "مصنع الصفوة للفحم";
-const DENSITIES = [1, 0.93, 0.86, 0.8, 0.74, 0.68, 0.62];
+// الجداول مقاسها ثابت (مقروءة دايمًا)؛ اللي حواليها بيصغر شوية لو ده يدخّلها صفحة واحدة، وإلا (آخر قيمة) كله بمقاسه وبيكمل في صفحة تانية
+// The tables keep a fixed readable size; what surrounds them shrinks a little if that makes one page, else (the last value) everything is full size and continues on page 2
+const DENSITIES = [1, 0.93, 0.86, 0.8, 1];
 const C = {
   text: "#1d2230",
   muted: "#5b6577",
@@ -55,12 +57,13 @@ const checkText = (c: DayReportCheck) =>
 const COL = /^COL-\d+$/; // رقم إيصال التحصيل - a collection's receipt number
 function Page({ r, density, pageRef, onCollection }: { r: Report; density: number; pageRef: React.Ref<HTMLDivElement>; onCollection?: (id: number) => void }) {
   const f = (px: number) => `${Math.round(px * density * 10) / 10}px`;
-  const cellPad = `${f(3)} ${f(5)}`;
-  const th: React.CSSProperties = { background: C.head, color: "#fff", fontWeight: 800, fontSize: f(12), padding: cellPad, textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.head}` };
-  const td: React.CSSProperties = { fontSize: f(12.5), padding: cellPad, textAlign: "center", borderBottom: `1px solid ${C.line}`, verticalAlign: "middle", lineHeight: 1.35 };
+  const cellPad = "5px 5px";
+  const th: React.CSSProperties = { background: C.head, color: "#fff", fontWeight: 800, fontSize: "15px", padding: cellPad, textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.head}` };
+  const td: React.CSSProperties = { fontSize: "15px", padding: cellPad, textAlign: "center", borderBottom: `1px solid ${C.line}`, verticalAlign: "middle", lineHeight: 1.35 };
   const tdStart: React.CSSProperties = { ...td, textAlign: "start" };
   const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", tableLayout: "auto" };
   const totalRow: React.CSSProperties = { background: "#fdf0e4" };
+  const sum: React.CSSProperties = { ...td, fontSize: "17px", fontWeight: 900 }; // صف الإجمالي - the totals row
   const section = (title: string, extra?: React.ReactNode) => (
     <div style={{ display: "flex", alignItems: "baseline", gap: f(8), margin: `${f(12)} 0 ${f(5)}`, borderBottom: `2px solid ${C.orange}`, paddingBottom: f(2) }}>
       <span style={{ fontSize: f(16), fontWeight: 900, color: C.text }}>{title}</span>
@@ -205,7 +208,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
           {r.stock.rows.length === 0 ? (
             <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>العربية فاضية ومفيش حركة</p>
           ) : (
-            <table style={{ ...table, width: "62%" }}>
+            <table data-repeat style={{ ...table, width: "62%" }}>
               <thead>
                 <tr>
                   {["الصنف", "الحمولة", "المباع", "الجرد"].map((h) => (
@@ -219,16 +222,16 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
                 {r.stock.rows.map((x, i) => (
                   <tr key={x.label} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
                     <td style={{ ...tdStart, fontWeight: 800 }}>{x.label}</td>
-                    <td style={td}>{n(x.load)}</td>
+                    <td style={{ ...td, fontWeight: 700 }}>{n(x.load)}</td>
                     <td style={{ ...td, color: x.sold ? C.green : C.muted, fontWeight: 700 }}>{n(x.sold)}</td>
                     <td style={{ ...td, fontWeight: 900 }}>{n(x.count)}</td>
                   </tr>
                 ))}
                 <tr style={totalRow} data-row>
-                  <td style={{ ...tdStart, fontWeight: 900 }}>الإجمالي</td>
-                  <td style={{ ...td, fontWeight: 900 }}>{n(r.stock.total.load)}</td>
-                  <td style={{ ...td, fontWeight: 900, color: C.green }}>{n(r.stock.total.sold)}</td>
-                  <td style={{ ...td, fontWeight: 900, color: C.orange }}>{n(r.stock.total.count)}</td>
+                  <td style={{ ...sum, textAlign: "start" }}>الإجمالي</td>
+                  <td style={sum}>{n(r.stock.total.load)}</td>
+                  <td style={{ ...sum, color: C.green }}>{n(r.stock.total.sold)}</td>
+                  <td style={{ ...sum, color: C.orange }}>{n(r.stock.total.count)}</td>
                 </tr>
               </tbody>
             </table>
@@ -241,7 +244,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
       {r.rows.length === 0 ? (
         <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>مفيش بيع ولا تحصيل اليوم ده</p>
       ) : (
-        <table style={table}>
+        <table data-repeat style={table}>
           <thead>
             <tr>
               {["العميل", "الأصناف", "السعر", "باكت", "المبلغ", "المدفوع", "آجل", "المديونية بعد"].map((h) => (
@@ -254,24 +257,24 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
           <tbody>
             {sales.map((x, i) => (
               <tr key={x.id} style={{ background: x.check || x.kind === "return" ? "#fff1f1" : x.addOnOf ? "#fff7ed" : i % 2 ? C.zebra : "#fff" }} data-row>
-                <td style={{ ...tdStart, fontWeight: 800 }}>
+                <td style={{ ...tdStart, fontSize: "16px", fontWeight: 800 }}>
                   {x.addOnOf && <span style={{ color: C.orange, fontWeight: 900 }}>↳ </span>}
                   {x.check && <span style={{ color: C.red }}>⚠️ </span>}
                   {toEnglishDigits(x.customer)}
                   {x.kind === "return" && <span style={{ color: C.red, fontWeight: 900 }}> (مرتجع)</span>}
                   {!!x.edited?.length && (
-                    <span title={x.edited.join("\n")} style={{ color: C.amber, fontWeight: 900, fontSize: f(10.5), whiteSpace: "nowrap" }}>
+                    <span title={x.edited.join("\n")} style={{ color: C.amber, fontWeight: 900, fontSize: "13px", whiteSpace: "nowrap" }}>
                       {" "}
                       ✏️ معدّلة <sup>{mark(x)}</sup>
                     </span>
                   )}
                 </td>
-                <td style={{ ...tdStart, fontSize: f(11.5) }}>{x.items ?? dash}</td>
+                <td style={{ ...tdStart, fontWeight: 700 }}>{x.items ?? dash}</td>
                 {/* 💲 السعر / الفئة - the price / tier */}
-                <td style={{ ...tdStart, fontSize: f(10.5), fontWeight: 700, color: x.price && /خاص/.test(x.price) ? C.amber : undefined }}>{x.price ?? dash}</td>
+                <td style={{ ...tdStart, fontWeight: 700, color: x.price && /خاص/.test(x.price) ? C.amber : undefined }}>{x.price ?? dash}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{x.packets === null ? dash : n(x.packets)}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{x.amount === null ? dash : n(x.amount)}</td>
-                <td style={{ ...tdStart, fontSize: f(11.5), color: x.paid ? C.green : C.muted, fontWeight: 700 }}>{x.payText}</td>
+                <td style={{ ...tdStart, color: x.paid ? C.green : C.muted, fontWeight: 700 }}>{x.payText}</td>
                 <td style={{ ...td, color: x.credit ? C.red : C.muted, fontWeight: x.credit ? 800 : 400 }}>{x.credit ? n(x.credit) : dash}</td>
                 <td style={{ ...td, fontWeight: 700 }}>{x.debtAfter === null ? dash : n(x.debtAfter)}</td>
               </tr>
@@ -279,7 +282,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
             {cols.map((x) => (
               // 💵 الضغط على التحصيل بيفتح تفاصيله (في المعاينة) - tapping a collection opens its details (in the preview)
               <tr key={x.id} style={{ background: "#effaf3", cursor: onCollection && COL.test(x.id) ? "pointer" : undefined }} data-row onClick={() => COL.test(x.id) && onCollection?.(Number(x.id.slice(4)))}>
-                <td style={{ ...tdStart, fontWeight: 800 }}>
+                <td style={{ ...tdStart, fontSize: "16px", fontWeight: 800 }}>
                   {!/⚠️ دفعة/.test(x.customer) && <span style={{ color: C.green, fontWeight: 900 }}>💵 تحصيل</span>} {x.check && <span style={{ color: C.red }}>⚠️ </span>}
                   {toEnglishDigits(x.customer)}
                 </td>
@@ -287,7 +290,7 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
                 <td style={td}>{dash}</td>
-                <td style={{ ...tdStart, fontSize: f(11.5), color: C.green, fontWeight: 800 }}>
+                <td style={{ ...tdStart, color: C.green, fontWeight: 800 }}>
                   {x.payText}
                   {x.discount > 0 && <div style={{ color: C.amber }}>+ خصم تسوية {n(x.discount)}</div>}
                 </td>
@@ -298,16 +301,16 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
               </tr>
             ))}
             <tr style={totalRow} data-row>
-              <td style={{ ...tdStart, fontWeight: 900 }} colSpan={3}>
+              <td style={{ ...sum, textAlign: "start" }} colSpan={3}>
                 الإجمالي
               </td>
-              <td style={{ ...td, fontWeight: 900 }}>{n(t.packets)}</td>
-              <td style={{ ...td, fontWeight: 900 }}>{n(t.amount)}</td>
-              <td style={{ ...tdStart, fontWeight: 900, color: C.green }}>
+              <td style={sum}>{n(t.packets)}</td>
+              <td style={sum}>{n(t.amount)}</td>
+              <td style={{ ...sum, textAlign: "start", color: C.green }}>
                 {n(t.paid)}
-                {t.collections > 0 && <span style={{ fontSize: f(10.5), color: C.muted, fontWeight: 700 }}> (منه تحصيل {n(t.collections)})</span>}
+                {t.collections > 0 && <span style={{ fontSize: "13px", color: C.muted, fontWeight: 700 }}> (منه تحصيل {n(t.collections)})</span>}
               </td>
-              <td style={{ ...td, fontWeight: 900, color: C.red }}>{n(t.credit)}</td>
+              <td style={{ ...sum, color: C.red }}>{n(t.credit)}</td>
               <td style={td} />
             </tr>
           </tbody>
@@ -368,6 +371,55 @@ async function capture(node: HTMLElement) {
   return { canvas, height, scale: canvas.width / W };
 }
 
+// 📄 جدول data-repeat بيكمل في الصفحة اللي بعدها: القطع بين الصفوف بس، ورأس الجدول بيتكرر. null = التقرير ده مفيهوش (القطع العادي)
+// A data-repeat table continues on the next page: cut between rows only, its header repeated. null = none here (the plain cuts)
+type Slice = { from: number; to: number; head: { from: number; to: number } | null };
+const NEXT_TOP = 22; // هامش فوق الصفحات اللي بعد الأولى - the top margin of later pages
+function tableSlices(node: HTMLElement, height: number): Slice[] | null {
+  const tables = Array.from(node.querySelectorAll<HTMLElement>("table[data-repeat]"));
+  if (!tables.length) return null;
+  if (height <= H + 1) return [{ from: 0, to: height, head: null }];
+  const box = node.getBoundingClientRect();
+  const scale = box.height / node.offsetHeight || 1;
+  const span = (el: Element) => {
+    const b = el.getBoundingClientRect();
+    return { from: (b.top - box.top) / scale, to: (b.bottom - box.top) / scale };
+  };
+  const heads = tables.map((t) => ({ head: span(t.querySelector("thead")!), end: span(t).to }));
+  const ends = Array.from(node.querySelectorAll("[data-row]"), (el) => span(el).to).sort((a, b) => a - b);
+  const out: Slice[] = [];
+  for (let from = 0; from < height - 1; ) {
+    const head = heads.find((t) => t.head.to <= from + 1 && from < t.end - 1)?.head ?? null;
+    const room = H - (from ? NEXT_TOP : 0) - (head ? head.to - head.from : 0);
+    let to = height;
+    if (height - from > room) {
+      const fits = ends.filter((e) => e > from + 1 && e <= from + room - NEXT_TOP);
+      to = fits.length ? fits[fits.length - 1] : from + room;
+    }
+    out.push({ from, to, head });
+    from = to;
+  }
+  return out;
+}
+function sheets(canvas: HTMLCanvasElement, scale: number, slices: Slice[]): string[] {
+  return slices.map((s) => {
+    const page = document.createElement("canvas");
+    page.width = Math.round(W * scale);
+    page.height = Math.round(H * scale);
+    const ctx = page.getContext("2d")!;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, page.width, page.height);
+    let y = s.from ? Math.round(NEXT_TOP * scale) : 0;
+    for (const part of s.head ? [s.head, s] : [s]) {
+      const top = Math.round(part.from * scale);
+      const h = Math.min(canvas.height, Math.round(part.to * scale)) - top;
+      ctx.drawImage(canvas, 0, top, canvas.width, h, 0, y, canvas.width, h);
+      y += h;
+    }
+    return page.toDataURL("image/jpeg", 0.93);
+  });
+}
+
 // أماكن القطع بين الصفوف (لو التقرير أطول من صفحة) - cut points between rows (when the report is taller than a page)
 function pageCuts(node: HTMLElement, height: number): number[] {
   const top = node.getBoundingClientRect().top;
@@ -388,10 +440,12 @@ function pageCuts(node: HTMLElement, height: number): number[] {
 // 👁️ كل التلاتة بيفتحوا المعاينة (components/ExportPreview) — مفيش تنزيل قبل "⬇️ تنزيل" جواها
 // All three open the preview (components/ExportPreview) — nothing downloads before its "⬇️ تنزيل"
 async function pngFile(node: HTMLElement, name: string, kind: "png" | "print") {
-  const { canvas } = await capture(node);
+  const { canvas, height, scale } = await capture(node);
   const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
   if (!blob) throw new Error("png");
-  openExportPreview({ kind, name: `${name}.png`, blob, pages: [URL.createObjectURL(blob)] });
+  // 🖨️ أطول من صفحة: الطباعة بنفس صفحات الـ PDF (صورة واحدة كانت بتتقطع في نص صف) - longer than a page: print the PDF's own pages (one tall image was cut mid-row)
+  const slices = kind === "print" ? tableSlices(node, height) : null;
+  openExportPreview({ kind, name: `${name}.png`, blob, pages: slices && slices.length > 1 ? sheets(canvas, scale, slices) : [URL.createObjectURL(blob)] });
 }
 export const downloadPng = (node: HTMLElement, name: string) => pngFile(node, name, "png");
 // 🖨️ طباعة: معاينة الصورة، والطباعة من جواها - print: the image's preview, printing from inside it
@@ -399,9 +453,14 @@ export const printNode = (node: HTMLElement, name: string) => pngFile(node, name
 
 export async function downloadPdf(node: HTMLElement, name: string) {
   const [{ canvas, height, scale }, { jsPDF }] = await Promise.all([capture(node), import("jspdf")]);
-  const cuts = pageCuts(node, height);
+  const slices = tableSlices(node, height);
+  const cuts = slices ? [] : pageCuts(node, height);
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
-  const pages: string[] = [];
+  const pages: string[] = slices ? sheets(canvas, scale, slices) : [];
+  pages.forEach((jpeg, i) => {
+    if (i > 0) pdf.addPage("a4", "portrait");
+    pdf.addImage(jpeg, "JPEG", 0, 0, 210, 297);
+  });
   for (let i = 0; i < cuts.length - 1; i++) {
     const page = document.createElement("canvas");
     page.width = Math.round(W * scale);
@@ -439,6 +498,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   const [fixing, setFixing] = useState<string | null>(null); // 🧷 الفاتورة الملغية اللي سابت الدفعة - the gone invoice that left the payment
   const [fit, setFit] = useState(0.5);
   const [pageH, setPageH] = useState(H);
+  const [pages, setPages] = useState(1);
   const page = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -476,12 +536,13 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   // يوم تاني: امسح القديم - another day: clear the old one
   useEffect(() => setReport(null), [rep, date]);
 
-  // صفحة واحدة: صغّر لحد ما يدخل - one page: shrink until it fits
+  // صفحة واحدة لو ينفع (الجداول مش بتصغر) - one page when possible (the tables never shrink)
   useLayoutEffect(() => {
     if (!report || !page.current) return;
     if (page.current.scrollHeight > H + 1 && density < DENSITIES.length - 1) setDensity(density + 1);
     else {
       setPageH(page.current.scrollHeight);
+      setPages(tableSlices(page.current, page.current.scrollHeight)?.length ?? Math.ceil((page.current.scrollHeight - 1) / H));
       setFitted(true);
     }
   }, [report, density]);
@@ -525,7 +586,6 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   }, [fitted, loading, report]);
 
   const mismatch = report ? selfCheck(report) : [];
-  const pages = report ? Math.ceil((pageH - 1) / H) : 1;
   const btn = "h-11 rounded-xl px-4 text-[16px] font-extrabold whitespace-nowrap disabled:opacity-50";
   // جوه لوحة المندوب زي باقي اللوحات (على الموبايل الصفحة كلها متصغرة) - inside the rep panel like the other overlays
   return (
