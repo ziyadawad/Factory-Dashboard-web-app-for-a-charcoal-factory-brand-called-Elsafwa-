@@ -2,6 +2,7 @@
 // السيرفر بيراجع كل خانة ويحسب الأسعار والإجمالي بنفسه. رقم الموبايل عمره ما بيتكتب في اللوج
 // Customer order requests from the prices page (/prices): the Neon table order_requests only — nothing is written to
 // ERPNext. The server checks every field and works out prices and the total itself. The phone number is never logged
+import { loadPriceVersions } from "./control-store";
 import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
@@ -224,6 +225,7 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
 
   let catalog: Map<string, OrderProduct>;
   try {
+    await loadPriceVersions();
     catalog = await orderCatalog(wanted.map((w) => w.id));
   } catch (error) {
     console.error("[order-requests] prices failed:", error instanceof Error ? error.message : error);

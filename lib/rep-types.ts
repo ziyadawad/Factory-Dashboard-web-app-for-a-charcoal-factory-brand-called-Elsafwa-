@@ -107,6 +107,7 @@ export interface RepOptions {
   companyName: string;
   thanks: string;
   loadedAt: string;
+  priceVersions?: import("./price-book").PriceVersion[]; // 💲 نسخ الأسعار من صفحة الإدارة - price versions from the control page
 }
 
 export interface RepInvoiceRequest {

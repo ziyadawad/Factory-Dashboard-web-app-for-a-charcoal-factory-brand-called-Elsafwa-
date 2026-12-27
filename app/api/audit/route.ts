@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
+import { sectionOn, seesControl } from "@/lib/access";
 import { logOperation, operationById, docsIn } from "@/lib/ops-log";
 import { timeline } from "@/lib/ops-timeline";
 import { withErpTimeout } from "@/lib/erp";
@@ -13,19 +14,24 @@ import { cairoToday } from "@/lib/cairo-day";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// 🛡️ سجل العمليات: للأدمن بس (الـ middleware كمان بيرفض) - the operations log: admin only (the middleware refuses too)
+// 🛡️ سجل العمليات: القراية لأصحاب صفحة «إدارة المصنع»، والكتابة للأدمن بس (الـ middleware كمان بيرفض) - reading: page 9's viewers; writing: the admin only (the middleware refuses too)
 function adminOnly(request: NextRequest): { error: NextResponse } | { admin: string } {
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer?.admin) return { error: NextResponse.json({ error: "للأدمن بس" }, { status: viewer ? 403 : 401, headers: NO_STORE }) };
   return { admin: viewer.name };
+}
+function viewersOnly(request: NextRequest): NextResponse | null {
+  const viewer = viewerOf(request);
+  if (!shareScopeOf(request) && viewer && seesControl(viewer) && sectionOn(viewer, "control.log")) return null;
+  return NextResponse.json({ error: "🔒 مش مسموح" }, { status: viewer ? 403 : 401, headers: NO_STORE });
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 // GET ?from=YYYY-MM-DD&to=YYYY-MM-DD[&fresh=1] - الخط الزمني كله + المراجعة (الفلترة في الصفحة) - the whole timeline + the
 // reconciliation (the page filters)
 export async function GET(request: NextRequest) {
-  const gate = adminOnly(request);
-  if ("error" in gate) return gate.error;
+  const refused = viewersOnly(request);
+  if (refused) return refused;
   const p = request.nextUrl.searchParams;
   const today = cairoToday();
   const from = DAY.test(p.get("from") ?? "") ? p.get("from")! : today;

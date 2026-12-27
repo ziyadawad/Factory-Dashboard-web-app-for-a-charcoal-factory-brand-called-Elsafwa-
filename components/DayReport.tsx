@@ -16,7 +16,7 @@ import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { openExportPreview } from "./ExportPreview";
 import { DeleteDialog } from "./InvoiceAmend";
 import CollectionSheet from "./CollectionSheet";
-import { useCanMoney } from "@/lib/share-context";
+import { useCan } from "@/lib/share-context";
 import PeriodChips, { dayOfPeriod, periodOfDay } from "./PeriodChips";
 
 const W = 794; // A4 بـ 96dpi - A4 at 96 dpi
@@ -434,7 +434,7 @@ export function DayReportModal({ rep, date: initialDate, minDate, onClose }: { r
   const [fitted, setFitted] = useState(false); // الصفحة اتظبطت على الحجم - the page settled on its size
   const exportAfter = useRef<"png" | "pdf" | "print" | null>(null); // تحميل مستني التقرير الجديد - a download waiting for the fresh report
   const [density, setDensity] = useState(0);
-  const canMoney = useCanMoney();
+  const canMoney = useCan("invoice_cancel");
   const [collection, setCollection] = useState<number | null>(null); // 💵 تفاصيل تحصيل من التقرير - a collection's details
   const [fixing, setFixing] = useState<string | null>(null); // 🧷 الفاتورة الملغية اللي سابت الدفعة - the gone invoice that left the payment
   const [fit, setFit] = useState(0.5);

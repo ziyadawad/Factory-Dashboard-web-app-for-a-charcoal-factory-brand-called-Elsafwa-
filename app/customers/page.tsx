@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function Page() {
   const share = await pageShare();
   return (
-    <ShareScopeProvider share={share} viewer={share ? null : pageViewerInfo()}>
+    <ShareScopeProvider share={share} viewer={share ? null : await pageViewerInfo()}>
       <CustomersPage />
     </ShareScopeProvider>
   );

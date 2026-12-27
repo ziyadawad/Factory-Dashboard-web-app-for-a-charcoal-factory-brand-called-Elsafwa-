@@ -6,6 +6,7 @@
 // username + expiry + an HMAC (SESSION_SECRET) over the password too, so changing a password logs that user out
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
+import { ACTIONS, actionsOf, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
 
 // ===== الشاشات - the screens =====
 export type ScreenId = "main" | "treasury" | "wallets" | "debtors" | "charity" | "suppliers" | "production" | "stock" | "sales" | "customers" | "month" | "whatsapp";
@@ -126,7 +127,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
 const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
 // صفحة الأدمن بس - the admin page only
-const ADMIN_APIS = ["/api/audit/*", "/api/sales/collection-delete"];
+const ADMIN_APIS = ["/api/audit/*", "/api/control/*", "/api/sales/collection-delete"];
 
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money
@@ -144,7 +145,63 @@ export const ALL_ONLY_BODY_ACTIONS: Record<string, string[]> = {
 };
 
 // ===== المستخدمين - the users =====
-export type Viewer = { name: string; legacy: boolean; all: boolean; admin: boolean; screens: ScreenId[] };
+// all = صلاحيات كاملة في config (الفلوس)؛ screens = الشاشات اللي بيشوفها فعلا؛ control = الفرق اللي الأدمن حطه من صفحة الإدارة
+// all = full rights in config (money); screens = what it really sees; control = the admin's differences from the control page
+export type Viewer = { name: string; legacy: boolean; all: boolean; admin: boolean; screens: ScreenId[]; control?: UserControl };
+// بيشوف كل الشاشات؟ (ALL ومفيش شاشة مستخبية عنه) - sees every screen? ("ALL" with nothing hidden)
+export const seesAll = (viewer: Pick<Viewer, "all" | "screens">) => viewer.all && viewer.screens.length === SCREEN_IDS.length;
+
+// ⚙️ الفرق المتخزن فوق صلاحيات config. الأدمن عمره ما بيتأثر، ومتوقف = null (مش داخل)
+// The stored difference on top of config. The admin is never affected; disabled = null (not signed in)
+export function withControl(viewer: Viewer | null, control: UserControl | null | undefined): Viewer | null {
+  if (!viewer || viewer.legacy || viewer.admin || !control) return viewer;
+  if (control.off) return null;
+  const on = control.screens ?? {};
+  return { ...viewer, screens: SCREEN_IDS.filter((s) => on[s] ?? viewer.screens.includes(s)), control };
+}
+export const sectionOn = (viewer: Viewer, id: SectionId) => !viewer.control?.hide?.includes(id);
+// العملية مسموحة؟ اللي الأدمن اختاره، وإلا الافتراضي بتاع config - is the action allowed? the admin's choice, else config's default
+export const actionChoice = (viewer: Viewer, id: ActionId): boolean | undefined => viewer.control?.actions?.[id];
+const treasurers = () => ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map(normalizeUser);
+export function actionDefault(viewer: Viewer, id: ActionId): boolean {
+  const has = (s: ScreenId) => viewer.screens.includes(s);
+  if (viewer.admin) return true;
+  switch (id) {
+    case "date_move":
+      return !viewer.legacy && (viewer.all || has("sales"));
+    case "wallet_confirm":
+      return !viewer.legacy && (viewer.all || has("wallets"));
+    case "tasweya":
+      return !viewer.legacy && treasurers().includes(viewer.name);
+    case "deposit":
+      return !viewer.legacy && viewer.all;
+    case "ready_reports":
+      return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
+    case "new_customers":
+      return seesNewCustomers(viewer);
+    case "van_loads":
+    case "orders":
+      return viewer.all || has("sales");
+    // نفس اللي apiAllowed كان بيسمح بيه: طلبات الإلغاء من صفحة المناديب - as before: cancel requests from the reps' page
+    case "invoice_cancel":
+      return viewer.all || has("sales");
+    case "customer_edit":
+    case "customer_export":
+      return viewer.all || has("customers");
+    case "kiln_status":
+      return viewer.all || has("production");
+    case "wa_send":
+      return viewer.all || has("whatsapp");
+    default:
+      return viewer.all;
+  }
+}
+export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
+
+// ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers (مشاهدة بس) - page 9: the admin (full control) + users.managers (view only)
+export const isManager = (name: string) => dashboardConfig.users.managers.map(normalizeUser).includes(normalizeUser(name));
+export const seesControl = (viewer: Pick<Viewer, "name" | "admin" | "legacy" | "control">) =>
+  viewer.admin || (!viewer.legacy && isManager(viewer.name) && viewer.control?.screens?.control !== false);
 
 export const normalizeUser = (raw: unknown) => (typeof raw === "string" ? raw.trim().toLowerCase() : "");
 const USER_SHAPE = /^[a-z0-9_.-]{1,32}$/;
@@ -238,16 +295,15 @@ export const isAdminApi = (path: string) => ADMIN_APIS.some((api) => matches(api
 // 📅 تغيير تاريخ العملية: أي حد عنده صفحة مبيعات المناديب (والـ "ALL") — مش لينك مشاركة. بيتسجل في سجل العمليات
 // Changing an operation's date: anyone with the reps' sales page (and "ALL" users) — never a share link. Logged
 export const DATE_MOVE_API = "/api/audit/move";
-export const canMoveDates = (viewer: Pick<Viewer, "all" | "legacy" | "screens">) => !viewer.legacy && (viewer.all || viewer.screens.includes("sales"));
+export const canMoveDates = (viewer: Viewer) => can(viewer, "date_move");
 // 📥 تأكيد فلوس المحافظ من المناديب: أي حد عنده صفحة الخزن والمحافظ — مش لينك مشاركة. بيتسجل (مين / إمتى)
 // Confirming reps' wallet receipts: anyone with the wallets page — never a share link. Logged (who / when)
 export const WALLET_CONFIRM_API = "/api/wallets/receipts";
-export const canConfirmWallets = (viewer: Pick<Viewer, "all" | "legacy" | "screens">) => !viewer.legacy && (viewer.all || viewer.screens.includes("wallets"));
+export const canConfirmWallets = (viewer: Viewer) => can(viewer, "wallet_confirm");
 // 📑 تقارير جاهزة: الأسامي اللي في readyReports.users بس (مش كل الـ "ALL" ولا لينكات)، والتعديل / الإخفاء للأدمن بس (بيتفحص في الـ route)
 // Ready reports: only the names in readyReports.users (not every "ALL" user, no links); overrides / hiding: admin only (checked in the route)
 export const READY_REPORTS_API = "/api/ready-reports";
-export const canReadyReports = (viewer: Pick<Viewer, "name" | "legacy">) =>
-  viewer === DEV_VIEWER || (!viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name));
+export const canReadyReports = (viewer: Viewer) => can(viewer, "ready_reports");
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -267,21 +323,42 @@ export const walletAccounts = () => new Set(dashboardConfig.wallets.accounts.map
 
 export const isMoneyAction = (path: string, method: string) => MONEY_ACTIONS.some((a) => a.path === path && a.methods.includes(method.toUpperCase()));
 
-// الـ API ده مسموح للمستخدم ده؟ - is this API allowed for this viewer?
-export function apiAllowed(viewer: Viewer, pathname: string, method: string, query: URLSearchParams = new URLSearchParams()): boolean {
+// الـ API ده مسموح للمستخدم ده؟ body = قيمة action في الـ body (السيرفر بس) - is this API allowed for this viewer? body = the body's `action` (server only)
+export function apiAllowed(viewer: Viewer, pathname: string, method: string, query: URLSearchParams = new URLSearchParams(), body?: string): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === DATE_MOVE_API) return canMoveDates(viewer) || viewer.admin;
+  // ⚙️ اختيارات الأدمن الأول: جزء مستخبي أو عملية مقفولة = 403، وعملية متفتحاله = مسموحة - the admin's choices first
+  if (viewer.control) {
+    if (sectionsOf(path).some((s) => !sectionOn(viewer, s.id))) return false;
+    const acts = actionsOf(path, method, body);
+    if (acts.some((a) => actionChoice(viewer, a.id) === false)) return false;
+    if (acts.some((a) => actionChoice(viewer, a.id) === true)) return true;
+    // العملية متفتحاله: القراية اللي شاشتها محتاجاها - an action was granted: the reads its dialog needs
+    if (method.toUpperCase() === "GET" && ACTIONS.some((a) => actionChoice(viewer, a.id) === true && a.apis.some((api) => matches(api, path)))) return true;
+  }
+  if (path === DATE_MOVE_API) return canMoveDates(viewer);
+  // 🧾 السجل: القراية لأصحاب صفحة 9، والكتابة للأدمن بس - the log: reading for page 9's viewers, writing for the admin only
+  if (["/api/audit", "/api/audit/neon", "/api/control", "/api/control/prices"].includes(path) && method.toUpperCase() === "GET") return seesControl(viewer);
+  // 💬 رسايله وصورته: أي مستخدم داخل - its own messages and photos: any signed-in user
+  if (path === "/api/control/messages" || path === "/api/control/photo") return !viewer.legacy || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
   if (path === READY_REPORTS_API) return canReadyReports(viewer);
   if (path === "/api/customers/new") return seesNewCustomers(viewer); // 🆕 العملاء الجدد (القرار للأدمن: في الـ route) - new customers (deciding: checked in the route)
   if (path === WALLET_CONFIRM_API && method.toUpperCase() === "POST") return canConfirmWallets(viewer);
-  if (viewer.all) return true;
+  if (seesAll(viewer)) return true;
   if (COMMON_APIS.some((api) => matches(api, path))) return true;
+  if (viewer.all) {
+    // 👁️ ALL ومستخبي عنه شاشات: الممنوع = اللي بتاع الشاشات المستخبية بس (ومش مشترك مع شاشة ظاهرة)
+    // "ALL" with hidden screens: only what belongs to the hidden screens is refused (not what a visible one shares)
+    const owns = (s: ScreenId) => SCREENS[s].apis.some((api) => matches(api, path) && queryOk(api, path, query)) || (SCREEN_ROOTS[s] ?? []).some((root) => path.startsWith(root));
+    return viewer.screens.some(owns) || !SCREEN_IDS.some((s) => !viewer.screens.includes(s) && owns(s));
+  }
   if (isMoneyAction(path, method)) return false;
   const apis = viewer.screens.flatMap((s) => SCREENS[s].apis);
   // نفس المسار ممكن يتكرر بقواعد مختلفة: يكفي واحدة - the same path may repeat with different rules: one is enough
   return apis.some((api) => matches(api, path) && queryOk(api, path, query));
 }
+// كل اللي تحت المسار ده بتاع الشاشة (حتى لو مش مكتوب في apis) - everything under this path belongs to the screen (even if not in apis)
+const SCREEN_ROOTS: Partial<Record<ScreenId, string[]>> = { sales: ["/api/sales/"], customers: ["/api/customers"], whatsapp: ["/api/wa/", "/api/ready-reports"], main: ["/api/salaries", "/api/hr-reports"] };
 
 // النطاق للواجهة (زي لينكات المشاركة): مجموع شاشات المستخدم - the UI scope (like share links): the union of its screens
 export interface ScopeView {
@@ -296,7 +373,7 @@ export interface ScopeView {
   base: string; // "" = مفيش إعادة توجيه للروابط (مش لينك مشاركة) - "" = no link rewriting (not a share link)
 }
 export function viewerScope(viewer: Viewer): ScopeView | null {
-  if (viewer.all) return null;
+  if (seesAll(viewer)) return null;
   const defs = viewer.screens.map((s) => SCREENS[s]);
   // ترتيب الكروت زي الرئيسية - tiles in the launcher's order
   const order = dashboardConfig.home.tiles.map((t) => t.id);
@@ -318,17 +395,17 @@ export function viewerScope(viewer: Viewer): ScopeView | null {
 export function pageAllowed(viewer: Viewer, page: string): boolean {
   if (page === "home") return true;
   const def = dashboardConfig.pages.list.find((p) => p.id === page);
-  if (def?.adminOnly) return viewer.admin;
-  if (viewer.all) return true;
+  if (def?.adminOnly) return seesControl(viewer);
+  if (seesAll(viewer)) return true;
   return viewer.screens.some((s) => SCREENS[s].pages.includes(page));
 }
-export const viewAllowed = (viewer: Viewer, view: string) => viewer.all || viewer.screens.some((s) => SCREENS[s].views.includes(view));
-export const routeAllowed = (viewer: Viewer, route: string) => route === "/home" || viewer.all || viewer.screens.some((s) => SCREENS[s].routes.includes(route));
-export const treasuryAllowed = (viewer: Viewer) => viewer.all || viewer.screens.some((s) => SCREENS[s].treasury);
+export const viewAllowed = (viewer: Viewer, view: string) => seesAll(viewer) || viewer.screens.some((s) => SCREENS[s].views.includes(view));
+export const routeAllowed = (viewer: Viewer, route: string) => route === "/home" || seesAll(viewer) || viewer.screens.some((s) => SCREENS[s].routes.includes(route));
+export const treasuryAllowed = (viewer: Viewer) => seesAll(viewer) || viewer.screens.some((s) => SCREENS[s].treasury);
 
 // أول شاشة مسموحة (للتحويل لما يفتح لينك ممنوع) - the first allowed screen (redirect target for a forbidden URL)
 export function firstScreenHref(viewer: Viewer): string {
-  if (viewer.all) return "/?page=home";
+  if (seesAll(viewer)) return "/?page=home";
   const tile = dashboardConfig.home.tiles.find((t) => viewer.screens.some((s) => SCREENS[s].tiles.includes(t.id)));
   if (tile) return tile.href;
   const page = viewer.screens.flatMap((s) => SCREENS[s].pages)[0];
@@ -350,6 +427,7 @@ const OWN_AUTH = [
   "/api/wa/upload",
   "/api/customers/import-drafts",
   "/api/scale/pending",
+  "/api/control/snapshot", // ⚙️ من الـ middleware بس (موقّع) - the middleware only (signed)
   "/api/ready-reports/cron", // ⏰ Vercel Cron: مبيرجعش أي أرقام - returns no numbers
 ];
 export function ownAuthApi(path: string, method: string): boolean {

@@ -68,6 +68,12 @@ export const OP_LABELS: Record<string, string> = {
   admin_cancel: "🛡️ إلغاء في ERPNext (الأدمن)",
   admin_delete: "🛡️ مسح سجل (الأدمن)",
   date_move: "📅 تغيير تاريخ عملية",
+  control_user: "⚙️ صلاحيات مستخدم",
+  control_photo: "🖼️ صورة مستخدم",
+  control_settings: "🛠️ إعدادات النظام",
+  price_change: "💲 تغيير سعر بيع",
+  message_send: "💬 رسالة من الإدارة",
+  message_reply: "💬 رد على رسالة",
   other: "⚙️ عملية",
 };
 

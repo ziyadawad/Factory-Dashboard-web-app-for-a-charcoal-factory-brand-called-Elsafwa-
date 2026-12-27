@@ -8,7 +8,7 @@
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
 import { forgetReturn, peekReturn } from "@/lib/customer-link";
-import { useAccess, useShareHref } from "@/lib/share-context";
+import { useAccess, useShareHref, useAllowed } from "@/lib/share-context";
 import UserChip from "@/components/UserChip";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
@@ -206,6 +206,7 @@ function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
 }) {
   const [key, setKey] = useState<TableKey | null>(null);
   const [desc, setDesc] = useState(true);
+  const canExport = useAllowed("customer_export");
   const [exporting, setExporting] = useState(false);
   const pick: Record<TableKey, (r: CustomerRow) => string | number> = {
     name: (r) => r.name,
@@ -271,7 +272,7 @@ function TableView({ rows, reps, inactiveDays, onOpen, moves }: {
         <p className="text-gray-300 font-semibold">
           <N value={sorted.length} className="text-white font-bold" /> عميل — اضغط على عنوان العمود عشان ترتب
         </p>
-        {<button
+        {canExport && <button
           type="button"
           onClick={exportExcel}
           disabled={exporting}
@@ -1297,8 +1298,11 @@ export default function CustomersPage() {
     return out;
   }, [data, localNotes]);
   // السلة و"تمت المراجعة" (Postgres بتاعنا) - the basket and "reviewed" (our Postgres)
-  const { data: basketData, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
+  const canEdit = useAllowed("customer_edit");
+  const { data: basketRaw, mutate: mutateBasket } = useSWR<BasketData>("/api/customers/basket", fetcher, { refreshInterval: 60_000, revalidateOnFocus: false });
   // 🗑️ السلة بتتحسب من الداتا (lib/customer-basket.ts) + «↩ استرجاع» / «❌ للحذف» بالإيد - the basket is computed + manual marks
+  // 🔒 مشاهدة بس: نفس البيانات والتعديل مقفول - view only: the same data with editing off
+  const basketData = useMemo(() => (basketRaw && !canEdit ? { ...basketRaw, enabled: false } : basketRaw), [basketRaw, canEdit]);
   const marks = useMemo(() => new Map<string, BasketMark>((basketData?.states ?? []).map((x) => [x.id, x.state])), [basketData]);
   const heldTabs = useMemo(() => new Map((basketData?.states ?? []).filter((x) => x.state === "hold").map((x) => [x.id, x.tabs ?? []])), [basketData]);
   // ✓ تمام لكل مشكلة (الـ ✓ القديم على العميل كله مبقاش بيحل حاجة) - ✓ تمام per problem (the old whole-customer ✓ solves nothing now)
@@ -2154,7 +2158,7 @@ export default function CustomersPage() {
           <p className="text-gray-500 text-[14px] max-[1023px]:basis-full">اختار خط عشان تشوف عملاؤه</p>
           {!mobile && (
             <span className="ms-auto">
-              <UserChip />
+              <UserChip bell={false} />
             </span>
           )}
         </div>
@@ -2728,7 +2732,7 @@ export default function CustomersPage() {
                       >
                         🔀 نقل المحددين لـ…
                       </MoveButton>
-                      {!basketData?.enabled && <span className="text-[12px] text-statusRed">DATABASE_URL مش متظبط</span>}
+                      {!basketData?.enabled && <span className="text-[12px] text-statusRed">{canEdit ? "DATABASE_URL مش متظبط" : "🔒 مشاهدة بس"}</span>}
                       <button type="button" onClick={() => { setSelectMode(false); setPicked(new Set()); }} className="ms-auto px-3 py-0.5 rounded-xl border border-cardBorder text-gray-300 text-[13px]">
                         إلغاء
                       </button>

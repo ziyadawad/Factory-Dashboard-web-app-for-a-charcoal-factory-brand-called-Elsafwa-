@@ -27,7 +27,7 @@ import { DAYS_ALL, RepLedgerSheet, SettleSheet, TreasuryBox, useCanSettle, type 
 import { TasweyaBox, TasweyaSheet } from "./TasweyaSheet";
 import { RepCashSheet } from "./WalletInbox";
 import { DEBT_REVIEW, DebtReviewButton, DebtReviewSheet } from "./DebtReview";
-import { useCanMoney } from "@/lib/share-context";
+import { useCan, useSection } from "@/lib/share-context";
 import { commissionOf, commissionStartText, rateText, type Commission } from "@/lib/commission";
 
 const jsonFetcher = async (url: string) => {
@@ -522,7 +522,7 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
           <p className="text-gray-500" style={{ fontSize: sizes.infoFontSize }}>
             الشهر اللي فات: <Num value={rep.lastMonthPackets} className="text-gray-300 font-bold" /> باكت
           </p>
-          <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
+          {onDebt && <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />}
           <CommissionBox c={commission} sizes={sizes} onOpen={onCommission} />
           {reviewBox()}
           {boxRow()}
@@ -565,7 +565,7 @@ function RepCard({ mobile = false, rep, offline, baseLevel, month, pastMonth, on
                   <span className="text-gray-400">باكت</span>
                 </p>
               </div>
-              <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />
+              {onDebt && <DebtBox debt={rep.debt} sizes={sizes} asOfNow={pastMonth} transfer={transferPending} onOpen={onDebt} />}
             </div>
           </div>
 
@@ -670,9 +670,10 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const [tasweyaFor, setTasweyaFor] = useState<string | null>(null); // 🧾 تسوية مندوب - a rep's تسوية
   const [cashFor, setCashFor] = useState<string | null>(null); // 💰 المعاملات النقدية - a rep's cash panel
   const [reviewFor, setReviewFor] = useState<string | null>(null); // ⚠️ مديونيات مش في الكشف - debts not on the sheet
-  const canMoney = useCanMoney();
+  const canMoney = useCan("debts");
+  const show = { debt: useSection("sales.debt"), boxes: useSection("sales.boxes"), collections: useSection("sales.collections"), transfers: useSection("sales.transfers"), cancels: useSection("sales.cancels"), addons: useSection("sales.addons"), vans: useSection("sales.vans"), inbox: useSection("wallets.inbox") };
   const canSettle = useCanSettle();
-  const vanPending = useVanLoadPending(true);
+  const vanPending = useVanLoadPending(show.vans);
   useVanLoadOpenRequest(setVanFor, true);
   useOnGoHome(() => {
     setOpenRep(null);
@@ -692,24 +693,24 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   });
   // ⚠️ عدد المديونيات اللي مش في الكشف لكل مندوب (مستخدمين ALL بس) - debts not on the sheet per rep ("ALL" users only)
   const review = usePolling<{ counts: Record<string, number> }>(canMoney ? DEBT_REVIEW : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
-  const treasuries = usePolling<TreasuriesData>("/api/sales/treasuries", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const treasuries = usePolling<TreasuriesData>(show.boxes ? "/api/sales/treasuries" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 🧾 رصيد التسوية لكل مندوب - each rep's تسوية balance
-  const tasweyaBal = usePolling<{ balances: Record<string, number> }>("/api/sales/treasuries/tasweya", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const tasweyaBal = usePolling<{ balances: Record<string, number> }>(show.boxes ? "/api/sales/treasuries/tasweya" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const tasweyaOf = (repId: string | undefined): number | null | undefined =>
-    !repId || !dashboardConfig.sales.repApp.tasweya?.accounts[repId] ? undefined : tasweyaBal.data ? tasweyaBal.data.balances[repId] ?? 0 : null;
+    !repId || !show.boxes || !dashboardConfig.sales.repApp.tasweya?.accounts[repId] ? undefined : tasweyaBal.data ? tasweyaBal.data.balances[repId] ?? 0 : null;
   // 📅 الأيام المفتوحة لكل مندوب (رصيد الخزنة = مجموع المتبقي فيها) - each rep's open cash days (the box = their remaining sum)
-  const cashDays = usePolling<{ reps: Record<string, { count: number; total: number }> }>(DAYS_ALL, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const cashDays = usePolling<{ reps: Record<string, { count: number; total: number }> }>(show.boxes ? DAYS_ALL : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const treasuryOf = (repId: string | undefined) => {
     const t = repId ? treasuries.data?.reps.find((r) => r.repId === repId) : undefined;
     const d = repId ? cashDays.data?.reps[repId] : undefined;
     return t && (t.account || t.balance !== null) ? { balance: t.balance, openDays: d ? { count: d.count, total: d.total } : null } : undefined;
   };
-  const addons = usePolling<AddonsData>("/api/sales/addons", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
-  const transfers = usePolling<TransfersData>("/api/sales/transfers", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const addons = usePolling<AddonsData>(show.addons ? "/api/sales/addons" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const transfers = usePolling<TransfersData>(show.transfers ? "/api/sales/transfers" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   // 💵 تحصيلات النهارده لكل مندوب - today's collections per rep
-  const collections = usePolling<CollectionsSummary>("/api/sales/collections?summary=1", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const collections = usePolling<CollectionsSummary>(show.collections ? "/api/sales/collections?summary=1" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const confirmOf = (repId: string | undefined) => (transfers.data?.transfers ?? []).filter((t) => awaitingConfirm(t) && (repId === undefined || t.repId === repId)).length;
-  const cancels = usePolling<CancelRequestsData>("/api/sales/cancel-requests", jsonFetcher, 60_000, true, { revalidateOnFocus: true });
+  const cancels = usePolling<CancelRequestsData>(show.cancels ? "/api/sales/cancel-requests" : null, jsonFetcher, 60_000, true, { revalidateOnFocus: true });
   const pendingOf = (repId: string | undefined) =>
     (cancels.data?.requests ?? []).filter((r) => r.status === "pending" && (repId === undefined || r.repId === repId)).length;
   useEffect(
@@ -817,9 +818,9 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             <span className="text-gray-400"> ج.م</span>
           </p>
         )}
-        <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
-        <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />
-        {addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
+        {show.cancels && <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
+        {show.transfers && <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
+        {show.addons && addons.data?.available !== false && <AddonsChip count={addons.data?.unseen ?? 0} onClick={() => setAddonsOpen(true)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
         {/* 🏭 مبيعات المصنع المباشرة: برّه إجمالي المناديب، والضغط = فواتيرها زي المندوب - outside the reps' total; tap = its invoices */}
         {factory && (
           <button
@@ -866,25 +867,25 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             month={month ?? data.month}
             pastMonth={pastMonth}
             onOpen={() => (setOpenTab(undefined), setOpenRep(rep.name))}
-            onDebt={() => (setOpenTab("debt"), setOpenRep(rep.name))}
-            collected={collections.data?.available === false ? undefined : collections.data ? collections.data.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? { month: 0, monthCount: 0, today: 0, todayCount: 0 } : null}
-            onCollected={REP_META.get(rep.name)?.id ? () => setCollectionsFor(REP_META.get(rep.name)!.id) : undefined}
+            onDebt={show.debt ? () => (setOpenTab("debt"), setOpenRep(rep.name)) : undefined}
+            collected={!show.collections || collections.data?.available === false ? undefined : collections.data ? collections.data.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? { month: 0, monthCount: 0, today: 0, todayCount: 0 } : null}
+            onCollected={show.collections && REP_META.get(rep.name)?.id ? () => setCollectionsFor(REP_META.get(rep.name)!.id) : undefined}
             cancelCount={pendingOf(REP_META.get(rep.name)?.id ?? "—")}
             onCancels={() => setCancelsFor(REP_META.get(rep.name)?.id ?? null)}
             transferCount={confirmOf(REP_META.get(rep.name)?.id ?? "—")}
             transferPending={pendingTransferTotal(transfers.data?.transfers, REP_META.get(rep.name)?.id ?? "—")}
             onTransfers={() => setTransfersFor(REP_META.get(rep.name)?.id ?? null)}
             vanCount={vanPending.data?.byRep[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
-            onVan={REP_META.get(rep.name)?.id ? () => setVanFor(REP_META.get(rep.name)!.id) : undefined}
+            onVan={show.vans && REP_META.get(rep.name)?.id ? () => setVanFor(REP_META.get(rep.name)!.id) : undefined}
             onCommission={() => setCommissionFor(rep.name)}
             treasury={treasuryOf(REP_META.get(rep.name)?.id)}
             onSettle={canSettle && REP_META.get(rep.name)?.id ? () => setSettleFor(REP_META.get(rep.name)!.id) : undefined}
-            onTreasury={REP_META.get(rep.name)?.id ? () => setLedgerFor(REP_META.get(rep.name)!.id) : undefined}
-            onCash={REP_META.get(rep.name)?.id ? () => setCashFor(REP_META.get(rep.name)!.id) : undefined}
+            onTreasury={show.boxes && REP_META.get(rep.name)?.id ? () => setLedgerFor(REP_META.get(rep.name)!.id) : undefined}
+            onCash={show.boxes && show.inbox && REP_META.get(rep.name)?.id ? () => setCashFor(REP_META.get(rep.name)!.id) : undefined}
             tasweya={tasweyaOf(REP_META.get(rep.name)?.id)}
             reviewCount={review.data?.counts?.[REP_META.get(rep.name)?.id ?? "—"] ?? 0}
             onReview={canMoney && REP_META.get(rep.name)?.id ? () => setReviewFor(REP_META.get(rep.name)!.id) : undefined}
-            onTasweya={REP_META.get(rep.name)?.id ? () => setTasweyaFor(REP_META.get(rep.name)!.id) : undefined}
+            onTasweya={show.boxes && REP_META.get(rep.name)?.id ? () => setTasweyaFor(REP_META.get(rep.name)!.id) : undefined}
           />
         ))}
       </div>

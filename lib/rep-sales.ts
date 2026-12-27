@@ -35,6 +35,7 @@ import { ADDON_TEXT, addonOriginalOf, recordAddon } from "./invoice-addons";
 import { put } from "@vercel/blob";
 import { exactGovernorate, withGovernorate } from "./governorates";
 import { invoicePriceDate, priceInvoice, priceVersionOn, versionPrice } from "./price-book";
+import { loadPriceVersions } from "./control-store";
 import { codeOfKey, itemKey } from "./rep-item-key";
 import {
   RepCollectionRequest, RepCollectionRow, RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
@@ -411,6 +412,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const all = route.list;
   // الأخيرين من خطه بس - the recent ones from his route only
   const recent = recentAll.filter((id) => route.ids.has(id));
+  await loadPriceVersions(); // 💲 نسخ صفحة الإدارة - the control page's versions
   const version = priceVersionOn(erpToday());
   return {
     rep: {
@@ -976,8 +978,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   // total = an old copy of the app
   const oldApp = typeof body.total !== "number";
   const priceDate = body.queued === true || oldApp ? invoicePriceDate(body.createdAt, erpToday(), Date.now()) : erpToday();
-  const [priceMap, stock, previousBalance, customerAddress] = await Promise.all([
-    prices(codes, true, priceDate), vanStock(rep.warehouse, codes), customerBalance(customer), addressOf(customer),
+  const [priceMap, stock, previousBalance, customerAddress, priceVersions] = await Promise.all([
+    prices(codes, true, priceDate), vanStock(rep.warehouse, codes), customerBalance(customer), addressOf(customer), loadPriceVersions(),
   ]);
   // الشريحة وسعر كل سطر من config على السيرفر؛ أي سعر جاي من الموبايل بيتساب - every line's tier and rate from config, here; a price sent by the phone is ignored
   const priced = priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
@@ -1003,7 +1005,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
         ? "الأسعار اتغيرت والتطبيق ده نسخة قديمة — اقفله وافتحه تاني واعمل الفاتورة من جديد"
         : `الأسعار اتحدّثت — الإجمالي الصح ${total.toLocaleString("en-US")} ج.م. راجع الفاتورة واحفظ تاني`,
       409,
-      { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate }
+      { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate, priceVersions }
     );
   }
   // 🧪 فاتورة تجربة (من الكونفج): متتبعتش أبدا، والموبايل بيمسحها من الطابور - a test invoice: never sent; the phone drops it

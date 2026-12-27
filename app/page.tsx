@@ -9,5 +9,5 @@ export const dynamic = "force-dynamic";
 export default async function Page() {
   const share = await pageShare();
   // لينك المشاركة مالوش مستخدم - a share link has no user
-  return <DashboardApp share={share} viewer={share ? null : pageViewerInfo()} />;
+  return <DashboardApp share={share} viewer={share ? null : await pageViewerInfo()} />;
 }

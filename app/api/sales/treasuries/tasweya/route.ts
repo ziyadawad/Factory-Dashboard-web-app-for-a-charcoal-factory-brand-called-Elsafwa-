@@ -6,7 +6,7 @@ import { repById } from "@/lib/rep-auth";
 import { RepError } from "@/lib/rep-sales";
 import { tasweyaAction, tasweyaBalances, tasweyaStatement } from "@/lib/rep-tasweya";
 import { actorName, viewerOf } from "@/lib/viewer";
-import { isTreasurer } from "@/lib/wallet-holding";
+import { can } from "@/lib/access";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +38,7 @@ async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const viewer = viewerOf(request);
-  if (!viewer || viewer.legacy || !isTreasurer(viewer.name)) return NextResponse.json({ error: "🔒 التسوية لـ ziyad و hamada بس" }, { status: 403, headers: NO_STORE });
+  if (!viewer || viewer.legacy || !can(viewer, "tasweya")) return NextResponse.json({ error: "🔒 التسوية لـ ziyad و hamada بس" }, { status: 403, headers: NO_STORE });
   const by = actorName(request);
   try {
     const body = (await request.json().catch(() => ({}))) as { rep?: unknown; action?: unknown; amount?: unknown; key?: unknown; note?: unknown };

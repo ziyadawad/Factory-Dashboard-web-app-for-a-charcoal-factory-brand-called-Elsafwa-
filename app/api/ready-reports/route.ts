@@ -1,3 +1,4 @@
+import { controlSettings } from "@/lib/control-store";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { canReadyReports } from "@/lib/access";
@@ -15,10 +16,11 @@ export const maxDuration = 60;
 
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status, headers: NO_STORE });
 // 🔒 ziyad / hamada / ashraf بس (readyReports.users)، من الدخول الرئيسي - only those three, signed in to the main dashboard
-function gate(request: NextRequest): { error: NextResponse } | { admin: boolean } {
+async function gate(request: NextRequest): Promise<{ error: NextResponse } | { admin: boolean }> {
   if (shareScopeOf(request)) return { error: bad("🔒 مش مسموح", 403) };
   const auth = dashboardAuthError(request);
   if (auth) return { error: auth };
+  if (!(await controlSettings()).readyReports) return { error: bad("📑 التقارير الجاهزة مقفولة من الإعدادات", 403) };
   const viewer = viewerOf(request);
   return viewer && canReadyReports(viewer) ? { admin: viewer.admin } : { error: bad("🔒 مش مسموح", 403) };
 }
@@ -45,7 +47,7 @@ function currentValue(s: ReadySnapshot, id: string): number | string | null {
 // GET = الأرشيف | ?day= اللقطة (لو مش محفوظة بتتحسب) | &live=1 حساب جديد من ERPNext من غير حفظ (للمقارنة)
 // GET = the archive | ?day= the snapshot (computed when missing) | &live=1 a fresh computation, not saved (to compare)
 export async function GET(request: NextRequest) {
-  const g = gate(request);
+  const g = await gate(request);
   if ("error" in g) return g.error;
   const p = request.nextUrl.searchParams;
   const day = p.get("day");
@@ -74,7 +76,7 @@ export async function GET(request: NextRequest) {
 
 // POST (الأدمن بس) { action: "generate" | "override" | "clear" | "hide", … } - admin only
 export async function POST(request: NextRequest) {
-  const g = gate(request);
+  const g = await gate(request);
   if ("error" in g) return g.error;
   if (!g.admin) return bad("🔒 التعديل للأدمن بس", 403);
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;

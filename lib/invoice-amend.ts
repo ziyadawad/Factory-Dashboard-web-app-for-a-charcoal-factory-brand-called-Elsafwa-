@@ -17,6 +17,7 @@ import { heldCash, resized } from "./cash-cut";
 import { FACTORY, isFactory, repById, type RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentForInvoice, payMarker, payTargets, prices, RepError, vanStock } from "./rep-sales";
 import { priceInvoice } from "./price-book";
+import { loadPriceVersions } from "./control-store";
 import { itemKey } from "./rep-item-key";
 import { editDays } from "./invoice-payments";
 import { EDITS_TABLE, editsDb } from "./invoice-edit-store";
@@ -234,6 +235,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     const codes = Array.from(new Set(wanted.map((i) => i.code)));
     for (const c of codes) if (!known.has(c) && !beforeLines.some((l) => l.code === c)) problems.push(`الصنف ${c} مش في قايمة الأصناف`);
     const priceDate = newDate;
+    await loadPriceVersions();
     const priceMap = codes.length ? await prices(codes, true, priceDate) : new Map<string, { rate: number; uom: string }>();
     // الشرايح من الكونفج بتتحسب تاني على الكميات الجديدة؛ الداشبورد يقدر يكتب سعر بإيده - tiers recalculated; the dashboard may set a rate
     const priced = priceInvoice(wanted.map((i) => ({ key: itemKey(i.code), name: known.get(i.code)?.name ?? i.code, qty: i.qty, rate: priceMap.get(i.code)?.rate ?? beforeLines.find((l) => l.code === i.code)?.rate ?? null })), priceDate);

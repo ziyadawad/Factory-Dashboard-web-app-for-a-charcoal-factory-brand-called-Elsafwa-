@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { salesRepsForMonth } from "@/lib/sales";
+import { debtHidden } from "@/lib/viewer";
+import { withoutDebt } from "@/lib/perms";
+import { NO_STORE } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -19,6 +22,8 @@ export async function GET(request: NextRequest) {
     if (!data) {
       return NextResponse.json({ error: "ERPNext failed" }, { status: 502, headers: { "Cache-Control": "no-store" } });
     }
+    // 📒 المديونية مستخبية عن المستخدم ده: من غير أرقامها ومن غير كاش CDN - the debt is hidden from this user: no figures, no CDN cache
+    if (debtHidden(request)) return NextResponse.json(withoutDebt(data), { headers: NO_STORE });
     return NextResponse.json(data, { headers: cdnCache() });
   } catch (error) {
     console.error("[erp] sales reps month failed:", error instanceof Error ? error.message : error);

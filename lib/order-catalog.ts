@@ -21,10 +21,12 @@ const today = () => publicPriceVersion(erpToday());
 export const tierGroups = (): TierGroup[] => versionGroups(today());
 export const tierGroupOf = (itemCode: string) => versionGroupOf(today(), itemCode);
 export const cardPrice = (p: (typeof products)[number]): number => versionPrice(today(), p.itemCode) ?? 0;
+// الشكاير: سعر النسخة الشغالة لو اتغير من صفحة الإدارة، وإلا config - the sacks: the active version's price when set on the control page, else config
+export const sackPrices = () => sacks.map((s) => ({ ...s, price: today().sacks?.[s.name] ?? s.price }));
 const SHOWN = new Set(sections.flatMap((s) => s.itemCodes));
 const fixed = (): OrderProduct[] => [
   ...products.filter((p) => SHOWN.has(p.itemCode)).map((p) => ({ id: cardId(p.itemCode), name: p.name, price: cardPrice(p), group: tierGroupOf(p.itemCode)?.id })),
-  ...sacks.map((s) => ({ id: sackId(s.name), name: s.name, price: s.price })),
+  ...sackPrices().map((s) => ({ id: sackId(s.name), name: s.name, price: s.price })),
 ].filter((p) => p.price > 0); // من غير سعر = مش بيتطلب - no price = not orderable
 
 const erpProducts = (list: PublicProduct[]): OrderProduct[] => list.flatMap((p) => p.units.filter((u) => u.rate > 0).map((u) => ({ id: erpId(u.label), name: u.label, price: u.rate })));

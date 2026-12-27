@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { ExternalLink, X } from "lucide-react";
 import { formatTime12, toEnglishDigits } from "@/lib/format";
 import { useRefreshSignal } from "@/lib/refresh-bus";
-import { useCanMoney, useShareScope, useViewer } from "@/lib/share-context";
+import { useShareScope, useViewer, useCan } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { shortDate } from "./DatePick";
 import { DateMoveButton } from "./DateMoveDialog";
@@ -22,7 +22,7 @@ const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US",
 const orDash = (n: number | null | undefined) => (n === null || n === undefined ? "—" : money(n));
 
 export default function CollectionSheet({ id, row = null, onClose }: { id: number; row?: RepCollectionRow | null; onClose: () => void }) {
-  const canMoney = useCanMoney();
+  const canMoney = useCan("collection_edit");
   const viewer = useViewer();
   const share = useShareScope();
   const [c, setC] = useState<RepCollectionRow | null>(row);

@@ -71,6 +71,9 @@ export const dashboardConfig = {
     // 💰 بس دول اللي يورّدوا للخزينة الرئيسية (⬆️ توريد من خزنة مندوب) ويأكدوا فودافون كاش / انستاباي المناديب (📥)
     // Only these may move money into the main treasury (⬆️ توريد from a rep's box) and confirm reps' wallet receipts (📥)
     treasurers: ["ziyad", "hamada"],
+    // ⚙️ صفحة «إدارة المصنع»: الأدمن بيتحكم، ودول بيشوفوا بس (السيرفر بيرفض أي كتابة منهم)
+    // The "إدارة المصنع" page: the admin controls it; these only view it (the server refuses their writes)
+    managers: ["ashraf", "hamada", "moaz"],
   },
 
   // ============================================================
@@ -1110,9 +1113,9 @@ export const dashboardConfig = {
       // الصفحة 8 (الأخيرة): واتساب (قراية بس) - في الأسهم والنقط بس، والتقليب التلقائي على التلفزيون بيعديها (inRotation: true = تدخل)
       // Page 7: WhatsApp (read-only) - arrows/dots only; the TV auto-rotation skips it (inRotation: true = include it)
       { id: "whatsapp", title: "واتساب", durationSeconds: 60, enabled: true, inRotation: false },
-      // الصفحة 9 (للأدمن بس): 🛡️ سجل العمليات - كل عملية من أي حد، وبرّه التقليب التلقائي. الباقيين 8 صفحات
-      // Page 9 (the admin only): the operations log - every action by anyone; outside auto-rotation. Everyone else: 8 pages
-      { id: "audit", title: "سجل العمليات", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true },
+      // الصفحة 9 (الأدمن + users.managers): ⚙️ إدارة المصنع (المستخدمين، الرسايل، الأسعار، سجل العمليات، الإعدادات) - برّه التقليب التلقائي
+      // Page 9 (the admin + users.managers): the control page (users, messages, prices, the operations log, settings) - outside auto-rotation
+      { id: "audit", title: "إدارة المصنع", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true },
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],

@@ -1,5 +1,5 @@
 import { actorName, viewerOf } from "@/lib/viewer";
-import { ALL_ONLY_BODY_ACTIONS } from "@/lib/access";
+import { ALL_ONLY_BODY_ACTIONS, can } from "@/lib/access";
 import { shareScopeOf } from "@/lib/share";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
@@ -125,7 +125,7 @@ async function postHandler(request: NextRequest) {
   const by = signed !== "legacy" && signed !== "dev" ? signed : clean(body.by, 60);
   // 🗑️ الحذف النهائي والدمج: لأصحاب الصلاحيات الكاملة بس - a permanent delete and a merge: full-access users only
   const viewer = viewerOf(request);
-  if (ALL_ONLY_BODY_ACTIONS["/api/customers/basket"].includes(action) && (shareScopeOf(request) || !viewer?.all)) {
+  if (ALL_ONLY_BODY_ACTIONS["/api/customers/basket"].includes(action) && (shareScopeOf(request) || !viewer || !can(viewer, "customer_delete"))) {
     return NextResponse.json({ error: "الحذف والدمج لأصحاب الصلاحيات الكاملة بس" }, { status: 403, headers: NO_STORE });
   }
 

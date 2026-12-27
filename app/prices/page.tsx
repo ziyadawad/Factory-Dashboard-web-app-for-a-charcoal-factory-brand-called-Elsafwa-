@@ -4,11 +4,12 @@
 // "Our products & prices": a public page (no login; an order from it is a Neon request only, never ERPNext)
 // opened by the QR on every receipt. Products with photos,
 // sizes and selling-price-list prices — no stock, costs, customers or secrets. Static, refreshed every 10 minutes
+import { loadPriceVersions } from "@/lib/control-store";
 import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { orderAreas } from "@/lib/order-areas";
-import { cardId, cardPrice, erpId, orderProducts, sackId, tierGroupOf, tierGroups } from "@/lib/order-catalog";
+import { cardId, cardPrice, erpId, orderProducts, sackId, sackPrices, tierGroupOf, tierGroups } from "@/lib/order-catalog";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import OrderCart, { CardPrice, OrderEntry, PriceLadder, QtyStepper } from "@/components/prices/OrderCart";
@@ -22,7 +23,6 @@ export const dynamic = "force-static";
 export const revalidate = 600;
 const cfg = dashboardConfig.publicPrices;
 const COMPANY = dashboardConfig.sales.repApp.companyName;
-const SACKS = dashboardConfig.prices.sacks;
 const PRODUCTS = dashboardConfig.prices.products;
 const BY_CODE = new Map(PRODUCTS.map((p) => [p.itemCode, p]));
 const SECTIONS = dashboardConfig.prices.sections;
@@ -69,7 +69,7 @@ async function load(): Promise<PublicProduct[] | null> {
 }
 
 export default async function PricesPage() {
-  const [products, areas] = await Promise.all([load(), orderAreas()]);
+  const [products, areas] = await Promise.all([load(), orderAreas(), loadPriceVersions()]);
   return (
     <main className="pr-root" dir="rtl">
       <OrderCart products={orderProducts(products ?? [])} groups={tierGroups()} areas={areas} contacts={CONTACTS}>
@@ -202,11 +202,11 @@ export default async function PricesPage() {
       {/* رسالة "بتتحدث" بس لو مفيش ولا منتج ظاهر - the "updating" note only when no product shows at all */}
       {PRODUCTS.length === 0 && !products?.length && <p className="pr-empty">الأسعار بتتحدث دلوقتي — جرب تاني بعد شوية{CONTACTS.length ? " أو كلمنا" : ""}</p>}
 
-      {SACKS.length > 0 && (
+      {sackPrices().length > 0 && (
         <div className="pr-block">
           <h2 className="pr-section">🛍️ شكاير</h2>
           <section className="pr-grid">
-            {SACKS.map((sack, i) => (
+            {sackPrices().map((sack, i) => (
               <article key={`${sack.name}-${sack.price}`} className="pr-card" style={{ animationDelay: `${(i + PRODUCTS.length + 1) * 70}ms` }}>
                 <div className="pr-photo pr-photo-art" style={{ background: `radial-gradient(circle at 50% 40%, ${sack.accent}44, ${sack.accent}08 70%)` }}>
                   <SackArt accent={sack.accent} id={`s${i}`} />

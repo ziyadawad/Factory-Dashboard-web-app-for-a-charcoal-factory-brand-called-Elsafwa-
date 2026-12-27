@@ -1,5 +1,6 @@
 "use client";
 
+import { useSection } from "@/lib/share-context";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { ArrowRight, ChevronDown, ChevronLeft, Download, ExternalLink, Loader2, Users, X } from "lucide-react";
@@ -1264,6 +1265,7 @@ function EmployeeView({
   salary: EmployeeSalary | undefined;
   salaryState: SalaryState;
 }) {
+  const salaries = useSection("main.salaries");
   const info = (label: string, value: string | null, ltr = false) => (
     <p className="flex items-center justify-between gap-4 border-b border-cardBorder/60 py-1.5">
       <span className="text-gray-400">{label}</span>
@@ -1321,7 +1323,7 @@ function EmployeeView({
         <div className="flex flex-col gap-4">
           <MonthCalendar person={person} openToday={openToday} />
           <div className="self-start flex items-center gap-3">
-            <button
+            {salaries && <button
               type="button"
               aria-pressed={showSalary}
               onClick={onToggleSalary}
@@ -1330,7 +1332,7 @@ function EmployeeView({
               }`}
             >
               💰 المرتب
-            </button>
+            </button>}
             <ReportMenu
               people={[person]}
               month={month}
@@ -1407,6 +1409,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
 
   // المرتبات: بتتجاب بس بعد الزرار، ومن غير SWR عشان تتمسح من الذاكرة لما اللوحة تتقفل
   // Salaries: fetched only after the button, without SWR so they are gone from memory when the panel closes
+  const salaries = useSection("main.salaries");
   const [showSalary, setShowSalary] = useState(false);
   const [salaryState, setSalaryState] = useState<SalaryState>({ data: null, error: false });
   const salaryLoaded = salaryState.data !== null;
@@ -1461,7 +1464,7 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                 <span className={`${pill} bg-statusGreen/15 text-statusGreen`}>حاضر {n(data.section.present)}</span>
                 <span className={`${pill} bg-statusRed/15 text-statusRed`}>غائب {n(data.section.absent)}</span>
                 <span className={`${pill} bg-gray-500/20 text-gray-300`}>إجازة {n(data.section.leave)}</span>
-                {!person && (
+                {!person && salaries && (
                   <button
                     type="button"
                     aria-pressed={showSalary}

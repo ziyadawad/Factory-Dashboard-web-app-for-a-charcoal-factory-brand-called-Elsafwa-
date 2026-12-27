@@ -4,8 +4,7 @@
 // The bell of new customers waiting for approval: newCustomers.users only; a tap opens the "🆕 العملاء الجدد" page
 import { useRouter } from "next/navigation";
 import { Bell } from "lucide-react";
-import { seesNewCustomers } from "@/lib/new-customers-types";
-import { useShareScope, useViewer } from "@/lib/share-context";
+import { useViewer, useCan } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
 
 export const NEW_CUSTOMERS_URL = "/customers?view=newcustomers";
@@ -15,9 +14,7 @@ const get = async (url: string) => {
   return (await res.json()) as { pending: number };
 };
 export function usePendingNewCustomers(): { allowed: boolean; pending: number } {
-  const viewer = useViewer();
-  const share = useShareScope();
-  const allowed = !share && seesNewCustomers(viewer);
+  const allowed = useCan("new_customers");
   const { data } = usePolling(allowed ? "/api/customers/new?count=1" : null, get, 60_000, allowed);
   return { allowed, pending: data?.pending ?? 0 };
 }
@@ -25,7 +22,8 @@ export function usePendingNewCustomers(): { allowed: boolean; pending: number } 
 export default function NewCustomerBell({ className = "", onOpen }: { className?: string; onOpen?: () => void }) {
   const { allowed, pending } = usePendingNewCustomers();
   const router = useRouter();
-  if (!allowed) return null;
+  const { settings } = useViewer();
+  if (!allowed || !settings.newCustomerBell) return null;
   const text = pending ? `🆕 ${pending} عميل جديد مستني التأكيد` : "🆕 العملاء الجدد — مفيش حد مستني";
   return (
     <button

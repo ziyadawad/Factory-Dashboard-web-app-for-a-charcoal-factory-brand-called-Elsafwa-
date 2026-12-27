@@ -3,7 +3,7 @@
 import RefreshButton from "./RefreshButton";
 import NewCustomerBell from "./NewCustomerBell";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode, RefObject } from "react";
-import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse } from "lucide-react";
+import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse, SlidersHorizontal, MessageCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
 import { useShareHref } from "@/lib/share-context";
@@ -119,6 +119,8 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   wallets: Wallet,
   charity: HandHeart,
   it: Network,
+  audit: SlidersHorizontal, // ⚙️ إدارة المصنع - the control page
+  whatsapp: MessageCircle,
   customers: Users, // صفحة العملاء (/customers) برّه التقليب - the customers page (outside the rotation)
 };
 

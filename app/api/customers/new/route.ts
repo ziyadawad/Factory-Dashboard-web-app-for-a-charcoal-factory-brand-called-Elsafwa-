@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { logOperation } from "@/lib/ops-log";
 import { decideNewCustomer, markOnCustomer, newCustomerRows, pendingNewCustomers } from "@/lib/new-customers";
-import { seesNewCustomers, STATUS_TEXT, type NewCustomerStatus } from "@/lib/new-customers-types";
+import { can } from "@/lib/access";
+import { STATUS_TEXT, type NewCustomerStatus } from "@/lib/new-customers-types";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { clientIp } from "@/lib/wa-send";
@@ -17,7 +18,7 @@ function gate(request: NextRequest): { error: NextResponse } | { admin: boolean 
   const auth = dashboardAuthError(request);
   if (auth) return { error: auth };
   const viewer = viewerOf(request);
-  return viewer && seesNewCustomers(viewer) ? { admin: viewer.admin } : { error: json({ error: "🔒 مش مسموح" }, 403) };
+  return viewer && can(viewer, "new_customers") ? { admin: viewer.admin } : { error: json({ error: "🔒 مش مسموح" }, 403) };
 }
 
 // ?count=1 = عدد المستنيين (الجرس)، غير كده = القايمة بأول فاتورة لكل عميل - the pending count (the bell), else the list with first invoices

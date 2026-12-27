@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { SHARE_SCOPES, shareUrl, type ShareScope, type ShareScopeId } from "./share-scopes";
 import type { ScopeView } from "./access";
+import { settingsWith, type ActionId, type ControlSettings, type SectionId } from "./perms";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 export type ShareView = ShareScope & { base: string };
@@ -45,8 +46,14 @@ export interface ViewerInfo {
   legacy: boolean;
   scope: ScopeView | null;
   profile: { photo: string; title: string; name: string } | null;
+  photo: string | null; // صورته جنب اسمه - the photo beside the name
+  control: boolean; // ⚙️ بيشوف صفحة «إدارة المصنع» - sees the control page
+  hide: SectionId[]; // أجزاء مستخبية عنه - sections hidden from this user
+  can: Partial<Record<ActionId, boolean>>; // العمليات المسموحة - the allowed actions
+  settings: ControlSettings;
+  repPhotos: Record<string, string>; // id المندوب ← صورة مرفوعة - rep id → an uploaded photo
 }
-const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null };
+const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {} };
 const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
 
 export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {
@@ -70,43 +77,33 @@ export function useAccess(): AccessView | null {
   const viewer = useContext(ViewerContext);
   return share ?? viewer.scope;
 }
-// 💰 عمليات الفلوس (تصفير، تغيير طريقة دفع، تعديل خصم / تصحيح فاتورة، تحويلات آجل): ALL بس، ومش من لينك مشاركة
-// Money actions (settlement, payment-method change, discount / invoice corrections, deferred transfers): ALL only, never a share link
-export function useCanMoney(): boolean {
+// العملية مسموحة للمستخدم الداخل؟ (config + اختيارات الأدمن، محسوبة على السيرفر). لينك المشاركة: لأ. السيرفر بيفحص تاني
+// Is the action allowed for the signed-in user? (config + the admin's choices, computed on the server). Never on a share link. The server checks again
+export function useCan(id: ActionId): boolean {
   const share = useContext(ShareScopeContext);
-  const viewer = useContext(ViewerContext);
-  return !share && viewer.all;
+  return !!useContext(ViewerContext).can[id] && !share;
 }
-
-// 💰 ziyad / hamada (users.treasurers): التوريد للخزنة الرئيسية وتأكيد المحافظ. السيرفر بيفحص تاني
-// ziyad / hamada (users.treasurers): deposits into the main treasury and confirming wallet receipts. The server checks again
-export function useIsTreasurer(): boolean {
+// نفس الحاجة، ولينك المشاركة زي ما كان (نطاقه هو اللي بيحكم) - the same, with share links as before (their scope decides)
+export function useAllowed(id: ActionId): boolean {
   const share = useContext(ShareScopeContext);
-  const viewer = useContext(ViewerContext);
-  const list = ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map((u) => u.toLowerCase());
-  return !share && !viewer.legacy && !!viewer.name && list.includes(viewer.name.toLowerCase());
+  const allowed = useContext(ViewerContext).can[id] ?? false;
+  return !!share || allowed;
 }
-
-// ⬆️ التوريد للخزنة الرئيسية: مستخدمين "ALL" (مش لينك). السيرفر بيفحص تاني
-// Deposits into the main treasury: "ALL" users (no link). The server checks again
-export function useCanDeposit(): boolean {
+// الجزء ده ظاهر؟ (على لينك المشاركة: زي ما هو) - is this section shown? (share links: as before)
+export function useSection(id: SectionId): boolean {
   const share = useContext(ShareScopeContext);
-  const viewer = useContext(ViewerContext);
-  return !share && !viewer.legacy && viewer.all;
+  return !useContext(ViewerContext).hide.includes(id) || !!share;
 }
-// 📅 تغيير تاريخ العملية: أي حد عنده صفحة مبيعات المناديب - changing a date: anyone with the reps' sales page
-export function useCanMoveDates(): boolean {
-  const share = useContext(ShareScopeContext);
-  const viewer = useContext(ViewerContext);
-  return !share && !viewer.legacy && (viewer.admin || viewer.all || !!viewer.scope?.pages.includes("sales"));
-}
-
-// 📥 تأكيد فلوس المحافظ من المناديب: أي حد عنده صفحة الخزن والمحافظ - confirming wallet receipts: anyone with the wallets page
-export function useCanConfirmWallets(): boolean {
-  const share = useContext(ShareScopeContext);
-  const viewer = useContext(ViewerContext);
-  return !share && !viewer.legacy && (viewer.all || !!viewer.scope?.pages.includes("wallets"));
-}
+// 💰 تعديل فاتورة / دفعة (خصم، مرتجع، طريقة دفع) - correcting an invoice / payment (discount, return, payment method)
+export const useCanMoney = () => useCan("invoice_edit");
+// 🧾 التسوية - moving a rep's تسوية
+export const useIsTreasurer = () => useCan("tasweya");
+// ⬆️ التوريد للخزنة الرئيسية - deposits into the main treasury
+export const useCanDeposit = () => useCan("deposit");
+// 📅 تغيير تاريخ العملية - changing an operation's date
+export const useCanMoveDates = () => useCan("date_move");
+// 📥 تأكيد فلوس المحافظ من المناديب - confirming wallet receipts
+export const useCanConfirmWallets = () => useCan("wallet_confirm");
 
 export const useShareScope = () => useContext(ShareScopeContext);
 

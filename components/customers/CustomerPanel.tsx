@@ -5,6 +5,7 @@
 // A customer's details panel: profile (call / WhatsApp / map), KPIs, last 12 months, products, debt aging, notes (ours),
 // invoices and payments (open in ERPNext). Details are fetched only when the panel opens
 
+import { useAllowed, useSection } from "@/lib/share-context";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -88,6 +89,7 @@ function MonthsChart({ months }: { months: CustomerDetails["months"] }) {
 }
 
 function Notes({ id, note, tags, enabled, onSaved }: { id: string; note: CustomerNote | null; tags: string[]; enabled: boolean; onSaved: (n: CustomerNote | null) => void }) {
+  const canEdit = useAllowed("customer_edit");
   const [text, setText] = useState(note?.text ?? "");
   const [chosen, setChosen] = useState<string[]>(note?.tags ?? []);
   const [custom, setCustom] = useState("");
@@ -111,6 +113,7 @@ function Notes({ id, note, tags, enabled, onSaved }: { id: string; note: Custome
       setState("error");
     }
   };
+  if (!canEdit) return <p className="text-gray-500">{note?.text || "🔒 مشاهدة بس"}</p>;
   if (!enabled) return <p className="text-gray-500">الملاحظات محتاجة Redis (Upstash) يتفعّل في Vercel.</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -177,6 +180,7 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
   onNoteSaved: (id: string, note: CustomerNote | null) => void;
   onClose: () => void;
 }) {
+  const showStatement = useSection("customers.statement");
   const { data, error } = useSWR<CustomerDetails>(`/api/customers/details?id=${encodeURIComponent(row.id)}`, fetcher, { revalidateOnFocus: false });
   const [statement, setStatement] = useState(false); // 📄 كشف حساب - the account statement
   const [editing, setEditing] = useState(startEditing && !!edit);
@@ -212,7 +216,7 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
           <span className={`text-[13px] font-bold border rounded-full px-2 ${rc.cls}`}>آخر شرا {rc.text}</span>
           {row.isNew && <span className="text-[13px] font-bold text-sky-300 border border-sky-400/40 bg-sky-400/10 rounded-full px-2">✨ جديد</span>}
           <div className="ms-auto flex items-center gap-2 max-[639px]:flex-wrap">
-            <StatementButton onClick={() => setStatement(true)} />
+            {showStatement && <StatementButton onClick={() => setStatement(true)} />}
             {edit && !editing && (
               <button type="button" onClick={() => setEditing(true)} className="px-3 py-1 rounded-xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white font-extrabold text-[14px]">
                 ✏️ تعديل البيانات

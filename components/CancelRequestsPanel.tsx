@@ -4,6 +4,7 @@
 // اتمسحت = بتتشال على طول، موجودة = معاينة وإلغاء بالترتيب). "✅ اتلغت" (السيرفر بيتأكد إنها اتلغت / اتمسحت) أو "❌ رفض"
 // Rep invoice cancel requests. "🗑️ الغيها من الداشبورد" = a delete that follows ERPNext (gone = removed at once, still
 // there = preview + cancel in order). "✅ اتلغت" (the server checks it is cancelled / deleted) or "❌ رفض"
+import { useAllowed } from "@/lib/share-context";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
@@ -58,6 +59,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
     }
   };
   const pending = r.status === "pending";
+  const allowed = useAllowed("invoice_cancel");
   return (
     <li className={`rounded-2xl border p-4 flex flex-col gap-3 ${pending ? "border-statusRed/40 bg-statusRed/[0.04]" : "border-cardBorder bg-background/40 opacity-70"}`}>
       <div className="flex items-center gap-3 flex-wrap">
@@ -99,7 +101,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         <span className="text-gray-400 font-semibold">السبب: </span>
         {r.reason || <span className="text-gray-500">مكتبش سبب</span>}
       </p>
-      {pending && (
+      {pending && allowed && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button type="button" disabled={busy !== null} onClick={() => setDel(true)} className="h-12 rounded-xl bg-statusRed text-white text-[16px] font-extrabold disabled:opacity-50" title="بيسأل ERPNext: لو اتلغت / اتمسحت بتتشال على طول، لو لسه موجودة بيلغيها (الدفعات الأول)">
             🗑️ الغيها من الداشبورد

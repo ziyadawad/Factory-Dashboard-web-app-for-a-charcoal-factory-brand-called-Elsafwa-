@@ -1,16 +1,17 @@
 "use client";
 
 // 📱 هيدر الموبايل / التابلت: صف واحد = اللوجو + اسم الصفحة (والتاريخ صغير تحته) + 🔄 + ملء الشاشة (لو المتصفح بيدعمه) + صورة
-// المستخدم (قايمة: الاسم، شارة Administrator، سجل العمليات لو مسموحله، خروج). أزرار الصفحة (طلبات التحميل، QR، اختيار
+// المستخدم (قايمة: الاسم، شارة Administrator، إدارة المصنع لو مسموحله، خروج). أزرار الصفحة (طلبات التحميل، QR، اختيار
 // الشهر…) في صف رفيع تحته بيتزحلق بالعرض. الديسكتوب مش بيستخدمه خالص
 // The phone / tablet header: one row = logo + page title (small date under it) + 🔄 + fullscreen (only where supported) +
-// the user's avatar (menu: name, Administrator badge, operations log if allowed, sign out). The page's buttons (van loads,
+// the user's avatar (menu: name, Administrator badge, control page if allowed, sign out). The page's buttons (van loads,
 // QR, month picker…) sit in a thin horizontally-scrolling row under it. The desktop never uses it
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut, Maximize2, Minimize2, ShieldCheck, UserRound } from "lucide-react";
+import { LogOut, Maximize2, Minimize2, SlidersHorizontal, UserRound } from "lucide-react";
 import RefreshButton from "./RefreshButton";
 import NewCustomerBell from "./NewCustomerBell";
+import MessageBell from "./control/MessageBell";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import { DATE_LOCALE } from "@/lib/format";
 
@@ -50,12 +51,13 @@ export default function MobileHeader({ title, isConnected, actions, onAudit, aud
         </div>
         <RefreshButton className="m-icon-btn" />
         <NewCustomerBell onOpen={onNewCustomers} className="grid h-11 w-11 place-items-center" />
+        <MessageBell className="grid h-11 w-11 place-items-center" />
         {canFull && (
-          <button type="button" onClick={toggleFull} className="m-icon-btn grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background" aria-label={isFull ? "خروج من ملء الشاشة" : "ملء الشاشة"}>
+          <button type="button" onClick={toggleFull} className="m-icon-btn grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background max-[479px]:hidden" aria-label={isFull ? "خروج من ملء الشاشة" : "ملء الشاشة"}>
             {isFull ? <Minimize2 className="h-5 w-5 text-gray-300" /> : <Maximize2 className="h-5 w-5 text-gray-300" />}
           </button>
         )}
-        <UserMenu onAudit={onAudit} auditActive={auditActive} />
+        <UserMenu onAudit={onAudit} auditActive={auditActive} full={canFull ? { on: isFull, toggle: toggleFull } : null} />
       </div>
       {actions && <div className="m-actions flex items-center gap-2 overflow-x-auto px-3 pb-2 [&>*]:shrink-0">{actions}</div>}
     </header>
@@ -63,7 +65,7 @@ export default function MobileHeader({ title, isConnected, actions, onAudit, aud
 }
 
 // 👤 صورة / حرف المستخدم ← قايمة صغيرة - the user's photo / initial → a small menu
-function UserMenu({ onAudit, auditActive }: { onAudit?: () => void; auditActive?: boolean }) {
+function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditActive?: boolean; full: { on: boolean; toggle: () => void } | null }) {
   const viewer = useViewer();
   const share = useShareScope();
   const router = useRouter();
@@ -88,13 +90,13 @@ function UserMenu({ onAudit, auditActive }: { onAudit?: () => void; auditActive?
       window.location.href = "/login";
     }
   };
-  const audit = viewer.admin ? () => (setOpen(false), onAudit ? onAudit() : router.push("/?page=audit")) : null;
+  const audit = viewer.control ? () => (setOpen(false), onAudit ? onAudit() : router.push("/?page=audit")) : null;
   return (
     <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-label={`المستخدم: ${viewer.name}`} aria-expanded={open} className={`grid h-11 w-11 place-items-center overflow-hidden rounded-full border ${profile ? "border-amber-400/70" : "border-cardBorder"} bg-cardBorder`}>
-        {profile && photoOk ? (
+        {viewer.photo && photoOk ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={profile.photo} alt="" onError={() => setPhotoOk(false)} className="h-full w-full object-cover" />
+          <img src={viewer.photo} alt="" onError={() => setPhotoOk(false)} className="h-full w-full object-cover" />
         ) : (
           <UserRound className="h-5 w-5 text-gray-300" />
         )}
@@ -110,7 +112,13 @@ function UserMenu({ onAudit, auditActive }: { onAudit?: () => void; auditActive?
           </div>
           {audit && (
             <button type="button" role="menuitem" onClick={audit} className={`flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-[16px] font-bold ${auditActive ? "bg-brandOrange/15 text-brandOrange" : "text-gray-200 hover:bg-cardBorder"}`}>
-              <ShieldCheck className="h-5 w-5" /> سجل العمليات
+              <SlidersHorizontal className="h-5 w-5" /> إدارة المصنع
+            </button>
+          )}
+          {/* الموبايل الضيق: ملء الشاشة هنا عشان اسم الصفحة ميتقصش - narrow phones: fullscreen lives here so the page title fits */}
+          {full && (
+            <button type="button" role="menuitem" onClick={() => (setOpen(false), full.toggle())} className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-[16px] font-bold text-gray-200 hover:bg-cardBorder min-[480px]:hidden">
+              {full.on ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />} {full.on ? "خروج من ملء الشاشة" : "ملء الشاشة"}
             </button>
           )}
           <button type="button" role="menuitem" onClick={logout} disabled={busy} className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-[16px] font-bold text-statusRed hover:bg-statusRed/10 disabled:opacity-50">

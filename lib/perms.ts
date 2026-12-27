@@ -1,0 +1,148 @@
+// ⚙️ كتالوج الصلاحيات اللي بتتظبط من صفحة «إدارة المصنع»: الأجزاء جوه كل صفحة + العمليات. من غير أي import من Node (الـ
+// middleware والسيرفر والمتصفح). كل حاجة متخزنة = فرق عن config بس: مفيش فرق = زي ما كان بالظبط
+// The permissions catalog edited on the "إدارة المصنع" page: the sections inside each page + the actions. No Node imports
+// (middleware, server and browser). Only the difference from config is stored: no difference = exactly as before
+import type { ScreenId } from "./access";
+
+// جزء جوه صفحة: إخفاؤه = الـ APIs دي بترد 403، أو الأرقام بتتشال من الرد (strip) - a section inside a page: hiding it
+// makes these APIs answer 403, or takes the numbers out of the response (strip)
+export type SectionId =
+  | "main.salaries" | "main.reports" | "main.reps"
+  | "treasury.activity"
+  | "sales.debt" | "sales.boxes" | "sales.collections" | "sales.transfers" | "sales.cancels" | "sales.addons" | "sales.vans" | "sales.orders" | "sales.report"
+  | "wallets.inbox"
+  | "customers.statement"
+  | "control.users" | "control.messages" | "control.prices" | "control.log" | "control.settings";
+export interface SectionDef {
+  id: SectionId;
+  screen: ScreenId | "control";
+  title: string;
+  apis: string[]; // المسار أو "…/*" - the path, or "…/*"
+}
+export const SECTIONS: SectionDef[] = [
+  { id: "main.salaries", screen: "main", title: "💰 المرتبات", apis: ["/api/salaries/*"] },
+  { id: "main.reports", screen: "main", title: "📑 تقارير الموظفين", apis: ["/api/hr-reports"] },
+  { id: "main.reps", screen: "main", title: "🚚 حضور المناديب", apis: ["/api/reps/attendance"] },
+  { id: "treasury.activity", screen: "treasury", title: "🕓 اللي بيحصل دلوقتي", apis: ["/api/activity"] },
+  { id: "sales.debt", screen: "sales", title: "📒 عمود المديونية", apis: ["/api/sales/debt-review"] },
+  { id: "sales.boxes", screen: "sales", title: "💼 خزن المناديب والتسوية", apis: ["/api/sales/treasuries/*"] },
+  { id: "sales.collections", screen: "sales", title: "💵 التحصيلات", apis: ["/api/sales/collections"] },
+  { id: "sales.transfers", screen: "sales", title: "💸 التحويلات الآجلة", apis: ["/api/sales/transfers/*"] },
+  { id: "sales.cancels", screen: "sales", title: "🗑️ طلبات الإلغاء", apis: ["/api/sales/cancel-requests"] },
+  { id: "sales.addons", screen: "sales", title: "✏️ التعديلات", apis: ["/api/sales/addons"] },
+  { id: "sales.vans", screen: "sales", title: "🚚 طلبات التحميل", apis: ["/api/sales/van-loads"] },
+  { id: "sales.orders", screen: "sales", title: "🛎️ طلبات العملاء", apis: ["/api/sales/order-requests"] },
+  { id: "sales.report", screen: "sales", title: "🧾 تقرير يوم المندوب", apis: ["/api/sales/day-report"] },
+  { id: "wallets.inbox", screen: "wallets", title: "📥 دخول من المناديب", apis: ["/api/wallets/receipts"] },
+  { id: "customers.statement", screen: "customers", title: "📄 كشف الحساب", apis: ["/api/customers/statement"] },
+  { id: "control.users", screen: "control", title: "👥 المستخدمين والصلاحيات", apis: [] },
+  { id: "control.messages", screen: "control", title: "💬 الرسائل والإشعارات", apis: [] },
+  { id: "control.prices", screen: "control", title: "💲 الأسعار", apis: ["/api/control/prices"] },
+  { id: "control.log", screen: "control", title: "🧾 سجل العمليات", apis: ["/api/audit", "/api/audit/neon"] },
+  { id: "control.settings", screen: "control", title: "🛠️ الإعدادات", apis: [] },
+];
+export const SECTION_IDS = SECTIONS.map((s) => s.id);
+
+// عملية: الكتابة على المسارات دي. body = قيم action في الـ body (لو نفس المسار فيه أكتر من عملية)
+// An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
+export type ActionId =
+  | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
+  | "orders" | "ready_reports" | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
+export interface ActionDef {
+  id: ActionId;
+  title: string;
+  apis: string[];
+  read?: true; // القراية كمان (التقارير الجاهزة / العملاء الجدد) - reads too
+  body?: string[];
+  notBody?: string[];
+  money: boolean;
+}
+export const ACTIONS: ActionDef[] = [
+  { id: "date_move", title: "📅 تغيير تاريخ عملية", apis: ["/api/audit/move"], money: true },
+  { id: "deposit", title: "⬆️ توريد للخزنة الرئيسية", apis: ["/api/sales/treasuries/settle"], money: true },
+  { id: "tasweya", title: "🧾 التسوية (توريد / رجوع)", apis: ["/api/sales/treasuries/tasweya"], money: true },
+  { id: "wallet_confirm", title: "📥 تأكيد فلوس المحافظ", apis: ["/api/wallets/receipts"], money: true },
+  { id: "invoice_edit", title: "✏️ تعديل فاتورة (خصم / مرتجع / دفع)", apis: ["/api/sales/invoice-edits", "/api/sales/invoice-payments", "/api/sales/invoice-amend", "/api/sales/pending-payments"], money: true },
+  { id: "invoice_cancel", title: "🗑️ إلغاء فاتورة / طلبات الإلغاء", apis: ["/api/sales/invoice-delete", "/api/sales/cancel-requests"], money: true },
+  { id: "collection_edit", title: "💵 تعديل التحصيلات", apis: ["/api/sales/collection-edits"], money: true },
+  { id: "transfers", title: "💸 تأكيد / رفض تحويل آجل", apis: ["/api/sales/transfers"], money: true },
+  { id: "van_loads", title: "🚚 موافقة / رفض تحميل", apis: ["/api/sales/van-loads"], money: false },
+  { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
+  { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
+  { id: "ready_reports", title: "📑 التقارير الجاهزة", apis: ["/api/ready-reports"], read: true, money: false },
+  { id: "customer_edit", title: "👥 تعديل بيانات العملاء", apis: ["/api/customers/basket", "/api/customers/notes", "/api/customers/link-sheet", "/api/customers/review-migrate"], notBody: ["erpDelete", "merge", "linked"], money: false },
+  { id: "customer_delete", title: "🗑️ مسح / دمج عميل", apis: ["/api/customers/basket"], body: ["erpDelete", "merge"], money: true },
+  { id: "customer_export", title: "📤 تصدير العملاء Excel", apis: ["/api/customers/export"], money: false },
+  { id: "new_customers", title: "🆕 العملاء الجدد (مشاهدة)", apis: ["/api/customers/new"], read: true, money: false },
+  { id: "kiln_status", title: "🔥 تغيير حالة فرن", apis: ["/api/kiln-status"], money: false },
+  { id: "wa_send", title: "💬 إرسال واتساب", apis: ["/api/wa/send/*"], money: false },
+];
+export const ACTION_IDS = ACTIONS.map((a) => a.id);
+
+// اللي متخزن لكل مستخدم: الفرق بس - what is stored per user: the difference only
+export interface UserControl {
+  off?: true; // متوقف: مش بيعرف يدخل - disabled: cannot sign in
+  screens?: Partial<Record<ScreenId | "control", boolean>>;
+  hide?: SectionId[];
+  actions?: Partial<Record<ActionId, boolean>>;
+  photo?: string; // نسخة الصورة (الصورة نفسها صف لوحده) - the photo's version (the photo itself is its own row)
+}
+
+export function pathIs(api: string, path: string): boolean {
+  if (!api.endsWith("/*")) return api === path;
+  const root = api.slice(0, -2);
+  return path === root || path.startsWith(`${root}/`);
+}
+const isWrite = (method: string) => !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+// العمليات اللي الطلب ده بيعملها. action = undefined: الـ body لسه مش معروف (الـ middleware) → اللي بتتعرف من الـ body بتتساب للسيرفر
+// The actions a request performs. action undefined = the body isn't known yet (the middleware): body-level ones are left to the server
+export function actionsOf(path: string, method: string, action?: string): ActionDef[] {
+  return ACTIONS.filter((a) => {
+    if (!a.apis.some((api) => pathIs(api, path)) || !(a.read || isWrite(method))) return false;
+    if (a.body) return action !== undefined && a.body.includes(action);
+    if (a.notBody && path === "/api/customers/basket") return action !== undefined && !a.notBody.includes(action);
+    return true;
+  });
+}
+export const sectionsOf = (path: string): SectionDef[] => SECTIONS.filter((s) => s.apis.some((api) => pathIs(api, path)));
+
+// ===== الإعدادات (config = الافتراضي، والمتخزن = الفرق) - settings (config = the default, only differences are stored) =====
+export interface ControlSettings {
+  readyReports: boolean; // 📑 صفحة التقارير الجاهزة - the ready-reports feature
+  readyReportsAuto: boolean; // ⏰ التحضير الأوتوماتيك كل يوم - the nightly automatic run
+  newCustomerBell: boolean; // 🔔 جرس العملاء الجدد في الهيدر - the header bell of new customers
+  refreshSeconds: number; // تحديث أرقام الداشبورد - the dashboard's refresh
+  bellSeconds: number; // تحديث جرس الرسايل - the message bell's refresh
+  popup: boolean; // الرسالة الجديدة تفتح شباك - a new message opens a popup
+  repMessages: boolean; // 📱 الرسايل في تطبيق المناديب - messages in the reps' app
+}
+export type SettingDef =
+  | { key: keyof ControlSettings; group: string; title: string; hint: string; kind: "toggle" }
+  | { key: keyof ControlSettings; group: string; title: string; hint: string; kind: "number"; min: number; max: number; unit: string };
+// إعداد جديد = سطر هنا + قيمته الافتراضية تحت - a new setting = one row here + its default below
+export const SETTINGS: SettingDef[] = [
+  { key: "readyReports", group: "📑 التقارير الجاهزة", title: "تشغيل التقارير الجاهزة", hint: "مقفولة = بتختفي من صفحة الواتساب عند الكل", kind: "toggle" },
+  { key: "readyReportsAuto", group: "📑 التقارير الجاهزة", title: "التحضير الأوتوماتيك كل ليلة", hint: "مقفول = بتتعمل بالضغط بس", kind: "toggle" },
+  { key: "newCustomerBell", group: "🔔 الإشعارات", title: "جرس العملاء الجدد في الهيدر", hint: "الصفحة نفسها بتفضل شغالة من العملاء", kind: "toggle" },
+  { key: "popup", group: "🔔 الإشعارات", title: "الرسالة الجديدة تفتح شباك", hint: "مقفول = الجرس بالرقم الأحمر بس", kind: "toggle" },
+  { key: "repMessages", group: "🔔 الإشعارات", title: "الرسايل في تطبيق المناديب", hint: "مقفول = المناديب مش بيشوفوا الجرس", kind: "toggle" },
+  { key: "bellSeconds", group: "🔔 الإشعارات", title: "الجرس يتحدث كل", hint: "كل ما قل الرقم الرسالة تظهر أسرع", kind: "number", min: 15, max: 600, unit: "ثانية" },
+  { key: "refreshSeconds", group: "🔄 التحديث", title: "أرقام الداشبورد تتحدث كل", hint: "بيشتغل بعد ما الصفحة تتفتح من جديد", kind: "number", min: 30, max: 1800, unit: "ثانية" },
+];
+export function settingsWith(stored: Partial<ControlSettings> | null | undefined, refreshSeconds: number): ControlSettings {
+  const base: ControlSettings = { readyReports: true, readyReportsAuto: true, newCustomerBell: true, refreshSeconds, bellSeconds: 30, popup: true, repMessages: true };
+  return { ...base, ...(stored ?? {}) };
+}
+
+// 🚫 شيل أرقام المديونية من الرد (المفاتيح دي في أي عمق): رقم → 0، قايمة → []، غير كده → null
+// Take the debt figures out of a response (these keys at any depth): number → 0, list → [], anything else → null
+export function stripKeys<T>(value: T, keys: Set<string>): T {
+  if (Array.isArray(value)) return value.map((v) => stripKeys(v, keys)) as unknown as T;
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, keys.has(k) ? (typeof v === "number" ? 0 : Array.isArray(v) ? [] : null) : stripKeys(v, keys)])
+  ) as T;
+}
+// مبيعات المناديب من غير أي رقم مديونية (الإجمالي null = بيختفي) - the reps' sales with no debt figure (a null total hides)
+const DEBT_KEYS = new Set(["debt"]);
+export const withoutDebt = <T extends object>(data: T): T => ({ ...stripKeys(data, DEBT_KEYS), ...("totalDebt" in data ? { totalDebt: null } : {}) });

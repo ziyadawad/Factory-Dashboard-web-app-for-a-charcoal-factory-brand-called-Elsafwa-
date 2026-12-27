@@ -15,7 +15,7 @@ import { ExternalLink, X } from "lucide-react";
 import { DateButton } from "./DatePick";
 import { formatTime12, toEnglishDigits } from "@/lib/format";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
-import { useCanMoney, useCanMoveDates, useShareScope, useViewer } from "@/lib/share-context";
+import { useCanMoveDates, useShareScope, useViewer, useCan } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 import { downloadPdf, downloadPng } from "./DayReport";
 import DateMoveDialog, { DateMoveButton, type MoveItem } from "./DateMoveDialog";
@@ -126,7 +126,7 @@ function groupByDay(rows: RepCollectionRow[]): [string, RepCollectionRow[]][] {
 }
 
 export default function CollectionsPanel({ repId, repName, onClose }: { repId: string; repName?: string; onClose: () => void }) {
-  const canMoney = useCanMoney();
+  const canMoney = useCan("collection_edit");
   const viewer = useViewer();
   const share = useShareScope();
   const isAdmin = viewer.admin && !share;

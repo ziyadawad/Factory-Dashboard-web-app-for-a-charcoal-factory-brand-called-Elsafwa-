@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
 import {
   LEGACY_SHARE_COOKIE,
   LEGACY_SHARE_PATH,
@@ -10,8 +10,9 @@ import {
   shareApiAllowed,
   sharePageAllowed,
 } from "./lib/share-scopes";
-import { DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
-import { apiAllowed, firstScreenHref, ownAuthApi, pageAllowed, routeAllowed, treasuryAllowed, viewAllowed, viewerFromToken, type Viewer } from "./lib/access";
+import { CONTROL_HEADER, CONTROL_KEY_HEADER, controlKeyText, DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
+import type { UserControl } from "./lib/perms";
+import { apiAllowed, firstScreenHref, ownAuthApi, pageAllowed, routeAllowed, sectionOn, seesAll, treasuryAllowed, viewAllowed, viewerFromToken, withControl, type Viewer } from "./lib/access";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -51,10 +52,53 @@ function jsonError(status: number, error: string): NextResponse {
 function cleanHeaders(request: NextRequest): Headers {
   const headers = new Headers(request.headers);
   headers.delete(SHARE_HEADER);
+  headers.delete(CONTROL_HEADER);
   return headers;
 }
-function pass(request: NextRequest): NextResponse {
-  const response = NextResponse.next({ request: { headers: cleanHeaders(request) } });
+// ⚙️ + الفرق بتاع المستخدم للسيرفر (بيتحط هنا بس) - + the user's differences for the server (set here only)
+function headersFor(request: NextRequest, viewer?: Viewer | null): Headers {
+  const headers = cleanHeaders(request);
+  if (viewer?.control) headers.set(CONTROL_HEADER, encodeURIComponent(JSON.stringify(viewer.control)));
+  return headers;
+}
+
+// ===== ⚙️ صلاحيات صفحة «إدارة المصنع»: من Node (الكاش المشترك)، ونسخة في الذاكرة 10 ثواني =====
+// The control page's permissions: from Node (the shared cache), kept in memory for 10 s. A copy up to 20 s old is used
+// while a new one loads. No answer at all = config's permissions (the server checks every write again)
+type Users = Record<string, UserControl>;
+let control: { at: number; users: Users } | null = null;
+let controlLoading: Promise<Users | null> | null = null;
+function loadControl(request: NextRequest): Promise<Users | null> {
+  controlLoading ??= (async () => {
+    const ts = String(Date.now());
+    const mac = await signSessionEdge(controlKeyText(ts));
+    if (!mac) return null;
+    const res = await fetch(new URL("/api/control/snapshot", request.nextUrl.origin), { headers: { [CONTROL_KEY_HEADER]: `${ts}.${mac}` }, cache: "no-store", signal: AbortSignal.timeout(3000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const users = ((await res.json()) as { users: Users }).users;
+    control = { at: Date.now(), users };
+    return users;
+  })()
+    .catch((e) => {
+      console.error("[control] middleware snapshot failed:", e instanceof Error ? e.message : e);
+      return control?.users ?? null;
+    })
+    .finally(() => (controlLoading = null));
+  return controlLoading;
+}
+async function controlUsers(request: NextRequest, event: NextFetchEvent): Promise<Users> {
+  const age = control ? Date.now() - control.at : Infinity;
+  if (control && age < 10_000) return control.users;
+  const load = loadControl(request);
+  if (control && age < 20_000) {
+    event.waitUntil(load);
+    return control.users;
+  }
+  return (await load) ?? {};
+}
+
+function pass(request: NextRequest, viewer?: Viewer | null): NextResponse {
+  const response = NextResponse.next({ request: { headers: headersFor(request, viewer) } });
   // كوكي اللينكات القديمة ملوش لازمة: بيتمسح - the old links' cookie is useless: deleted
   if (request.cookies.has(LEGACY_SHARE_COOKIE)) response.cookies.delete(LEGACY_SHARE_COOKIE);
   return response;
@@ -120,16 +164,25 @@ function shareRequest(request: NextRequest): NextResponse {
 // اتغير في Vercel = التوقيع مبقاش صح = خرج. null = مش داخل
 // The user from the signed cookie (never the password itself), with Web Crypto because the middleware runs on the
 // Edge. A user's password changed in Vercel = the signature no longer matches = signed out. null = not signed in
-const viewerOf = (request: NextRequest): Promise<Viewer | null> => viewerFromToken(request.cookies.get(DASHBOARD_COOKIE)?.value, signSessionEdge);
+async function viewerOf(request: NextRequest, event: NextFetchEvent): Promise<Viewer | null> {
+  const viewer = await viewerFromToken(request.cookies.get(DASHBOARD_COOKIE)?.value, signSessionEdge);
+  if (!viewer || viewer.admin || viewer.legacy) return viewer;
+  return withControl(viewer, (await controlUsers(request, event))[viewer.name]);
+}
 
 // الـ APIs اللي الأوبريتر (شاشته بكوكي لوحده) بيقراها كمان: الـ route بيفحص الكوكي ده - APIs the operator screen reads too (the route checks its cookie)
 const OPERATOR_READ_APIS = new Set(["/api/kiln-status", "/api/scale/live"]);
 
-async function apiRequest(request: NextRequest, pathname: string): Promise<NextResponse> {
+async function apiRequest(request: NextRequest, event: NextFetchEvent, pathname: string): Promise<NextResponse> {
   const path = pathname.replace(/\/+$/, "") || "/";
   // ليها دخول لوحدها (تطبيق المناديب، الأوبريتر، الموقع، الأجهزة، الدخول نفسه) - their own auth (rep app, operator, website, devices, the login itself)
-  if (ownAuthApi(path, request.method)) return pass(request);
-  const viewer = await viewerOf(request);
+  if (ownAuthApi(path, request.method)) {
+    // 🚫 مندوب متوقف: كل تطبيقه (ما عدا الدخول نفسه، بيتفحص هناك) - a disabled rep: the whole app (the login itself checks on its own)
+    const rep = path.startsWith("/api/rep/") && path !== "/api/rep/login" && path !== "/api/rep/version" ? request.cookies.get("rep-session")?.value.split(".")[0] : null;
+    if (rep && (await controlUsers(request, event))[`rep:${rep}`]?.off) return jsonError(401, "الحساب ده متوقف — كلم الإدارة");
+    return pass(request);
+  }
+  const viewer = await viewerOf(request, event);
   if (!viewer) {
     if (OPERATOR_READ_APIS.has(path) && request.cookies.has("operator-session")) return pass(request);
     // من غير أي دخول متظبط (تجربة محلية) viewerFromToken بيرجع مستخدم تجربة؛ هنا = الدخول متظبط ومفيش كوكي سليم
@@ -138,30 +191,35 @@ async function apiRequest(request: NextRequest, pathname: string): Promise<NextR
   }
   if (!apiAllowed(viewer, path, request.method, request.nextUrl.searchParams)) return jsonError(403, "مالكش صلاحية على الصفحة دي");
   // /api/dashboard لمستخدم مش ALL: مسار كاش لوحده بشاشاته (الـ route بيصفّي بالمستخدم) - its own cache key (the route filters by the user)
-  if (path === "/api/dashboard" && !viewer.all) {
+  if (path === "/api/dashboard" && !seesAll(viewer)) {
     const url = request.nextUrl.clone();
     url.searchParams.delete("share");
     url.searchParams.set("view", [...viewer.screens].sort().join("."));
-    const response = NextResponse.rewrite(url, { request: { headers: cleanHeaders(request) } });
-    return response;
+    return NextResponse.rewrite(url, { request: { headers: headersFor(request, viewer) } });
   }
-  return pass(request);
+  // 📒 المديونية مستخبية عنه: مسار كاش لوحده، والـ route بيشيل أرقامها - the debt is hidden: its own cache key; the route drops the figures
+  if (["/api/dashboard", "/api/sales/reps", "/api/sales/rep"].includes(path) && !sectionOn(viewer, "sales.debt")) {
+    const url = request.nextUrl.clone();
+    url.searchParams.set("nodebt", "1");
+    return NextResponse.rewrite(url, { request: { headers: headersFor(request, viewer) } });
+  }
+  return pass(request, viewer);
 }
 
-export async function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest, event: NextFetchEvent) {
   const { pathname } = request.nextUrl;
   if (pathname.startsWith(SHARE_PATH)) return shareRequest(request);
   // اللينكات القديمة (/v/…) خلاص: "اللينك ده مش شغال" - the old links (/v/…) are gone: "اللينك ده مش شغال"
   if (pathname === LEGACY_SHARE_PATH.slice(0, -1) || pathname.startsWith(LEGACY_SHARE_PATH)) return invalidLink(request);
 
-  if (pathname.startsWith("/api/")) return apiRequest(request, pathname);
+  if (pathname.startsWith("/api/")) return apiRequest(request, event, pathname);
   // ملفات public الثابتة (اللوجو، الأيقونات، الأصوات): صفحات لينكات المشاركة وصفحة الدخول محتاجينها من غير دخول
   // Static public files (logo, icons, sounds): share-link pages and the login page need them without a login
   if (pathname === "/share-invalid" || /\.[a-z0-9]+$/i.test(pathname)) return pass(request);
   // اللي كان برّه الـ matcher القديم بيفضل زي ما هو - whatever the old matcher skipped stays as it was
   if (!PROTECTED_PAGE.test(pathname)) return pass(request);
 
-  const viewer = await viewerOf(request);
+  const viewer = await viewerOf(request, event);
   // مش داخل: صفحة الدخول (على الـ host اللي المتصفح فتحه، مش الداخلي) - not signed in: the login page (on the host the browser used)
   if (!viewer) return redirectTo(request, "/login");
 
@@ -176,10 +234,10 @@ export async function middleware(request: NextRequest) {
     if (view && !viewAllowed(viewer, view)) return home();
     if (open === "treasury" && !treasuryAllowed(viewer)) return home();
     if (open === "month-summary" && !viewAllowed(viewer, "month-summary")) return home();
-    return pass(request);
+    return pass(request, viewer);
   }
   if (!routeAllowed(viewer, pathname)) return home();
-  return pass(request);
+  return pass(request, viewer);
 }
 
 export const config = {

@@ -21,7 +21,7 @@ import CustomerStatement, { StatementButton } from "./CustomerStatement";
 import { RestoreButton } from "./CollectionDialogs";
 import { PickBox, PickedBar, togglePick, type Picked } from "./CollectionPick";
 import DateMoveDialog, { type MoveItem } from "./DateMoveDialog";
-import { useCanMoveDates } from "@/lib/share-context";
+import { useCanMoveDates, useSection } from "@/lib/share-context";
 import { DayReportModal } from "./DayReport";
 
 // ⏳ التحويل الآجل اللي لسه موصلش لكل فاتورة (نفس طلب صفحة المناديب، من الكاش) - the pending later transfer per invoice
@@ -360,6 +360,9 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
   const months = current.data?.months ?? data?.months ?? year?.months ?? [];
   const shownMonth = view === "" ? currentMonth : yearView ? "" : view;
   const [openDay, setOpenDay] = useState<string | null>(restore?.openDay ?? null);
+  const showDebt = useSection("sales.debt");
+  const showReport = useSection("sales.report");
+  const showStatement = useSection("customers.statement");
   const [tab, setTab] = useState<"days" | "debt">(restore?.tab ?? initialTab ?? "days");
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   // 🖨️ تقرير اليوم المفتوح (YYYY-MM-DD) - the open daily report
@@ -665,7 +668,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                     <X size={16} />
                   </button>
                 </span>
-                {statementOf && <StatementButton onClick={() => setStatement(statementOf)} />}
+                {statementOf && showStatement && <StatementButton onClick={() => setStatement(statementOf)} />}
                 <p className="text-lg text-gray-400">
                   الإجمالي <Num value={filtered?.total.packets ?? 0} className="text-[28px] font-extrabold text-white" /> باكت
                 </p>
@@ -711,7 +714,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
               ["days", yearView ? `ملخص السنة ${view.slice(5)}` : "المبيعات اليومية"],
               ["debt", "المديونية"],
             ] as const
-          ).map(([key, label]) => (
+          ).filter(([key]) => key !== "debt" || showDebt).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -729,7 +732,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
             </button>
           ))}
           {/* 🖨️ تقرير أي يوم (حتى يوم مفيهوش بيع: تحصيلات / تحميل بس) - a report of any day (even one with no sales) */}
-          {!yearView && (
+          {!yearView && showReport && (
             <button
               type="button"
               onClick={() => {

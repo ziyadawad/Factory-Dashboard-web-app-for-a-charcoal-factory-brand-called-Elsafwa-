@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withErpTimeout } from "@/lib/erp";
+import { controlSettings } from "@/lib/control-store";
 import { nightlyRun } from "@/lib/ready-reports-store";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,9 @@ export const maxDuration = 60;
 export async function GET(request: NextRequest) {
   const secret = (process.env.CRON_SECRET ?? "").trim();
   if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  // 🛠️ مقفول من إعدادات «إدارة المصنع» - turned off in the control page's settings
+  const settings = await controlSettings();
+  if (!settings.readyReports || !settings.readyReportsAuto) return NextResponse.json({ ok: true, off: true }, { headers: { "Cache-Control": "no-store" } });
   const done = await withErpTimeout(25_000, nightlyRun).catch(() => null);
   if (!done) return NextResponse.json({ ok: false }, { status: 503 });
   return NextResponse.json({ ok: !done.failed.length, made: done.made.length, skipped: done.skipped.length, failed: done.failed.length }, { status: done.failed.length ? 502 : 200, headers: { "Cache-Control": "no-store" } });

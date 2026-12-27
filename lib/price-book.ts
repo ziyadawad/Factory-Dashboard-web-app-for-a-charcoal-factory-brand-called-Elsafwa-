@@ -9,8 +9,23 @@ import { priceCart, type TierGroup } from "./price-tiers";
 import { codeOfKey } from "./rep-item-key";
 
 const { versions, queuedInvoiceHours } = dashboardConfig.prices;
-export type PriceVersion = (typeof versions)[number];
-const ORDERED = [...versions].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+// sacks = أسعار الشكاير على /prices (اختياري: مش موجود = config) - the sacks' prices on /prices (optional: missing = config)
+export type PriceVersion = (typeof versions)[number] & { sacks?: Record<string, number> };
+const byDate = (list: PriceVersion[]) => [...list].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+let ORDERED: PriceVersion[] = byDate(versions);
+// 💲 النسخ اللي اتعملت من صفحة «إدارة المصنع» (Neon) فوق نسخ config: نفس اليوم = نسخة الصفحة تكسب. السيرفر بيحمّلها قبل أي حساب
+// (loadPriceVersions) والموبايل بياخدها مع الأصناف (RepOptions.priceVersions)
+// The versions made on the control page (Neon) on top of config's; on the same day the page's wins. The server loads them
+// before any math (loadPriceVersions); the phone gets them with the items (RepOptions.priceVersions)
+let extraKey = "[]";
+export function setExtraVersions(extra: PriceVersion[] | undefined): void {
+  const key = JSON.stringify(extra ?? []);
+  if (key === extraKey) return;
+  extraKey = key;
+  const days = new Set((extra ?? []).map((v) => v.effectiveFrom));
+  ORDERED = byDate([...versions.filter((v) => !days.has(v.effectiveFrom)), ...(extra ?? [])]);
+}
+export const allPriceVersions = (): PriceVersion[] => ORDERED;
 
 export const cairoDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date(ms));
 

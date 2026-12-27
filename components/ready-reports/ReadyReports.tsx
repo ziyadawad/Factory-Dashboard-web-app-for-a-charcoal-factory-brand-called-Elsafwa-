@@ -5,8 +5,7 @@
 // Ready reports: the card on the WhatsApp page (day + 5 reports + archive) and the preview it opens. Only readyReports.users
 // see it (the server checks again); overrides / hiding / saving are the admin's
 import { useEffect, useState } from "react";
-import { dashboardConfig } from "@/config/dashboard.config";
-import { useViewer } from "@/lib/share-context";
+import { useViewer, useCan } from "@/lib/share-context";
 import { useOnGoHome } from "@/lib/go-home";
 import { REPORTS, type ReadyListPayload, type ReportId } from "@/lib/ready-reports-types";
 import { cairoToday, DayPick, shortDate } from "../DatePick";
@@ -14,7 +13,7 @@ import ReadyViewer, { call } from "./ReadyViewer";
 
 export function useCanReadyReports(): boolean {
   const viewer = useViewer();
-  return !viewer.scope && (dashboardConfig.readyReports.users.includes(viewer.name.toLowerCase()) || (viewer.name === "dev" && viewer.admin));
+  return useCan("ready_reports") && viewer.settings.readyReports;
 }
 const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 

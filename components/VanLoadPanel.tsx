@@ -5,6 +5,7 @@
 // في ERPNext، مرة واحدة بس للطلب. عمره ما بيلغي / يعدّل Stock Entry: الغلط بيتصلح بتفريغ
 // Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
 // a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
+import { useAllowed } from "@/lib/share-context";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Minus, Plus, RefreshCw, X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
@@ -108,6 +109,7 @@ function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, strin
 }
 
 export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: string; onClose: () => void; onChanged: () => void }) {
+  const allowed = useAllowed("van_loads");
   const [source, setSource] = useState<string | null>(null);
   const url = `/api/sales/van-loads?rep=${encodeURIComponent(repId)}${source ? `&source=${encodeURIComponent(source)}` : ""}`;
   const sheet = usePolling<Sheet>(url, jsonFetcher, 60_000, true, { revalidateOnFocus: true, keepPreviousData: true });
@@ -266,7 +268,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                           رجوع
                         </button>
                       </div>
-                    ) : (
+                    ) : !allowed ? null : (
                       <div className="flex flex-wrap gap-2">
                         <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => approve(l)} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
                           {busy === `a${l.id}` ? "جاري التسجيل…" : "✅ اعتماد"}
@@ -286,7 +288,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           )}
 
           {/* ===== الفورم: تحميل / تفريغ مباشر أو تعديل طلب - the form: a direct load / unload, or editing a request ===== */}
-          {data && (
+          {data && allowed && (
             <section className="flex flex-col gap-3 rounded-2xl border border-cardBorder bg-background/40 p-4 max-[639px]:p-2.5">
               <div className="flex flex-wrap items-center gap-3">
                 {editing ? (
@@ -395,7 +397,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                 </p>
               )}
               <div className="flex items-center gap-3">
-                {saveButton("max-[1023px]:hidden px-6 py-2.5")}
+                {allowed && saveButton("max-[1023px]:hidden px-6 py-2.5")}
                 <p className="text-[13px] text-gray-500">بيعمل Stock Entry (Material Transfer) جديد ويعمله submit. الغلط بيتصلح بحركة عكسية، مش بالإلغاء.</p>
               </div>
             </section>
@@ -420,7 +422,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
               الإجمالي
               <b className={`block font-numbers text-[20px] ${over.length ? "text-statusRed" : "text-brandOrange"}`}>{n0(total)} باكت</b>
             </span>
-            {saveButton("min-w-0 flex-1 px-3 h-12 max-[639px]:text-[16px]")}
+            {allowed && saveButton("min-w-0 flex-1 px-3 h-12 max-[639px]:text-[16px]")}
           </div>
         )}
       </div>

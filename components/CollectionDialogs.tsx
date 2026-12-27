@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { toEnglishDigits } from "@/lib/format";
-import { useCanMoney } from "@/lib/share-context";
+import { useCan } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
 
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -206,7 +206,7 @@ type DelPreview = {
 };
 // ↩️ رجوع تحصيل دفعته ملغية من غير بديل (مستخدمين ALL): ضغطتين - restoring a cancelled collection (ALL users): two taps
 export function RestoreButton({ c, className = "" }: { c: RepCollectionRow; className?: string }) {
-  const can = useCanMoney();
+  const can = useCan("collection_edit");
   const [state, setState] = useState<"idle" | "sure" | "busy" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
   if (!can || !c.gone || !c.parts.some((p) => p.gone === "cancelled")) return null;

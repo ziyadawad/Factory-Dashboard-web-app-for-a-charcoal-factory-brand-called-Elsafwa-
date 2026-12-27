@@ -5,6 +5,7 @@ import { sessionSecret } from "@/lib/session-token";
 import { clearRepCookie, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
 import { repJson } from "@/lib/rep-http";
 import { logged } from "@/lib/ops-log";
+import { controlSnapshot } from "@/lib/control-store";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ async function postHandler(request: NextRequest) {
   // One message for an unknown rep, a rep without a PIN and a wrong PIN
   if (!rep || !/^\d{4}$/.test(pin) || !pinMatches(id, pin)) return repJson({ error: "الرقم غلط — جرب تاني" }, 401);
   await attempt.succeeded();
+  if ((await controlSnapshot()).users[`rep:${rep.id}`]?.off) return repJson({ error: "الحساب ده متوقف — كلم الإدارة" }, 403);
   const response = repJson({ ok: true });
   setRepCookie(response, rep);
   return response;

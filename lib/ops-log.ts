@@ -9,7 +9,7 @@ import { neon, NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { clientIp } from "./login-limit";
 import { shareScopeOf } from "./share";
-import { realPath, viewerOf } from "./viewer";
+import { realPath, viewerOf, writeRefused } from "./viewer";
 import { repFromCookie, REP_COOKIE } from "./rep-auth";
 import { OPERATOR_COOKIE, operatorSessionValid } from "./operator-auth";
 import { erpDocUrl } from "./erp";
@@ -367,7 +367,8 @@ export function logged<C>(handler: (request: NextRequest, context: C) => Promise
     const who = whoOf(request, path, body);
     try {
       const ctx: Actor = { user: who.actor, kind: who.actorKind };
-      response = await runAsActor(ctx, () => handler(request, context));
+      const refused = who.source === "dashboard" ? await writeRefused(request, path, typeof body?.action === "string" ? body.action : undefined) : null;
+      response = refused ?? (await runAsActor(ctx, () => handler(request, context)));
       // 🧯 Neon واقف والعملية اتعملت في ERPNext: الرد بيقول كده - Neon down and the operation was done in ERPNext: the reply says so
       if (ctx.neonQueued && (response.headers.get("content-type") ?? "").includes("json")) {
         const data = obj(await response.clone().json().catch(() => null));

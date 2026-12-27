@@ -4,8 +4,9 @@ import { NO_STORE } from "@/lib/api-auth";
 import { clientIp, LOCKED_MESSAGE, startAttempt } from "@/lib/login-limit";
 import { SECRET_MISSING, signSession } from "@/lib/session";
 import { DASHBOARD_COOKIE } from "@/lib/session-token";
-import { dashboardUsers, firstScreenHref, LEGACY_VIEWER, viewerScope, type Viewer, legacyPassword, legacyTokenText, makeUserToken, normalizeUser, viewerFor } from "@/lib/access";
+import { dashboardUsers, firstScreenHref, LEGACY_VIEWER, viewerScope, type Viewer, legacyPassword, legacyTokenText, makeUserToken, normalizeUser, viewerFor, withControl } from "@/lib/access";
 import { logOperation } from "@/lib/ops-log";
+import { controlSnapshot } from "@/lib/control-store";
 
 export const dynamic = "force-dynamic";
 
@@ -59,11 +60,14 @@ export async function POST(request: NextRequest) {
   const viewer = ok ? viewerFor(username) : null;
   if (!ok) return fail(401, "اسم المستخدم أو كلمة المرور غلط");
   if (!viewer) return fail(403, "الحساب ده مالوش صلاحيات — كلم الأدمن");
+  // 🚫 متوقف من صفحة «إدارة المصنع» - disabled on the control page
+  const allowed = withControl(viewer, (await controlSnapshot()).users[username]);
+  if (!allowed) return fail(403, "الحساب ده متوقف — كلم الأدمن");
   await attempt.succeeded();
   const exp = Date.now() + (remember ? REMEMBER_DAYS * 86_400_000 : SESSION_HOURS * 3_600_000);
   const token = (await makeUserToken(username, expected, exp, signSession))!;
   await logOperation({ actor: username, actorKind: "user", source: "dashboard", action: "login", status: "ok", summary: remember ? "دخول (افتكرني)" : "دخول", ip, path: "/api/auth/login" });
-  return withCookie(NextResponse.json({ success: true, user: username, home: loginHome(viewer) }, { headers: NO_STORE }), token, remember);
+  return withCookie(NextResponse.json({ success: true, user: username, home: loginHome(allowed) }, { headers: NO_STORE }), token, remember);
 }
 
 // بعد الدخول: صفحة البداية (بكروته بس)، ولو عنده شاشة واحدة على طول هي - after login: the launcher (its tiles only), or its only screen

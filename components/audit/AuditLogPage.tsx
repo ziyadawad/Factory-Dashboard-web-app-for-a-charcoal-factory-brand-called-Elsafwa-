@@ -9,6 +9,7 @@
 // the period's summary (a click filters), day separators with totals, and the daily report. All filters run in the page.
 // System events are hidden by default and repeats collapse into one expandable row. The ✏️ 📅 🗑️ buttons are unchanged, on our
 // own log's rows only
+import { useViewer } from "@/lib/share-context";
 import { DateMoveButton, type MoveTargetInput } from "@/components/DateMoveDialog";
 import { Fragment, useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
@@ -84,6 +85,7 @@ const LABEL_OF = Object.fromEntries([...TL_CATEGORIES, ["failed", "❌ فشل"]]
 const PAGE = 400; // سطور بتترسم في المرة - rows drawn at a time
 
 export default function AuditLogPage({ active }: { active: boolean }) {
+  const viewer = useViewer();
   const [range, setRange] = useState<Range>("today");
   const [custom, setCustom] = useState(() => ({ from: addDays(cairoToday(), -7), to: cairoToday() }));
   const [f, setF] = useState<TlFilter>(NO_FILTER);
@@ -180,7 +182,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
 
   // زراير السطر (تعديل / تاريخ / إلغاء) زي ما هي، لسطور السجل بتاعنا بس - the row's buttons (edit / date / cancel), unchanged, for our own log rows only
   const buttons = (row: OpRow | null) => {
-    if (!row) return null;
+    if (!row || !viewer.admin) return null; // المشاهدين: من غير زراير - the viewers: no buttons
     const useful = row.action !== "login" && row.action !== "logout" && row.action !== "login_fail";
     const href = useful ? editHref(row) : null;
     // الفاتورة من السطر أو من مستنداته (فواتير الأبلكيشن) - the invoice from the row or its docs (app invoices)

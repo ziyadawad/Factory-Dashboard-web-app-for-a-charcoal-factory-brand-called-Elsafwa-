@@ -8,6 +8,7 @@
 // download, voice notes play. Search by text / sender / day. New messages are polled every chatRefreshSeconds,
 // only while the page is visible
 
+import { useAllowed } from "@/lib/share-context";
 import WaImage from "./WaImage";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, Download, ExternalLink, FileText, Mic, Reply, Search, Users, X } from "lucide-react";
@@ -193,6 +194,7 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
 }
 
 export default function WhatsAppChat({ group, active, onClose }: { group: WaGroup; active: boolean; onClose: () => void }) {
+  const canSend = useAllowed("wa_send");
   const visible = usePageVisible();
   const color = groupColor(group);
   const [info, setInfo] = useState<WaGroup>(group);
@@ -475,7 +477,7 @@ export default function WhatsAppChat({ group, active, onClose }: { group: WaGrou
       </div>
 
       {/* الكتابة (مقفولة بالباسورد) - the composer (password-locked) */}
-      {!results && (
+      {!results && canSend && (
         <WaSendBox
           groupId={group.id}
           groupName={info.name}

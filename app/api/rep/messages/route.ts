@@ -1,0 +1,49 @@
+import { NextRequest } from "next/server";
+import { MessageError, messagesFor, readMessages, replyMessage } from "@/lib/control-messages";
+import { controlSettings, controlSnapshot, markSeen } from "@/lib/control-store";
+import { clientIp } from "@/lib/login-limit";
+import { logOperation } from "@/lib/ops-log";
+import { repAuth } from "@/lib/rep-auth";
+import { repJson } from "@/lib/rep-http";
+
+export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
+
+const failed = (e: unknown) => {
+  if (e instanceof MessageError) return repJson({ error: e.message }, e.status);
+  console.error("[rep] messages failed:", e instanceof Error ? e.message : e);
+  return repJson({ error: "الرسايل مش متاحة دلوقتي" }, 503);
+};
+
+// 💬 رسايل المندوب من الإدارة - the rep's messages from the management
+export async function GET(request: NextRequest) {
+  const { rep, error } = repAuth(request);
+  if (!rep) return error;
+  await markSeen(`rep:${rep.id}`);
+  try {
+    const [settings, snap] = await Promise.all([controlSettings(), controlSnapshot()]);
+    const photo = snap.users[`rep:${rep.id}`]?.photo ?? null;
+    const extra = { on: settings.repMessages, popup: settings.popup, everySeconds: settings.bellSeconds, photo };
+    return repJson(settings.repMessages ? { ...(await messagesFor(`rep:${rep.id}`)), ...extra } : { me: `rep:${rep.id}`, names: {}, messages: [], ...extra });
+  } catch (e) {
+    return failed(e);
+  }
+}
+// POST { action: "reply", thread, body } | { action: "read", ids[] }
+export async function POST(request: NextRequest) {
+  const { rep, error } = repAuth(request);
+  if (!rep) return error;
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  try {
+    if (body?.action === "read") {
+      await readMessages(`rep:${rep.id}`, body.ids);
+      return repJson({ ok: true });
+    }
+    if (body?.action !== "reply") return repJson({ error: "طلب غلط" }, 400);
+    await replyMessage(`rep:${rep.id}`, body.thread, null, body.body);
+    await logOperation({ actor: rep.name, actorKind: "rep", source: "rep", action: "message_reply", status: "ok", http: 200, method: "POST", path: "/api/rep/messages", ip: clientIp(request), summary: `للإدارة: ${String(body.body).trim().slice(0, 200)}` });
+    return repJson({ ok: true });
+  } catch (e) {
+    return failed(e);
+  }
+}

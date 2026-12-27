@@ -29,8 +29,8 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 // 🔢 عدد اللي لسه ما اتأكدش لكل محفظة - the pending count per wallet
-export function usePendingWallets(): Record<string, { count: number; amount: number }> | undefined {
-  const { data } = useSWR<{ pending: Record<string, { count: number; amount: number }> }>("/api/wallets/receipts?pending=1", getJson, { refreshInterval: 60_000 });
+export function usePendingWallets(on = true): Record<string, { count: number; amount: number }> | undefined {
+  const { data } = useSWR<{ pending: Record<string, { count: number; amount: number }> }>(on ? "/api/wallets/receipts?pending=1" : null, getJson, { refreshInterval: 60_000 });
   return data?.pending;
 }
 

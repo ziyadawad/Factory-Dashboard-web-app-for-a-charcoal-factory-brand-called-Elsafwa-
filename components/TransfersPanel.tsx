@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
-import { useCanMoney, useShareScope } from "@/lib/share-context";
+import { useShareScope, useCan } from "@/lib/share-context";
 import type { RepTransfer } from "@/lib/rep-transfers";
 
 export type TransferRow = Omit<RepTransfer, "payments"> & { erpUrl: string | null; payments: (RepTransfer["payments"][number] & { url: string | null })[] };
@@ -48,7 +48,7 @@ export function TransfersBadge({ count, onClick, size = 15, short }: { count: nu
 
 function Row({ t, onDone, onPhoto }: { t: TransferRow; onDone: () => void; onPhoto: (url: string) => void }) {
   // الحذف للدخول الرئيسي بس (لينكات المشاركة لأ، والسيرفر بيرفضها 403) - delete on the main login only (share links: hidden + 403)
-  const canMoney = useCanMoney();
+  const canMoney = useCan("transfers");
   // ✅ وصل / ❌ موصلش: صلاحيات كاملة (ولينك المبيعات زي ما كان) - approve / reject: full access (and the sales link, as before)
   const share = useShareScope();
   const canDecide = canMoney || share !== null;

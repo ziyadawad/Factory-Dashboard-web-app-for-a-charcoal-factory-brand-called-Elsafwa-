@@ -1,0 +1,76 @@
+"use client";
+
+// ⚙️ صفحة 9 «إدارة المصنع»: المستخدمين، الرسايل، الأسعار، سجل العمليات (زي ما هو)، الإعدادات. الأدمن بيعدّل والباقي مشاهدة
+// بس (والسيرفر بيرفض أي كتابة منهم)
+// Page 9, "Factory management": users, messages, prices, the operations log (as it was) and settings. The admin edits,
+// the others only view (and the server refuses their writes)
+import { useState } from "react";
+import type { ControlPayload } from "@/lib/control-types";
+import type { SectionId } from "@/lib/perms";
+import { useViewer } from "@/lib/share-context";
+import { usePolling } from "@/lib/usePolling";
+import AuditLogPage from "../audit/AuditLogPage";
+import { useMessages } from "./MessageBell";
+import MessagesTab from "./MessagesTab";
+import PricesTab from "./PricesTab";
+import SettingsTab from "./SettingsTab";
+import UsersTab from "./UsersTab";
+import { errorText, getJson } from "./ui";
+
+const TABS: { id: SectionId; icon: string; title: string; short: string }[] = [
+  { id: "control.users", icon: "👥", title: "المستخدمين والصلاحيات", short: "المستخدمين" },
+  { id: "control.messages", icon: "💬", title: "الرسائل والإشعارات", short: "الرسائل" },
+  { id: "control.prices", icon: "💲", title: "الأسعار", short: "الأسعار" },
+  { id: "control.log", icon: "🧾", title: "سجل العمليات", short: "السجل" },
+  { id: "control.settings", icon: "🛠️", title: "الإعدادات", short: "الإعدادات" },
+];
+
+export default function ControlPage({ active }: { active: boolean }) {
+  const viewer = useViewer();
+  const tabs = TABS.filter((t) => !viewer.hide.includes(t.id));
+  const [picked, setPicked] = useState<SectionId | null>(null);
+  const [to, setTo] = useState<string | null>(null);
+  const tab = tabs.find((t) => t.id === picked)?.id ?? tabs[0]?.id ?? null;
+  const { data, error, mutate } = usePolling<ControlPayload>("/api/control", getJson, 60_000, active && tab !== "control.log", { keepPreviousData: true, revalidateOnFocus: true });
+  const unread = useMessages().unread.length;
+  const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
+      <div className="flex shrink-0 items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-5 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => (setPicked(t.id), setTo(null))}
+            className={`relative flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-[17px] font-extrabold transition-colors max-[1023px]:min-h-[56px] max-[1023px]:flex-col max-[1023px]:gap-0 max-[1023px]:px-1 max-[1023px]:py-1 max-[1023px]:text-[12px] ${tab === t.id ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-card text-gray-300 hover:bg-cardBorder"}`}
+          >
+            <span className="text-[20px] leading-none">{t.icon}</span>
+            <span className="max-[1023px]:hidden">{t.title}</span>
+            <span className="min-[1024px]:hidden">{t.short}</span>
+            {t.id === "control.messages" && unread > 0 && <span className="absolute -top-1.5 end-1 grid h-5 min-w-5 place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] text-white">{unread}</span>}
+          </button>
+        ))}
+        {!viewer.admin && <span className="ms-auto rounded-full border border-cardBorder px-3 py-1 text-[14px] font-bold text-gray-300 max-[1023px]:col-span-full max-[1023px]:ms-0 max-[1023px]:text-center">👁️ مشاهدة فقط</span>}
+      </div>
+      <div className={tab === "control.log" ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto pe-1 max-[1023px]:overflow-visible max-[1023px]:pe-0"} role="tabpanel">
+        {tab === null ? (
+          <p className="py-10 text-center text-gray-400">مفيش تابات متاحة</p>
+        ) : needs && !data ? (
+          <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>
+        ) : tab === "control.users" ? (
+          <UsersTab data={data!} onChanged={() => mutate()} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
+        ) : tab === "control.messages" ? (
+          <MessagesTab admin={viewer.admin} users={data?.users ?? []} to={to} />
+        ) : tab === "control.prices" ? (
+          <PricesTab admin={viewer.admin} active={active} />
+        ) : tab === "control.log" ? (
+          <AuditLogPage active={active} />
+        ) : (
+          <SettingsTab data={data!} onChanged={() => mutate()} />
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,158 @@
+// 💲 تاب الأسعار: كل سعر بيع بمكانه الحقيقي — شرايح الكمية وأسعار الأصناف (نسخ price-book: المناديب والمصنع و/prices)، والشكاير
+// (/prices)، وباقي أصناف قايمة ERPNext. التغيير = نسخة جديدة بـ «يبدأ من» + صف Item Price جديد لكل صنف سعره الأساسي اتغير
+// The prices tab: every selling price from where it really lives — quantity tiers and item prices (price-book versions: reps,
+// factory and /prices), the sacks (/prices), and the rest of the ERPNext list. A change = a new dated version + a new Item
+// Price row for every item whose base price changed
+import { dashboardConfig } from "@/config/dashboard.config";
+import { loadPriceVersions, readControl, saveControl } from "./control-store";
+import type { PricePreview, PricesPayload, PriceTarget } from "./control-types";
+import { erpAddSellingPrice, erpPost, erpToday } from "./erp";
+import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
+import { tierRange, type Tier } from "./price-tiers";
+
+export class PriceError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+const cfg = dashboardConfig.prices;
+const NAMES = new Map(cfg.products.map((p) => [p.itemCode, p.name]));
+const nameOf = (code: string) => NAMES.get(code) ?? code;
+const addDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+type ErpPrice = { item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null; owner: string; creation: string };
+async function erpPrices(): Promise<{ rows: ErpPrice[]; units: Map<string, string> }> {
+  const get = async <T,>(body: Record<string, unknown>) => (await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body })).message ?? [];
+  const rows = await get<ErpPrice>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["selling", "=", 1]], fields: ["item_code", "price_list_rate", "uom", "valid_from", "owner", "creation"], order_by: "valid_from asc, creation asc" });
+  const codes = Array.from(new Set([...rows.map((r) => r.item_code), ...cfg.products.map((p) => p.itemCode)]));
+  const units = new Map((await get<{ name: string; stock_uom: string }>({ doctype: "Item", filters: [["name", "in", codes]], fields: ["name", "stock_uom"] })).map((i) => [i.name, i.stock_uom]));
+  // سعر بوحدة تانية (كيس جوه الباكت) مش سعر الصنف - a price in another unit is not the item's price
+  return { rows: rows.filter((r) => units.has(r.item_code) && (!r.uom || r.uom === units.get(r.item_code))), units };
+}
+const erpAt = (rows: ErpPrice[], code: string, day: string) => rows.filter((r) => r.item_code === code && (!r.valid_from || r.valid_from <= day)).pop() ?? null;
+
+// سعر الهدف في نسخة (null = مش فيها) - the target's price in a version (null = not in it)
+function tiersIn(v: PriceVersion, id: string): Tier[] | null {
+  const [kind, key] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
+  if (kind === "group") return v.tierGroups.find((g) => g.id === key)?.tiers ?? null;
+  if (kind === "item") return v.fixed[key] ? [{ from: 1, price: v.fixed[key] }] : null;
+  if (kind === "sack") {
+    const price = v.sacks?.[key] ?? cfg.sacks.find((s) => s.name === key)?.price;
+    return price ? [{ from: 1, price }] : null;
+  }
+  return null;
+}
+const same = (a: Tier[] | null, b: Tier[] | null) => JSON.stringify(a) === JSON.stringify(b);
+const priceText = (t: Tier[]) => (t.length === 1 ? fmt(t[0].price) : t.map((x, i) => `${tierRange(t, i)}: ${fmt(x.price)}`).join(" · "));
+
+function targetsOf(today: string, erp: Awaited<ReturnType<typeof erpPrices>>, mine: Set<string>): PriceTarget[] {
+  const versions = allPriceVersions();
+  const now = publicPriceVersion(today);
+  const build = (id: string, title: string, codes: string[]): PriceTarget | null => {
+    const tiers = tiersIn(now, id);
+    if (!tiers) return null;
+    const changes = versions.map((v) => ({ from: v.effectiveFrom, tiers: tiersIn(v, id) })).filter((v, i, all): v is { from: string; tiers: Tier[] } => !!v.tiers && (i === 0 || !same(v.tiers, all[i - 1].tiers)));
+    const started = changes.filter((c) => c.from <= now.effectiveFrom);
+    return {
+      id, kind: tiers.length > 1 ? "tiers" : "single", title, tiers, since: started.at(-1)?.from ?? null, next: changes.filter((c) => c.from > now.effectiveFrom),
+      items: codes.map((code) => ({ code, name: nameOf(code), erp: erpAt(erp.rows, code, today)?.price_list_rate ?? null, erpFrom: erpAt(erp.rows, code, today)?.valid_from ?? null })),
+      history: [
+        ...changes.map((c) => ({ from: c.from, prices: priceText(c.tiers), source: mine.has(c.from) ? "صفحة الإدارة" : "config" })),
+        ...erp.rows.filter((r) => codes.includes(r.item_code)).map((r) => ({ from: r.valid_from ?? r.creation.slice(0, 10), prices: `${nameOf(r.item_code)}: ${fmt(r.price_list_rate)}`, source: "ERPNext" })),
+      ].sort((a, b) => b.from.localeCompare(a.from)),
+    };
+  };
+  const covered = new Set([...now.tierGroups.flatMap((g) => g.itemCodes), ...Object.keys(now.fixed)]);
+  const rest = Array.from(new Set(erp.rows.map((r) => r.item_code))).filter((c) => !covered.has(c)).sort((a, b) => a.localeCompare(b, "ar"));
+  return [
+    ...now.tierGroups.map((g) => build(`group:${g.id}`, g.name, g.itemCodes)),
+    ...Object.keys(now.fixed).map((code) => build(`item:${code}`, nameOf(code), [code])),
+    ...cfg.sacks.map((s) => build(`sack:${s.name}`, s.name, [])),
+    ...rest.map((code): PriceTarget | null => {
+      const at = erpAt(erp.rows, code, today);
+      const all = erp.rows.filter((r) => r.item_code === code);
+      if (!at && !all.length) return null;
+      return {
+        id: `erp:${code}`, kind: "single", title: nameOf(code), items: [{ code, name: nameOf(code), erp: at?.price_list_rate ?? null, erpFrom: at?.valid_from ?? null }],
+        tiers: [{ from: 1, price: at?.price_list_rate ?? 0 }], since: at?.valid_from ?? null,
+        next: all.filter((r) => r.valid_from && r.valid_from > today).map((r) => ({ from: r.valid_from!, tiers: [{ from: 1, price: r.price_list_rate }] })),
+        history: all.map((r) => ({ from: r.valid_from ?? r.creation.slice(0, 10), prices: fmt(r.price_list_rate), source: "ERPNext" })).reverse(),
+      };
+    }),
+  ].filter((t): t is PriceTarget => !!t);
+}
+
+export async function pricesPayload(): Promise<PricesPayload> {
+  const [erp, mine] = await Promise.all([erpPrices(), loadPriceVersions()]);
+  const today = erpToday();
+  return { today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, targets: targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom))) };
+}
+
+type Plan = PricePreview & { inserts: { itemCode: string; uom: string; rate: number }[]; version: PriceVersion | null };
+export async function planPrice(targetId: unknown, from: unknown, prices: unknown): Promise<Plan> {
+  const today = erpToday();
+  const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && !Number.isNaN(Date.parse(from)) ? from : null;
+  if (!day) throw new PriceError("تاريخ «يبدأ من» غلط");
+  if (day < today) throw new PriceError("«يبدأ من» لازم يبقى النهارده أو بعده");
+  const [erp, mine] = await Promise.all([erpPrices(), loadPriceVersions()]);
+  const target = targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom))).find((t) => t.id === targetId);
+  if (!target) throw new PriceError("الصنف ده مش في القايمة", 404);
+  const isErp = target.id.startsWith("erp:");
+  const base = publicPriceVersion(day);
+  const old = isErp ? [{ from: 1, price: erpAt(erp.rows, target.items[0].code, day)?.price_list_rate ?? 0 }] : tiersIn(base, target.id)!;
+  const list = Array.isArray(prices) ? prices.map(Number) : [];
+  if (list.length !== old.length || list.some((p) => !(p > 0) || p > 100_000 || Math.round(p * 100) / 100 !== p)) throw new PriceError("اكتب سعر صح في كل الخانات");
+  if (list.some((p, i) => i > 0 && p > list[i - 1])) throw new PriceError("سعر الشريحة الأكبر لازم يبقى أقل من أو زي اللي قبلها");
+  const tiers = old.map((t, i) => ({ from: t.from, price: list[i] }));
+  const inserts: Plan["inserts"] = [];
+  const rows: PricePreview["erp"] = target.items.map(({ code }) => {
+    const current = erpAt(erp.rows, code, day);
+    const after = tiers[0].price;
+    // السعر الأساسي متغيرش: مفيش كتابة في ERPNext - the base price is unchanged: nothing to write in ERPNext
+    if (current?.price_list_rate === after || old[0].price === after) return { code, before: current?.price_list_rate ?? null, after: current?.price_list_rate ?? after, state: "same" };
+    if (current?.valid_from === day) return { code, before: current.price_list_rate, after, state: "conflict" };
+    inserts.push({ itemCode: code, uom: erp.units.get(code)!, rate: after });
+    return { code, before: current?.price_list_rate ?? null, after, state: "insert" };
+  });
+  const missing = rows.find((r) => r.state === "insert" && !erp.units.get(r.code));
+  let version: PriceVersion | null = null;
+  if (!isErp) {
+    const key = target.id.slice(target.id.indexOf(":") + 1);
+    version = {
+      ...base, effectiveFrom: day,
+      tierGroups: target.id.startsWith("group:") ? base.tierGroups.map((g) => (g.id === key ? { ...g, tiers } : g)) : base.tierGroups,
+      fixed: target.id.startsWith("item:") ? { ...base.fixed, [key]: tiers[0].price } : base.fixed,
+      ...(target.id.startsWith("sack:") ? { sacks: { ...(base.sacks ?? {}), [key]: tiers[0].price } } : base.sacks ? { sacks: base.sacks } : {}),
+    };
+  }
+  const warnings: string[] = [];
+  if (day === today && !target.id.startsWith("sack:")) warnings.push("هيشتغل فورًا: فاتورة اتطبعت من غير نت النهارده بالسعر القديم هتترفض لحد ما المندوب يراجعها");
+  if (target.next.some((n) => n.from > day)) warnings.push(`فيه سعر تاني متسجل يبدأ ${target.next.find((n) => n.from > day)!.from} وهيمشي من يومه`);
+  const conflict = rows.filter((r) => r.state === "conflict").map((r) => nameOf(r.code));
+  return {
+    title: target.title, from: day, warnings, inserts, version, erp: rows,
+    rows: tiers.map((t, i) => ({ label: tiers.length > 1 ? `${tierRange(tiers, i)} باكت` : "السعر", before: old[i].price, after: t.price })),
+    problem: same(old, tiers) ? "السعر زي ما هو — مفيش تغيير" : missing ? `${missing.code}: مش موجود في ERPNext` : conflict.length ? `فيه سعر متسجل في ERPNext بنفس تاريخ البداية (${conflict.join("، ")}) والداشبورد مش مسموحله يعدّله — اختار يوم تاني` : null,
+  };
+}
+
+// الترتيب: صفوف ERPNext واحد واحد، وبعدين النسخة. لو وقف في النص: الإعادة بتكمل من مكانها (اللي اتكتب بيتشاف «زي ما هو»)
+// Order: the ERPNext rows one by one, then the version. If it stops midway a retry continues (written rows are seen as "same")
+export async function applyPrice(plan: Plan, by: string): Promise<{ docs: string[] }> {
+  if (plan.problem) throw new PriceError(plan.problem, 409);
+  const docs: string[] = [];
+  for (const row of plan.inserts) {
+    try {
+      docs.push((await erpAddSellingPrice({ ...row, from: plan.from })).name);
+    } catch (e) {
+      const why = e instanceof Error ? e.message.slice(0, 200) : "";
+      throw new PriceError(`ERPNext رفض سعر ${nameOf(row.itemCode)}${docs.length ? ` (بعد ما ${docs.length} صنف اتسجلوا)` : ""} والسعر على التطبيقات متغيرش: ${why}`, 502);
+    }
+  }
+  if (plan.version) {
+    const versions = ((await readControl<PriceVersion[]>("prices")) ?? []).filter((v) => v.effectiveFrom !== plan.from);
+    await saveControl("prices", [...versions, plan.version].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)), by);
+  }
+  return { docs };
+}

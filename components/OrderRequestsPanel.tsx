@@ -6,6 +6,7 @@
 // Customer orders from the prices page: a tab per line + "other areas", each with its count of new ones and its rep.
 // An inbox only (Neon): nothing is created in ERPNext and nothing is deleted. Status: sent → confirmed → on the way (with a
 // rep) → delivered, or cancelled; the customer sees it on /prices. The sales share link changes status but can't cancel
+import { useAllowed } from "@/lib/share-context";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MapPin, Phone, RefreshCw, X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -55,7 +56,9 @@ function ago(iso: string, now: number): string {
 // المصدر المسجل ← كلام مفهوم - the stored source in words
 const byText = (by: string | null) => (by === "share:sales" ? "لينك المبيعات" : by ?? "");
 
-export default function OrderRequestsPanel({ summary, canCancel, onClose, onChanged }: { summary: OrderSummary | undefined; canCancel: boolean; onClose: () => void; onChanged: () => void }) {
+export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClose, onChanged }: { summary: OrderSummary | undefined; canCancel: boolean; onClose: () => void; onChanged: () => void }) {
+  const allowed = useAllowed("orders");
+  const canCancel = cancelOn && allowed;
   const counts = summary?.byLine ?? {};
   // بيفتح على أول خط عنده طلب جديد - opens on the first line with a new request
   const [tab, setTab] = useState(() => (TABS.find((t) => counts[t.line]) ?? TABS[0]).line);
@@ -298,12 +301,12 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                   </>
                 ) : (
                   <>
-                    {r.status === "new" && (
+                    {allowed && r.status === "new" && (
                       <button type="button" disabled={busy !== null} onClick={() => decide(r, "confirmed")} className={`${btn} border-sky-400/70 bg-sky-400/10 text-sky-300`}>
                         {busy === r.id ? "…" : "✅ اتأكد"}
                       </button>
                     )}
-                    {(r.status === "new" || r.status === "confirmed") && (
+                    {allowed && (r.status === "new" || r.status === "confirmed") && (
                       <button
                         type="button"
                         disabled={busy !== null}
@@ -318,7 +321,7 @@ export default function OrderRequestsPanel({ summary, canCancel, onClose, onChan
                         🚚 في الطريق
                       </button>
                     )}
-                    {(r.status === "new" || r.status === "confirmed" || r.status === "shipping") && (
+                    {allowed && (r.status === "new" || r.status === "confirmed" || r.status === "shipping") && (
                       <button type="button" disabled={busy !== null} onClick={() => decide(r, "delivered")} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
                         {busy === r.id ? "…" : "📦 اتسلّم"}
                       </button>

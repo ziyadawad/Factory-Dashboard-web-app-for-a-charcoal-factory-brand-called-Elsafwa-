@@ -1,3 +1,4 @@
+import { can } from "@/lib/access";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -21,7 +22,7 @@ async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const viewer = viewerOf(request);
-  if (!viewer || viewer.legacy || !viewer.all) return NextResponse.json({ error: "🔒 التوريد للخزنة الرئيسية لمستخدمين الخزنة بس" }, { status: 403, headers: NO_STORE });
+  if (!viewer || viewer.legacy || !can(viewer, "deposit")) return NextResponse.json({ error: "🔒 التوريد للخزنة الرئيسية لمستخدمين الخزنة بس" }, { status: 403, headers: NO_STORE });
   const by = actorName(request);
   try {
     const body = (await request.json().catch(() => ({}))) as { action?: unknown; rep?: unknown; amount?: unknown; key?: unknown; note?: unknown; days?: unknown };

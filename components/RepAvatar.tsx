@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useViewer } from "@/lib/share-context";
 
 // صورة المندوب الدايرية بحلقة بلونه: public/reps/<id>.jpg (id من sales.reps في الكونفج). لو الصورة مش موجودة = أول حروف اسمه
 // A rep's round photo with a ring in his color: public/reps/<id>.jpg (id from sales.reps in the config).
@@ -14,8 +15,12 @@ export function repInitials(name: string): string {
     .join("‌");
 }
 
-export default function RepAvatar({ id, name, color, size }: { id: string; name: string; color: string; size: number }) {
-  const [failed, setFailed] = useState(false);
+export default function RepAvatar({ id, name, color, size, photo }: { id: string; name: string; color: string; size: number; photo?: string | null }) {
+  // المرفوعة من «إدارة المصنع» الأول، وإلا public/reps - the one uploaded on the control page first, else public/reps
+  const uploaded = useViewer().repPhotos[id];
+  const src = photo ?? uploaded ?? `/reps/${id}.jpg`;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = failedSrc === src;
   const ring = Math.max(2, Math.round(size / 18));
   return (
     <span
@@ -28,7 +33,7 @@ export default function RepAvatar({ id, name, color, size }: { id: string; name:
         <span className="leading-none">{repInitials(name)}</span>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={`/reps/${id}.jpg`} alt="" className="w-full h-full object-cover" onError={() => setFailed(true)} draggable={false} />
+        <img src={src} alt="" className="w-full h-full object-cover" onError={() => setFailedSrc(src)} draggable={false} />
       )}
     </span>
   );

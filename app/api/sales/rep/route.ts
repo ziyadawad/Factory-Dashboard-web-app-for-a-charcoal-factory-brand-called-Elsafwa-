@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { repDetails, repYear, repYearDays } from "@/lib/sales";
+import { debtHidden } from "@/lib/viewer";
+import { withoutDebt } from "@/lib/perms";
+import { NO_STORE } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -25,6 +28,7 @@ export async function GET(request: NextRequest) {
         : await repYear(rep, Number(year))
       : await repDetails(rep, params.get("month"));
     if (!details) return NextResponse.json({ error: "unknown rep or year" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+    if (debtHidden(request)) return NextResponse.json(withoutDebt(details), { headers: NO_STORE });
     return NextResponse.json(details, {
       headers: cdnCache(),
     });

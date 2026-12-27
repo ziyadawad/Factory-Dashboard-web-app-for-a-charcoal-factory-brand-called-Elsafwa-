@@ -1,5 +1,6 @@
 "use client";
 
+import { useSection } from "@/lib/share-context";
 import { ArrowDownLeft, ArrowUpRight, Clock, Wallet } from "lucide-react";
 import { WalletCard, Wallets } from "@/lib/types";
 import { formatDayName, formatNumber, toEnglishDigits } from "@/lib/format";
@@ -244,7 +245,8 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
   const mobile = useViewportFit().mobile;
   const ref = fitted.ref;
   const sizes = mobile ? ({ ...normal, ...compact } as Sizes) : fitted.sizes;
-  const pending = usePendingWallets();
+  const showInbox = useSection("wallets.inbox");
+  const pending = usePendingWallets(showInbox);
   const [inbox, setInbox] = useState<{ wallet: string; label: string } | null>(null);
 
   if (!data) {
@@ -312,7 +314,7 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
             sizes={sizes}
             onOpen={card.linked && onOpenWallet ? () => onOpenWallet(card) : undefined}
             pending={pending?.[card.accountNumber]?.count}
-            onInbox={HOLDING[card.accountNumber] ? () => setInbox({ wallet: card.accountNumber, label: card.name }) : undefined}
+            onInbox={showInbox && HOLDING[card.accountNumber] ? () => setInbox({ wallet: card.accountNumber, label: card.name }) : undefined}
           />
         ))}
       </div>

@@ -57,7 +57,9 @@ import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 import { SHARE_SCOPES, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
 import { ShareScopeProvider, type AccessView, type ViewerInfo } from "@/lib/share-context";
-import AuditLogPage from "./audit/AuditLogPage";
+import ControlPage from "./control/ControlPage";
+import { OPEN_PAGE_EVENT } from "./control/MessageBell";
+import type { SectionId } from "@/lib/perms";
 import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
@@ -75,7 +77,6 @@ const fetcher = async (url: string) => {
   }
 };
 
-const REFRESH_MS = dashboardConfig.erp.refreshSeconds * 1000;
 // صفحات بتجيب بياناتها لوحدها: بتظهر على طول من غير ما تستنى /api/dashboard - pages with their own data: shown at once, without waiting for /api/dashboard
 const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit"]);
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
@@ -152,10 +153,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // A share link is identical to the dashboard inside its scope: kiln alerts with operations, van loads with sales
   // 👤 الشاشات المسموحة: لينك المشاركة، أو المستخدم لو مش ALL (null = كل حاجة) - allowed screens: the share link, or a non-ALL user
   const access: AccessView | null = share ? SHARE_SCOPES[share] : (viewer?.scope ?? null);
-  const admin = !share && !!viewer?.admin;
+  // ⚙️ «إدارة المصنع»: الأدمن + المشاهدين - the control page: the admin + its viewers
+  const admin = !share && !!viewer?.control;
+  const shown = (id: SectionId) => !!share || !viewer?.hide.includes(id);
+  const REFRESH_MS = (viewer?.settings.refreshSeconds ?? dashboardConfig.erp.refreshSeconds) * 1000;
   const kilnAlertsOn = !access || access.pages.includes("production");
-  const vanOn = !access || access.pages.includes("sales");
-  const ordersOn = !access || access.pages.includes("sales"); // 🛎️ طلبات العملاء - customer orders
+  const vanOn = (!access || access.pages.includes("sales")) && shown("sales.vans");
+  const ordersOn = (!access || access.pages.includes("sales")) && shown("sales.orders"); // 🛎️ طلبات العملاء - customer orders
   const customersOn = !access || access.routes.includes("/customers"); // 👥 العملاء - the customers page
   const waAllowed = !access || access.pages.includes("whatsapp");
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
@@ -608,6 +612,23 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [access, PAGES, homeIndex, goHome, openFromLauncher, closePanels]);
+  // 💬 لينك صفحة من رسالة: نفس فتح الكارت من غير تحميل - a page link in a message: opens like its tile, no reload
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      const tile = dashboardConfig.home.tiles.find((t) => t.id === id);
+      const i = PAGES.findIndex((p) => p.id === id);
+      if (!tile && i < 0) return;
+      e.preventDefault();
+      closePanels();
+      setMonthView(false);
+      setDebtorsView(false);
+      if (tile) openFromLauncher(tile);
+      else navigate(i, 1);
+    };
+    window.addEventListener(OPEN_PAGE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PAGE_EVENT, onOpen);
+  }, [PAGES, closePanels, openFromLauncher, navigate]);
   const mobileActive = monthView ? "month" : debtorsView ? "debtors" : treasuryOpen ? "treasury" : pageId ?? null;
   useMobileBack(fit.mobile);
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
@@ -946,7 +967,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={() => setHrReportsOpen(true)} />
+                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} />
                 )}
               </div>
             </div>
@@ -991,13 +1012,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                   data={data.attendance}
                   offline={cards.attendance.offline}
                   onOpenSection={setAttendanceSection}
-                  onOpenReports={() => setHrReportsOpen(true)}
+                  onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined}
                 />
               )}
             </div>
             {/* اللي بيحصل دلوقتي (بيفضل شغال حتى والصفحة متقلبة) - the live feed (keeps running while pages rotate) */}
             <div className="min-h-0">
-              <ActivityFeed active={pageId === "main"} onDetailsChange={setActivityDetailsOpen} />
+              {shown("treasury.activity") && <ActivityFeed active={pageId === "main"} onDetailsChange={setActivityDetailsOpen} />}
             </div>
           </div>
         );
@@ -1010,7 +1031,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
             alertExit={alertExit}
             alertPending={alert.pending}
             onDismissAlert={alert.dismiss}
-            onKilnStatus={setKilnStatus}
+            onKilnStatus={share || viewer?.can.kiln_status ? setKilnStatus : undefined}
             onEditingChange={setKilnEditing}
             active={pageId === "production"}
           />
@@ -1056,7 +1077,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         );
       case "audit":
         // 🛡️ سجل العمليات: للأدمن بس (الصفحة مش في القايمة لغيره، والسيرفر بيرفض) - the operations log: admin only
-        return admin ? <AuditLogPage active={pageId === "audit"} /> : null;
+        return admin ? <ControlPage active={pageId === "audit"} /> : null;
       case "charity":
         return (
           <div className={`h-full ${flashClass("charity")}`}>

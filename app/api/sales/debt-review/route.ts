@@ -1,3 +1,4 @@
+import { can } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { actorName, viewerOf } from "@/lib/viewer";
@@ -16,7 +17,8 @@ function denied(request: NextRequest) {
   if (shareScopeOf(request)) return NextResponse.json({ error: "من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
   const auth = dashboardAuthError(request);
   if (auth) return auth;
-  return viewerOf(request)?.all ? null : NextResponse.json({ error: "🔒 مش مسموح" }, { status: 403, headers: NO_STORE });
+  const viewer = viewerOf(request);
+  return viewer && can(viewer, "debts") ? null : NextResponse.json({ error: "🔒 مش مسموح" }, { status: 403, headers: NO_STORE });
 }
 function failed(e: unknown) {
   if (e instanceof RepError) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });

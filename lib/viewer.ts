@@ -2,19 +2,52 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { apiAllowed, LEGACY_VIEWER, viewerFromTokenSync, viewerScope, type Viewer } from "./access";
+import { apiAllowed, can, LEGACY_VIEWER, sectionOn, seesControl, viewerFromTokenSync, viewerScope, withControl, type Viewer } from "./access";
+import { ACTIONS, type ActionId, type UserControl } from "./perms";
+import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { signSession } from "./session";
-import { DASHBOARD_COOKIE } from "./session-token";
+import { CONTROL_HEADER, DASHBOARD_COOKIE } from "./session-token";
 import { shareScopeOf } from "./share";
 import { SHARE_PATH } from "./share-scopes";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Vercel-CDN-Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
 
-export const viewerOf = (request: NextRequest): Viewer | null => viewerFromTokenSync(request.cookies.get(DASHBOARD_COOKIE)?.value, signSession);
-// الصفحات (server components) - pages
-export const pageViewer = (): Viewer | null => viewerFromTokenSync(cookies().get(DASHBOARD_COOKIE)?.value, signSession);
+const tokenViewer = (value: string | undefined) => viewerFromTokenSync(value, signSession);
+// ⚙️ الفرق اللي الـ middleware حطه (وبيمسح أي نسخة جاية من برّه) - the differences set by the middleware (which drops any outside copy)
+function headerControl(request: NextRequest): UserControl | null {
+  const raw = request.headers.get(CONTROL_HEADER);
+  if (!raw) return null;
+  try {
+    return JSON.parse(decodeURIComponent(raw)) as UserControl;
+  } catch {
+    return null;
+  }
+}
+export const viewerOf = (request: NextRequest): Viewer | null => withControl(tokenViewer(request.cookies.get(DASHBOARD_COOKIE)?.value), headerControl(request));
+// الصفحات (server components): الفرق من المخزن نفسه - pages: the differences straight from the store
+export async function pageViewer(): Promise<Viewer | null> {
+  const viewer = tokenViewer(cookies().get(DASHBOARD_COOKIE)?.value);
+  return viewer ? withControl(viewer, (await controlSnapshot()).users[viewer.name]) : null;
+}
+
+export function debtHidden(request: NextRequest): boolean {
+  const viewer = viewerOf(request);
+  return request.nextUrl.searchParams.has("nodebt") || (!!viewer && !sectionOn(viewer, "sales.debt"));
+}
+
+// 🔒 فحص تاني لكل كتابة (من logged): أحدث صلاحيات من المخزن + نوع العملية من الـ body. null = مسموح
+// A second check on every write (from logged): the newest permissions from the store + the body's action. null = allowed
+export async function writeRefused(request: NextRequest, path: string, action: string | undefined): Promise<NextResponse | null> {
+  const viewer = tokenViewer(request.cookies.get(DASHBOARD_COOKIE)?.value);
+  if (!viewer || viewer.admin || viewer.legacy) return null;
+  const stored = (await controlSnapshotOrNull())?.users[viewer.name];
+  if (!stored) return null;
+  const now = withControl(viewer, stored);
+  if (now && apiAllowed(now, path, request.method, request.nextUrl.searchParams, action ?? "")) return null;
+  return NextResponse.json({ error: now ? "🔒 العملية دي مش من صلاحياتك" : "الحساب ده متوقف — كلم الأدمن" }, { status: now ? 403 : 401, headers: NO_STORE });
+}
 
 // الاسم اللي بيتسجل: اسم المستخدم، أو "share:<النطاق>" للينك، أو "legacy" - the recorded name
 export function actorName(request: NextRequest): string {
@@ -41,9 +74,19 @@ export function viewerAccessError(request: NextRequest): NextResponse | null {
 }
 
 // للصفحات: اللي الواجهة محتاجاه (من غير أي سر) - for pages: what the UI needs (no secrets)
-export function pageViewerInfo(): ViewerInfo | null {
-  const viewer = pageViewer();
+export async function pageViewerInfo(): Promise<ViewerInfo | null> {
+  const viewer = await pageViewer();
   if (!viewer) return null;
+  const [snap, settings] = [await controlSnapshot(), await controlSettings()];
   const profile = viewer.admin ? dashboardConfig.users.adminProfile : null;
-  return { name: viewer.name, all: viewer.all, admin: viewer.admin, legacy: viewer.legacy, scope: viewerScope(viewer), profile };
+  const version = snap.users[viewer.name]?.photo;
+  const photo = version ? photoUrl(viewer.name, version) : (profile?.photo ?? null);
+  return {
+    name: viewer.name, all: viewer.all, admin: viewer.admin, legacy: viewer.legacy, scope: viewerScope(viewer),
+    profile: profile ? { ...profile, photo: photo ?? profile.photo } : null,
+    repPhotos: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.photo ? [[id.slice(4), photoUrl(id, c.photo)]] : []))),
+    photo, control: seesControl(viewer), hide: viewer.control?.hide ?? [], settings,
+    can: Object.fromEntries(ACTIONS.map((a) => [a.id, can(viewer, a.id)])) as Record<ActionId, boolean>,
+  };
 }
+export const photoUrl = (who: string, version: string) => `/api/control/photo?u=${encodeURIComponent(who)}&v=${version}`;

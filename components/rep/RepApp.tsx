@@ -21,9 +21,11 @@ import MyLoads from "./MyLoads";
 import Collect from "./Collect";
 import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
+import RepMessages, { useRepMessages } from "./RepMessages";
+import type { MessageLink } from "@/lib/control-types";
 import { fetchProfile, forgetProfiles, money, repFetch, RepFetchError, withRecentEdits } from "./api";
 import { TreasuryCard, useRepTreasury } from "./MyTreasury";
-import { cairoDate, invoicePriceDate } from "@/lib/price-book";
+import { cairoDate, invoicePriceDate, setExtraVersions } from "@/lib/price-book";
 import { appKey } from "@/lib/rep-item-key";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
@@ -67,7 +69,11 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
 
 export default function RepApp() {
   const [tab, setTab] = useState<Tab>("new");
+  // 💬 رسايل الإدارة + صورته المرفوعة - the management's messages + his uploaded photo
+  const messages = useRepMessages(true);
+  const repPhoto = messages.data?.photo ? `/api/rep/photo?v=${messages.data.photo}` : null;
   const [options, setOptions] = useState<RepOptions | null>(null);
+  setExtraVersions(options?.priceVersions); // 💲 أسعار صفحة الإدارة قبل أي حساب على الشاشة - the control page's prices, before any math on screen
   const [optionsError, setOptionsError] = useState<string | null>(null);
   // تحديث الخلفية: كام مرة فشل ورا بعض، والموبايل متصل ولا لأ، والوقت (عشان "آخر تحديث من X دقيقة")
   // Background refresh: failures in a row, whether the phone is online, and the clock (for "last updated X min ago")
@@ -509,6 +515,8 @@ export default function RepApp() {
         if (fixed) {
           // السيرفر حسب إجمالي تاني: أسعاره ويومه بيتحطوا على طول - the server's total differs: its prices and day are applied at once
           setOptions((o) => (o ? { ...o, products: o.products.map((p) => (p.code in fixed ? { ...p, rate: fixed[p.code] } : p)) } : o));
+          const versions = (e as RepFetchError).body.priceVersions as RepOptions["priceVersions"];
+          if (Array.isArray(versions)) setOptions((o) => (o ? { ...o, priceVersions: versions } : o));
           const server = (e as RepFetchError).body.priceDate;
           if (!edit && typeof server === "string") setDateFix({ phone: cairoDate(Date.now()), server });
           setClock(Date.now());
@@ -546,6 +554,22 @@ export default function RepApp() {
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
   const iconBtn = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform min-[440px]:h-10 min-[440px]:w-10";
 
+  // 💬 لينك في رسالة: فاتورته / عميله (بصلاحياته هو) - a link in a message: his invoice / customer (with his own access)
+  const openMessageLink = (l: MessageLink) => {
+    if (l.type === "invoice") {
+      repFetch<{ receipt: RepReceipt }>(`/api/rep/invoice?name=${encodeURIComponent(l.id)}`)
+        .then((r) => openDetails(r.receipt, l.id))
+        .catch((e) => setToast({ text: e instanceof Error ? e.message : "الفاتورة مفتحتش", tone: "err" }));
+      return;
+    }
+    if (l.type === "customer") {
+      setCustomerQuery(l.label);
+      setTab("profile");
+      return;
+    }
+    setToast({ text: `${l.label}: الصفحة دي على الداشبورد بس`, tone: "err" });
+  };
+
   return (
     <RepShell>
       <header className="flex items-center gap-1.5 pb-4 min-[440px]:gap-2">
@@ -555,17 +579,18 @@ export default function RepApp() {
         <button type="button" onClick={() => options && (setCustomerQuery(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
           {options &&
             (factory ? (
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" aria-hidden>
-                🏭
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" aria-hidden>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {repPhoto ? <img src={repPhoto} alt="" className="h-full w-full object-cover" /> : "🏭"}
               </span>
             ) : (
-              <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} />
+              <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} photo={repPhoto} />
             ))}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير مصنع الصفوة"}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-gray-400">
               {options?.rep.route && (
-                <span className="shrink-0 whitespace-nowrap rounded-md border px-1 text-[11px] font-black leading-[17px]" style={{ color: options.rep.color, borderColor: `${options.rep.color}99`, background: `${options.rep.color}22` }}>
+                <span className={`shrink-0 whitespace-nowrap rounded-md border px-1 text-[11px] font-black leading-[17px] ${messages.data?.messages.length ? "max-[439px]:hidden" : ""}`} style={{ color: options.rep.color, borderColor: `${options.rep.color}99`, background: `${options.rep.color}22` }}>
                   {options.rep.route}
                 </span>
               )}
@@ -584,6 +609,7 @@ export default function RepApp() {
             ⏳ {queue.length}
           </button>
         )}
+        <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
         {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
             Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}
         <button

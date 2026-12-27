@@ -5,7 +5,8 @@ import { DashboardData } from "@/lib/types";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { filterDashboard, filterSections, SHARE_NO_STORE, shareScopeOf, viewerAuthError } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
-import { viewerSections } from "@/lib/access";
+import { seesAll, sectionOn, viewerSections } from "@/lib/access";
+import { withoutDebt } from "@/lib/perms";
 
 export const dynamic = "force-dynamic";
 // ERPNext ممكن ياخد لحد 3 محاولات × 8 ثواني - ERPNext may take up to 3 attempts × 8s
@@ -43,17 +44,19 @@ export async function GET(request: NextRequest) {
   const denied = viewerAuthError(request);
   if (denied) return denied;
   try {
-    const data = await freshData();
+    const full = await freshData();
     const scope = shareScopeOf(request);
-    if (scope) return NextResponse.json(filterDashboard(data, scope), { headers: SHARE_NO_STORE });
+    if (scope) return NextResponse.json(filterDashboard(full, scope), { headers: SHARE_NO_STORE });
     // ?share= مسار كاش لينكات المشاركة بس: من غير لينك ميتكيّش أبدا (عشان الـ CDN ميديش رد كامل لينك)
     // ?share= is the share links' cache key only: without a link it is never cached (so the CDN can't serve a link the full response)
     // 👤 مستخدم مش ALL: أجزاء شاشاته بس، قبل أي حاجة تانية، ومن غير كاش CDN خالص. التصفية بالمستخدم نفسه (مش بالـ URL)
     // A non-ALL user: its screens' sections only, before anything else, and never CDN-cached. Filtered by the user itself (never the URL)
     const viewer = viewerOf(request);
-    if (viewer && !viewer.all) return NextResponse.json(filterSections(data, viewerSections(viewer)), { headers: SHARE_NO_STORE });
+    const noDebt = !!viewer && !scope && !sectionOn(viewer, "sales.debt");
+    const data = noDebt ? { ...full, sales: full.sales && withoutDebt(full.sales) } : full;
+    if (viewer && !seesAll(viewer)) return NextResponse.json(filterSections(data, viewerSections(viewer)), { headers: SHARE_NO_STORE });
     if (request.nextUrl.searchParams.has("share")) return NextResponse.json(data, { headers: SHARE_NO_STORE });
-    if (request.nextUrl.searchParams.has("view")) return NextResponse.json(data, { headers: SHARE_NO_STORE });
+    if (noDebt || request.nextUrl.searchParams.has("nodebt") || request.nextUrl.searchParams.has("view")) return NextResponse.json(data, { headers: SHARE_NO_STORE });
 
     return NextResponse.json(data, {
       // المتصفح دايما يسأل الـ CDN، والـ CDN بيحتفظ بالرد CACHE_SECONDS - the browser asks the CDN; the CDN keeps it CACHE_SECONDS

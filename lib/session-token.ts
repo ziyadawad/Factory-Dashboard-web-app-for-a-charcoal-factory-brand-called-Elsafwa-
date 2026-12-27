@@ -30,3 +30,8 @@ export async function signSessionEdge(text: string): Promise<string | null> {
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
   return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+// ⚙️ الـ middleware بيسأل /api/control/snapshot بتوقيع بالوقت (5 دقايق) - the middleware asks /api/control/snapshot with a timed signature (5 min)
+export const CONTROL_HEADER = "x-control"; // الفرق بتاع المستخدم، بيتحط من الـ middleware بس - the user's differences, set by the middleware only
+export const CONTROL_KEY_HEADER = "x-control-key";
+export const controlKeyText = (ts: string) => `control-snapshot:v1:${ts}`;

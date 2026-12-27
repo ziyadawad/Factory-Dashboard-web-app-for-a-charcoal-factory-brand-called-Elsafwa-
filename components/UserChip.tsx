@@ -1,15 +1,16 @@
 "use client";
 
 // 👤 المستخدم الداخل في الهيدر + 🚪 خروج. الأدمن: شارته (صورته + "Administrator · ENG: Ziyad Awad") في كل الصفحات مكان
-// الاسم الصغير، وجنبها زرار صغير "🛡️ سجل العمليات". المقاس (fit) من الهيدر: full = كله، compact = الصورة + الاسم،
+// الاسم الصغير، وجنبها زرار صغير "⚙️ إدارة المصنع". المقاس (fit) من الهيدر: full = كله، compact = الصورة + الاسم،
 // photo = الصورة بس. باقي المستخدمين: الاسم الصغير + خروج زي الأول
 // The signed-in user in the header + sign out. The admin: his badge (photo + "Administrator · ENG: Ziyad Awad") on every
-// page in place of the small name, with a small "🛡️ سجل العمليات" button beside it. The size (fit) comes from the header:
+// page in place of the small name, with a small "⚙️ إدارة المصنع" button beside it. The size (fit) comes from the header:
 // full = everything, compact = photo + name, photo = the photo only. Every other user: the small name + sign out as before
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut, UserRound } from "lucide-react";
 import { useShareScope, useViewer } from "@/lib/share-context";
+import MessageBell from "./control/MessageBell";
 
 export type UserFit = "full" | "compact" | "photo";
 
@@ -17,10 +18,12 @@ export default function UserChip({
   fit = "full",
   onAudit,
   auditActive = false,
+  bell = true,
 }: {
   fit?: UserFit;
   onAudit?: () => void;
   auditActive?: boolean;
+  bell?: boolean; // صفحة العملاء فيها الشارة مرتين: جرس واحد بس - the customers page shows the chip twice: one bell only
 }) {
   const viewer = useViewer();
   const share = useShareScope();
@@ -57,27 +60,53 @@ export default function UserChip({
       <LogOut className="w-4 h-4 text-gray-300" />
     </button>
   );
+  // ⚙️ إدارة المصنع (صفحة 9): من جوه الداشبورد بيتنقل على طول، ومن صفحة تانية (العملاء) باللينك
+  // The control page (page 9): inside the dashboard it switches directly, from another route (customers) by URL
+  const openAudit = () => (onAudit ? onAudit() : router.push("/?page=audit"));
   if (!profile) {
-    return (
-      <div
-        className="flex items-center gap-1.5 shrink-0 rounded-xl border border-cardBorder bg-background/60 ps-1.5 pe-1 py-1"
-        dir="rtl"
+    const face =
+      viewer.photo && photoOk ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img ref={imgRef} src={viewer.photo} alt="" onError={() => setPhotoOk(false)} className="h-7 w-7 shrink-0 rounded-full border border-cardBorder object-cover" />
+      ) : fit === "compact" ? null : (
+        <UserRound className="w-4 h-4 text-gray-400" />
+      );
+    const gear = viewer.control && (
+      <button
+        type="button"
+        onClick={openAudit}
+        aria-current={auditActive ? "page" : undefined}
+        className={`shrink-0 font-extrabold whitespace-nowrap ${fit === "photo" ? "rounded-md px-0.5 text-[12px] leading-none" : `rounded-xl border text-[13px] ${fit === "full" ? "px-2 py-1.5" : "px-1.5 py-1"}`} ${auditActive ? "border-amber-400/80 bg-amber-400/15 text-amber-200" : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"}`}
+        title="إدارة المصنع"
+        aria-label="إدارة المصنع"
       >
-        <span
-          className="flex items-center gap-1 text-[14px] font-bold text-gray-200 whitespace-nowrap"
-          dir="ltr"
-          title="المستخدم الداخل"
-        >
-          <UserRound className="w-4 h-4 text-gray-400" />
-          {viewer.name}
-        </span>
-        {logoutButton}
+        ⚙️{fit === "full" && <span> إدارة المصنع</span>}
+      </button>
+    );
+    return (
+      <div className={`flex shrink-0 items-center ${fit === "full" ? "gap-1.5" : "gap-1"}`} dir="rtl">
+        <div className={`flex items-center shrink-0 rounded-xl border border-cardBorder bg-background/60 py-1 ${fit === "full" ? "gap-1.5 ps-1.5 pe-1" : "gap-1 ps-1.5 pe-0.5"}`} dir="rtl">
+          <span className="flex items-center gap-1 text-[14px] font-bold text-gray-200 whitespace-nowrap" dir="ltr" title={`المستخدم الداخل: ${viewer.name}`}>
+            {face}
+            {fit !== "photo" && viewer.name}
+          </span>
+          {fit === "photo" ? (
+            <span className="flex flex-col items-center gap-0.5">
+              {bell && <MessageBell tiny />}
+              <button type="button" onClick={logout} disabled={busy} className="p-0.5 rounded-md hover:bg-cardBorder disabled:opacity-50" title="خروج" aria-label="خروج">
+                <LogOut className="w-3.5 h-3.5 text-gray-300" />
+              </button>
+              {gear}
+            </span>
+          ) : (
+            logoutButton
+          )}
+        </div>
+        {bell && fit !== "photo" && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
+        {fit !== "photo" && gear}
       </div>
     );
   }
-  // 🛡️ سجل العمليات (صفحة 9): من جوه الداشبورد بيتنقل على طول، ومن صفحة تانية (العملاء) باللينك
-  // The operations log (page 9): inside the dashboard it switches directly, from another route (customers) by URL
-  const openAudit = () => (onAudit ? onAudit() : router.push("/?page=audit"));
   return (
     <div
       className={`flex items-center shrink-0 ${fit === "full" ? "gap-2" : "gap-1.5"}`}
@@ -116,8 +145,9 @@ export default function UserChip({
           </span>
         )}
         {fit === "photo" ? (
-          // أضيق درجة: 🚪 و🛡️ صغيرين فوق بعض جنب الصورة - the tightest step: tiny 🚪 and 🛡️ stacked beside the photo
+          // أضيق درجة: 🚪 و⚙️ صغيرين فوق بعض جنب الصورة - the tightest step: tiny 🚪 and ⚙️ stacked beside the photo
           <span className="flex flex-col items-center gap-0.5">
+            {bell && <MessageBell tiny />}
             <button
               type="button"
               onClick={logout}
@@ -133,16 +163,17 @@ export default function UserChip({
               onClick={openAudit}
               aria-current={auditActive ? "page" : undefined}
               className={`px-0.5 rounded-md text-[12px] leading-none ${auditActive ? "bg-amber-400/20" : "hover:bg-cardBorder"}`}
-              title="سجل العمليات"
-              aria-label="سجل العمليات"
+              title="إدارة المصنع"
+              aria-label="إدارة المصنع"
             >
-              🛡️
+              ⚙️
             </button>
           </span>
         ) : (
           logoutButton
         )}
       </div>
+      {bell && fit !== "photo" && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
       {fit !== "photo" && (
         <button
           type="button"
@@ -153,10 +184,10 @@ export default function UserChip({
               ? "border-amber-400/80 bg-amber-400/15 text-amber-200"
               : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"
           }`}
-          title="سجل العمليات"
-          aria-label="سجل العمليات"
+          title="إدارة المصنع"
+          aria-label="إدارة المصنع"
         >
-          🛡️{fit === "full" && <span> سجل العمليات</span>}
+          ⚙️{fit === "full" && <span> إدارة المصنع</span>}
         </button>
       )}
     </div>

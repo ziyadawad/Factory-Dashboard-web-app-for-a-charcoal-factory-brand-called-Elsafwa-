@@ -1,5 +1,6 @@
 "use client";
 
+import { useSection } from "@/lib/share-context";
 import { useEffect, useRef, useState } from "react";
 import { usePolling } from "./usePolling";
 import type { RepPresence } from "./types";
@@ -13,7 +14,8 @@ const fetcher = async (url: string) => {
 // حضور المناديب كل دقيقة (والصفحة ظاهرة بس). arrived = المناديب اللي بصموا والصفحة مفتوحة (فلاش الفوانيس مرتين)
 // Rep attendance every minute (only while visible). arrived = reps who punched while the page is open (headlight flash)
 export function useRepAttendance(active: boolean): { presence: Record<string, RepPresence>; arrived: Set<string> } {
-  const { data } = usePolling<Record<string, RepPresence>>("/api/reps/attendance", fetcher, 60_000, active, { revalidateOnReconnect: true });
+  const shown = useSection("main.reps");
+  const { data } = usePolling<Record<string, RepPresence>>(shown ? "/api/reps/attendance" : null, fetcher, 60_000, active, { revalidateOnReconnect: true });
   const prev = useRef<Record<string, RepPresence> | null>(null);
   const [arrived, setArrived] = useState<Set<string>>(new Set());
   useEffect(() => {

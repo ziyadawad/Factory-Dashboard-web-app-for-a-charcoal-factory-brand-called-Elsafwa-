@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { dashboardConfig } from "@/config/dashboard.config";
 import { stampDoc } from "./actor-context";
 import { cairoToday } from "./cairo-day";
 import { mainTreasuryAccount } from "./wallet-holding";
@@ -199,6 +200,9 @@ function guardWrite(path: string, init: RequestInit) {
   // 📅 تغيير تاريخ عملية (الأدمن بس): نسخة amend من مستند اتلغى، بنفس الجسم بالظبط اللي erpAmendMoved جهّزه - a date move
   // (admin only): the amend copy of a cancelled doc, exactly the body erpAmendMoved prepared
   if (method === "POST" && resource && !resource[2] && amendOk(resource[1], body, init)) return;
+  // 💲 سعر بيع من صفحة «إدارة المصنع»: Item Price جديد بس (قايمة البيع بس)، من erpAddSellingPrice بس - a selling price from the
+  // control page: a NEW Item Price only (the selling list only), through erpAddSellingPrice only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Item Price" && priceChecked.has(priceKeyOf(body)) && sellingPriceProblem(body) === null) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -233,6 +237,30 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
+
+// ===== 💲 سعر بيع جديد (Item Price) - a new selling price =====
+// صف جديد بـ «يبدأ من» (القديم بيفضل = تاريخ السعر). عمره ما بيعدّل ولا يمسح سعر موجود. محاولة واحدة
+// A new row with its start date (the old one stays = the history). It never edits or deletes an existing price. One attempt
+const priceChecked = new Set<string>();
+const priceKeyOf = (b: Record<string, unknown>) => `${b.item_code}|${b.valid_from}|${b.price_list_rate}`;
+function sellingPriceProblem(b: Record<string, unknown>): string | null {
+  if (b.name || b.docstatus || b.customer || b.supplier) return "صف جديد عام بس";
+  if (b.price_list !== dashboardConfig.sales.priceList || Number(b.selling) !== 1 || b.buying) return "قايمة البيع بس";
+  const rate = Number(b.price_list_rate);
+  if (!(rate > 0) || rate > 100_000) return "السعر غلط";
+  return b.item_code && b.uom && /^\d{4}-\d{2}-\d{2}$/.test(String(b.valid_from ?? "")) ? null : "بيانات ناقصة";
+}
+export async function erpAddSellingPrice(p: { itemCode: string; uom: string; rate: number; from: string }): Promise<{ name: string }> {
+  const doc = { item_code: p.itemCode, uom: p.uom, price_list: dashboardConfig.sales.priceList, selling: 1, price_list_rate: p.rate, valid_from: p.from };
+  const problem = sellingPriceProblem(doc);
+  if (problem) throw new ErpWriteBlocked(`🔒 السعر ده مش مسموح: ${problem}`);
+  priceChecked.add(priceKeyOf(doc));
+  try {
+    return await erpInsert<{ name: string }>("Item Price", doc);
+  } finally {
+    priceChecked.delete(priceKeyOf(doc));
+  }
+}
 
 // ===== 🚚 تحميل / تفريغ العربيات (Stock Entry جديد بس) - van loading (new Stock Entries only) =====
 const vanTransferChecked = new Set<string>(); // من erpCreateVanTransfer بس - through erpCreateVanTransfer only
