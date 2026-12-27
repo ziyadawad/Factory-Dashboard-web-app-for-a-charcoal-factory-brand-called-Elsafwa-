@@ -27,6 +27,12 @@ async function lastLogins(): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [`${r.actor_kind}|${r.actor}`, new Date(r.at).toISOString()]));
 }
 
+// 🟢 كام واحد أونلاين (نفس قاعدة قايمة المستخدمين) - how many are online (the users list's own rule)
+export async function onlineCount(): Promise<number> {
+  const seen = await lastSeen(Object.keys(userNames()));
+  return Object.values(seen).filter((at) => !!at && Date.now() - at < ONLINE_MS).length;
+}
+
 export async function controlUsers(): Promise<ControlUser[]> {
   const ids = Object.keys(userNames());
   const [snap, seen, logins] = await Promise.all([controlSnapshot(), lastSeen(ids), lastLogins().catch(() => new Map<string, string>())]);

@@ -1564,6 +1564,14 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 6 + 6 كروت (لما كارت «إدارة المصنع» ظاهر): الصف الأول أضيق، فالخط ليه حد على عرض الكارت عشان مفيش اسم ولا رقم يتقص
+   6 + 6 tiles (when the control tile shows): the top row is narrower, so the type is capped by the tile's width - no title or number is cut */
+.lt-six .lt-title {
+  font-size: min(clamp(16px, 3vh, 34px), calc(1.7vw - 3.4px));
+}
+.lt-six .lt-value {
+  font-size: min(clamp(24px, 4.8vh, 58px), calc(3vw - 5.8px));
+}
 /* هيكل التحميل - loading skeleton */
 .lt-skel {
   display: block;

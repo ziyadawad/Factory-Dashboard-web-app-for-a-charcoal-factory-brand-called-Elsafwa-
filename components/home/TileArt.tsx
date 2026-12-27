@@ -541,8 +541,70 @@ function AuditArt() {
   );
 }
 
+// ⚙️ إدارة المصنع: لوحة تحكم بسلايدرز ولمبات، وقدامها ترسين دهب - the control page: a panel with sliders and lamps, two gold gears in front
+const GEAR_BIG = "M19.2 -3.3 L24.9 -2.7 L24.9 2.7 L19.2 3.3 L17.5 8.6 L21.7 12.5 L18.5 16.8 L13.6 14.0 L9.1 17.3 L10.2 22.8 L5.1 24.5 L2.8 19.3 L-2.8 19.3 L-5.1 24.5 L-10.2 22.8 L-9.1 17.3 L-13.6 14.0 L-18.5 16.8 L-21.7 12.5 L-17.5 8.6 L-19.2 3.3 L-24.9 2.7 L-24.9 -2.7 L-19.2 -3.3 L-17.5 -8.6 L-21.7 -12.5 L-18.5 -16.8 L-13.6 -14.0 L-9.1 -17.3 L-10.2 -22.8 L-5.1 -24.5 L-2.8 -19.3 L2.8 -19.3 L5.1 -24.5 L10.2 -22.8 L9.1 -17.3 L13.6 -14.0 L18.5 -16.8 L21.7 -12.5 L17.5 -8.6 Z";
+const GEAR_SMALL = "M10.8 -2.3 L14.9 -2.0 L14.9 2.0 L10.8 2.3 L9.2 6.0 L11.9 9.1 L9.1 11.9 L6.0 9.2 L2.3 10.8 L2.0 14.9 L-2.0 14.9 L-2.3 10.8 L-6.0 9.2 L-9.1 11.9 L-11.9 9.1 L-9.2 6.0 L-10.8 2.3 L-14.9 2.0 L-14.9 -2.0 L-10.8 -2.3 L-9.2 -6.0 L-11.9 -9.1 L-9.1 -11.9 L-6.0 -9.2 L-2.3 -10.8 L-2.0 -14.9 L2.0 -14.9 L2.3 -10.8 L6.0 -9.2 L9.1 -11.9 L11.9 -9.1 L9.2 -6.0 Z";
+function ControlArt() {
+  const id = useUid();
+  const Gear = ({ d, x, y, r, turn = 0 }: { d: string; x: number; y: number; r: number; turn?: number }) => (
+    <g transform={`translate(${x} ${y})`}>
+      <path d={d} transform={`translate(2.5 3.5) rotate(${turn})`} fill="#7C2D12" stroke="#7C2D12" strokeWidth="2" strokeLinejoin="round" />
+      <path d={d} transform={`rotate(${turn})`} fill={`url(#${id}-g)`} stroke="#FDE68A" strokeOpacity="0.7" strokeWidth="1.2" strokeLinejoin="round" />
+      <circle r={r} fill="none" stroke="#92400E" strokeOpacity="0.45" strokeWidth="2.4" />
+      <circle r={r * 0.62} fill="#7C2D12" />
+      <circle cx="-0.8" cy="-1" r={r * 0.46} fill="#1E293B" />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-p`} x1="0" y1="0" x2="0.4" y2="1">
+          <stop offset="0" stopColor="#475569" />
+          <stop offset="1" stopColor="#1E293B" />
+        </linearGradient>
+        <linearGradient id={`${id}-g`} x1="0" y1="0" x2="0.7" y2="1">
+          <stop offset="0" stopColor="#FEF08A" />
+          <stop offset="0.45" stopColor="#FBBF24" />
+          <stop offset="1" stopColor="#EA580C" />
+        </linearGradient>
+        <radialGradient id={`${id}-k`} cx="35%" cy="30%" r="75%">
+          <stop offset="0" stopColor="#FFEDD5" />
+          <stop offset="0.5" stopColor="#FB923C" />
+          <stop offset="1" stopColor="#C2410C" />
+        </radialGradient>
+      </defs>
+      <Shadow cx={70} cy={104} rx={54} />
+      {/* اللوحة بسُمك - the panel, with depth */}
+      <rect x="14" y="15" width="92" height="86" rx="12" fill="#0B1220" />
+      <rect x="14" y="9" width="92" height="86" rx="12" fill={`url(#${id}-p)`} stroke="#FDBA74" strokeOpacity="0.65" strokeWidth="1.5" />
+      <path d="M26 11.5 h68" stroke="#fff" strokeOpacity="0.35" strokeWidth="2" strokeLinecap="round" />
+      {["#22C55E", "#FBBF24", "#EF4444"].map((c, i) => (
+        <g key={c}>
+          <circle cx={27 + i * 12} cy="22" r="4" fill={c} />
+          <circle cx={25.8 + i * 12} cy="20.8" r="1.3" fill="#fff" opacity="0.8" />
+        </g>
+      ))}
+      <rect x="66" y="17" width="30" height="10" rx="4" fill="#0F172A" />
+      <path d="M70 23 l5 -3 l5 4 l5 -5 l7 3" fill="none" stroke="#4ADE80" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      {/* السلايدرز - the sliders */}
+      {[64, 46, 72].map((y, i) => (
+        <g key={i} transform={`translate(${29 + i * 17} 0)`}>
+          <rect x="-3" y="36" width="6" height="50" rx="3" fill="#0F172A" />
+          <rect x="-3" y={y} width="6" height={86 - y} rx="3" fill="#F97316" />
+          <rect x="-7.5" y={y - 3} width="15" height="11" rx="4" fill="#7C2D12" />
+          <rect x="-7.5" y={y - 5.5} width="15" height="11" rx="4" fill={`url(#${id}-k)`} />
+        </g>
+      ))}
+      <Gear d={GEAR_SMALL} x={121} y={39} r={7.5} turn={12} />
+      <Gear d={GEAR_BIG} x={104} y={74} r={13} />
+    </svg>
+  );
+}
+
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
+    case "control":
+      return <ControlArt />;
     case "audit":
       return <AuditArt />;
     case "attendance":

@@ -4,7 +4,7 @@ import { sectionOn, normalizeUser } from "@/lib/access";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
 import { controlSettings, controlSnapshot, saveControl } from "@/lib/control-store";
 import type { ControlPayload } from "@/lib/control-types";
-import { cleanControl, controlDiff, controlUsers, isAdminUser, knownUser, userNames } from "@/lib/control-users";
+import { cleanControl, controlDiff, controlUsers, isAdminUser, onlineCount, knownUser, userNames } from "@/lib/control-users";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation, type OpInput } from "@/lib/ops-log";
 import { SECTIONS, SETTINGS, type ControlSettings, type SectionId } from "@/lib/perms";
@@ -19,6 +19,8 @@ export async function GET(request: NextRequest) {
   if (!viewer) return error;
   const tabs = SECTIONS.filter((s) => s.screen === "control" && sectionOn(viewer, s.id)).map((s) => s.id as SectionId);
   try {
+    // 🏠 رقم كارت الرئيسية بس (من الكاش، من غير قاعدة البيانات) - the home tile's number only (from the cache, no database)
+    if (request.nextUrl.searchParams.get("summary") === "1") return json({ online: tabs.includes("control.users") ? await onlineCount() : null });
     const [users, settings] = await Promise.all([tabs.includes("control.users") ? controlUsers() : [], controlSettings()]);
     return json({ me: viewer.name, admin: viewer.admin, tabs, users, settings } satisfies ControlPayload);
   } catch (e) {

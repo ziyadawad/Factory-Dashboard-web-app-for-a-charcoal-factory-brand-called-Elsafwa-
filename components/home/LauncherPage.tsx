@@ -19,7 +19,10 @@ import type { MonthSummary } from "@/lib/month-summary-types";
 import { fetchMonthSummary, monthSummaryKey } from "@/lib/month-summary-client";
 import { currentMonth } from "@/lib/month";
 import TileArt from "./TileArt";
-import { useAccess, useShareHref } from "@/lib/share-context";
+import useSWR from "swr";
+import type { MessagesPayload } from "@/lib/control-types";
+import { isUnread } from "@/components/control/Threads";
+import { useAccess, useShareHref, useShareScope, useViewer } from "@/lib/share-context";
 import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
 
@@ -89,6 +92,10 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
   const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
   // نفس مفتاح شاشة المدينين فبتفتح جاهزة - the debtors view's own key, so it opens ready
   const debt = usePolling<DebtorsData>(needs.has("debtors") ? DEBTORS_KEY : null, debtorsFetcher, REFRESH_MS, active, opts);
+  // ⚙️ إدارة المصنع: كام أونلاين + الرسايل الجديدة (من الجرس نفسه: null = قراية من الكاش من غير طلب) - the control tile: who is
+  // online + the new messages (the bell's own data: null = read the cache, no request)
+  const ctl = usePolling<{ online: number | null }>(needs.has("control") ? "/api/control?summary=1" : null, fetcher, REFRESH_MS, active, opts);
+  const { data: inbox } = useSWR<MessagesPayload>(needs.has("control") ? "/api/control/messages" : null, null);
   // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
   // (لينك المشاركة مفيهوش ملخص الشهر - a share link has no month summary)
   usePolling<MonthSummary>(shared ? null : monthSummaryKey(currentMonth()), fetchMonthSummary, REFRESH_MS, active, opts);
@@ -162,8 +169,13 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
     out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
     out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
     out.debtors = state(debt, (d) => ({ value: money(d.total), unit: "ج.م", negative: d.total < 0, sub: "الرصيد لحد النهارده" }));
+    out.control = state(ctl, (d) => {
+      const fresh = inbox ? inbox.messages.filter((m) => isUnread(m, inbox.me)).length : null;
+      const sub = fresh === null ? undefined : `${formatNumber(fresh)} رسالة جديدة`;
+      return d.online === null ? { value: formatNumber(fresh ?? 0), unit: "رسالة جديدة" } : { value: formatNumber(d.online), unit: "أونلاين", sub };
+    });
     return out;
-  }, [dash, prod, sup, cust, wa, debt]);
+  }, [dash, prod, sup, cust, wa, debt, ctl, inbox]);
 }
 
 // آخر أرقام الكروت محفوظة على الجهاز: بتظهر على طول وقت الفتح (من غير skeleton) لحد ما الجديد يوصل، ولو طلب فشل
@@ -298,14 +310,27 @@ function rowsOf(n: number): number[] {
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
   // لينك المشاركة: كروت نطاقه بس، بترتيب النطاق - a share link: its scope's tiles only, in the scope's own order
   const access = useAccess();
-  // 🛡️ سجل العمليات مش كارت هنا (زرار في الهيدر للأدمن بس) - the operations log is not a tile (a header button, admin only)
-  const tiles = useMemo(() => (access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [access]);
+  const base = useMemo(() => (access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [access]);
+  // ⚙️ «إدارة المصنع» لأصحاب صفحة 9 بس، جنب الصدقات - the control tile: page 9's viewers only, next to الصدقات
+  const { control } = useViewer();
+  const share = useShareScope();
+  const withControl = control && !share;
+  const { tiles, rows } = useMemo(() => {
+    const plain = rowsOf(base.length);
+    if (!withControl) return { tiles: base, rows: plain };
+    const at = base.findIndex((t) => t.id === home.controlTileAfter) + 1 || base.length;
+    const tiles = [...base.slice(0, at), home.controlTile, ...base.slice(at)];
+    if (plain !== home.rows) return { tiles, rows: rowsOf(tiles.length) };
+    // الصف اللي فيه الكارت اللي قبله بيزيد واحد (5 + 6 ← 6 + 6) - the row holding the tile before it grows by one (5 + 6 → 6 + 6)
+    let end = 0;
+    const row = plain.findIndex((n) => (end += n) >= at);
+    return { tiles, rows: plain.map((n, i) => (i === row ? n + 1 : n)) };
+  }, [base, withControl]);
   const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!access && !access.tiles.includes("month")));
-  const rows = rowsOf(tiles.length);
   // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)
   let start = 0;
   return (
-    <div className="lt-grid" style={{ "--rows": rows.length } as CSSProperties}>
+    <div className={`lt-grid${withControl && Math.max(...rows) >= 6 ? " lt-six" : ""}`} style={{ "--rows": rows.length } as CSSProperties}>
       {rows.map((count, r) => {
         const row = tiles.slice(start, start + count);
         const first = start;

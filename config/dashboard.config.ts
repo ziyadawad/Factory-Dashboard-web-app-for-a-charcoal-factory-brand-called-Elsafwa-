@@ -1158,6 +1158,10 @@ export const dashboardConfig = {
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
+    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (صفه بيزيد كارت لوحده)
+    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); not counted in `rows` (its row grows by one)
+    controlTile: { id: "audit", title: "إدارة المصنع", href: "/?page=audit", art: "control", color: "#F97316", metric: "control" } as HomeTileConfig,
+    controlTileAfter: "charity",
 
     // ===== 💳 المدينون المتنوعون (كارت + شاشة دواير، مش في التقليب) - sundry debtors (a tile + a circles view, not rotated) =====
     // الرصيد الختامي لحد النهارده من GL Entry (المدين − الدائن، من غير الملغي) - نفس طريقة الخزنة والصدقات. قراية بس.
