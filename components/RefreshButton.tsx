@@ -14,7 +14,7 @@ const timeAr = (d: Date) => {
   return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "ص" : "م"}`;
 };
 // كتابات مش محتاجة تحديث (دخول / خروج / سلة العملاء / الواتساب / الميزان) - writes that need no refresh
-const NO_AUTO = /\/login|\/logout|^\/api\/auth|^\/api\/customers\/basket|^\/api\/wa\/|^\/api\/scale|^\/api\/share/;
+const NO_AUTO = /\/login|\/logout|^\/api\/auth|^\/api\/customers\/basket|^\/api\/wa\/|^\/api\/scale|^\/api\/share|^\/api\/control\/stock\/preview/;
 
 export default function RefreshButton({ className = "", keys = true, autoAfterWrites = true }: { className?: string; keys?: boolean; autoAfterWrites?: boolean }) {
   const { cache } = useSWRConfig();

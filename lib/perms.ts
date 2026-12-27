@@ -12,7 +12,7 @@ export type SectionId =
   | "sales.debt" | "sales.boxes" | "sales.collections" | "sales.transfers" | "sales.cancels" | "sales.addons" | "sales.vans" | "sales.orders" | "sales.report"
   | "wallets.inbox"
   | "customers.statement"
-  | "control.users" | "control.messages" | "control.prices" | "control.log" | "control.settings";
+  | "control.users" | "control.messages" | "control.prices" | "control.log" | "control.stock" | "control.settings";
 export interface SectionDef {
   id: SectionId;
   screen: ScreenId | "control";
@@ -39,6 +39,7 @@ export const SECTIONS: SectionDef[] = [
   { id: "control.messages", screen: "control", title: "💬 الرسائل والإشعارات", apis: [] },
   { id: "control.prices", screen: "control", title: "💲 الأسعار", apis: ["/api/control/prices"] },
   { id: "control.log", screen: "control", title: "🧾 سجل العمليات", apis: ["/api/audit", "/api/audit/neon"] },
+  { id: "control.stock", screen: "control", title: "📦 المخزن والإنتاج", apis: ["/api/control/stock"] },
   { id: "control.settings", screen: "control", title: "🛠️ الإعدادات", apis: [] },
 ];
 export const SECTION_IDS = SECTIONS.map((s) => s.id);

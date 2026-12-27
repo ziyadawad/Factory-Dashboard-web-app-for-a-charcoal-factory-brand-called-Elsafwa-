@@ -5,7 +5,13 @@
 // s-maxage = fresh for this many seconds; stale-while-revalidate = afterwards the cached copy is served at once and the
 // function is called once in the background (not once per screen). Browser max-age=0: it always asks the CDN (a CDN hit
 // is not a function invocation). Never use this for a response that needs the login cookie: the CDN key ignores cookies.
+import { dangerouslyDeleteByTag } from "@vercel/functions";
+
 export const MIN_CDN_SECONDS = 60;
+const TAG = "erp-live";
+// 📦 بعد عملية مخزن: نسخ الـ CDN القديمة بتتمسح، فأول طلب بعدها بالرقم الجديد - after a stock action the CDN's copies are deleted,
+// so the next request gets the new number
+export const purgeCdn = () => dangerouslyDeleteByTag(TAG).catch((e) => console.error("[cdn] purge failed:", e instanceof Error ? e.message : e));
 
 export function cdnCache(seconds: number = MIN_CDN_SECONDS): Record<string, string> {
   const fresh = Math.max(1, Math.round(seconds));
@@ -14,5 +20,6 @@ export function cdnCache(seconds: number = MIN_CDN_SECONDS): Record<string, stri
     "Cache-Control": `public, max-age=0, s-maxage=${fresh}, stale-while-revalidate=${stale}`,
     "CDN-Cache-Control": `max-age=${fresh}, stale-while-revalidate=${stale}`,
     "Vercel-CDN-Cache-Control": `max-age=${fresh}, stale-while-revalidate=${stale}`,
+    "Vercel-Cache-Tag": TAG,
   };
 }

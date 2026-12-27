@@ -452,6 +452,7 @@ export function copyOf(snapshot: Doc, date: string, note: string, oldDate: strin
     }
     if (Array.isArray(out.payment_schedule)) out.payment_schedule = (out.payment_schedule as Doc[]).map((r) => ({ ...r, due_date: due(r.due_date) }));
   }
+  if (doctype === "Stock Entry" || doctype === "Stock Reconciliation") out.set_posting_time = 1; // نفس اليوم والساعة - the same day and time
   if (doctype === "Payment Entry" && Array.isArray(out.references))
     out.references = (out.references as Doc[]).map((r) => {
       // المتبقي / الإجمالي / الاستحقاق بيتقروا من تاني من الفاتورة (القديم ممكن يكون اتغير) - re-read from the invoice (may be stale)

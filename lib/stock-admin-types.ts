@@ -1,0 +1,75 @@
+// 📦 أشكال بيانات تاب «المخزن والإنتاج» (السيرفر والصفحة) - the "stock and production" tab's data shapes (server and page)
+export type WarehouseKind = "finished" | "raw" | "van" | "other";
+export interface StockWarehouse { name: string; title: string; kind: WarehouseKind }
+export interface StockItem { code: string; name: string; group: string; uom: string; url: string }
+export interface StockBin { code: string; warehouse: string; qty: number }
+export interface StockPayload {
+  today: string;
+  warehouses: StockWarehouse[];
+  items: StockItem[];
+  bins: StockBin[]; // اللي فيه رصيد بس - non-zero only
+  groups: string[];
+  units: string[];
+  priceList: string;
+  can: { reco: boolean; item: boolean }; // صلاحية يوزر الداشبورد في ERPNext - the dashboard user's ERPNext rights
+  erpUser: string;
+}
+
+export type StockKind = "receipt" | "issue" | "transfer" | "pack" | "reco" | "item";
+export interface StockLineInput { code: string; qty: number; rate?: number | null }
+export interface StockInput {
+  kind: StockKind;
+  key: string; // مفتاح العملية: نفس الضغطة عمرها ما تتسجل مرتين - the operation's key: one press never posts twice
+  date: string;
+  reason: string;
+  warehouse?: string; // المخزن (في التحويل = منه، في التعبئة = مخزن الخامات) - the warehouse (transfer: from; packing: the materials')
+  to?: string;
+  items?: StockLineInput[];
+  product?: { code: string; qty: number }; // التعبئة: المنتج اللي طلع - packing: the product made
+  item?: { name: string; group: string; uom: string; warehouse: string; price: number | null };
+}
+export interface StockPreviewLine {
+  code: string;
+  warehouse: string;
+  uom: string;
+  before: number;
+  after: number;
+  role?: "in" | "out"; // التعبئة: خامة / منتج - packing: consumed / produced
+}
+export interface StockPreview {
+  title: string;
+  date: string;
+  lines: StockPreviewLine[];
+  facts: { label: string; value: string }[];
+  warnings: string[];
+  problem: string | null;
+  manualBy: string | null; // اتعمل يدوي بواسطة - made by hand by
+}
+export interface StockResult { doctype: string; name: string; url: string; note?: string }
+
+export type MoveSource = "page" | "van" | "app" | "manual";
+export interface StockMoveLine { code: string; name: string; qty: number; uom: string; from: string | null; to: string | null }
+export interface StockMove {
+  doctype: "Stock Entry" | "Stock Reconciliation";
+  name: string;
+  url: string;
+  type: string; // نوع ERPNext - the ERPNext type
+  date: string;
+  time: string;
+  created: string;
+  status: "ok" | "cancelled";
+  source: MoveSource;
+  owner: string;
+  note: string;
+  amendedFrom: string | null;
+  replacedBy: string | null;
+  lines: StockMoveLine[];
+  noEdit: string | null; // ليه مينفعش يتعدل من هنا - why it can't be edited here
+  noCancel: string | null;
+}
+export interface StockRecipe { from: string; date: string; warehouse: string; to: string; costCenter: string | null; perUnit: { code: string; qty: number }[] }
+export interface StockDocLine { idx: number; code: string; name: string; uom: string; qty: number; from: string | null; to: string | null }
+export interface StockDoc { doctype: string; name: string; date: string; type: string; note: string; lines: StockDocLine[] }
+export type StockChange =
+  | { action: "cancel"; doctype: string; name: string; key: string; reason: string }
+  | { action: "edit"; doctype: string; name: string; key: string; reason: string; date: string; qtys: Record<string, number> };

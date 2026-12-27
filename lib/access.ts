@@ -340,7 +340,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   }
   if (path === DATE_MOVE_API) return canMoveDates(viewer);
   // 🧾 السجل: القراية لأصحاب صفحة 9، والكتابة للأدمن بس - the log: reading for page 9's viewers, writing for the admin only
-  if (["/api/audit", "/api/audit/neon", "/api/control", "/api/control/prices"].includes(path) && method.toUpperCase() === "GET") return seesControl(viewer);
+  if (["/api/audit", "/api/audit/neon", "/api/control", "/api/control/prices", "/api/control/stock"].includes(path) && method.toUpperCase() === "GET") return seesControl(viewer);
   // 💬 رسايله وصورته: أي مستخدم داخل - its own messages and photos: any signed-in user
   if (path === "/api/control/messages" || path === "/api/control/photo") return !viewer.legacy || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;

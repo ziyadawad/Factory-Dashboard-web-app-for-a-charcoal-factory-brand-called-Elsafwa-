@@ -14,6 +14,7 @@ import { useMessages } from "./MessageBell";
 import MessagesTab from "./MessagesTab";
 import PricesTab from "./PricesTab";
 import SettingsTab from "./SettingsTab";
+import StockTab from "./StockTab";
 import UsersTab from "./UsersTab";
 import { errorText, getJson } from "./ui";
 
@@ -22,6 +23,7 @@ const TABS: { id: SectionId; icon: string; title: string; short: string }[] = [
   { id: "control.messages", icon: "💬", title: "الرسائل والإشعارات", short: "الرسائل" },
   { id: "control.prices", icon: "💲", title: "الأسعار", short: "الأسعار" },
   { id: "control.log", icon: "🧾", title: "سجل العمليات", short: "السجل" },
+  { id: "control.stock", icon: "📦", title: "المخزن والإنتاج", short: "المخزن" },
   { id: "control.settings", icon: "🛠️", title: "الإعدادات", short: "الإعدادات" },
 ];
 
@@ -47,7 +49,7 @@ export default function ControlPage({ active }: { active: boolean }) {
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
-      <div className="flex shrink-0 items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-5 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
+      <div className="flex shrink-0 items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-6 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -78,6 +80,8 @@ export default function ControlPage({ active }: { active: boolean }) {
           <PricesTab admin={viewer.admin} active={active} />
         ) : tab === "control.log" ? (
           <AuditLogPage active={active} />
+        ) : tab === "control.stock" ? (
+          <StockTab admin={viewer.admin} active={active} />
         ) : (
           <SettingsTab data={data!} onChanged={() => mutate()} />
         )}

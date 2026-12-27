@@ -152,7 +152,7 @@ async function erpRequest<T>(path: string, url: URL, init: RequestInit): Promise
 // production records; merging a customer into another (rename_doc + merge on Customer, through erpMergeCustomer only:
 // refused when it has transactions); deleting a Customer (only with no transactions — erpDelete checks first) or an Address /
 // Contact. Anything else fails before reaching ERPNext
-export const TRANSACTION_DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Delivery Note", "Stock Entry", "Sales Order"];
+export const TRANSACTION_DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Delivery Note", "Stock Entry", "Sales Order", "Stock Reconciliation"];
 const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // customer_group: لما بيتغير ERPNext بينسخه على كل فواتير العميل (حتى الملغية) - ERPNext copies it onto all of the customer's invoices
 const FORBIDDEN_FIELDS = new Set(["docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
@@ -163,11 +163,15 @@ const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 // get_submitted_linked_docs: قراية بس (المستندات المعتمدة المربوطة، لمعاينة الإلغاء) - read only (linked submitted docs, for the cancel preview)
 const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get|frappe\.desk\.form\.linked_with\.get_submitted_linked_docs)$/;
 export class ErpWriteBlocked extends Error {}
+// 🧮 حساب تكلفة خامات التعبئة (erpMaterialsCost): دالة ERPNext بتحسب في الذاكرة على مستند مش محفوظ ومبتكتبش حاجة - the packing
+// materials' cost: an ERPNext method that computes in memory on an unsaved document and writes nothing
+const costChecked = new Set<string>();
+const costAsked = (path: string, init: RequestInit) => path === "/api/method/run_doc_method" && typeof init.body === "string" && costChecked.has(init.body);
 function guardWrite(path: string, init: RequestInit) {
   const method = (init.method ?? "GET").toUpperCase();
   if (method === "GET") return;
   const plain = decodeURIComponent(path.split("?")[0]);
-  if (READ_METHODS.test(plain)) return;
+  if (READ_METHODS.test(plain) || costAsked(plain, init)) return;
   let body: Record<string, unknown> = {};
   try {
     body = typeof init.body === "string" ? JSON.parse(init.body) : {};
@@ -208,6 +212,9 @@ function guardWrite(path: string, init: RequestInit) {
   // 💲 سعر بيع من صفحة «إدارة المصنع»: Item Price جديد بس (قايمة البيع بس)، من erpAddSellingPrice بس - a selling price from the
   // control page: a NEW Item Price only (the selling list only), through erpAddSellingPrice only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Item Price" && priceChecked.has(priceKeyOf(body)) && sellingPriceProblem(body) === null) return;
+  // 📦 تاب «المخزن والإنتاج» (الأدمن بس): مستند مخزن / صنف جديد، بنفس الجسم بالظبط اللي erpStockDoc / erpCreateItem فحصوه
+  // The "stock and production" tab (admin only): a NEW stock document / item, exactly the body erpStockDoc / erpCreateItem checked
+  if (method === "POST" && resource && !resource[2] && typeof init.body === "string" && newDocChecked.has(`${resource[1]}|${init.body}`)) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -265,6 +272,77 @@ export async function erpAddSellingPrice(p: { itemCode: string; uom: string; rat
   } finally {
     priceChecked.delete(priceKeyOf(doc));
   }
+}
+
+// ===== 📦 تاب «المخزن والإنتاج»: مستند مخزن جديد معتمد / صنف جديد - a NEW submitted stock document / a new item =====
+// عمره ما بيلمس مستند موجود: الإلغاء من erpAdminCancel والتعديل من erpAmendMoved. محاولة واحدة (اللي بينادي بيدوّر بالـ marker الأول)
+// Never touches an existing document: cancels go through erpAdminCancel and edits through erpAmendMoved. One attempt (the
+// caller looks the marker up first)
+const newDocChecked = new Set<string>(); // `${doctype}|${الجسم بالظبط - the exact body}`
+export const STOCK_MARKER = /\[stock:[a-z0-9-]{8,40}\]/;
+const STOCK_PURPOSES = ["Material Receipt", "Material Issue", "Material Transfer", "Manufacture"];
+export function stockDocProblem(doctype: string, body: Record<string, unknown>, warehouses: string[]): string | null {
+  if (body.name || body.amended_from || body.work_order || body.additional_costs) return "مستند جديد عادي بس";
+  if (Number(body.docstatus) !== 1 || body.doctype !== doctype) return "لازم docstatus 1";
+  if (body.company !== dashboardConfig.sales.repApp.company) return "الشركة غلط";
+  const items = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]) : [];
+  if (!items.length || items.length > 100) return "الأصناف غلط";
+  const known = (w: unknown) => typeof w === "string" && warehouses.includes(w);
+  if (doctype === "Stock Reconciliation")
+    return body.purpose === "Stock Reconciliation" && items.every((i) => i.item_code && known(i.warehouse) && Number.isFinite(Number(i.qty)) && Number(i.qty) >= 0) ? null : "سطر غلط";
+  if (doctype !== "Stock Entry") return "نوع المستند مش مسموح";
+  const purpose = String(body.purpose ?? "");
+  if (!STOCK_PURPOSES.includes(purpose) || body.stock_entry_type !== purpose) return "نوع الحركة مش مسموح";
+  if (!STOCK_MARKER.test(String(body.remarks ?? ""))) return "من غير marker";
+  for (const i of items) {
+    if (!i.item_code || !(Number(i.qty) > 0) || !Number.isFinite(Number(i.qty))) return "سطر غلط";
+    const [s, t] = [i.s_warehouse ?? null, i.t_warehouse ?? null];
+    if ((s !== null && !known(s)) || (t !== null && !known(t))) return "المخزن غلط";
+    const ok = purpose === "Material Receipt" ? !s && !!t : purpose === "Material Issue" ? !!s && !t : purpose === "Material Transfer" ? !!s && !!t && s !== t : !!s !== !!t && !!t === (Number(i.is_finished_item) === 1);
+    if (!ok) return "اتجاه الحركة غلط";
+  }
+  return purpose === "Manufacture" && items.filter((i) => i.t_warehouse).length !== 1 ? "منتج واحد في كل تعبئة" : null;
+}
+async function insertChecked(doctype: string, doc: Record<string, unknown>): Promise<{ name: string }> {
+  const key = `${doctype}|${JSON.stringify(doc)}`;
+  newDocChecked.add(key);
+  try {
+    return await erpInsert<{ name: string }>(doctype, doc);
+  } finally {
+    newDocChecked.delete(key);
+  }
+}
+export async function erpStockDoc(doctype: "Stock Entry" | "Stock Reconciliation", doc: Record<string, unknown>, warehouses: string[]): Promise<{ name: string }> {
+  const problem = stockDocProblem(doctype, doc, warehouses);
+  if (problem) throw new ErpWriteBlocked(`🔒 حركة المخزن دي مش مسموحة: ${problem}`);
+  return insertChecked(doctype, doc);
+}
+// 🏭 تكلفة الخامات الفعلية (FIFO) زي ما ERPNext هيصرفها دلوقتي: نسخة ERPNext دي مش بتسعّر المنتج اللي طلع من نفسها (من غيرها
+// إجمالي المستند بيطلع صفر) - the materials' actual (FIFO) cost as ERPNext would issue them now: this ERPNext version does not
+// price the finished item itself (its amount comes out zero otherwise). translate = app item codes
+export async function erpMaterialsCost(doc: Record<string, unknown>, translate: boolean): Promise<number> {
+  const { baseUrl } = erpSettings();
+  const items = ((doc.items as Record<string, unknown>[]) ?? []).map((r, i) => ({ conversion_factor: 1, ...r, doctype: "Stock Entry Detail", idx: i + 1 }));
+  const draft: Record<string, unknown> = { posting_date: erpToday(), posting_time: new Date().toLocaleTimeString("sv-SE", { timeZone: "Africa/Cairo" }), ...doc, amended_from: undefined, items, doctype: "Stock Entry", name: "new-stock-entry-1", __islocal: 1, docstatus: 0 };
+  const at = "/api/resource/Stock Entry";
+  const docs = translate ? translateBody(at, new URL(baseUrl + at), draft, await itemMapsFor(at, { method: "POST", body: JSON.stringify(draft) })) : draft;
+  const path = "/api/method/run_doc_method";
+  const body = JSON.stringify({ docs: JSON.stringify(docs), method: "get_stock_and_rate" });
+  costChecked.add(body);
+  try {
+    const out = await erpAttempt<{ docs?: { total_outgoing_value?: number }[] }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body }, undefined, true);
+    const cost = Number(out.docs?.[0]?.total_outgoing_value);
+    if (!(cost > 0)) throw new ErpError("تكلفة الخامات مطلعتش من ERPNext");
+    return cost;
+  } catch (error) {
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
+  } finally {
+    costChecked.delete(body);
+  }
+}
+export async function erpCreateItem(doc: Record<string, unknown>): Promise<{ name: string }> {
+  if (doc.name || doc.doctype !== "Item" || !doc.item_code || doc.item_code !== doc.item_name || !doc.item_group || !doc.stock_uom || Number(doc.is_stock_item) !== 1) throw new ErpWriteBlocked("🔒 بيانات الصنف ناقصة");
+  return insertChecked("Item", doc);
 }
 
 // ===== 🚚 تحميل / تفريغ العربيات (Stock Entry جديد بس) - van loading (new Stock Entries only) =====
@@ -374,7 +452,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const method = (init.method ?? "GET").toUpperCase();
   if (method === "GET") return;
   const plain = decodeURIComponent(path.split("?")[0]);
-  if (READ_METHODS.test(plain)) return;
+  if (READ_METHODS.test(plain) || costAsked(plain, init)) return;
   if (viewAsNow()) throw new ErpWriteBlocked(VIEW_AS_BLOCKED); // 👁️ آخر خط: المعاينة عمرها ما تكتب في ERPNext - last line: a preview never writes to ERPNext
   let body: Record<string, unknown> = {};
   try {
@@ -1116,7 +1194,7 @@ export async function erpBalanceOn(account: string, date: string): Promise<numbe
 // The only amend in our apps: a doc cancelled through erpAdminCancel comes back as its -1 copy with everything the same
 // except the date and the note (and links to the invoice's new copy). The body is stored here and both locks compare it
 // character for character, so any other change is refused
-const MOVE_DOCTYPES = new Set(["Sales Invoice", "Payment Entry", "Journal Entry"]);
+const MOVE_DOCTYPES = new Set(["Sales Invoice", "Payment Entry", "Journal Entry", "Stock Entry", "Stock Reconciliation"]); // المخزن: تعديل من تاب المخزن بس - stock: edits from the stock tab only
 const amendChecked = new Map<string, string>(); // `${doctype}/${amended_from}` ← الجسم بالظبط - the exact body
 function amendOk(doctype: string, body: Record<string, unknown>, init: RequestInit): boolean {
   const from = String(body.amended_from ?? "");

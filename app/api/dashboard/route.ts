@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cdnCache } from "@/lib/cdn-cache";
+import { noCache } from "@/lib/no-cache";
 import { getDashboardData } from "@/lib/data-source";
 import { DashboardData } from "@/lib/types";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -22,19 +23,25 @@ const CACHE_SECONDS = dashboardConfig.erp.cacheSeconds;
 const CACHE_MS = CACHE_SECONDS * 1000;
 let cached: { data: DashboardData; at: number } | null = null;
 let inFlight: Promise<DashboardData> | null = null;
+let startedAt = 0;
 
 function freshData(): Promise<DashboardData> {
-  if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
-  if (!inFlight) {
-    inFlight = getDashboardData()
+  // 🔄 بعد أي عملية / زرار التحديث: من ERPNext على طول، ومش من طلب بدأ قبلها - after an action / the refresh button: straight
+  // from ERPNext, never from a request that started before it
+  const force = noCache();
+  if (!force && cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
+  if (!inFlight || (force && Date.now() - startedAt > 1_000)) {
+    const started = (startedAt = Date.now());
+    const mine: Promise<DashboardData> = getDashboardData()
       .then((data) => {
-        cached = { data, at: Date.now() };
+        if (startedAt === started) cached = { data, at: Date.now() };
         if (data.erpErrors.length > 0) console.error("[erp] errors this refresh:", data.erpErrors);
         return data;
       })
       .finally(() => {
-        inFlight = null;
+        if (inFlight === mine) inFlight = null;
       });
+    inFlight = mine;
   }
   return inFlight;
 }

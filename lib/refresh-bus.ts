@@ -39,12 +39,16 @@ function installFreshFetch() {
   };
 }
 
+// 📦 بعد عملية مخزن: دقيقة كاملة من غير كاش (كل الصفحات اللي هتتفتح بعدها كمان) - after a stock action: a full minute without
+// caches, so pages opened next are fresh too
+export const keepFresh = (ms = 65_000) => void (freshUntil = Math.max(freshUntil, Date.now() + ms));
+
 let running: Promise<{ ok: boolean; failed: number }> | null = null;
 // التحديث نفسه (زرار / F5 / R / بعد أي كتابة). بيرجع لما SWR يخلص - the refresh itself (button / F5 / R / after any write)
 export function refreshAll(): Promise<{ ok: boolean; failed: number }> {
   if (running) return running;
   installFreshFetch();
-  freshUntil = Date.now() + WINDOW_MS;
+  freshUntil = Math.max(freshUntil, Date.now() + WINDOW_MS);
   window.dispatchEvent(new Event(REFRESH_EVENT));
   running = (async () => {
     // مِتغيّر واحد بس = إعادة طلب من غير ما الداتا تتمسح - one argument only = revalidate without clearing the data
