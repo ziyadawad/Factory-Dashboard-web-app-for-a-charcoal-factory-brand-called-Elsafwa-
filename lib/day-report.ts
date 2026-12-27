@@ -100,6 +100,43 @@ async function stockAt(warehouse: string, date: string): Promise<Map<string, num
   return out;
 }
 
+// 📅 مستند اتسجل وتاريخه لسه مجاش (فاتورة يوم 1/12 مكتوب عليها 30/12): بضاعته خرجت من العربية فعلاً، ودفتر المخزن مش شايفها قبل
+// تاريخها، فالجرد كان بيطلع زيادة. الجرد = رصيد ERPNext الفعلي − الحركات اللي اتسجلت بعد اليوم. من 26/12/2026 بس: الأيام اللي
+// قبلها اتراجعت بأرقامها وبتفضل زي ما هي
+// A document entered with a date still to come (an invoice of 1/12 dated 30/12): its goods really left the van, yet the ledger
+// doesn't show it before its date, so the count came out too high. The count = ERPNext's actual stock − the moves entered after
+// the day. From 26/12/2026 only: earlier days were already reviewed with their numbers and stay as they are
+const REAL_COUNT_FROM = "2026-12-26";
+async function countAt(warehouse: string, date: string): Promise<Map<string, number>> {
+  if (date < REAL_COUNT_FROM) return stockAt(warehouse, date);
+  for (let tryNo = 1; ; tryNo++) {
+    const [ledger, bins, later] = await Promise.all([
+      stockAt(warehouse, date),
+      list<{ item_code: string; actual_qty: number }>({ doctype: "Bin", filters: [["warehouse", "=", warehouse]], fields: ["item_code", "actual_qty"] }),
+      list<{ item_code: string; actual_qty: number; creation: string }>({
+        doctype: "Stock Ledger Entry",
+        filters: [["warehouse", "=", warehouse], ["is_cancelled", "=", 0], ["posting_date", ">", date]],
+        fields: ["item_code", "actual_qty", "creation"],
+      }),
+    ]);
+    const real = new Map(bins.map((b) => [b.item_code, num(b.actual_qty)]));
+    const expected = new Map(ledger);
+    for (const r of later) {
+      const q = num(r.actual_qty);
+      if (r.creation.slice(0, 10) <= date) expected.set(r.item_code, (expected.get(r.item_code) ?? 0) + q);
+      else real.set(r.item_code, (real.get(r.item_code) ?? 0) - q);
+    }
+    // 🔎 مراجعة داخلية: الدفتر لازم يوصل لنفس الرصيد الفعلي. لو لأ (حركة اتسجلت وإحنا بنقرا): قراية تانية، والرصيد الفعلي هو اللي بيمشي
+    // An internal check: the ledger must reach the same actual stock. If not (a move landed while reading): read again; the actual stock wins
+    const off = Array.from(new Set([...Array.from(real.keys()), ...Array.from(expected.keys())])).filter((c) => Math.abs((real.get(c) ?? 0) - (expected.get(c) ?? 0)) > 0.001);
+    if (!off.length) return real;
+    if (tryNo >= 2) {
+      console.error(`[day-report] stock ledger and actual stock differ on ${date}: ${off.length} item(s) - using the actual stock`);
+      return real;
+    }
+  }
+}
+
 // حركات اليوم في العربية لكل صنف (بيع / مرتجع / تحميل / تفريغ) - the day's moves per item (sale / return / load / unload)
 async function dayFlows(warehouse: string, date: string) {
   const rows = await list<{ item_code: string; voucher_type: string; q: number }>({
@@ -284,7 +321,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     paymentSetup().catch(() => null),
     // 💵 التحصيلات بعد فحص ERPNext (الملغية من غير بديل بتبان ومش محسوبة) - collections after the ERPNext check (cancelled ones are shown, not counted)
     collectionStoreAvailable() ? listLiveCollections(rep.id, date, date).catch(() => null) : Promise.resolve(null),
-    factory ? Promise.resolve(null) : stockAt(rep.warehouse, date).catch(() => null),
+    factory ? Promise.resolve(null) : countAt(rep.warehouse, date).catch(() => null),
     factory ? Promise.resolve(null) : dayFlows(rep.warehouse, date).catch(() => null),
     changesOfInvoices(ids).catch(() => {
       late.push("سجل تغيير طريقة الدفع");
