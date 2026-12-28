@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { normalizeUser, withControl, type Viewer } from "@/lib/access";
+import { normalizeUser } from "@/lib/access";
 import { json } from "@/lib/control-gate";
 import { controlSnapshot } from "@/lib/control-store";
 import { knownUser, userNames } from "@/lib/control-users";
@@ -7,7 +7,7 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { signSession } from "@/lib/session";
 import { shareScopeOf } from "@/lib/share";
-import { mayHoldPreview, VIEW_AS_API, VIEW_AS_COOKIE, VIEW_AS_PAGE, viewAsText, viewAsValue, type ViewAs } from "@/lib/view-as";
+import { mayViewAs, VIEW_AS_API, VIEW_AS_COOKIE, VIEW_AS_PAGE, viewAsText, viewAsValue, type ViewAs } from "@/lib/view-as";
 import { realViewer, viewAsOf } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +17,6 @@ const COOKIE = { httpOnly: true, secure: process.env.NODE_ENV === "production", 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" });
 const nameOf = (id: string) => userNames()[id] ?? id;
 
-// أدمن دلوقتي؟ من المخزن نفسه - an admin right now? from the store itself
-const adminNow = async (real: Viewer | null) => mayHoldPreview(real) && !!withControl(real, (await controlSnapshot()).users[real.name])?.admin;
 const write = (request: NextRequest, by: string, action: string, summary: string, after: Record<string, string>) =>
   logOperation({ actor: by, actorKind: "user", source: "dashboard", method: "POST", path: VIEW_AS_API, ip: clientIp(request), http: 200, status: "ok", action, summary, after });
 // 🧾 نهاية المعاينة (لو التاب اتقفل: وقت انتهائها لوحدها) - the preview's end (a closed tab: when it ran out)
@@ -41,7 +39,7 @@ export async function POST(request: NextRequest) {
     response.cookies.set(VIEW_AS_COOKIE, "", { ...COOKIE, maxAge: 0 });
     return response;
   }
-  if (!(await adminNow(real))) return json({ error: "🔒 المعاينة للأدمن بس" }, 403);
+  if (!mayViewAs(real)) return json({ error: "🔒 المعاينة للأدمن الأساسي بس" }, 403);
   if (body?.action !== "start") return json({ error: "طلب غلط" }, 400);
   const raw = typeof body.id === "string" ? body.id : "";
   const id = raw.startsWith("rep:") ? raw : normalizeUser(raw);
@@ -65,7 +63,7 @@ export async function GET(request: NextRequest) {
   const back = /^\/(?![/\\])[^\\\s]*$/.test(raw) ? raw : "/";
   const response = new NextResponse(null, { status: 307, headers: { Location: back, "Cache-Control": "private, no-store" } });
   const now = viewAsOf(request.cookies);
-  if (now && !now.ended && (await adminNow(realViewer(request.cookies)))) return response;
+  if (now && !now.ended && mayViewAs(realViewer(request.cookies))) return response;
   if (now) await logEnd(request, now);
   response.cookies.set(VIEW_AS_COOKIE, "", { ...COOKIE, maxAge: 0 });
   return response;

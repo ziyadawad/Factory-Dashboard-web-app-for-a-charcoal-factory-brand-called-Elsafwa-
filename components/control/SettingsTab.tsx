@@ -46,7 +46,7 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
       </div>
-      {data.admin && <ViewAsSection users={data.users} me={data.me} />}
+      {data.primary && <ViewAsSection users={data.users} me={data.me} />}
     </div>
   );
 }

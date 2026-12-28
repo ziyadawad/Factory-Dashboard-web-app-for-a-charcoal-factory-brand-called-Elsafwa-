@@ -4,12 +4,13 @@
 // الافتراضي بس، والسيرفر هو اللي بيمنع. الباسوردات والأرقام السرية مش هنا خالص (في Vercel بس)
 // Users and permissions: a card each; a tap opens their permissions (the admin edits, the others only view). Only the
 // difference from the default is stored, and the server enforces it. Passwords and PINs are never here (Vercel only)
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SCREENS, SCREEN_IDS, type ScreenId } from "@/lib/access";
 import type { ControlPayload, ControlUser } from "@/lib/control-types";
 import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
+import { moved, useReorder } from "./useReorder";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, Modal, postJson, Toggle, when } from "./ui";
 
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
@@ -18,18 +19,83 @@ const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).lengt
 export default function UsersTab({ data, first, onChanged, onMessage }: { first: string | null; data: ControlPayload; onChanged: () => Promise<unknown>; onMessage: ((id: string) => void) | null }) {
   const [openId, setOpenId] = useState<string | null>(first);
   const opened = data.users.find((u) => u.id === openId) ?? null;
-  const groups = [
-    { title: "🖥️ مستخدمين الداشبورد", list: data.users.filter((u) => u.kind !== "rep") },
-    { title: "📱 تطبيق المناديب", list: data.users.filter((u) => u.kind === "rep") },
-  ];
   return (
     <div className="flex flex-col gap-4">
-      {groups.map((g) => (
-        <section key={g.title} className="flex flex-col gap-2">
-          <h2 className="text-[18px] font-extrabold text-white">{g.title}</h2>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,290px),1fr))] gap-3">
-            {g.list.map((u) => (
-              <button key={u.id} type="button" onClick={() => setOpenId(u.id)} className={`${card} flex items-center gap-3 p-3 text-start transition-colors hover:border-brandOrange/60 ${u.control.off ? "opacity-60" : ""}`}>
+      {data.primary && <p className="text-[14px] text-gray-400">↕️ رتّبهم زي ما تحب: اسحب الكارت (على الموبايل: ضغطة مطوّلة وبعدين اسحب) أو ⬆️⬇️. نفس الترتيب بيظهر في كل قوايم المستخدمين.</p>}
+      <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary} onOpen={setOpenId} onChanged={onChanged} />
+      <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary} onOpen={setOpenId} onChanged={onChanged} />
+      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
+    </div>
+  );
+}
+
+// مجموعة بترتيبها: الترتيب بيتحفظ لوحده بعد السحب، وبعد ⬆️⬇️ بلحظة (كذا ضغطة = حفظة واحدة وسطر واحد في السجل)
+// One group in its order: saved on its own after a drop, and a moment after ⬆️⬇️ (several taps = one save and one log line)
+const SETTLE_MS = 900;
+function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" | "reps"; title: string; list: ControlUser[]; canOrder: boolean; onOpen: (id: string) => void; onChanged: () => Promise<unknown> }) {
+  const [local, setLocal] = useState<string[] | null>(null); // null = ترتيب السيرفر - null = the server's order
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const pending = useRef<string[] | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const run = useRef(Promise.resolve());
+  const byId = new Map(list.map((u) => [u.id, u]));
+  const server = list.map((u) => u.id);
+  const ids = local && local.length === server.length && local.every((x) => byId.has(x)) ? local : server;
+
+  const save = () => {
+    clearTimeout(timer.current);
+    // حفظة ورا حفظة، والأخيرة هي اللي بتفضل - one save after another; the last one stays
+    run.current = run.current.then(async () => {
+      const next = pending.current;
+      if (!next) return;
+      pending.current = null;
+      try {
+        await postJson("/api/control", { action: "order", group: id, ids: next });
+        await onChanged();
+        if (!pending.current) setLocal(null);
+        setNote({ ok: true, text: "✅ الترتيب اتحفظ" });
+      } catch (e) {
+        if (!pending.current) setLocal(null);
+        setNote({ ok: false, text: `الترتيب ما اتحفظش — ${errorText(e)}` });
+      }
+    });
+  };
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  // خرج من التاب قبل الحفظ: بيتحفظ - left the tab before the save: it is saved
+  useEffect(() => () => void (pending.current && saveNow.current()), []);
+  const place = (next: string[]) => {
+    pending.current = next;
+    setLocal(next);
+    setNote(null);
+  };
+  const nudge = (u: string, by: number) => {
+    const next = moved(ids, u, ids.indexOf(u) + by);
+    if (next === ids) return;
+    place(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => saveNow.current(), SETTLE_MS);
+  };
+  const drag = useReorder({ ids, enabled: canOrder, onMove: place, onDrop: () => pending.current && save() });
+  const arrow = "grid h-11 w-11 place-items-center rounded-xl border border-cardBorder bg-background/50 text-[18px] hover:border-brandOrange/60 disabled:opacity-30";
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="flex flex-wrap items-center gap-3 text-[18px] font-extrabold text-white">
+        {title}
+        {note && <span role="status" className={`text-[14px] ${note.ok ? "text-statusGreen" : "text-statusRed"}`}>{note.text}</span>}
+      </h2>
+      <div data-order-list={id} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,290px),1fr))] gap-3">
+        {ids.map((x, i) => {
+          const u = byId.get(x)!;
+          return (
+            <div
+              key={u.id}
+              data-order-id={u.id}
+              onPointerDown={canOrder ? drag.start(u.id) : undefined}
+              onDragStart={(e) => e.preventDefault()}
+              className={`${card} flex items-stretch transition-colors hover:border-brandOrange/60 ${canOrder ? "select-none [-webkit-touch-callout:none]" : ""} ${drag.dragging === u.id ? "!border-brandOrange shadow-2xl ring-2 ring-brandOrange/60" : ""} ${u.control.off ? "opacity-60" : ""}`}
+            >
+              <button type="button" onClick={() => !drag.wasDrag() && onOpen(u.id)} className={`flex min-w-0 flex-1 items-center gap-3 p-3 text-start ${canOrder ? "pe-1" : ""}`}>
                 <Avatar src={u.photo} name={u.name} color={u.color} size={56} online={u.online} />
                 <span className="min-w-0 flex-1 leading-snug">
                   <span className="flex items-center gap-1.5">
@@ -43,12 +109,17 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
                   {!u.login && <span className="block text-[13px] font-bold text-statusAmber">⚠️ {u.kind === "rep" ? "ملوش رقم سري في Vercel" : "ملوش باسورد في Vercel"}</span>}
                 </span>
               </button>
-            ))}
-          </div>
-        </section>
-      ))}
-      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
-    </div>
+              {canOrder && (
+                <span className="flex flex-col justify-center gap-1 pe-2" onPointerDown={(e) => e.stopPropagation()}>
+                  <button type="button" disabled={i === 0} onClick={() => nudge(u.id, -1)} aria-label={`${u.name}: قدّمه`} title="قدّمه" className={arrow}>⬆️</button>
+                  <button type="button" disabled={i === ids.length - 1} onClick={() => nudge(u.id, 1)} aria-label={`${u.name}: أخّره`} title="أخّره" className={arrow}>⬇️</button>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

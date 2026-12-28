@@ -43,6 +43,7 @@ export interface ControlSnapshot {
   users: Record<string, UserControl>; // username أو "rep:<id>" - a username or "rep:<id>"
   settings: Partial<ControlSettings>;
   versions: PriceVersion[];
+  order?: string[]; // ↕️ ترتيب المستخدمين (الداشبورد وبعدهم المناديب) - the users' order (dashboard users, then the app's)
 }
 const EMPTY: ControlSnapshot = { users: {}, settings: {}, versions: [] };
 const CACHE_KEY = `${PREFIX}:snapshot:v1`;
@@ -58,6 +59,7 @@ async function fromNeon(): Promise<ControlSnapshot> {
     if (r.key.startsWith("user:")) out.users[r.key.slice(5)] = r.value as UserControl;
     else if (r.key === "settings") out.settings = r.value as Partial<ControlSettings>;
     else if (r.key === "prices") out.versions = r.value as PriceVersion[];
+    else if (r.key === "order") out.order = r.value as string[];
   }
   return out;
 }

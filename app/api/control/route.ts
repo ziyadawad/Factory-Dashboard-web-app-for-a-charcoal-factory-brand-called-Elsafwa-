@@ -4,7 +4,7 @@ import { sectionOn, normalizeUser } from "@/lib/access";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
 import { controlSettings, controlSnapshot, saveControl } from "@/lib/control-store";
 import type { ControlPayload } from "@/lib/control-types";
-import { cleanControl, controlDiff, controlUsers, isAdminUser, onlineCount, knownUser, userNames } from "@/lib/control-users";
+import { cleanControl, controlDiff, controlUsers, inOrder, isAdminUser, onlineCount, knownUser, userNames } from "@/lib/control-users";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation, type OpInput } from "@/lib/ops-log";
 import { SECTIONS, SETTINGS, type ControlSettings, type SectionId } from "@/lib/perms";
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     // 🏠 رقم كارت الرئيسية بس (من الكاش، من غير قاعدة البيانات) - the home tile's number only (from the cache, no database)
     if (request.nextUrl.searchParams.get("summary") === "1") return json({ online: tabs.includes("control.users") ? await onlineCount() : null });
     const [users, settings] = await Promise.all([tabs.includes("control.users") ? controlUsers() : [], controlSettings()]);
-    return json({ me: viewer.name, admin: viewer.admin, tabs, users, settings } satisfies ControlPayload);
+    return json({ me: viewer.name, admin: viewer.admin, primary: isAdminUser(viewer.name), tabs, users, settings } satisfies ControlPayload);
   } catch (e) {
     console.error("[control] read failed:", e instanceof Error ? e.message : e);
     return json({ error: "قاعدة البيانات مش بترد — جرب تاني" }, 503);
@@ -41,7 +41,8 @@ function imageOf(raw: unknown): { type: string; data: string } | null {
   return type ? { type, data: bytes.toString("base64") } : null;
 }
 
-// POST { action: "user", id, control } | { action: "photo", id, image | null } | { action: "settings", patch } — الأدمن بس - the admin only
+// POST { action: "user", id, control } | { action: "photo", id, image | null } | { action: "settings", patch }
+// | { action: "order", group: "users" | "reps", ids } (ziyad) — الأدمن بس - the admin only
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
   if (!viewer) return error;
@@ -73,6 +74,24 @@ export async function POST(request: NextRequest) {
       if (!Object.keys(after).length) return json({ ok: true });
       await saveControl("settings", next, viewer.name);
       await log({ action: "control_settings", status: "ok", summary: Object.keys(after).join("، "), before, after });
+      return json({ ok: true });
+    }
+    // ↕️ ترتيب مجموعة واحدة (ziyad بس): لازم نفس ناسها بالظبط - one group's order (ziyad only): exactly its own people
+    if (body.action === "order") {
+      if (!isAdminUser(viewer.name)) return json({ error: "🔒 ترتيب المستخدمين للأدمن الأساسي بس" }, 403);
+      const names = userNames();
+      const reps = body.group === "reps";
+      if (!reps && body.group !== "users") return json({ error: "طلب غلط" }, 400);
+      const now = inOrder(Object.keys(names), snap.order);
+      const mine = now.filter((id) => id.startsWith("rep:") === reps);
+      const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string") : [];
+      if (ids.length !== mine.length || new Set(ids).size !== ids.length || ids.some((id) => !mine.includes(id))) return json({ error: "القايمة اتغيرت — حدّث الصفحة وجرب تاني" }, 409);
+      if (ids.every((id, i) => id === mine[i])) return json({ ok: true });
+      const rest = now.filter((id) => id.startsWith("rep:") !== reps);
+      await saveControl("order", reps ? [...rest, ...ids] : [...ids, ...rest], viewer.name);
+      const title = reps ? "تطبيق المناديب" : "مستخدمين الداشبورد";
+      const text = (list: string[]) => list.map((id) => names[id]).join(" ← ");
+      await log({ action: "control_order", status: "ok", summary: `↕️ ترتيب ${title}`, before: { [title]: text(mine) }, after: { [title]: text(ids) } });
       return json({ ok: true });
     }
     const raw = typeof body.id === "string" ? body.id : "";

@@ -13,7 +13,7 @@ import {
 import { CONTROL_HEADER, CONTROL_KEY_HEADER, controlKeyText, DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
 import { isWrite, type UserControl } from "./lib/perms";
 import { apiAllowed, firstScreenHref, ownAuthApi, pageAllowed, routeAllowed, sectionOn, seesAll, treasuryAllowed, viewAllowed, viewerFromToken, withControl, type Viewer } from "./lib/access";
-import { mayHoldPreview, parseViewAs, VIEW_AS_API, VIEW_AS_BLOCKED, VIEW_AS_COOKIE, VIEW_AS_PAGE, VIEW_AS_REP_URL, viewAsRep, viewAsState, viewAsText, viewAsUser, type ViewAs } from "./lib/view-as";
+import { mayHoldPreview, mayViewAs, parseViewAs, VIEW_AS_API, VIEW_AS_BLOCKED, VIEW_AS_COOKIE, VIEW_AS_PAGE, VIEW_AS_REP_URL, viewAsRep, viewAsState, viewAsText, viewAsUser, type ViewAs } from "./lib/view-as";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -181,8 +181,8 @@ async function viewAsOf(request: NextRequest): Promise<ViewAs | null> {
   if (!mayHoldPreview(real)) return null;
   const token = parseViewAs(value);
   const va = viewAsState(real, token, token && (await signSessionEdge(viewAsText(real.name, token.target, token.start))));
-  // اتشال منه الأدمن وهو بيعاين: المعاينة بتخلص - no longer an admin while previewing: the preview ends
-  return real.admin || withControl(real, (await controlUsers(request))[real.name])?.admin ? va : { ...va, ended: true };
+  // مش الأدمن الأساسي (أدمن تاني بكوكي قديم): المعاينة بتخلص - not the primary admin (a second admin with an old cookie): the preview ends
+  return mayViewAs(real) ? va : { ...va, ended: true };
 }
 // قبل أي حاجة تانية: كل كتابة من المتصفح ده مرفوضة (أي مسار)، وكل صفحة بتتفتح جوه إطار المعاينة. null = كمّل عادي
 // Before anything else: every write from this browser is refused (any path), and every page opens inside the preview

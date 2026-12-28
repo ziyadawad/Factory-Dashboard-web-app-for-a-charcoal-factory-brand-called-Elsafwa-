@@ -22,6 +22,7 @@ export interface ControlUser {
 export interface ControlPayload {
   me: string;
   admin: boolean;
+  primary: boolean; // الأدمن الأساسي: المعاينة وترتيب المستخدمين - the primary admin: viewing as and the users' order
   tabs: SectionId[];
   users: ControlUser[];
   settings: ControlSettings;

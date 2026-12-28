@@ -3,7 +3,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { controlDb, MESSAGES } from "./control-store";
 import type { ControlMessage, MessageLink, MessagesPayload } from "./control-types";
-import { knownUser, userNames } from "./control-users";
+import { knownUser, orderedNames } from "./control-users";
 import { currentName, oldNamesOf } from "./user-names";
 
 export class MessageError extends Error {
@@ -19,7 +19,7 @@ const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients:
 export async function messagesFor(me: string, admin: boolean): Promise<MessagesPayload> {
   const sql = await controlDb();
   const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE sender = ANY($1::text[]) OR recipients && $1::text[] ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
-  const names = userNames();
+  const names = await orderedNames();
   const messages = rows.reverse().map(now).map((r): ControlMessage => ({
     id: Number(r.id), thread: Number(r.thread ?? r.id), sender: r.sender, senderName: names[r.sender] ?? r.sender,
     // المستلمين والقراءات للي بعت بس (غير كده اللي يخصه هو) - recipients and receipts for the sender only (else just one's own)

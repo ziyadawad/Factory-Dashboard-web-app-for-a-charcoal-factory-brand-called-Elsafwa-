@@ -24,6 +24,18 @@ export const userNames = (): Record<string, string> => ({
   ...Object.fromEntries(appUsers().map((r) => [`rep:${r.id}`, r.name])),
 });
 
+// ↕️ بترتيب ziyad (من صفحة المستخدمين)؛ اللي لسه مترتبش بيفضل في الآخر بترتيب config - in ziyad's order (set on the users tab); anyone
+// not placed yet stays last, in config's order. مستخدمين الداشبورد الأول وبعدهم التطبيق - dashboard users first, then the app's
+export function inOrder(ids: string[], order: string[] = []): string[] {
+  const at = new Map(order.map((id, i) => [id, i]));
+  const rank = (id: string) => (id.startsWith("rep:") ? 1e6 : 0) + (at.get(id) ?? 1e5);
+  return ids.map((id, i) => ({ id, i })).sort((a, b) => rank(a.id) - rank(b.id) || a.i - b.i).map((x) => x.id);
+}
+export async function orderedNames(): Promise<Record<string, string>> {
+  const names = userNames();
+  return Object.fromEntries(inOrder(Object.keys(names), (await controlSnapshot()).order).map((id) => [id, names[id]]));
+}
+
 async function lastLogins(): Promise<Map<string, string>> {
   const sql = await opsDb();
   if (!sql) return new Map();
@@ -70,7 +82,8 @@ export async function controlUsers(): Promise<ControlUser[]> {
       actions: {} as Record<ActionId, boolean>,
     };
   });
-  return [...users, ...reps];
+  const all = new Map([...users, ...reps].map((u) => [u.id, u]));
+  return inOrder(Array.from(all.keys()), snap.order).map((id) => all.get(id)!);
 }
 
 // بيفضل الفرق عن config بس، والقيم الغريبة بتترفض - only the difference from config is kept; unknown values are dropped

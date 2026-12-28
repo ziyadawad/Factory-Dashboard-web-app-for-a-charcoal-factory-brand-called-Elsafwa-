@@ -83,6 +83,7 @@ export const OP_LABELS: Record<string, string> = {
   view_as_end: "👁️ خلّص معاينة بعين مستخدم",
   control_photo: "🖼️ صورة مستخدم",
   control_settings: "🛠️ إعدادات النظام",
+  control_order: "↕️ ترتيب المستخدمين",
   price_change: "💲 تغيير سعر بيع",
   stock_receipt: "📦 إضافة رصيد",
   stock_issue: "📦 صرف من المخزن",

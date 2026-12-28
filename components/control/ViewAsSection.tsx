@@ -1,6 +1,6 @@
 "use client";
 
-// 👁️ شوف السيستم بعين أي يوزر (الأدمن بس، مشاهدة فقط) - see the system through any user's eyes (the admin only, read-only)
+// 👁️ شوف السيستم بعين أي يوزر (الأدمن الأساسي بس، مشاهدة فقط) - see the system through any user's eyes (the primary admin only, read-only)
 import { useState } from "react";
 import type { ControlUser } from "@/lib/control-types";
 import { VIEW_AS_API } from "@/lib/view-as";
