@@ -4,56 +4,108 @@
 // rules (active / not active / stopped, bought this month, new). Read only — no ERPNext write. The debt = the customer's
 // ledger balance (GL, the collection tab's number)
 import { dashboardConfig } from "@/config/dashboard.config";
-import { customerDetails, customerRows } from "./customers";
+import { pendingRemoval } from "./customer-changes";
+import { reasonText } from "./customer-changes-types";
+import type { CustomerRow } from "./customer-types";
+import { customerDetails, customerRows, lastInvoices } from "./customers";
 import { erpToday } from "./erp";
+import { isMonth } from "./month";
 import { newCustomerOf } from "./new-customers";
-import type { RepConfig } from "./rep-auth";
+import { isFactory, type RepConfig } from "./rep-auth";
 import { customerBalance, RepError, routeBalances, routeCustomers } from "./rep-sales";
-import type { RepCustomerInfo, RepCustomerList, RepCustomerSheet } from "./rep-types";
+import type { RepCustomer, RepCustomerInfo, RepCustomerList, RepCustomerSheet } from "./rep-types";
+import { repDetails } from "./sales";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export async function repCustomerList(rep: RepConfig): Promise<RepCustomerList> {
-  const [route, { rows }, balances] = await Promise.all([routeCustomers(rep), customerRows(), routeBalances(rep).catch(() => null)]);
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const customers: RepCustomerInfo[] = route.list.map((c) => {
-    const r = byId.get(c.id);
-    const debt = balances ? balances[c.id] ?? 0 : r?.debt ?? 0;
-    return {
-      id: c.id,
-      name: c.name,
-      phone: c.phone,
-      area: c.area ?? null,
-      address: c.address ?? null,
-      governorate: r?.addr?.state || null,
-      ...(c.distributor ? { distributor: true } : {}),
-      debt: r2(debt),
-      lastDate: r?.lastDate ?? null,
-      daysSince: r?.daysSince ?? null,
-      monthPackets: Math.round(r?.month.packets ?? 0),
-      monthAmount: r2(r?.month.amount ?? 0),
-      activeMonth: r?.activeMonth ?? false,
-      isNew: r?.isNew ?? false,
-      // من غير صف (لسه متعمل من التطبيق) = عمره ما اشترى = متوقف، زي صفحة العملاء - no row (just created) = never bought = stopped
-      activity: r?.activity ?? "stopped",
-    };
-  });
-  const cfg = dashboardConfig.customers.status;
-  return { customers, activeDays: cfg.activeDays, stoppedDays: cfg.stoppedDays, month: erpToday().slice(0, 7), live: balances !== null, loadedAt: new Date().toISOString() };
+// مربعات «عملائي» في البروفايل وقوايمها من قاعدة واحدة. من غير صف (لسه متعمل من التطبيق) = جديد وعمره ما اشترى
+// The profile's customer tiles and their lists share one rule. No row (just created from the app) = new and never bought
+export const tileFlags = (r: CustomerRow | undefined, month: string, current: string) => ({
+  activeMonth: r?.activeMonth ?? false,
+  createdMonth: r ? (r.created ?? "").slice(0, 7) === month : month === current,
+  activity: r?.activity ?? ("stopped" as const),
+});
+
+type Last = Map<string, { date: string; amount: number }>;
+function infoOf(c: RepCustomer, r: CustomerRow | undefined, debt: number, last: Last, month: string, current: string): RepCustomerInfo {
+  return {
+    id: c.id,
+    name: c.name,
+    phone: c.phone,
+    area: c.area ?? null,
+    address: c.address ?? null,
+    governorate: r?.addr?.state || null,
+    ...(c.distributor ? { distributor: true } : {}),
+    debt: r2(debt),
+    lastDate: r?.lastDate ?? null,
+    lastAmount: last.get(c.id)?.amount ?? null,
+    daysSince: r?.daysSince ?? null,
+    monthPackets: Math.round(r?.month.packets ?? 0),
+    monthAmount: r2(r?.month.amount ?? 0),
+    isNew: r?.isNew ?? false,
+    ...tileFlags(r, month, current),
+  };
 }
 
-// تفاصيل عميل واحد من خطه: الموبايل والعنوان والرصيد وباكت الشهر وآخر 3 شهور وآخر الفواتير وآخر تحصيل
-// One route customer's details: phone, address, balance, packets this month and the last 3 months, last invoices, last collection
+// month = الشهر المختار في البروفايل (من غيره: الشهر الحالي ومن غير قايمة المديونية) - the profile's picked month (without it: the
+// current month and no debt list)
+export async function repCustomerList(rep: RepConfig, monthRaw: string | null = null): Promise<RepCustomerList> {
+  const current = erpToday().slice(0, 7);
+  const month = isMonth(monthRaw) && monthRaw <= current ? monthRaw : current;
+  const [route, { rows }, balances, last, details] = await Promise.all([
+    routeCustomers(rep),
+    customerRows(month),
+    routeBalances(rep).catch(() => null),
+    lastInvoices(),
+    monthRaw !== null && !isFactory(rep) ? repDetails(rep.warehouse, month) : null,
+  ]);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const customers = route.list.map((c) => {
+    const r = byId.get(c.id);
+    return infoOf(c, r, balances ? balances[c.id] ?? 0 : r?.debt ?? 0, last, month, current);
+  });
+  const mine = new Map(customers.map((c) => [c.id, c]));
+  const owing = (details?.debt?.list ?? [])
+    .filter((d) => d.amount > 0)
+    .map((d): RepCustomerInfo => {
+      const vanDebt = r2(d.amount);
+      const own = mine.get(d.id);
+      if (own) return { ...own, vanDebt };
+      const r = byId.get(d.id);
+      return { ...infoOf({ id: d.id, name: r?.name ?? d.customer, phone: r?.mobile ?? null, area: r?.area ?? null, address: r?.address ?? null }, r, vanDebt, last, month, current), vanDebt, offRoute: true };
+    });
+  const cfg = dashboardConfig.customers.status;
+  return {
+    customers, activeDays: cfg.activeDays, stoppedDays: cfg.stoppedDays, month, live: balances !== null, loadedAt: new Date().toISOString(),
+    ...(monthRaw !== null ? { owing } : {}),
+  };
+}
+
+// تفاصيل عميل واحد: على خطه (بيتعدل)، أو عليه فلوس لعربيته (عرض بس) - one customer: on his route (editable), or owing his van (view only)
 export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepCustomerSheet> {
-  const route = await routeCustomers(rep);
-  if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
-  const [details, balance, { rows }, fresh] = await Promise.all([customerDetails(id), customerBalance(id).catch(() => null), customerRows(), newCustomerOf(id).catch(() => null)]);
+  const [route, { rows }] = await Promise.all([routeCustomers(rep), customerRows()]);
   const r = rows.find((x) => x.id === id);
+  const own = route.list.find((c) => c.id === id);
+  if (!own) {
+    const owes = !isFactory(rep) && (await repDetails(rep.warehouse, null))?.debt?.list.some((d) => d.id === id && d.amount > 0);
+    if (!owes || !r) throw new RepError("العميل ده مش على خطك", 403);
+  }
+  const [details, balance, fresh, open, last] = await Promise.all([
+    customerDetails(id),
+    customerBalance(id).catch(() => null),
+    newCustomerOf(id).catch(() => null),
+    pendingRemoval(id).catch(() => null),
+    lastInvoices(),
+  ]);
   const months = (details?.months ?? []).slice(-4).reverse(); // الشهر ده + آخر 3 - this month + the last 3
   const pay = details?.payments?.find((p) => p.kind === "in") ?? null;
+  const debt = balance ?? r2(r?.debt ?? 0);
+  const current = erpToday().slice(0, 7);
   return {
     id,
-    balance: balance ?? r2(r?.debt ?? 0),
+    customer: { ...infoOf(own ?? { id, name: r!.name, phone: r!.mobile, area: r!.area, address: r!.address }, r, debt, last, current, current), ...(own ? {} : { offRoute: true }) },
+    canEdit: !!own && !isFactory(rep),
+    balance: debt,
     months: months.map((m) => ({ month: m.month, packets: m.packets, amount: m.amount })),
     invoices: (details?.invoices ?? []).slice(0, 8).map((i) => ({
       name: i.name,
@@ -64,10 +116,12 @@ export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepC
       remaining: i.outstanding,
       isReturn: i.isReturn,
     })),
+    payments: details?.payments ? details.payments.slice(0, 8).map((p) => ({ date: p.date, amount: p.amount, mode: p.mode, kind: p.kind })) : details ? null : [],
     lastCollection: pay ? { date: pay.date, amount: pay.amount, mode: pay.mode } : details?.payments === null ? undefined : null,
     gps: r?.gps ?? (fresh ? { lat: fresh.gps.lat, lng: fresh.gps.lng } : null),
     newStatus: fresh ? { status: fresh.status, reason: fresh.reason } : null,
     created: r?.created ?? null,
     firstDate: r?.firstDate ?? null,
+    pendingRemoval: open ? { at: open.at, reason: reasonText(open.reason, open.note), debt: open.debt } : null,
   };
 }

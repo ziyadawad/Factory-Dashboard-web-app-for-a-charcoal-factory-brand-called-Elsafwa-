@@ -6,14 +6,14 @@ import { repCustomerList, repCustomerSheet } from "@/lib/rep-customers";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-// 👥 عملائي بالتفاصيل (قراية بس): من غير id = قايمة خطه كلها، ?id= = تفاصيل عميل واحد من خطه
+// 👥 عملائي بالتفاصيل (قراية بس): من غير id = قايمة خطه كلها، ?month= = قوايم مربعات البروفايل لشهر، ?id= = تفاصيل عميل واحد من خطه
 // My customers in detail (read only): no id = his whole route list, ?id= = one route customer's details
 export async function GET(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {
     const id = request.nextUrl.searchParams.get("id");
-    return repJson(id ? { sheet: await repCustomerSheet(rep, id) } : await repCustomerList(rep));
+    return repJson(id ? { sheet: await repCustomerSheet(rep, id) } : await repCustomerList(rep, request.nextUrl.searchParams.get("month")));
   } catch (e) {
     return repErrorResponse(e, "customers");
   }

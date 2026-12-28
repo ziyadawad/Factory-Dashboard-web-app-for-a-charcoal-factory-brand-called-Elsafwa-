@@ -579,9 +579,19 @@ export async function customerExists(id: string): Promise<boolean> {
   return (await model()).data.customers.some((c) => c.id === id);
 }
 
-export async function customerRows(): Promise<{ rows: CustomerRow[]; data: Model["data"] }> {
-  const m = await model();
+export async function customerRows(month?: string): Promise<{ rows: CustomerRow[]; data: Model["data"] }> {
+  const m = await model(month);
   return { rows: await withPins(m.data.customers, m.invoicesBy), data: m.data };
+}
+// 🧾 آخر فاتورة بيع (مش مرتجع) لكل عميل - each customer's last sale invoice (not a return)
+export async function lastInvoices(): Promise<Map<string, { date: string; amount: number }>> {
+  const { invoicesBy } = await model();
+  const out = new Map<string, { date: string; amount: number }>();
+  for (const [id, list] of Array.from(invoicesBy)) {
+    const last = list.filter((i) => !i.isReturn).pop();
+    if (last) out.set(id, { date: last.date, amount: last.total });
+  }
+  return out;
 }
 
 // ===== بعد الكتابة في ERPNext: العميل بيتحدث في الكاش على طول (من غير تحميل كل الفواتير تاني) =====

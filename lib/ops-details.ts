@@ -163,6 +163,11 @@ export function detailsOf(row: OpRow): string[] {
     // ➖ شال / رجّع عميل من قايمته (السجل القديم كان بيكتب «reason: » فاضية) - hid / restored a customer in his list (old rows only said "reason: ")
     case "customer_hide":
     case "customer_unhide": {
+      // السطور الجديدة ملخصها كامل (اتنقل لعملاء المصنع / مستني الأدمن / رجع) - new rows carry the full summary
+      if (["🚫", "⏳", "↶"].some((x) => row.summary.startsWith(x))) {
+        push(row.summary);
+        return out;
+      }
       push(`👤 ${str(r.id) || "عميل"} — ${row.action === "customer_hide" ? "اتشال من قايمة المندوب بس (ERPNext زي ما هو)" : "رجع لقايمة المندوب"}`);
       push(row.action === "customer_hide" ? `السبب: ${str(r.reason) || "من غير سبب مكتوب"}` : "");
       return out;

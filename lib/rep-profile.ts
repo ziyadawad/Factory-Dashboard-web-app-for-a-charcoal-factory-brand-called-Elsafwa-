@@ -5,6 +5,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { attendanceDetails } from "./attendance-details";
 import { customerRows } from "./customers";
+import { tileFlags } from "./rep-customers";
 import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { repAttendance } from "./rep-attendance";
@@ -56,7 +57,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
   const [details, people, rows, route, presence, collections, leaderboard] = await Promise.all([
     soft(repDetails(rep.warehouse, month)),
     soft(attendanceDetails("reps", month)),
-    soft(customerRows()),
+    soft(customerRows(month)),
     soft(routeCustomers(rep)),
     soft(repAttendance()),
     soft(collected(rep, month, asOf)),
@@ -69,11 +70,14 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
   // العملاء: خطه (من غير اللي اتشالوا) - customers: his route (minus the removed)
   let customersPart: RepProfile["customers"] = null;
   if (route && rows) {
-    const mine = rows.rows.filter((r) => route.ids.has(r.id));
+    // نفس القواعد اللي بتفتح القوايم (repCustomerList)، فالرقم = عدد القايمة. «اشتروا» بالعميل مش بالزيارة
+    // The same rules as the lists they open (repCustomerList), so the number = the list. "Bought" counts customers, not visits
+    const byId = new Map(rows.rows.map((r) => [r.id, r]));
+    const mine = route.list.map((c) => tileFlags(byId.get(c.id), month, current));
     customersPart = {
       total: route.list.length,
-      bought: details?.total.customers ?? mine.filter((r) => r.activeMonth).length,
-      new: mine.filter((r) => (r.created ?? "").slice(0, 7) === month).length,
+      bought: mine.filter((r) => r.activeMonth).length,
+      new: mine.filter((r) => r.createdMonth).length,
       stopped: mine.filter((r) => r.activity === "stopped").length,
       stoppedDays: dashboardConfig.customers.status.stoppedDays,
     };
@@ -81,7 +85,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
 
   // المديونية لحد النهارده - debt as of today
   const debt = details?.debt
-    ? { amount: r2(details.debt.amount), customers: details.debt.customers, top: details.debt.list.filter((c) => c.amount > 0).slice(0, 5).map((c) => ({ name: c.customer, amount: r2(c.amount) })) }
+    ? { amount: r2(details.debt.amount), customers: details.debt.customers, top: details.debt.list.filter((c) => c.amount > 0).slice(0, 5).map((c) => ({ id: c.id, name: c.customer, amount: r2(c.amount) })) }
     : null;
 
   // الحضور (نفس حساب صفحة حضور المناديب) - attendance (the reps attendance page's math)

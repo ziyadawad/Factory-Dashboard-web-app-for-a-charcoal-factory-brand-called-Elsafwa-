@@ -458,7 +458,7 @@ function debtsFrom(rows: DebtRow[], unlinked: Map<string, number>, today: string
       const { row, date, outstanding } = open;
       let customer = customers.get(row.customer);
       if (!customer) {
-        customer = { customer: aliasText(row.customer_name || row.customer), amount: 0, openInvoices: 0, oldest: null, unlinkedApplied: 0, invoices: [] };
+        customer = { id: row.customer, customer: aliasText(row.customer_name || row.customer), amount: 0, openInvoices: 0, oldest: null, unlinkedApplied: 0, invoices: [] };
         customers.set(row.customer, customer);
       }
       customer.unlinkedApplied += open.unlinked;

@@ -10,6 +10,8 @@ import { RefreshCw } from "lucide-react";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "@/lib/rep-types";
 import RepAvatar, { repInitials } from "../RepAvatar";
 import { cachedProfile, fetchProfile, money } from "./api";
+import { useCard } from "./CustomerCard";
+import type { TileId } from "./CustomerTile";
 import CommissionTable from "../CommissionTable";
 import { commissionStartText, rateText, type Commission } from "@/lib/commission";
 
@@ -21,7 +23,16 @@ const dm = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
 const num = (n: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(n);
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4";
 
-function Stat({ label, value, tone = "text-white", sub }: { label: string; value: string; tone?: string; sub?: string }) {
+// onClick = المربع بيفتح قايمة - onClick = the tile opens a list
+function Stat({ label, value, tone = "text-white", sub, onClick }: { label: string; value: string; tone?: string; sub?: string; onClick?: () => void }) {
+  if (onClick)
+    return (
+      <button type="button" onClick={onClick} className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-start active:border-brandOrange">
+        <span className="flex items-center text-[13px] font-bold text-gray-400"><span className="flex-1">{label}</span><span aria-hidden>←</span></span>
+        <span className={`block font-numbers text-[22px] font-extrabold leading-tight ${tone}`}>{value}</span>
+        {sub && <span className="block text-[12px] text-gray-400">{sub}</span>}
+      </button>
+    );
   return (
     <div className="rounded-xl bg-background/60 px-3 py-2">
       <p className="text-[13px] font-bold text-gray-400">{label}</p>
@@ -176,7 +187,8 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
 
 // customersCount = عدد عملاء القايمة اللي على الموبايل (null = لسه)؛ onOpenCustomers(اسم) = يفتح 👥 عملائي (متدوّر لو فيه اسم)
 // customersCount = the phone's customer list size (null = not yet); onOpenCustomers(name) = opens My customers (searched)
-export default function MyProfile({ customersCount, onOpenCustomers, treasury = null }: { customersCount: number | null; onOpenCustomers: (name?: string) => void; treasury?: React.ReactNode }) {
+export default function MyProfile({ customersCount, onOpenCustomers, onOpenTile, version = 0, treasury = null }: { customersCount: number | null; onOpenCustomers: (name?: string) => void; onOpenTile: (tile: TileId, month: string, monthLabel: string) => void; version?: number; treasury?: React.ReactNode }) {
+  const card = useCard();
   const [month, setMonth] = useState<string | null>(null);
   // ⚡ آخر نسخة على الموبايل على طول، والجديدة بتيجي في الخلفية من غير ما الصفحة ترمش
   // The phone's last copy at once; the fresh one comes in the background without the page flickering
@@ -200,7 +212,7 @@ export default function MyProfile({ customersCount, onOpenCustomers, treasury = 
   }, []);
   useEffect(() => {
     load(month);
-  }, [load, month]);
+  }, [load, month, version]); // version = اتشال / اتعدّل عميل - a customer was removed / edited
   useRefreshSignal(() => void load(month)); // 🔄 زرار التحديث - the refresh button
 
   if (!data) {
@@ -224,6 +236,7 @@ export default function MyProfile({ customersCount, onOpenCustomers, treasury = 
   // 🏭 المصنع: النهارده + الشهر بس (من غير تارجت ولا ترتيب ولا عملاء ولا حضور ولا تحصيل)
   // The factory: today + the month only (no target, ranking, customers, attendance or collections)
   const factory = !!rep.factory;
+  const tile = (id: TileId) => () => onOpenTile(id, data.month, monthText(data.month));
   const board = data.leaderboard?.length ? data.leaderboard : null;
   const percent = sales && sales.target > 0 ? Math.round((sales.packets / sales.target) * 100) : 0;
   // التقويم بيبدأ يوم السبت - the calendar starts on Saturday
@@ -373,22 +386,22 @@ export default function MyProfile({ customersCount, onOpenCustomers, treasury = 
             <p className="text-gray-400">مش قادر يجيب العملاء دلوقتي</p>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              <Stat label="على خطي" value={num(customers.total)} />
-              <Stat label="اشتروا الشهر" value={num(customers.bought)} tone="text-statusGreen" />
-              <Stat label="جداد الشهر" value={num(customers.new)} tone="text-sky-300" />
-              <Stat label="متوقفين" value={num(customers.stopped)} tone="text-statusRed" sub={`مشتروش من ${customers.stoppedDays}+ يوم`} />
+              <Stat label="على خطي" value={num(customers.total)} onClick={tile("route")} />
+              <Stat label="اشتروا الشهر" value={num(customers.bought)} tone="text-statusGreen" onClick={tile("bought")} />
+              <Stat label="جداد الشهر" value={num(customers.new)} tone="text-sky-300" onClick={tile("new")} />
+              <Stat label="متوقفين" value={num(customers.stopped)} tone="text-statusRed" sub={`مشتروش من ${customers.stoppedDays}+ يوم`} onClick={tile("stopped")} />
             </div>
           )}
           {debt && (
             <>
-              <div className="flex items-baseline justify-between rounded-xl bg-statusRed/10 px-3 py-2">
+              <button type="button" onClick={tile("debt")} className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-statusRed/30 bg-statusRed/10 px-3 py-2 text-start active:border-brandOrange">
                 <span className="text-[15px] font-bold text-gray-200">
                   المديونية <span className="text-[12px] text-gray-400">(لحد النهارده · {debt.customers} عميل)</span>
                 </span>
-                <span className="font-numbers text-[22px] font-extrabold text-statusRed">{money(debt.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>
-              </div>
+                <span className="shrink-0 font-numbers text-[22px] font-extrabold text-statusRed">{money(debt.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span> <span className="text-[16px] text-gray-400" aria-hidden>←</span></span>
+              </button>
               {debt.top.map((c, i) => (
-                <button key={c.name} type="button" onClick={() => onOpenCustomers(c.name)} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
+                <button key={c.name} type="button" onClick={() => (c.id && card ? card({ id: c.id, name: c.name }) : onOpenCustomers(c.name))} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2 text-start">
                   <span className="font-numbers text-[13px] text-gray-400">{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-white">{c.name}</span>
                   <span className="font-numbers text-[16px] font-extrabold text-statusRed">{money(c.amount)} <span className="text-[0.7em] font-bold opacity-70">ج.م</span></span>

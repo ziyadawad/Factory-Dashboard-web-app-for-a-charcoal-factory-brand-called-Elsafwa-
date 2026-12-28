@@ -16,7 +16,7 @@ import MessageBell from "./control/MessageBell";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import { DATE_LOCALE } from "@/lib/format";
 
-export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive, onNewCustomers }: { onNewCustomers?: () => void; title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
+export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive, onNewCustomers, onCustomerChanges }: { onNewCustomers?: () => void; onCustomerChanges?: () => void; title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
   const [date, setDate] = useState("");
   const [canFull, setCanFull] = useState(false);
   const [isFull, setIsFull] = useState(false);
@@ -51,7 +51,7 @@ export default function MobileHeader({ title, isConnected, actions, onAudit, aud
           </p>
         </div>
         <RefreshButton className="m-icon-btn" />
-        <NewCustomerBell onOpen={onNewCustomers} className="grid h-11 w-11 place-items-center" />
+        <NewCustomerBell onOpen={onNewCustomers} onOpenChanges={onCustomerChanges} className="grid h-11 w-11 place-items-center" />
         <MessageBell className="grid h-11 w-11 place-items-center" />
         {canFull && (
           <button type="button" onClick={toggleFull} className="m-icon-btn grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background max-[479px]:hidden" aria-label={isFull ? "خروج من ملء الشاشة" : "ملء الشاشة"}>

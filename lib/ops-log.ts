@@ -278,7 +278,9 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
     case "/api/scale/pending":
       return "scale";
     case "/api/customers/basket":
-      return a === "erpDelete" || a === "merge" ? "customer_delete" : "customer";
+      return a === "erpDelete" || a === "merge" ? "customer_delete" : a === "draft" ? "customer_edit" : a === "move" ? "customer_move" : a === "location" ? "customer_location" : "customer";
+    case "/api/customers/changes":
+      return "customer_removal_decision";
     case "/api/customers/notes":
       return "customer_note";
     case "/api/customers/link-sheet":

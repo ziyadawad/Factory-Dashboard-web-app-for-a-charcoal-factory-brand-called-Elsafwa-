@@ -31,7 +31,9 @@ import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import NewCustomersView from "./NewCustomersView";
-import { usePendingNewCustomers } from "../NewCustomerBell";
+import CustomerChangesView from "./CustomerChangesView";
+import ToFactoryDialog, { type FactoryReason } from "./ToFactoryDialog";
+import { useCustomerChanges, usePendingNewCustomers } from "../NewCustomerBell";
 import GlobalSearch from "./GlobalSearch";
 import MonthPicker from "./MonthPicker";
 import RepAvatar from "../RepAvatar";
@@ -439,7 +441,7 @@ function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<st
 // Navigation inside the page (the URL is updated so a refresh returns to the same place):
 //   (لا حاجة) = الخطوط · ?route=karim = صفحة خط · ?route=karim&view=areas|insights · ?view=all|areas|quality|insights|misfits
 //   &area=<key> &status=<status> &customer=<id>
-type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "newcustomers";
+type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "newcustomers" | "changes";
 // newcustomers = 🆕 العملاء الجدد من التطبيق (مستني / تمام / مرفوض + العمولة) - new customers from the app (approval + commission)
 // review = مراجعة وتصحيح، basket = السلة، print = تقرير الخط للطباعة - review, basket, print
 type RouteView = "areas" | "insights" | "review" | "basket" | "print";
@@ -453,7 +455,7 @@ type Nav = {
   list: ListKpi | null; // صفحة الخط: قايمة عملاء كارت مؤشر - a route page: a KPI card's customer list
 };
 const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null, list: null };
-const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "newcustomers"]);
+const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "newcustomers", "changes"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
 const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
 
@@ -1172,6 +1174,7 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   basket: "🛠️ المراجعة — كل الخطوط",
   distributors: "🚛 الموزعين",
   newcustomers: "🆕 العملاء الجدد",
+  changes: "🔔 تغييرات العملاء",
 };
 
 // هيكل خفيف مكان الصفحة لحد ما بيانات العملاء توصل أول مرة (بعد كده بتيجي من الكاش على طول)
@@ -1230,6 +1233,7 @@ export default function CustomersPage() {
   }, [data, selectedMonth]);
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
   const newCustomers = usePendingNewCustomers();
+  const changes = useCustomerChanges();
   const basketIdsRef = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("top");
@@ -1491,7 +1495,7 @@ export default function CustomersPage() {
     const r = rawById.get(back[0])!;
     setSyncToast({ tone: "ok", text: back.length === 1 ? `✓ ${r.name} رجع لمنطقة ${r.area ?? "—"}` : `✓ ${formatNumber(back.length)} عميل رجعوا لمناطقهم`, at: Date.now() });
   }, [basketIds, marks, rawById]);
-  type BasketOut = { error?: string; sync?: SyncSummary; stillMissing?: { id: string; name: string; text: string }[] } & Partial<BasketData>;
+  type BasketOut = { error?: string; sync?: SyncSummary; removal?: { moved: number; pending: string[] }; stillMissing?: { id: string; name: string; text: string }[] } & Partial<BasketData>;
   const lastOut = useRef<BasketOut | null>(null); // آخر رد من السيرفر (عشان «↩ استرجاع») - the last server answer (for the restore)
   const applyOut = useCallback(
     (out: BasketOut) => {
@@ -1767,6 +1771,9 @@ export default function CustomersPage() {
     [distributors, all, byRoute]
   );
   // ===== 🔀 نقل عميل لخط تاني - moving a customer to another route =====
+  // 🚫 من خط مندوب لعملاء المصنع: لازم سبب (الشباك بيرجّعه أو null) - off a rep's route to the factory: a reason first (the dialog returns it, or null)
+  const [toFactory, setToFactory] = useState<{ rows: CustomerRow[]; done: (r: FactoryReason | null) => void } | null>(null);
+  const askFactory = useCallback((rows: CustomerRow[]) => new Promise<FactoryReason | null>((resolve) => setToFactory({ rows, done: (r) => (setToFactory(null), resolve(r)) })), []);
   const moveApi: MoveApi = useMemo(() => {
     const label = (k: string) =>
       k === MOVE_FACTORY ? FACTORY_LABEL : k === MOVE_DIST ? "🚛 موزع" : k === MOVE_MULTI ? "🔀 أكتر من مندوب" : routeNames.get(k) ?? reps.get(k)?.name ?? k;
@@ -1788,11 +1795,25 @@ export default function CustomersPage() {
           groups.set(t, [...(groups.get(t) ?? []), id]);
         }
         let ok = true;
-        for (const [t, group] of Array.from(groups.entries())) ok = (await postBasket({ action: "move", ids: group, to: t, by: reviewerName() })) && ok;
+        for (const [t, group] of Array.from(groups.entries())) {
+          const leaving = t === MOVE_FACTORY ? group.map((id) => rawById.get(id)).filter((r): r is CustomerRow => !!r && !!basketRouteOf(r)) : [];
+          if (!leaving.length) {
+            ok = (await postBasket({ action: "move", ids: group, to: t, by: reviewerName() })) && ok;
+            continue;
+          }
+          const why = await askFactory(leaving);
+          if (!why) return false;
+          const waiting: string[] = [];
+          for (let i = 0; i < group.length && ok; i += 8) {
+            ok = (await postBasket({ action: "move", ids: group.slice(i, i + 8), to: t, ...why, by: reviewerName() })) && ok;
+            waiting.push(...(lastOut.current?.removal?.pending ?? []));
+          }
+          if (waiting.length) setSyncToast({ tone: "warn", text: `⏳ ${waiting.length === 1 ? `طلب نقل «${waiting[0]}»` : `${formatNumber(waiting.length)} طلب نقل`} راح للأدمن (عليه مديونية) — فاضل على الخط لحد ما يوافق`, at: Date.now() });
+        }
         return ok;
       },
     };
-  }, [data, basketData, reps, routeNames, baseById, postBasket]);
+  }, [data, basketData, reps, routeNames, baseById, rawById, basketRouteOf, askFactory, postBasket]);
   // «🔁 جرّب تاني»: اللي لسه متسجلش في ERPNext (خط واحد، أو "" = كله) - retry what is not written yet (one route, or "" = all)
   const retryRoute = useCallback(
     async (route: string) => {
@@ -1847,14 +1868,12 @@ export default function CustomersPage() {
           return `${out.sync.errors[0]?.replace(/^[^:]+:\s*/, "") ?? "ERPNext رفض"} — اتحفظ عندنا وهيظهر في «⚠ متسجلش في السيستم»`;
         }
       }
-      if (route !== null && !(await moveApi.move([row.id], route))) return "النقل للخط متسجلش — جرّب تاني";
+      if (route !== null && !(await moveApi.move([row.id], route))) return "النقل للخط ما اتعملش";
       void mutate();
       setSyncToast({ tone: "ok", text: `✓ اتسجل «${fields.name ?? row.name}» في ERPNext`, at: Date.now() });
-      // الاسم اتغير = الكود ممكن يكون اتغير: اقفل اللوحة (هتتفتح بالكود الجديد من البحث) - a rename may change the ID: close the panel
-      if (fields.name) closeCustomer();
       return null;
     },
-    [applyOut, moveApi, mutate, closeCustomer]
+    [applyOut, moveApi, mutate]
   );
   // ➕ عميل جديد (خط / موزعين) - a new customer (a route / the distributors)
   const [newFor, setNewFor] = useState<string | null>(null);
@@ -2153,6 +2172,12 @@ export default function CustomersPage() {
             <button type="button" onClick={() => go({ view: "newcustomers" })} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-brandOrange/50 bg-card px-3 py-1 text-[14px] font-extrabold text-brandOrange hover:bg-brandOrange/10 max-[1023px]:min-h-[44px]">
               🆕 العملاء الجدد
               {newCustomers.pending > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{newCustomers.pending}</span>}
+            </button>
+          )}
+          {changes.allowed && (
+            <button type="button" onClick={() => go({ view: "changes" })} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-cardBorder bg-card px-3 py-1 text-[14px] font-extrabold text-gray-200 hover:bg-cardBorder max-[1023px]:min-h-[44px]">
+              🔔 تغييرات العملاء
+              {changes.pending + changes.unseen > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{changes.pending + changes.unseen}</span>}
             </button>
           )}
           <p className="text-gray-500 text-[14px] max-[1023px]:basis-full">اختار خط عشان تشوف عملاؤه</p>
@@ -2836,6 +2861,7 @@ export default function CustomersPage() {
         <div className="flex-1 min-h-0">
           {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} moves={moveApi} />}
           {view === "newcustomers" && <NewCustomersView onOpen={openCustomer} known={rawById} />}
+          {view === "changes" && changes.allowed && <CustomerChangesView onOpen={openCustomer} known={rawById} onDecided={() => void mutate()} />}
           {view === "distributors" && <DistributorsView rows={distributors} products={data.products} inactiveDays={inactiveDays} onOpen={openCustomer} />}
           {view === "review" && (
             <ReviewView
@@ -2908,6 +2934,7 @@ export default function CustomersPage() {
       {/* نفس هيدر الداشبورد (اللوجو والساعة وملء الشاشة و F) - the dashboard header */}
       <Header
         onNewCustomers={() => go({ view: "newcustomers" })}
+        onCustomerChanges={() => go({ view: "changes" })}
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
         besidePill={data ? <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} /> : undefined}
@@ -3047,6 +3074,7 @@ export default function CustomersPage() {
           edit={basketData?.enabled ? { areas: draftApi.areas, routeAreas, moves: moveApi, routeKey: moveApi.keyOf(open), onSave: saveCustomer } : undefined}
         />
       )}
+      {toFactory && <ToFactoryDialog rows={toFactory.rows} admin={changes.allowed} onDone={toFactory.done} />}
       {/* ➕ عميل جديد - a new customer */}
       {newFor !== null && data && (
         <div className="fixed inset-0 below-hdr z-[60] flex items-center justify-center bg-black/70 p-3" onClick={() => !creating && setNewFor(null)} role="dialog" aria-modal="true" aria-label="عميل جديد">

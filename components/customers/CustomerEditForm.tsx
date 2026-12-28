@@ -1,9 +1,9 @@
 "use client";
 
 // ✏️ تعديل عميل / ➕ عميل جديد: الاسم، الموبايل، المنطقة، المحافظة، العنوان، النوع (جملة / قطاعي)، الخط.
-// مفيش حاجة بتتحفظ لوحدها: «💾 حفظ» بس هو اللي بيكتب في ERPNext (Customer + Contact + Address؛ الاسم = rename_doc من غير دمج)
+// مفيش حاجة بتتحفظ لوحدها: «💾 حفظ» بس هو اللي بيكتب في ERPNext (Customer + Contact + Address؛ الاسم = customer_name، والكود مش بيتغير)
 // Edit a customer / ➕ a new one: name, mobile, area, governorate, address, type (wholesale / retail), route. Nothing saves by
-// itself: only «💾 حفظ» writes to ERPNext (Customer + Contact + Address; the name = rename_doc without merge)
+// itself: only «💾 حفظ» writes to ERPNext (Customer + Contact + Address; the name = customer_name; the ID never changes)
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import type { CustomerRow, DraftFields } from "@/lib/customer-types";

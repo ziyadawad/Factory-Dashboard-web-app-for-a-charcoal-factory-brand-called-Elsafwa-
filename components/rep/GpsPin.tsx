@@ -44,7 +44,7 @@ function Help() {
   );
 }
 
-export default function GpsPin({ value, onChange, customerId, label = "📍 ارفع لوكيشن العميل" }: { value: Pin | null; onChange: (p: Pin | null) => void; customerId?: string; label?: string }) {
+export default function GpsPin({ value, onChange, customerId, label = "📍 ارفع لوكيشن العميل", checkNear = true }: { value: Pin | null; onChange: (p: Pin | null) => void; customerId?: string; label?: string; checkNear?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState<number | null>(null); // أدق نقطة لحد دلوقتي - the best accuracy so far
   const [problem, setProblem] = useState<{ kind: Problem; meters?: number } | null>(null);
@@ -76,6 +76,7 @@ export default function GpsPin({ value, onChange, customerId, label = "📍 ار
       if (!best) return setProblem({ kind: failed ?? "slow" });
       if (best.accuracy > NEW_CUSTOMERS.maxAccuracyM) return setProblem({ kind: "far", meters: best.accuracy });
       onChange(best);
+      if (!checkNear) return; // الداشبورد: السيرفر بيرجّع القريبين مع الحفظ - the dashboard gets them with the save
       const p = best;
       repFetch<{ near: NearCustomer[] }>(`/api/rep/location?lat=${p.lat}&lng=${p.lng}${customerId ? `&id=${encodeURIComponent(customerId)}` : ""}`, { timeoutMs: 20_000 })
         .then((r) => setNear(r.near))

@@ -14,7 +14,7 @@ import { customerRows, invalidateCustomers, patchCustomer, type CustomerPatch } 
 import { routeForArea } from "./area-route";
 import { isGovernorate, isMisfit } from "./customer-insights";
 import { MOVE_DIST, MOVE_FACTORY, type CustomerRow, type SyncSummary } from "./customer-types";
-import { erpInsert, erpPost, erpRenameCustomer } from "./erp";
+import { erpInsert, erpPost } from "./erp";
 import { erpErrorAr } from "./erp-errors";
 import { aliasRepId } from "./rep-alias";
 
@@ -30,7 +30,6 @@ export type CustomerResult = {
   changes: Change[];
   notes: string[]; // حاجات اتعدّت (مفيش Sales Person...) - things skipped (no Sales Person...)
   errors: string[];
-  renamedTo?: string; // الكود الجديد بعد تغيير الاسم - the new ID after a rename
 };
 export type SyncRun = { results: CustomerResult[]; created: CustomerResult[]; summary: SyncSummary };
 
@@ -178,7 +177,7 @@ type PhoneRow = { name?: string; phone: string; is_primary_mobile_no?: number; i
 // ===== عميل واحد: كل الحقول المتقررة - one customer: every decided field =====
 // done = الحقول اللي اتكتبت أو كانت متطابقة (بتتشال من المسودة)، والباقي بيفضل مستني - written / matching fields leave the draft
 // segment = جملة / قطاعي بتاع الداشبورد (لو مجموعته الحالية رئيسية) - the dashboard segment (if his current group is a group node)
-async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جملة" | "قطاعي"): Promise<{ changes: Change[]; notes: string[]; errors: string[]; done: Field[]; patch: CustomerPatch; pin?: string; renamedTo?: string }> {
+async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جملة" | "قطاعي"): Promise<{ changes: Change[]; notes: string[]; errors: string[]; done: Field[]; patch: CustomerPatch; pin?: string }> {
   const { fields, notes } = cleanFields(raw);
   const changes: Change[] = [];
   const errors: string[] = [];
@@ -207,7 +206,7 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
       fail(["area"], e);
     }
   }
-  // ----- الاسم ← customer_name (والكود بيتغير بعد الحفظ بـ rename_doc من غير دمج) - the name → customer_name (the ID is renamed after the save) -----
+  // ----- الاسم ← customer_name (الكود مش بيتغير) - the name → customer_name (the ID never changes) -----
   if (fields.name && fields.name !== (cust.customer_name ?? "")) {
     cu.customer_name = fields.name;
     custKeys.add("name");
@@ -368,27 +367,13 @@ async function applyOne(ctx: Ctx, id: string, raw: DraftFields, segment?: "جم�
       fail(Array.from(custKeys), e);
     }
   }
-  // ✏️ الكود بيبقى الاسم الجديد (rename_doc من غير دمج). لو في عميل بالكود ده: الكود بيفضل زي ما هو والاسم اتغير
-  // The ID becomes the new name (rename_doc, no merge). If another customer has that ID: the ID stays, the name did change
-  let renamedTo: string | undefined;
-  if (!saveFailed && typeof cu.customer_name === "string" && cu.customer_name !== id) {
-    const want = cu.customer_name;
-    try {
-      const taken = await list<{ name: string }>("Customer", { filters: [["name", "=", want]], fields: ["name"] });
-      if (taken.length) notes.push(`الاسم اتغير، والكود فضل "${id}" (في عميل تاني كوده "${want}")`);
-      else {
-        renamedTo = await erpRenameCustomer(id, want);
-        changes.push({ field: "customer", from: id, to: renamedTo });
-      }
-    } catch (e) {
-      fail(["name"], e);
-    }
-  }
+  // 🔒 الاسم = customer_name بس: كود العميل في ERPNext (docname) مش بيتغير، فالفواتير القديمة زي ما هي
+  // The name = customer_name only: the ERPNext docname never changes, so old invoices stay as they are
   const done = (Object.keys(raw) as Field[]).filter((k) => !failed.has(k));
   // التغييرات اللي على العميل نفسه بتتشال من السجل لو حفظه فشل (العنوان / الـ Contact اتكتبوا فعلا فبيفضلوا)
   // Changes on the customer itself leave the log if its save failed (the address / contact were really written, so they stay)
   if (typeof cu.customer_name === "string" && !saveFailed) patch.name = cu.customer_name;
-  return { changes: changes.filter((c) => !c.key || !saveFailed), notes, errors, done, patch, pin: pin && !failed.has("rep") ? pin : undefined, renamedTo };
+  return { changes: changes.filter((c) => !c.key || !saveFailed), notes, errors, done, patch, pin: pin && !failed.has("rep") ? pin : undefined };
 }
 
 // ===== اللي اتقرر من المسودة - what was decided in a draft =====
@@ -492,12 +477,6 @@ export async function syncCustomers(opts: {
       if (out.pin) {
         const pins = await store.pins();
         if (pins.get(res.id) !== out.pin) await store.pin(res.id, out.pin, by);
-      }
-      // الكود اتغير: كل حاجة عندنا بتنتقل للكود الجديد والتحميل الجاي من الأول - the ID changed: our records move, the next load is fresh
-      if (out.renamedTo && out.renamedTo !== res.id) {
-        await store.renamed(res.id, out.renamedTo);
-        res.renamedTo = out.renamedTo;
-        invalidateCustomers();
       }
     }
     res.status = res.errors.length ? "failed" : res.changes.length ? "written" : "matched";

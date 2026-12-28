@@ -12,11 +12,13 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { ExternalLink, MapPin, MessageCircle, Phone, X } from "lucide-react";
 import { formatNumber, formatTime12 } from "@/lib/format";
 import type { CustomerDetails, CustomerNote, CustomerRow, CustomersRep } from "@/lib/customer-types";
+import { MOVE_FACTORY } from "@/lib/customer-types";
 import { monthName } from "../SalesCommon";
 import { fetcher, fmtDate, mapUrl, Money, N, recency, RepChip, waNumber } from "./common";
 import CustomerStatement, { StatementButton } from "../CustomerStatement";
 import CustomerEditForm, { valuesOf, type EditValues } from "./CustomerEditForm";
 import type { MoveApi } from "./RouteTools";
+import GpsPin, { pinBody, type Pin } from "../rep/GpsPin";
 
 // ✏️ التعديل من اللوحة (كل الخطوط + الموزعين) - editing from the panel (every route + distributors)
 export type PanelEdit = {
@@ -168,6 +170,43 @@ function Notes({ id, note, tags, enabled, onSaved }: { id: string; note: Custome
   );
 }
 
+// 📍 لوكيشن العميل من موبايل الأدمن: GPS بس (نفس قواعد تطبيق المناديب)، والكمبيوتر مبيظهرلوش الزرار
+// The customer's location from the admin's phone: GPS only (the rep app's rules); a computer doesn't get the button
+function PhoneLocation({ id }: { id: string }) {
+  const [phone, setPhone] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState<Pin | null>(null);
+  const [state, setState] = useState<{ busy: boolean; text: string | null; bad: boolean }>({ busy: false, text: null, bad: false });
+  useEffect(() => setPhone(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)), []);
+  if (!phone) return null;
+  const save = async () => {
+    if (!pin) return;
+    setState({ busy: true, text: null, bad: false });
+    const res = await fetch("/api/customers/basket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "location", id, gps: pinBody(pin) }) }).catch(() => null);
+    const out = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
+    if (!res?.ok) return setState({ busy: false, text: out?.error ?? "مفيش اتصال — جرّب تاني", bad: true });
+    setPin(null);
+    setOpen(false);
+    setState({ busy: false, text: "✓ اللوكيشن اتسجل", bad: false });
+  };
+  return (
+    <div className="flex basis-full flex-col gap-2">
+      {!open ? (
+        <button type="button" onClick={() => setOpen(true)} className="min-h-[44px] rounded-xl border border-brandBlue/50 bg-brandBlue/10 px-3 text-[15px] font-extrabold text-sky-300">📍 سجّل اللوكيشن من مكانك دلوقتي</button>
+      ) : (
+        <>
+          <GpsPin value={pin} onChange={setPin} checkNear={false} label="📍 خد اللوكيشن دلوقتي" />
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={!pin || state.busy} onClick={() => void save()} className="h-11 rounded-xl bg-statusGreen text-[15px] font-extrabold text-black disabled:opacity-45">{state.busy ? "بيحفظ…" : "✓ احفظ اللوكيشن"}</button>
+            <button type="button" disabled={state.busy} onClick={() => (setOpen(false), setPin(null))} className="h-11 rounded-xl border border-cardBorder text-[15px] font-bold text-gray-300">رجوع</button>
+          </div>
+        </>
+      )}
+      {state.text && <p className={`text-[14px] font-bold ${state.bad ? "text-statusRed" : "text-statusGreen"}`}>{state.text}</p>}
+    </div>
+  );
+}
+
 export default function CustomerPanel({ row, reps, inactiveDays, tags, note, notesEnabled, onNoteSaved, onClose, edit, startEditing = false }: {
   edit?: PanelEdit;
   startEditing?: boolean; // من المراجعة: يفتح على التعديل - from review: opens in edit mode
@@ -283,9 +322,16 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
             )}
             {map && (
               <a href={map} target="_blank" rel="noreferrer" className={`${link} text-sky-300`}>
-                <MapPin size={15} /> الخريطة
+                <MapPin size={15} /> افتح على الخرائط
               </a>
             )}
+            {/* 🚫 من خط مندوب لعملاء المصنع (شباك السبب بيفتح) - off a rep's route to the factory customers (the reason dialog opens) */}
+            {edit?.moves?.enabled && row.repId && !row.isDistributor && edit.routeKey !== MOVE_FACTORY && (
+              <button type="button" onClick={() => void edit.moves!.move([row.id], MOVE_FACTORY)} className={`${link} text-statusRed`}>
+                🚫 شيله من الخط
+              </button>
+            )}
+            {edit && <PhoneLocation id={row.id} />}
             <span className="text-gray-300">📍 {row.area ?? <span className="text-statusRed">مفيش منطقة</span>}</span>
             <span className="text-gray-400">🏠 {row.address ?? <span className="text-statusRed">مفيش عنوان</span>}</span>
             <span className="text-gray-500 ms-auto text-[13px]">

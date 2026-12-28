@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { logged } from "@/lib/ops-log";
 import { isFactory, repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
+import { noteChange } from "@/lib/customer-changes";
 import { nearCustomers, updateLocation } from "@/lib/rep-location";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,10 @@ async function postHandler(request: NextRequest) {
   try {
     const body = (await request.json()) as { id?: unknown; gps?: unknown };
     if (typeof body.id !== "string" || !body.id) return repJson({ error: "id is required" }, 400);
-    return repJson(await updateLocation(rep, body.id, body.gps));
+    const { from, to, ...saved } = await updateLocation(rep, body.id, body.gps);
+    const by = `المندوب ${rep.name}`;
+    await noteChange({ customerId: body.id, name: saved.name, kind: "location", repId: rep.id, by, byKind: "rep", changes: [{ field: "اللوكيشن", from, to }] });
+    return repJson({ ...saved, edit: { summary: `📍 👤 ${saved.name} — اللوكيشن: من ${from || "—"} لـ ${to}` } });
   } catch (e) {
     return repErrorResponse(e, "customer location");
   }

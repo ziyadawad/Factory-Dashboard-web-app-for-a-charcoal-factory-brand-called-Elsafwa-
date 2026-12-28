@@ -16,13 +16,13 @@ import {
 import { redis, redisSettings } from "./redis";
 import { isNeonError, queueWrite } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
-import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
+import { appUsers, FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
 import { aliasText } from "./rep-alias";
 import { customerRows, invalidateCustomers } from "./customers";
 import { locationLine, statusLine } from "./customer-location";
 import { isMisfit } from "./customer-insights";
 import { customerStore } from "./customer-store";
-import { ensureAreaTerritory, segmentGroup, syncCustomers } from "./customer-sync";
+import { ensureAreaTerritory, segmentGroup, syncCustomers, type CustomerResult } from "./customer-sync";
 import { normalizeArabic } from "./arabic";
 import { packetsOf, productOfItem } from "./sales";
 import { holdingAccounts, holdingOf, mainTreasuryAccount, walletOfHolding } from "./wallet-holding";
@@ -226,14 +226,16 @@ async function customers(): Promise<RepCustomer[]> {
 const routeMemo = new Map<string, { at: number; value: { ids: Set<string>; list: RepCustomer[] } }>();
 export async function routeCustomers(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
   const store = customerStore();
-  const [base, removed, states] = await Promise.all([
+  const [base, pins, removed, states] = await Promise.all([
     routeBase(rep),
+    // التثبيت بيتقرا في كل طلب: اللي اتنقل لعملاء المصنع / خط تاني بيختفي على طول - pins read every time: a moved customer leaves at once
+    store && !isFactory(rep) ? store.pins().catch(() => null) : Promise.resolve(null),
     store ? store.repRemoved().catch(() => []) : Promise.resolve([]),
     store ? store.list().then((x) => x.states).catch(() => []) : Promise.resolve([]),
   ]);
   // 🏭 المصنع: شيل مندوب لعميل من خطه مش بيشيله من قايمة المصنع - a rep's removal never hides a customer from the factory
   const gone = new Set([...(isFactory(rep) ? [] : removed.map((r) => r.id)), ...states.filter((x) => x.state === "delete").map((x) => x.id)]);
-  const list = base.list.filter((c) => !gone.has(c.id));
+  const list = base.list.filter((c) => !gone.has(c.id) && (pins?.get(c.id) ?? rep.id) === rep.id);
   return { ids: new Set(list.map((c) => c.id)), list };
 }
 // العنوان + المحافظة (State/Province في العنوان، وإلا الـ Territory لو محافظة) - the address + the governorate
@@ -271,6 +273,8 @@ export const forgetRoute = (rep: RepConfig) => {
   routeMemo.delete(rep.id);
   forgetOptions(rep);
 };
+// عميل اتنقل بين الخطوط: كل المناديب - a customer moved between routes: every rep
+export const forgetRoutes = () => appUsers().forEach(forgetRoute);
 
 // عملاء المندوب (آخر 90 يوم، الأحدث الأول) - the rep's customers (last 90 days, newest first)
 const recentCache = cached<string[]>(CACHE_MS);
@@ -585,9 +589,9 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   return { customer: created, warning };
 }
 
-// ===== ✏️ تعديل عميل من التطبيق (الاسم / الموبايل / المنطقة / العنوان) — بيتكتب في ERPNext زي تعديل الداشبورد =====
+// ===== ✏️ تعديل عميل من التطبيق (الاسم / الموبايل / المنطقة / المحافظة / العنوان) — بيتكتب في ERPNext زي تعديل الداشبورد =====
 // Editing a customer from the app: written to ERPNext the same way as a dashboard edit (and failures show in its review)
-export async function editCustomer(rep: RepConfig, id: string, raw: Record<string, unknown>): Promise<{ customer: RepCustomer; error: string | null }> {
+export async function editCustomer(rep: RepConfig, id: string, raw: Record<string, unknown>): Promise<{ customer: RepCustomer; error: string | null; res: CustomerResult | undefined; by: string }> {
   const route = await routeCustomers(rep);
   if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
   const store = customerStore();
@@ -605,6 +609,11 @@ export async function editCustomer(rep: RepConfig, id: string, raw: Record<strin
   }
   if (typeof raw.area === "string" && clean(raw.area, 60)) fields.area = clean(raw.area, 60);
   if (typeof raw.address === "string" && clean(raw.address, 140)) fields.address = clean(raw.address, 140);
+  if (typeof raw.governorate === "string" && raw.governorate.trim()) {
+    const g = exactGovernorate(raw.governorate);
+    if (!g) throw new RepError("اختار المحافظة من القايمة");
+    fields.governorate = g;
+  }
   if (Object.keys(fields).length === 0) throw new RepError("مفيش تعديل");
   const by = `المندوب ${rep.name}`;
   await store.setDraft(id, fields, by);
@@ -612,21 +621,19 @@ export async function editCustomer(rep: RepConfig, id: string, raw: Record<strin
   const run = await syncCustomers({ ids: [id], by, limit: 1 });
   const res = run.results.find((r) => r.id === id);
   forgetRoute(rep);
-  const newId = res?.renamedTo ?? id;
   const before = route.list.find((c) => c.id === id);
   const customer: RepCustomer = {
-    id: newId,
+    id,
     name: fields.name ?? before?.name ?? id,
     phone: fields.mobile !== undefined ? fields.mobile || null : before?.phone ?? null,
     area: fields.area ?? before?.area ?? null,
     address: fields.address ? `${fields.address}${(fields.area ?? before?.area) ? ` — ${fields.area ?? before?.area}` : ""}` : before?.address ?? null,
   };
-  return { customer, error: res?.errors.length ? res.errors.join(" · ") : null };
+  return { customer, error: res?.errors.length ? res.errors.join(" · ") : null, res, by };
 }
 
-// ===== 🗑️ شيل عميل من قايمة المندوب (التطبيق بس؛ ERPNext مش بيتغير) — بيظهر في مراجعة الخط "🗑️ محذوف من المندوب" =====
-// Remove a customer from the rep's list (the app only; ERPNext untouched) — shown in the route review "removed by the rep"
-// ↶ رجّعه لقايمتي (من «تراجع» بعد الشيل): بس لو هو اللي شاله - undo a removal: only if this rep removed him
+// ↶ رجّع عميل كان متشال من قايمته بالطريقة القديمة (قبل نقل عملاء المصنع) - restore a customer hidden the old way (before moving to
+// the factory). الشيل دلوقتي في lib/customer-moves.ts - removals now live in lib/customer-moves.ts
 export async function restoreCustomer(rep: RepConfig, id: string): Promise<RepCustomer | null> {
   const store = customerStore();
   if (!store) throw new RepError("مش متاح دلوقتي (DATABASE_URL)", 503);
@@ -638,18 +645,6 @@ export async function restoreCustomer(rep: RepConfig, id: string): Promise<RepCu
   await store.log([{ route: rep.id, customerId: id, action: "↶ رجّعه لقايمته (المندوب)", detail: "", by }]).catch(() => {});
   forgetRoute(rep);
   return (await routeCustomers(rep)).list.find((c) => c.id === id) ?? null;
-}
-
-export async function removeCustomer(rep: RepConfig, id: string, reasonRaw: unknown): Promise<void> {
-  const route = await routeCustomers(rep);
-  if (!route.ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
-  const store = customerStore();
-  if (!store) throw new RepError("مش متاح دلوقتي (DATABASE_URL)", 503);
-  const reason = clean(reasonRaw, 120);
-  const by = `المندوب ${rep.name}`;
-  await store.repRemove(id, rep.id, reason, by);
-  await store.log([{ route: rep.id, customerId: id, action: "🗑️ محذوف من المندوب", detail: reason, by }]).catch(() => {});
-  forgetRoute(rep);
 }
 
 // عنوان العميل للفاتورة - the customer's address for the receipt

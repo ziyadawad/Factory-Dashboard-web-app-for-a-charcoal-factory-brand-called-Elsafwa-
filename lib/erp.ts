@@ -238,8 +238,6 @@ function guardWrite(path: string, init: RequestInit) {
   }
   // الدمج: Customer في Customer بس - merging: Customer into Customer only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
-  // تغيير اسم من غير دمج: من erpRenameCustomer بس - a rename without merge: through erpRenameCustomer only
-  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !body.merge && renameChecked.has(`${body.old_name}→${body.new_name}`)) return;
   // 🌲 تصحيح «جازوارينا» في كود صنف: من erpRenameCasuarinaItem بس - the «جازوارينا» fix of an item code: through erpRenameCasuarinaItem only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Item" && !body.merge && itemRenameChecked.has(`${body.old_name}→${body.new_name}`)) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
@@ -259,7 +257,6 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const itemRenameChecked = new Set<string>();
-const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
 
 // ===== 💲 سعر بيع جديد (Item Price) - a new selling price =====
 // صف جديد بـ «يبدأ من» (القديم بيفضل = تاريخ السعر). عمره ما بيعدّل ولا يمسح سعر موجود. محاولة واحدة
@@ -545,7 +542,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const pair = `${body.old_name}→${body.new_name}`;
   const rename =
     plain === "/api/method/frappe.client.rename_doc" && !salesUser &&
-    ((doctype === "Customer" && (mergeChecked.has(pair) || (!body.merge && renameChecked.has(pair)))) || (doctype === "Item" && !body.merge && itemRenameChecked.has(pair)));
+    ((doctype === "Customer" && mergeChecked.has(pair)) || (doctype === "Item" && !body.merge && itemRenameChecked.has(pair)));
   if (!rename && BLOCKED_METHODS.test(plain) && !(plain === "/api/method/frappe.client.set_value" && !salesUser && !isTxn))
     throw new ErpWriteBlocked(`🔒 ممنوع: ${plain}`);
   if (!salesUser) return;
@@ -1026,19 +1023,6 @@ export async function erpEditKilnExit(name: string, values: Record<string, unkno
     await erpPost("/api/method/frappe.client.set_value", { doctype: "Kiln Exit", name, fieldname: values });
   } finally {
     kilnExitChecked.delete(name);
-  }
-}
-
-// ✏️ تغيير كود العميل لاسمه الجديد (rename_doc من غير دمج: لو في عميل بالكود ده ERPNext بيرفض، عمره ما بيدمج)
-// Rename a customer's ID to its new name (rename_doc without merge: an existing ID is refused by ERPNext, never merged)
-export async function erpRenameCustomer(oldName: string, newName: string): Promise<string> {
-  const key = `${oldName}→${newName}`;
-  renameChecked.add(key);
-  try {
-    const { message } = await erpPost<{ message: string }>("/api/method/frappe.client.rename_doc", { doctype: "Customer", old_name: oldName, new_name: newName, merge: 0 });
-    return message || newName;
-  } finally {
-    renameChecked.delete(key);
   }
 }
 

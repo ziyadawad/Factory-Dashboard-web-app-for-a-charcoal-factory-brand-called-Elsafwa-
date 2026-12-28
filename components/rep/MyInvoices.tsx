@@ -6,6 +6,7 @@
 // My invoices: today (newest first) with time, customer, packets, total, payment split and status (✅ saved / ⏳ waiting
 // / ⚠ a problem); tapping one = its buttons: 📄 details (on screen only) / 🖨️ print (directly) / edit / cancel. Below: 📅 this month (grouped by day).
 // One request per screen, and the last copy is kept on the phone so it shows at once
+import { useCard } from "./CustomerCard";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
@@ -289,6 +290,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
   onAddTo?: () => void;
   nested?: boolean; // ➕ إضافة متعرضة تحت فاتورتها - an add-on shown under its invoice
 }) {
+  const card = useCard();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<null | "edit" | "cancel">(null);
@@ -366,6 +368,11 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
           <p dir="ltr" className="text-end font-numbers text-[12px] text-gray-400">
             {inv.name}
           </p>
+          {inv.customer && card && (
+            <button type="button" onClick={() => card({ id: inv.customer!, name: inv.customerName })} className="flex min-h-[44px] items-center gap-2 rounded-xl border border-cardBorder px-3 text-[15px] font-bold text-gray-200">
+              👤 <span className="min-w-0 flex-1 truncate text-start">{inv.customerName}</span> كارت العميل ←
+            </button>
+          )}
           <MyPayments name={inv.name} onEdited={onChanged} onAddItems={onAddTo} onEditable={setEditable} />
           {mode ? (
             <>
@@ -525,6 +532,7 @@ function TodayCollections({ repId, refreshKey }: { repId: string; refreshKey: nu
 // 💵 كارت تحصيل: الوقت والعميل والمبلغ، كل طريقة بمبلغها، خصم التسوية، المديونية قبل ← بعد، الحالة، و📄 / 🖨️
 // A collection card: time, customer, amount, every method with its amount, the settlement discount, debt before → after, state
 function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollectionRow; busy: number | null; onOpen: (id: number) => void; onPrint: () => void; showDate?: boolean }) {
+  const card = useCard();
   const opener = useOpener();
   return (
     <div className="flex flex-col gap-1.5 rounded-2xl border border-statusGreen/30 bg-card/80 p-3 text-start">
@@ -533,7 +541,11 @@ function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollecti
           {showDate ? `${c.date.slice(5)} ` : ""}
           {c.time}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
+        {card ? (
+          <button type="button" onClick={() => card({ id: c.customer, name: c.customerName })} className="-my-2 min-h-[44px] min-w-0 flex-1 truncate text-start text-[17px] font-extrabold text-white" aria-label={`كارت ${c.customerName}`}>{c.customerName} <span className="text-[14px] text-gray-400">←</span></button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[17px] font-extrabold text-white">{c.customerName}</span>
+        )}
         <span
           className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${
             c.gone ? "bg-statusRed/15 text-statusRed" : c.status === "posted" ? "bg-statusGreen/15 text-statusGreen" : c.status === "posting" ? "bg-sky-400/15 text-sky-300" : "bg-statusRed/15 text-statusRed"

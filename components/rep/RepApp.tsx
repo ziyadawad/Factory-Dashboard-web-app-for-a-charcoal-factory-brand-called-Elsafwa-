@@ -16,6 +16,8 @@ import InvoiceForm, { Draft, emptyDraft, isMoney, methodText, numbersOf, reasonO
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
+import CustomerCard, { CardContext, type CardMode, type OpenCard } from "./CustomerCard";
+import CustomerTile, { type TileId } from "./CustomerTile";
 import MyTransfers, { openCount } from "./MyTransfers";
 import MyLoads from "./MyLoads";
 import Collect from "./Collect";
@@ -135,6 +137,12 @@ export default function RepApp() {
   // 👥 عملائي = صفحة جوه 👤 بروفايلي: null = مقفولة، "" = مفتوحة، اسم = مفتوحة متدوّر عليه (من أكبر المديونين)
   // My customers = a sub-page inside My profile: null = closed, "" = open, a name = open searched for him (top debtors)
   const [customerQuery, setCustomerQuery] = useState<string | null>(null);
+  // 👤 كارت العميل (من أي صفحة) وقايمة مربع من البروفايل؛ people بيزيد مع كل تعديل / شيل عشان القوايم تتحدث
+  // The customer card (from any page) and a profile tile's list; `people` grows on every edit / removal so the lists reload
+  const [card, setCard] = useState<{ id: string; name: string; mode: CardMode } | null>(null);
+  const [tile, setTile] = useState<{ id: TileId; month: string; monthLabel: string } | null>(null);
+  const [people, setPeople] = useState(0);
+  const openCard = useCallback<OpenCard>((c, mode = "view") => setCard({ id: c.id, name: c.name, mode }), []);
   // 💵 «تحصيل» من لوحة العميل: التاب بيفتح على العميل ده - «تحصيل» from the customer sheet: the tab opens on him
   const [collectFor, setCollectFor] = useState<{ customer: RepCustomer; at: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err"; action?: { label: string; run: () => void } } | null>(null);
@@ -368,11 +376,13 @@ export default function RepApp() {
     setDraft((d) => (saved || d.addTo ? { ...emptyDraft(), customer: c } : { ...d, customer: c }));
     setSaveError(null);
     setCustomerQuery(null);
+    setTile(null);
     setTab("new");
   };
   const collectFrom = (c: RepCustomer) => {
     setCollectFor({ customer: c, at: Date.now() });
     setCustomerQuery(null);
+    setTile(null);
     setTab("collect");
   };
   // ➕ «إضافة على الفاتورة» من فواتيري النهارده: فاتورة جديدة لنفس العميل مربوطة بالأصلية - a new invoice linked to the original
@@ -573,12 +583,13 @@ export default function RepApp() {
   };
 
   return (
+    <CardContext.Provider value={openCard}>
     <RepShell>
       <header className="flex items-center gap-1.5 pb-4 min-[440px]:gap-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
-        <button type="button" onClick={() => options && (setCustomerQuery(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
+        <button type="button" onClick={() => options && (setCustomerQuery(null), setTile(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
           {options &&
             (factory ? (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" aria-hidden>
@@ -616,7 +627,7 @@ export default function RepApp() {
             Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}
         <button
           type="button"
-          onClick={() => (setCustomerQuery(null), setTab("transfers"))}
+          onClick={() => (setCustomerQuery(null), setTile(null), setTab("transfers"))}
           className={`relative ${iconBtn} ${tab === "transfers" ? "!border-brandOrange !text-brandOrange" : ""}`}
           aria-label={transferBadge > 0 ? `التحويلات (${transferBadge} مستنية)` : "التحويلات"}
           title="التحويلات"
@@ -628,7 +639,7 @@ export default function RepApp() {
             </span>
           )}
         </button>
-        <button type="button" onClick={() => (setCustomerQuery(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
+        <button type="button" onClick={() => (setCustomerQuery(null), setTile(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
         </button>
         {/* 🔄 تحديث كل حاجة من غير reload: الكاش بيتعدّى (السيرفر + ERPNext)، الأصناف والتحويلات والحمولة والفواتير والخزنة والبروفايل
@@ -663,7 +674,7 @@ export default function RepApp() {
               key={id}
               type="button"
               aria-current={tab === id ? "page" : undefined}
-              onClick={() => (setCustomerQuery(null), setTab(id))}
+              onClick={() => (setCustomerQuery(null), setTile(null), setTab(id))}
               className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
             >
               <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
@@ -775,17 +786,21 @@ export default function RepApp() {
             options={options}
             setCustomers={setCustomers}
             onToast={(text, tone = "ok", action) => setToast({ text, tone, action })}
-            onInvoice={invoiceFor}
-            onCollect={collectFrom}
+            version={people}
           />
         </div>
       )}
+      {tab === "profile" && customerQuery === null && tile && options && (
+        <CustomerTile key={`${tile.id}|${tile.month}`} tile={tile.id} month={tile.month} monthLabel={tile.monthLabel} version={people} onBack={() => setTile(null)} />
+      )}
       {/* البروفايل بيفضل موجود (مستخبي) تحت صفحة عملائي عشان الرجوع ميحملش تاني - stays mounted (hidden) under the sub-page */}
       {tab === "profile" && (
-        <div className={customerQuery !== null ? "hidden" : ""}>
+        <div className={customerQuery !== null || tile ? "hidden" : ""}>
           <MyProfile
             customersCount={options?.customers.length ?? null}
             onOpenCustomers={(name = "") => setCustomerQuery(name)}
+            onOpenTile={(id, month, monthLabel) => (setTile({ id, month, monthLabel }), window.scrollTo(0, 0))}
+            version={people}
             treasury={factory ? null : <TreasuryCard data={treasury.data} error={treasury.error} onReload={treasury.load} />}
           />
         </div>
@@ -812,6 +827,21 @@ export default function RepApp() {
         </div>
       ) : (
         tab === "collect" && <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب العملاء دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
+      )}
+      {card && options && (
+        <CustomerCard
+          key={`${card.id}|${card.mode}`}
+          target={card}
+          mode={card.mode}
+          options={options}
+          onClose={() => setCard(null)}
+          onInvoice={invoiceFor}
+          onCollect={collectFrom}
+          onChanged={(c) => (setCustomers((l) => l.map((x) => (x.id === c.id ? { ...x, ...c } : x))), setPeople((n) => n + 1))}
+          onRemoved={(id) => (setCustomers((l) => l.filter((x) => x.id !== id)), setPeople((n) => n + 1))}
+          onRestored={(c) => (setCustomers((l) => (l.some((x) => x.id === c.id) ? l : [c, ...l])), setPeople((n) => n + 1))}
+          onToast={(text, tone, action) => setToast({ text, tone, action })}
+        />
       )}
       {toast && (
         <div role="status" className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-[60] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border bg-card px-4 py-3 text-center text-[16px] font-extrabold shadow-2xl ${toast.tone === "err" ? "border-statusRed/60 text-statusRed" : "border-statusGreen/50 text-statusGreen"}`}>
@@ -892,5 +922,6 @@ export default function RepApp() {
       )}
       {receipt && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} details={!!receipt.details} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
     </RepShell>
+    </CardContext.Provider>
   );
 }

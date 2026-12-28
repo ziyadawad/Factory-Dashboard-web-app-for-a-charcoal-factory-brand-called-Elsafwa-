@@ -7,7 +7,7 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerStore } from "@/lib/customer-store";
 import { customerExists, customerRows, invalidateCustomers } from "@/lib/customers";
 import { routeCustomerIds } from "@/lib/customer-drafts";
-import { createCustomer, syncCustomers } from "@/lib/customer-sync";
+import { createCustomer, syncCustomers, type CustomerResult } from "@/lib/customer-sync";
 import { isGovernorate, isMisfit } from "@/lib/customer-insights";
 import { basketTabsOf, MISSING_AR, MISSING_TABS, missingTabs } from "@/lib/customer-basket";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -17,6 +17,10 @@ import { customerTransactions, erpDelete, erpMergeCustomer, erpPost, ErpError, E
 import { aliasText } from "@/lib/rep-alias";
 import { fieldsText, logAction, PROBLEM_AR, repLabelAr } from "@/lib/review-log";
 import { logged } from "@/lib/ops-log";
+import { noteChange } from "@/lib/customer-changes";
+import { recordEdit, removeFromRoute, routeRepOf } from "@/lib/customer-moves";
+import { saveLocation } from "@/lib/rep-location";
+import { RepError } from "@/lib/rep-sales";
 import { viewAsNow } from "@/lib/view-as-server";
 
 export const dynamic = "force-dynamic";
@@ -297,16 +301,16 @@ async function postHandler(request: NextRequest) {
   const full = async () => ({ ok: true, enabled: true, ...(await store.list()), drafts: await store.drafts(), sheet: sheetView(await store.sheetItems()), repRemoved: await store.repRemoved().catch(() => []) });
   // ===== الكتابة في ERPNext على طول - the immediate ERPNext write =====
   // اللي فشل بيفضل مسودة ومعاه السبب (والصفحة بتوريه بزرار «🔁 جرّب تاني») - what failed stays a draft with its reason
-  const writeNow = async (ids: string[] | null, newKeys: string[] = []): Promise<SyncSummary> => {
+  const writeNow = async (ids: string[] | null, newKeys: string[] = [], onResult?: (r: CustomerResult) => void): Promise<SyncSummary> => {
     try {
-      return (await syncCustomers({ ids, newKeys, by, limit: SYNC_LIMIT })).summary;
+      return (await syncCustomers({ ids, newKeys, by, limit: SYNC_LIMIT, onResult })).summary;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[customers] ERPNext write failed:", message);
       return { written: 0, matched: 0, failed: ids?.length ?? 1, pending: 0, basket: 0, errors: [message.slice(0, 200)] };
     }
   };
-  const done = async (sync: SyncSummary | null) => NextResponse.json({ ...(await full()), ...(sync ? { sync } : {}) }, { headers: NO_STORE });
+  const done = async (sync: SyncSummary | null, extra: Record<string, unknown> = {}) => NextResponse.json({ ...(await full()), ...(sync ? { sync } : {}), ...extra }, { headers: NO_STORE });
 
   // ===== شيتات المناديب - the reps' sheets =====
   // { action: "sheetConflict", keys, choice: "sheet" | "erp" | "", by }  خد الشيت (بيتكتب في ERPNext) / سيب السيستم / رجّعها
@@ -389,7 +393,25 @@ async function postHandler(request: NextRequest) {
     if (raw.segment === "جملة" || raw.segment === "قطاعي" || raw.segment === "") fields.segment = (raw.segment || "") as DraftFields["segment"];
     await store.setDraft(id, fields, by);
     await logAction(store, [id], "✏️ تعديل", fieldsText(fields), by);
-    return done(await writeNow([id]));
+    const before = (await customerRows()).rows.find((r) => r.id === id);
+    let res: CustomerResult | undefined;
+    const sync = await writeNow([id], [], (r) => (res = r));
+    const summary = await recordEdit({ id, name: fields.name ?? before?.name ?? id, repId: routeRepOf(before), by, byKind: "user", res });
+    return done(sync, summary ? { edit: { summary } } : {});
+  }
+  // 📍 { action: "location", id, gps } من GPS الموبايل بس، بنفس فحص تطبيق المناديب - from the phone's GPS only, the rep app's own check
+  if (action === "location") {
+    const id = clean(body.id, 200);
+    const row = (await customerRows()).rows.find((r) => r.id === id);
+    if (!row) return NextResponse.json({ error: "unknown customer" }, { status: 404, headers: NO_STORE });
+    try {
+      const { from, to, gps, near } = await saveLocation(id, row.name, body.gps, by);
+      await noteChange({ customerId: id, name: row.name, kind: "location", repId: routeRepOf(row), by, byKind: "user", changes: [{ field: "اللوكيشن", from, to }] });
+      return NextResponse.json({ ok: true, gps, near, edit: { summary: `📍 👤 ${row.name} — اللوكيشن: من ${from || "—"} لـ ${to}` } }, { headers: NO_STORE });
+    } catch (error) {
+      if (!(error instanceof RepError)) console.error("[customers] location failed:", error instanceof Error ? error.message : error);
+      return NextResponse.json({ error: error instanceof RepError ? error.message : "ERPNext رفض — جرّب تاني" }, { status: error instanceof RepError ? error.status : 502, headers: NO_STORE });
+    }
   }
   // ➕ عميل جديد: { action: "create", fields: { name, mobile?, area?, governorate?, address?, segment?, rep }, by }
   // A new customer, written to ERPNext at once (Customer + Contact + Address + pin)
@@ -428,6 +450,36 @@ async function postHandler(request: NextRequest) {
     if (!valid) return NextResponse.json({ error: "unknown route" }, { status: 400, headers: NO_STORE });
     if (ids.length === 0) return NextResponse.json({ error: "no customers" }, { status: 400, headers: NO_STORE });
     for (const id of ids) if (!(await customerExists(id))) return NextResponse.json({ error: `unknown customer: ${id}` }, { status: 404, headers: NO_STORE });
+    // 🚫 شيل من خط مندوب ← عملاء المصنع: نفس قاعدة تطبيق المناديب (سبب إجباري، والمديونية بموافقة الأدمن)
+    // Off a rep's route → the factory customers: the rep app's own rule (a reason, and an admin's approval for a debt)
+    if (to === MOVE_FACTORY) {
+      const rowOf = new Map((await customerRows()).rows.map((r) => [r.id, r]));
+      const onRoute = ids.filter((id) => routeRepOf(rowOf.get(id)));
+      if (onRoute.length) {
+        if (ids.length > SYNC_LIMIT) return NextResponse.json({ error: `لحد ${SYNC_LIMIT} عميل في المرة` }, { status: 400, headers: NO_STORE });
+        const out = { moved: 0, pending: [] as string[], errors: [] as string[], lines: [] as string[] };
+        for (const id of onRoute) {
+          const name = rowOf.get(id)!.name;
+          try {
+            const r = await removeFromRoute(id, body, { by, byKind: "user", admin: !!viewer?.admin });
+            out.lines.push(r.summary);
+            if (r.status === "pending") out.pending.push(name);
+            else out.moved += 1;
+            if (r.warning) out.errors.push(`${name}: ${r.warning}`);
+          } catch (error) {
+            // السبب ناقص = الطلب كله مرفوض - no reason = the whole request is refused
+            if (error instanceof RepError && error.status === 422) return NextResponse.json({ error: error.message }, { status: 422, headers: NO_STORE });
+            if (!(error instanceof RepError)) console.error("[customers] move to factory failed:", error instanceof Error ? error.message : error);
+            out.errors.push(`${name}: ${error instanceof RepError ? error.message : "حصلت مشكلة — جرّب تاني"}`);
+          }
+        }
+        const others = ids.filter((id) => !onRoute.includes(id));
+        for (const id of others) await store.setDraft(id, { rep: to }, by);
+        const rest = others.length ? await writeNow(others) : null;
+        const sync = { written: out.moved + (rest?.written ?? 0), matched: rest?.matched ?? 0, failed: out.errors.length + (rest?.failed ?? 0), pending: rest?.pending ?? 0, basket: rest?.basket ?? 0, errors: [...out.errors, ...(rest?.errors ?? [])] };
+        return done(sync, { removal: { moved: out.moved, pending: out.pending }, ...(out.lines.length ? { edit: { summary: out.lines.join(" · ") } } : {}) });
+      }
+    }
     // السجل على الخط القديم والجديد - logged on both the old and the new route
     if (to && to !== MOVE_FACTORY && to !== MOVE_DIST) await logAction(store, ids, "🔀 نقل", `لـ ${repLabelAr(to)}`, by, to);
     await logAction(store, ids, to ? "🔀 نقل" : "↶ رجوع النقل", to ? `لـ ${repLabelAr(to)}` : "رجع لخطه", by);

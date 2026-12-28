@@ -300,7 +300,7 @@ export interface RepProfile {
     stopped: number;
     stoppedDays: number;
   } | null;
-  debt: { amount: number; customers: number; top: { name: string; amount: number }[] } | null;
+  debt: { amount: number; customers: number; top: { id?: string; name: string; amount: number }[] } | null;
   attendance: {
     present: number;
     absent: number;
@@ -340,12 +340,17 @@ export interface RepCustomerInfo extends RepCustomer {
   activeMonth: boolean; // اشترى الشهر ده - bought this month
   isNew: boolean; // جديد الشهر ده - new this month
   activity: "active" | "notActive" | "stopped"; // نفس قاعدة صفحة العملاء - the customers page's rule
+  lastAmount?: number | null; // مبلغ آخر فاتورة - the last invoice's amount
+  createdMonth?: boolean; // اتضاف في الشهر المختار (رقم «جداد الشهر») - added in the picked month (the «جداد الشهر» number)
+  vanDebt?: number; // المفتوح من فواتير عربيته (رقم «المديونية») - open on his van's invoices (the «المديونية» number)
+  offRoute?: boolean; // عليه فلوس لعربيته بس مش على خطه: عرض بس - owes his van but isn't on his route: view only
 }
 export interface RepCustomerList {
   customers: RepCustomerInfo[];
   activeDays: number;
   stoppedDays: number;
   month: string;
+  owing?: RepCustomerInfo[]; // عملاء «المديونية» في البروفايل (?month=) - the profile's debt customers
   live: boolean; // المديونية من الحسابات دلوقتي (مش من الكاش) - the debt is the live ledger balance
   loadedAt: string;
 }
@@ -359,4 +364,8 @@ export interface RepCustomerSheet {
   lastCollection: { date: string; amount: number; mode: string | null } | null | undefined; // undefined = مقدرناش نجيبه - couldn't load
   created: string | null;
   firstDate: string | null;
+  customer: RepCustomerInfo;
+  canEdit: boolean; // على خطه ومش المصنع - on his route, not the factory
+  payments: { date: string; amount: number; mode: string | null; kind: "in" | "out" }[] | null; // null = مقدرناش نجيبها - couldn't load
+  pendingRemoval: { at: string; reason: string; debt: number } | null; // طلب شيل مستني الإدارة - a removal request waiting
 }

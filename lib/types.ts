@@ -633,6 +633,7 @@ export interface DebtInvoice {
 }
 
 export interface DebtCustomer {
+  id: string; // كود العميل في ERPNext - the ERPNext customer id
   customer: string;
   amount: number; // صافي مديونية العميل - net outstanding
   openInvoices: number; // الفواتير اللي عليها فلوس - invoices with money still due

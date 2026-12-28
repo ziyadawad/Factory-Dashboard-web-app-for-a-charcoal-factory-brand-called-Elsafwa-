@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
-import { createCustomer, customerBalance, editCustomer, removeCustomer, restoreCustomer } from "@/lib/rep-sales";
+import { createCustomer, customerBalance, editCustomer, RepError, restoreCustomer, routeCustomers } from "@/lib/rep-sales";
+import { recordEdit, removeFromRoute, undoRemoval } from "@/lib/customer-moves";
 import { RepNewCustomer } from "@/lib/rep-types";
 import { logged } from "@/lib/ops-log";
 
@@ -38,8 +39,8 @@ async function postHandler(request: NextRequest) {
   }
 }
 
-// ✏️ تعديل: { id, name?, phone?, area?, address? } بيتكتب في ERPNext. ↶ تراجع عن الشيل: { id, restore: true }
-// Edit: written to ERPNext. Undo a removal: { id, restore: true }
+// ✏️ تعديل: { id, name?, phone?, area?, governorate?, address? } بيتكتب في ERPNext. ↶ تراجع عن الشيل / سحب الطلب: { id, restore: true }
+// Edit: written to ERPNext. Undo a removal / withdraw a request: { id, restore: true }
 async function patchHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
@@ -48,25 +49,34 @@ async function patchHandler(request: NextRequest) {
     const body = (await request.json()) as Record<string, unknown>;
     const id = typeof body.id === "string" ? body.id : "";
     if (!id) return repJson({ error: "id is required" }, 400);
-    if (body.restore === true) return repJson({ customer: await restoreCustomer(rep, id) });
-    return repJson(await editCustomer(rep, id, body));
+    if (body.restore === true) {
+      const undone = await undoRemoval(id, rep.id, `المندوب ${rep.name}`);
+      if (undone) return repJson({ customer: (await routeCustomers(rep)).list.find((c) => c.id === id) ?? null, edit: { summary: undone.summary } });
+      const customer = await restoreCustomer(rep, id);
+      if (!customer) throw new RepError("مينفعش يترجع دلوقتي — كلم الإدارة", 409);
+      return repJson({ customer });
+    }
+    const { res, by, ...saved } = await editCustomer(rep, id, body);
+    const summary = await recordEdit({ id, name: saved.customer.name, repId: rep.id, by, byKind: "rep", res });
+    return repJson({ ...saved, ...(summary ? { edit: { summary } } : {}) });
   } catch (e) {
     return repErrorResponse(e, "edit customer");
   }
 }
 
-// 🗑️ شيله من قايمتي: { id, reason? } — عندنا بس (ERPNext مش بيتغير)، وبيظهر في مراجعة الخط "🗑️ محذوف من المندوب"
-// Remove from my list: ours only (ERPNext untouched); shown in the route review "🗑️ محذوف من المندوب"
+// 🚫 شيله من خطي: { id, reason, note? } ← عملاء المصنع على طول؛ عليه مديونية = طلب بيستنى الأدمن (status "pending")
+// Off my route: moves to the factory customers at once; with an open debt = a request waiting for the admin (status "pending")
 async function deleteHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
-    const body = (await request.json()) as { id?: unknown; reason?: unknown };
+    const body = (await request.json()) as { id?: unknown; reason?: unknown; note?: unknown };
     const id = typeof body.id === "string" ? body.id : "";
     if (!id) return repJson({ error: "id is required" }, 400);
-    await removeCustomer(rep, id, body.reason);
-    return repJson({ ok: true });
+    if (!(await routeCustomers(rep)).ids.has(id)) throw new RepError("العميل ده مش على خطك", 403);
+    const r = await removeFromRoute(id, body, { by: `المندوب ${rep.name}`, byKind: "rep", admin: false }, rep.id);
+    return repJson({ ok: true, status: r.status, debt: r.debt, edit: { summary: r.summary } });
   } catch (e) {
     return repErrorResponse(e, "remove customer");
   }
