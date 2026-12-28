@@ -14,6 +14,7 @@ import { Check, Search, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import type { RepCustomer, RepOptions, RepPayTarget, RepReceipt } from "@/lib/rep-types";
 import { newUuid } from "@/lib/rep-queue";
+import { loadPrintSettings } from "@/lib/factory-print";
 import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } from "@/lib/rep-print";
 import { money, repFetch, RepFetchError } from "./api";
 import PrinterBar from "./PrinterBar";
@@ -62,15 +63,18 @@ function AmountField({ value, onChange, open, onToggle, label, big = false }: { 
 // اختيار العميل: عملاء خطه بس، اللي عليهم فلوس الأول (الأكبر الأول) بالمديونية - route customers only, debtors first
 function Picker({ options, balances, onPick, onClose }: { options: RepOptions; balances: Record<string, number> | null; onPick: (c: RepCustomer) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
+  // 🏭 المصنع: من غير بحث = عملاءه بس؛ البحث بيلاقي الكل - the factory: its own customers until a search, which finds everyone
+  const factory = !!options.rep.factory;
+  const mine = useMemo(() => (factory ? options.customers.filter((c) => c.own) : options.customers), [factory, options.customers]);
   const list = useMemo(() => {
     const key = norm(q);
     const hits = key
       ? options.customers.filter((c) => norm(c.name).includes(key) || norm(c.id).includes(key) || (c.phone ?? "").includes(q.trim()) || norm(c.address ?? c.area ?? "").includes(key))
-      : options.customers;
+      : mine;
     const owe = (c: RepCustomer) => balances?.[c.id] ?? 0;
     return [...hits].sort((a, b) => owe(b) - owe(a)).slice(0, key ? 80 : 120);
-  }, [q, options.customers, balances]);
-  const debtors = balances ? options.customers.filter((c) => (balances[c.id] ?? 0) > 0).length : null;
+  }, [q, options.customers, mine, balances]);
+  const debtors = balances ? mine.filter((c) => (balances[c.id] ?? 0) > 0).length : null;
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true">
       <div className="mx-auto flex w-full max-w-[560px] flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
@@ -114,7 +118,8 @@ function Picker({ options, balances, onPick, onClose }: { options: RepOptions; b
   );
 }
 
-export default function Collect({ options, onSaved, onSettings, onBusy, preset, onDetails, refreshKey = 0 }: {
+export default function Collect({ options, onSaved, onSettings, onBusy, preset, onDetails, refreshKey = 0, onPrint }: {
+  onPrint?: (r: RepReceipt) => Promise<void>; // 🏭 المصنع: طباعة المتصفح بدل البلوتوث - the factory: browser printing instead of Bluetooth
   options: RepOptions;
   onDetails?: (r: RepReceipt, invoice: string | null) => void; // 📜 تحصيلاتي: التفاصيل على الشاشة - my collections: details on screen
   refreshKey?: number;
@@ -258,7 +263,9 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
       setSaved(r.receipt);
       setUnsure(false);
       setPad(null);
-      if (!needsBluefy()) connectPrinterEarly();
+      if (onPrint) {
+        if (loadPrintSettings().auto) onPrint(r.receipt).catch((err) => setPrintError(err instanceof Error ? err.message : "الطباعة ما فتحتش"));
+      } else if (!needsBluefy()) connectPrinterEarly();
       setBalances((b) => (b && customer ? { ...b, [customer.id]: Math.max(0, r2((b[customer.id] ?? 0) - r.receipt.paid - (r.receipt.settlementDiscount ?? 0))) } : b));
       onSaved();
     } catch (e) {
@@ -278,7 +285,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
     setPrinting(true);
     setPrintError(null);
     try {
-      await printReceiptAsking(saved);
+      await (onPrint ?? printReceiptAsking)(saved);
       reset();
     } catch (e) {
       setPrintError(await printErrorText(e));
@@ -573,7 +580,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
               </button>
             </p>
           )}
-          <PrinterBar busy={printing} onSettings={onSettings} />
+          {!onPrint && <PrinterBar busy={printing} onSettings={onSettings} />}
           <button
             type="button"
             // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
@@ -605,7 +612,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
               onClick={reset}
               className={`flex h-[52px] flex-col items-center justify-center rounded-2xl text-[16px] font-extrabold leading-[1.45] ${saved ? "rep-ready bg-statusGreen text-black disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
-              🌱 حافظ على البيئة
+              {onPrint ? "✓ تمام" : "🌱 حافظ على البيئة"}
               <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>
             </button>
           </div>
@@ -613,7 +620,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
       </div>
 
       {/* 📜 تحصيلاتي: الشهر متجمع باليوم - my collections: the month grouped by day */}
-      {onDetails && <CollectionHistory refreshKey={refreshKey} onDetails={onDetails} onSettings={onSettings} />}
+      {onDetails && <CollectionHistory browser={!!onPrint} refreshKey={refreshKey} onDetails={onDetails} onSettings={onSettings} />}
 
       {picking && (
         <Picker

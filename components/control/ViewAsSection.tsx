@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { ControlUser } from "@/lib/control-types";
 import { VIEW_AS_API } from "@/lib/view-as";
 import { clearPreviewStorage, tellTabs } from "@/lib/view-as-client";
-import { Avatar, btnMain, card, errorText, postJson } from "./ui";
+import { Avatar, btnMain, card, errorText, LOGO_USER, postJson } from "./ui";
 
 export default function ViewAsSection({ users, me }: { users: ControlUser[]; me: string }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export default function ViewAsSection({ users, me }: { users: ControlUser[]; me:
         {users.filter((u) => u.id !== me).map((u) => (
           <div key={u.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-cardBorder bg-background/40 p-3">
             <div className="flex items-center gap-3">
-              <Avatar src={u.photo} name={u.name} color={u.color} size={48} />
+              <Avatar src={u.photo} name={u.name} color={u.color} size={48} contain={u.id === LOGO_USER} />
               <span className="min-w-0 flex-1">
                 <b data-user-name className="block break-words text-[17px] text-white">{u.name}</b>
                 <span className="block break-words text-[13px] text-gray-400">{u.control.off ? "⛔ متوقف" : u.role}</span>

@@ -6,6 +6,7 @@
 // My invoices: today (newest first) with time, customer, packets, total, payment split and status (✅ saved / ⏳ waiting
 // / ⚠ a problem); tapping one = its buttons: 📄 details (on screen only) / 🖨️ print (directly) / edit / cancel. Below: 📅 this month (grouped by day).
 // One request per screen, and the last copy is kept on the phone so it shows at once
+import { printFactory } from "@/lib/factory-print";
 import { useCard } from "./CustomerCard";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -31,7 +32,8 @@ type Opener = {
 const OpenerContext = createContext<Opener | null>(null);
 const useOpener = () => useContext(OpenerContext)!;
 type PrintNote = { key: string; text: string; ok: boolean } | null;
-function usePrinter(details: Opener["details"]) {
+// browser = 🏭 المصنع: شباك طباعة المتصفح (من غير بلوتوث) - browser = the factory: the browser's print dialog (no Bluetooth)
+function usePrinter(details: Opener["details"], browser = false) {
   const [printing, setPrinting] = useState<string | null>(null);
   const [note, setNote] = useState<PrintNote>(null);
   const busy = useRef(false);
@@ -42,12 +44,13 @@ function usePrinter(details: Opener["details"]) {
       setPrinting(key);
       setNote(null);
       // 🍏 آيفون من غير Bluefy: الإيصال بشرح Bluefy (مفيش طباعة من هنا) - an iPhone without Bluefy: the receipt with the guide
-      const bluefy = needsBluefy();
-      const link = bluefy ? null : connectForPrint();
+      const bluefy = !browser && needsBluefy();
+      const link = bluefy || browser ? null : connectForPrint();
       link?.catch(() => {}); // الخطأ بيتعرض تحت - shown below
       (async () => {
         try {
           const r = await load();
+          if (browser) return await printFactory(r);
           if (bluefy) return details(r, null);
           await link;
           const st = await printReceipt(r);
@@ -61,7 +64,7 @@ function usePrinter(details: Opener["details"]) {
         }
       })();
     },
-    [details],
+    [details, browser],
   );
   return { printing, note, print };
 }
@@ -199,7 +202,8 @@ const Status = ({ kind }: { kind: "ok" | "wait" | "bad" | "cancelled" }) => {
   return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-extrabold ${cls}`}>{text}</span>;
 };
 
-function Totals({ t, title }: { t: RepListTotals; title?: string }) {
+// 🏭 sacks = عدد الشكاير (المصنع بس) - the sack count (factory only)
+function Totals({ t, title, sacks }: { t: RepListTotals; title?: string; sacks?: number }) {
   const cell = (label: string, value: string, cls: string, big = false) => (
     <div>
       <p className="text-[13px] text-gray-400">{label}</p>
@@ -209,9 +213,10 @@ function Totals({ t, title }: { t: RepListTotals; title?: string }) {
   return (
     <div className="rounded-2xl border border-cardBorder bg-card/80 p-3">
       {title && <p className="mb-1 text-center text-[14px] font-bold text-gray-400">{title}</p>}
-      <div className="grid grid-cols-3 gap-2 text-center">
+      <div className={`grid gap-2 text-center ${sacks === undefined ? "grid-cols-3" : "grid-cols-4"}`}>
         {cell("فواتير", String(t.count), "text-white", true)}
         {cell("باكت", t.packets.toLocaleString("en-US"), "text-brandOrange", true)}
+        {sacks !== undefined && cell("شيكارة", sacks.toLocaleString("en-US"), "text-emerald-300", true)}
         {cell("الإجمالي", money(t.total), "text-white", true)}
       </div>
       <div className="mt-1 grid grid-cols-2 gap-2 text-center">
@@ -340,7 +345,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
         )}
         <span className="flex items-center gap-3 text-[14px]">
           <span className="text-brandOrange">
-            <b className="font-numbers">{inv.packets}</b> باكت
+            <Units packets={inv.packets} sacks={inv.sacks} />
           </span>
           <span className="flex-1" />
           <b className="font-numbers text-[19px] text-white">{money(inv.total)}</b>
@@ -441,9 +446,27 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
 }
 
 // فاتورة لسه متبعتتش (على الموبايل): ✏️ تعديل / ابعت دلوقتي / اطبع المؤقتة / 🗑️ امسح - an unsent invoice (on the phone)
+// «12 باكت» أو «🛍️ 5 شيكارة» (فاتورة شكاير المصنع) - packets, or sacks on a factory sack invoice
+function Units({ packets, sacks = 0, plain = false }: { packets: number; sacks?: number; plain?: boolean }) {
+  return (
+    <>
+      {(packets !== 0 || !sacks) && (
+        <>
+          <b className="font-numbers">{packets}</b> {plain ? <span className="text-gray-400">باكت</span> : "باكت"}
+        </>
+      )}
+      {sacks !== 0 && (
+        <span className="text-emerald-300">
+          {packets !== 0 && " · "}🛍️ <b className="font-numbers">{sacks}</b> شيكارة
+        </span>
+      )}
+    </>
+  );
+}
+
 function PendingRow({
-  q, packets, onEdit, onSend, onReprint, onDelete,
-}: { q: QueuedInvoice; packets: number; onEdit: () => void; onSend: () => void; onReprint: () => void; onDelete: () => void }) {
+  q, packets, sacks, onEdit, onSend, onReprint, onDelete,
+}: { q: QueuedInvoice; packets: number; sacks: number; onEdit: () => void; onSend: () => void; onReprint: () => void; onDelete: () => void }) {
   const failed = q.status === "failed";
   return (
     <div className={`flex flex-col gap-2 rounded-2xl border bg-card/80 p-3 ${failed ? "border-statusRed/50" : "border-statusAmber/50"}`}>
@@ -457,7 +480,7 @@ function PendingRow({
       </span>
       <span className="flex items-center gap-3 text-[14px]">
         <span className="text-brandOrange">
-          <b className="font-numbers">{packets}</b> باكت
+          <Units packets={packets} sacks={sacks} />
         </span>
         <span className="flex-1" />
         <b className="font-numbers text-[19px] text-white">{money(q.receipt.total)}</b>
@@ -595,13 +618,13 @@ function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollecti
 
 // 📜 تحصيلاتي (تاب التحصيل): شهر بشهر، متجمعة باليوم بإجمالي كل يوم - my collections, month by month, grouped by day
 const monthLabel = (m: string) => `${["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
-export function CollectionHistory({ refreshKey, onDetails, onSettings }: { refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
+export function CollectionHistory({ refreshKey, onDetails, onSettings, browser = false }: { browser?: boolean; refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
   const [month, setMonth] = useState(() => nowCairo().slice(0, 7));
   const [data, setData] = useState<CollectionsToday | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
-  const { printing, note, print } = usePrinter(onDetails);
+  const { printing, note, print } = usePrinter(onDetails, browser);
   const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
   const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
   useEffect(() => {
@@ -711,7 +734,7 @@ function TodayRows({ invoices, onChanged, onAddTo }: {
             <p className="flex items-baseline gap-2 px-3 pb-1 text-[14px] text-gray-300">
               <span className="font-bold">الإجمالي مع الإضافة</span>
               <span className="text-brandOrange">
-                <b className="font-numbers">{sum((i) => i.packets)}</b> باكت
+                <Units packets={sum((i) => i.packets)} sacks={sum((i) => i.sacks ?? 0)} />
               </span>
               <span className="flex-1" />
               <b className="font-numbers text-[19px] text-white">{money(sum((i) => i.total))}</b>
@@ -729,7 +752,7 @@ function TodayRows({ invoices, onChanged, onAddTo }: {
 }
 
 // 📅 فواتير الشهر: إجماليات الشهر فوق، وكل يوم بعنوانه وإجماليه - this month: month totals on top, each day with its total
-function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () => void; onAddTo?: (inv: RepInvoiceRow) => void }) {
+function MonthInvoices({ repId, onBack, onAddTo, factory }: { factory: boolean; repId: string; onBack: () => void; onAddTo?: (inv: RepInvoiceRow) => void }) {
   const month = nowCairo().slice(0, 7);
   const { data, error, loading, load } = useSaved<RepMonthInvoices>(`${LIST_KEY}${repId}:month:${month}`, `/api/rep/invoices?month=${month}`);
   const days = useMemo(() => {
@@ -748,7 +771,7 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
         <span className="flex-1" />
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
       </div>
-      {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} />}
+      {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} sacks={factory ? data.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) : undefined} />}
       {data?.activityTotals && data.activityTotals.collections.amount > 0 && (
         <p className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-card/60 px-3 py-2 text-[15px] font-bold">
           {data.activityTotals.collections.amount > 0 && (
@@ -769,7 +792,7 @@ function MonthInvoices({ repId, onBack, onAddTo }: { repId: string; onBack: () =
             <div className="sticky top-0 z-10 -mx-1 flex items-baseline gap-2 rounded-xl bg-background/90 px-2 py-1.5 backdrop-blur md:top-[68px]">
               <span className="text-[16px] font-extrabold text-white">{dayTitle(date)}</span>
               <span className="text-[13px] text-gray-400">
-                <b className="font-numbers">{live.length}</b> فاتورة · <b className="font-numbers text-brandOrange">{live.reduce((s, i) => s + i.packets, 0)}</b> باكت
+                <b className="font-numbers">{live.length}</b> فاتورة · <span className="text-brandOrange"><Units packets={live.reduce((s, i) => s + i.packets, 0)} sacks={live.reduce((s, i) => s + (i.sacks ?? 0), 0)} plain /></span>
               </span>
               <span className="flex-1" />
               <b className="font-numbers text-[17px] text-brandOrange">{money(Math.round(live.reduce((s, i) => s + i.total, 0) * 100) / 100)}</b>
@@ -814,8 +837,10 @@ export default function MyInvoices({
     if (refreshKey > 0) load();
   }, [refreshKey, load]);
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
-  const packetsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
-  const { printing, note, print } = usePrinter(onDetails);
+  const factory = !!options?.rep.factory;
+  const sacksOf = (q: QueuedInvoice) => (q.request.kind === "sacks" ? q.request.items.reduce((s, it) => s + it.qty, 0) : 0);
+  const packetsOf = (q: QueuedInvoice) => q.request.kind === "sacks" ? 0 : q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
+  const { printing, note, print } = usePrinter(onDetails, factory);
   const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
   const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
   const wrap = (body: React.ReactNode) => (
@@ -824,7 +849,7 @@ export default function MyInvoices({
     </OpenerContext.Provider>
   );
 
-  if (view === "month") return wrap(<MonthInvoices repId={repId} onBack={() => setView("today")} onAddTo={onAddTo} />);
+  if (view === "month") return wrap(<MonthInvoices factory={factory} repId={repId} onBack={() => setView("today")} onAddTo={onAddTo} />);
 
   // الإجماليات بالمستنية كمان (لسه مش في ERPNext) - totals include the waiting ones too (not in ERPNext yet)
   const todayQueue = queue.filter((q) => cairoDate(q.createdAt) === nowCairo());
@@ -841,7 +866,7 @@ export default function MyInvoices({
 
   return wrap(
     <div className="flex flex-col gap-3">
-      {totals && <Totals t={totals} />}
+      {totals && <Totals t={totals} sacks={factory ? data!.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) + todayQueue.reduce((s, q) => s + sacksOf(q), 0) : undefined} />}
       <div className="flex items-center gap-2">
         <p className="flex-1 text-[18px] font-extrabold text-white">📋 فواتيري النهارده</p>
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
@@ -852,7 +877,7 @@ export default function MyInvoices({
         )}
       </div>
       {pending.map((q) => (
-        <PendingRow key={q.uuid} q={q} packets={packetsOf(q)} onEdit={() => onEdit(q)} onSend={() => onSend(q.uuid)} onReprint={() => onReprint(q.receipt)} onDelete={() => onDelete(q)} />
+        <PendingRow key={q.uuid} q={q} packets={packetsOf(q)} sacks={sacksOf(q)} onEdit={() => onEdit(q)} onSend={() => onSend(q.uuid)} onReprint={() => onReprint(q.receipt)} onDelete={() => onDelete(q)} />
       ))}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}

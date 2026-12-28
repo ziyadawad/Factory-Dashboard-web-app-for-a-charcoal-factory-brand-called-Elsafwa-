@@ -9,7 +9,7 @@ import { MapPin, MessageCircle, Phone, X } from "lucide-react";
 import { REMOVE_REASONS, OPEN_DEBT, type RemoveReason } from "@/lib/customer-changes-types";
 import { EGYPT_GOVERNORATES } from "@/lib/governorates";
 import { mapEmbed, mapsLink, STATUS_TEXT } from "@/lib/new-customers-types";
-import type { RepCustomer, RepCustomerInfo, RepCustomerSheet, RepOptions } from "@/lib/rep-types";
+import type { RepCustomer, RepCustomerInfo, RepCustomerSheet, RepOptions, RepSaleKind } from "@/lib/rep-types";
 import { waNumber } from "../customers/common";
 import { money, rememberEdit, repFetch } from "./api";
 import GpsPin, { pinBody, type Pin } from "./GpsPin";
@@ -56,7 +56,7 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
   options: RepOptions;
   mode?: CardMode;
   onClose: () => void;
-  onInvoice: (c: RepCustomer) => void;
+  onInvoice: (c: RepCustomer, kind?: RepSaleKind) => void; // kind = 🏭 المصنع بس - the factory only
   onCollect: (c: RepCustomer) => void;
   onChanged: (c: RepCustomer) => void;
   onRemoved: (id: string) => void;
@@ -84,10 +84,11 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const factory = !!options.rep.factory;
   const info = sheet?.customer ?? null;
   // تعديل لسه حالا على الموبايل أحدث من كاش السيرفر - a fresh edit on the phone is newer than the server's cache
   const c: RepCustomer = { id: target.id, name: phoneCopy?.name ?? info?.name ?? target.name, phone: phoneCopy ? phoneCopy.phone : info?.phone ?? null, area: phoneCopy?.area ?? info?.area ?? null, address: phoneCopy?.address ?? info?.address ?? null };
-  const canEdit = sheet ? sheet.canEdit : !!phoneCopy && !options.rep.factory;
+  const canEdit = sheet ? sheet.canEdit : !!phoneCopy && (!factory || !!phoneCopy.own);
   const balance = sheet?.balance ?? 0;
   const box = "rounded-xl bg-background/60 px-3 py-2";
 
@@ -206,9 +207,9 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
                 </p>
               )}
               {canEdit && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className={`grid gap-2 ${factory ? "" : "grid-cols-2"}`}>
                   <button type="button" onClick={() => setMode("edit")} className="h-12 rounded-xl border border-brandOrange/60 bg-brandOrange/10 text-[16px] font-extrabold text-brandOrange">✏️ تعديل البيانات</button>
-                  <button type="button" disabled={!!sheet?.pendingRemoval} onClick={() => setMode("remove")} className="h-12 rounded-xl border border-statusRed/50 bg-statusRed/10 text-[16px] font-extrabold text-statusRed disabled:opacity-40">🚫 شيله من خطي</button>
+                  {!factory && <button type="button" disabled={!!sheet?.pendingRemoval} onClick={() => setMode("remove")} className="h-12 rounded-xl border border-statusRed/50 bg-statusRed/10 text-[16px] font-extrabold text-statusRed disabled:opacity-40">🚫 شيله من خطي</button>}
                 </div>
               )}
               {sheet && info && (
@@ -246,7 +247,8 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
                         <span className="font-numbers text-[14px] font-bold text-gray-300">{dmy(i.date)}</span>
                         <span className="text-[13px] text-gray-400">
                           {i.isReturn ? <span className="font-bold text-statusRed">مرتجع · </span> : null}
-                          <b className="font-numbers text-brandOrange">{Math.abs(i.packets)}</b> باكت
+                          {(!i.sacks || i.packets !== 0) && <><b className="font-numbers text-brandOrange">{Math.abs(i.packets)}</b> باكت</>}
+                          {!!i.sacks && <span className="text-emerald-300"> 🛍️ <b className="font-numbers">{Math.abs(i.sacks)}</b> شيكارة</span>}
                         </span>
                         <b className="font-numbers text-[16px] text-white">{money(i.amount)}</b>
                         <span />
@@ -286,8 +288,9 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
           )}
         </div>
         {mode === "view" && !info?.offRoute && (phoneCopy || sheet) && (
-          <div className="grid grid-cols-2 gap-2 border-t border-white/5 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <button type="button" onClick={() => (onClose(), onInvoice(c))} className="h-14 rounded-2xl bg-brandOrange text-[17px] font-extrabold text-white">🧾 فاتورة جديدة</button>
+          <div className={`grid gap-2 border-t border-white/5 p-3 ${factory ? "grid-cols-3" : "grid-cols-2"}`} style={{ paddingBottom: "max(0.75rem,env(safe-area-inset-bottom))" }}>
+            {factory && <button type="button" onClick={() => (onClose(), onInvoice(c, "sacks"))} className="h-14 rounded-2xl bg-emerald-500 text-[17px] font-extrabold text-black">🛍️ شكاير</button>}
+            <button type="button" onClick={() => (onClose(), factory ? onInvoice(c, "packets") : onInvoice(c))} className="h-14 rounded-2xl bg-brandOrange text-[17px] font-extrabold text-white">{factory ? "📦 باكتات" : "🧾 فاتورة جديدة"}</button>
             <button type="button" onClick={() => (onClose(), onCollect(c))} className="h-14 rounded-2xl bg-statusGreen text-[17px] font-extrabold text-black">💵 تحصيل</button>
           </div>
         )}

@@ -5,6 +5,7 @@
 // report (repDayReport) for the day, the details panel (repDetails) for month-to-date. Debt "as of" a day = what is open now
 // minus every ledger entry dated after it, with unlinked payments applied to the customer's oldest invoices first, like the
 // dashboard. Then every number is checked against a second source
+import { SACK_WAREHOUSES } from "./rep-auth";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { repDayReport } from "./day-report";
@@ -143,6 +144,16 @@ export async function buildReadySnapshot(day: string, by: string): Promise<Ready
       fields: ["name", "customer", "customer_name", "posting_date", "is_return", "grand_total", `${SI}.item_code as item`, `${SI}.stock_qty as qty`, `${SI}.net_amount as net`, `${SI}.warehouse as warehouse`],
     }),
   ]);
+  // 🛍️ شكاير الفحم (مخازن شكاير المصنع): اليوم والشهر، لوحدها — مش جوه الباكت ولا الأكياس الـ 3 كيلو - the factory's charcoal sacks
+  // (its sack warehouses): the day and the month, apart — never inside the packets or the 3 kg bags
+  const coalRows = await list<{ d: string; qty: number; net: number }>({
+    doctype: "Sales Invoice",
+    filters: [["docstatus", "=", 1], ["posting_date", ">=", from], ["posting_date", "<=", day], ["Sales Invoice Item", "warehouse", "in", SACK_WAREHOUSES], ["Sales Invoice Item", "stock_uom", "like", `${sales.factory.sacks.uomPrefix}%`]],
+    fields: ["posting_date as d", `sum(${SI}.stock_qty) as qty`, `sum(${SI}.net_amount) as net`],
+    group_by: "posting_date",
+  });
+  const coalOf = (rows: typeof coalRows) => ({ count: r2(rows.reduce((s, x) => s + num(x.qty), 0)), value: Math.round(rows.reduce((s, x) => s + num(x.net), 0)) });
+  const coal = { day: coalOf(coalRows.filter((x) => dayOf(x.d) === day)), month: coalOf(coalRows) };
   const customerOf = new Map(lines.map((l) => [l.name, l.customer]));
   const distOf = (customer: string) => distributors.find((d) => d.customers.includes(customer));
 
@@ -388,7 +399,7 @@ export async function buildReadySnapshot(day: string, by: string): Promise<Ready
   return {
     v: 1, day, generatedAt: new Date().toISOString(), by,
     names: { reps: sales.reps.map((r) => ({ key: r.id, name: r.name })), r2: r2Names, r4: r4Names, r5: r5Names },
-    r1, r2: r2rows,
+    r1, r2: r2rows, coal,
     r3: { months: months3, rows: r3rows },
     r4: { months: monthList4, rows: r4rows },
     r5: { reps: r5reps, dists: r5dists, days: saleDays.size, sacksValue, valueReps, valueDists, split, wholesaleMin: cfg.wholesaleMinPackets },

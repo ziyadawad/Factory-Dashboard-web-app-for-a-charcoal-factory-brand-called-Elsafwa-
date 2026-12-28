@@ -15,6 +15,11 @@ export interface RepProduct {
   // false = الكود مش موجود في ERPNext (أو موقوف) أو مالوش سعر: بيظهر رمادي "مش متسجل في السيستم" ومينفعش يتضاف
   // false = the code isn't in ERPNext (or is disabled) or has no price: greyed "مش متسجل في السيستم", can't be added
   registered?: boolean;
+  // 🛍️ شكاير المصنع: رصيد كل مخزن، وسعر بيتكتب (مفيش سعر للشيكارة في القايمة)، وسعر مقفول - the factory's sacks: stock per warehouse,
+  // a price to type (no per-sack list price), a locked price
+  stocks?: Record<string, number>;
+  askPrice?: boolean;
+  fixedPrice?: boolean;
   icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
@@ -24,6 +29,7 @@ export interface RepCustomer {
   phone: string | null;
   area?: string | null; // المنطقة (Territory أو مدينة العنوان) - the area (territory or address city)
   address?: string | null; // العنوان مكتوب سطر واحد - the address on one line
+  own?: boolean; // 🏭 من عملاء المصنع (أو موزع) مش من خط مندوب - a factory customer (or a distributor), not on a rep's route
   distributor?: boolean; // 🏭 في قايمة المصنع: موزع (customers.distributors / مجموعة "موزع") - in the factory list: a distributor
 }
 
@@ -35,7 +41,7 @@ export interface RepNewCustomer {
   address: string; // العنوان بالتفصيل
   type: string; // "جملة" / "قطاعي" (Customer Group)
   // 📍 إجباري، من GPS الموبايل بس. ageMs = عمر النقطة وقت الحفظ - required, from the phone GPS only; ageMs = the fix's age when saving
-  gps: { lat: number; lng: number; accuracy: number; ageMs: number };
+  gps?: { lat: number; lng: number; accuracy: number; ageMs: number } | null; // 🏭 المصنع: اختياري - optional for the factory
 }
 
 export interface RepInfo {
@@ -97,6 +103,8 @@ export interface RepOptions {
   today: string;
   products: RepProduct[];
   sections?: string[]; // عناوين أقسام الأصناف (من prices.sections) - the product section titles
+  // 🛍️ المصنع بس: أصناف الشكاير ومخازنها - the factory only: the sack items and their warehouses
+  sacks?: { products: RepProduct[]; warehouses: { id: string; label: string }[]; quickQty: number[] };
   sectionNotes?: (string | null)[]; // كلام صغير بعد كل عنوان (prices.sections[].note) - small text after each title
   customers: RepCustomer[];
   recent: string[]; // عملاء المندوب الأخيرين (ids، الأحدث الأول) - the rep's recent customers (newest first)
@@ -113,7 +121,9 @@ export interface RepOptions {
 export interface RepInvoiceRequest {
   uuid: string; // مفتاح الفاتورة من الموبايل: الإعادة (الطابور) مش بتعمل نسختين - the phone's key: a retry never duplicates
   customer: string;
-  items: { code: string; qty: number }[];
+  items: { code: string; qty: number; rate?: number }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس - a price typed by the factory, sacks only
+  kind?: RepSaleKind; // 🏭 المصنع: شكاير / باكتات - the factory: sacks / packets
+  warehouse?: string | null; // 🛍️ مخزن الشكاير - the sack warehouse
   paid: number;
   payMethod?: RepPayMethod; // لو paid > 0 - when paid > 0
   payTarget?: string | null; // id المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account id
@@ -131,6 +141,9 @@ export interface RepInvoiceRequest {
   // ➕ إضافة على فاتورة متسجلة (فاتورة جديدة صغيرة مربوطة بيها، نفس اليوم ونفس العميل) - an add-on to a saved invoice
   addTo?: string | null;
 }
+
+// 🏭 نوع فاتورة المصنع - the factory invoice's kind
+export type RepSaleKind = "sacks" | "packets";
 
 export interface RepReceiptItem {
   name: string;
@@ -175,6 +188,8 @@ export interface RepReceipt {
   note?: string | null; // ملاحظة التحصيل - the collection's note
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits
+  saleKind?: RepSaleKind; // 🏭 المصنع: فاتورة شكاير / باكتات - the factory: a sacks / packets invoice
+  customerPhone?: string | null;
   settlementDiscount?: number; // 🏷️ خصم تسوية على إيصال التحصيل - a settlement discount on the collection receipt
 }
 
@@ -244,6 +259,17 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   customer?: string; // id العميل في ERPNext - the ERPNext customer id
   addOnOf?: string | null; // ➕ إضافة على الفاتورة دي (بتظهر تحتها) - an add-on to this invoice (shown under it)
   edited?: boolean; // ✏️ معدّلة (خصم / مرتجع / طريقة دفع / آجل) - edited
+  saleKind?: RepSaleKind; // 🏭 المصنع بس - the factory only
+  sacks?: number; // 🛍️ عدد الشكاير - the sack count
+}
+// 🏭 يوم المصنع: الملخص + كل العمليات (فواتير وتحصيلات) - the factory's day: the summary + every operation (invoices and collections)
+export interface FactoryDay {
+  day: string;
+  today: string;
+  invoices: RepInvoiceRow[];
+  collections: RepCollectionRow[];
+  collectionsOk: boolean; // false = التحصيلات مش متاحة دلوقتي - the collections couldn't be read
+  summary: { invoices: number; sacks: number; packets: number; total: number; sacksTotal: number; packetsTotal: number; cash: number; wallets: number; credit: number; collected: number; collections: number };
 }
 export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };
 
@@ -360,11 +386,12 @@ export interface RepCustomerSheet {
   id: string;
   balance: number;
   months: { month: string; packets: number; amount: number }[]; // الشهر ده الأول + آخر 3 - this month first + the last 3
-  invoices: { name: string; date: string; packets: number; amount: number; paid: number; remaining: number; isReturn: boolean }[];
+  invoices: { name: string; date: string; packets: number; sacks?: number; amount: number; paid: number; remaining: number; isReturn: boolean }[];
   lastCollection: { date: string; amount: number; mode: string | null } | null | undefined; // undefined = مقدرناش نجيبه - couldn't load
   created: string | null;
   firstDate: string | null;
   customer: RepCustomerInfo;
+  canRemove?: boolean; // 🚫 شيله من الخط (المصنع لأ) - remove from the route (never the factory)
   canEdit: boolean; // على خطه ومش المصنع - on his route, not the factory
   payments: { date: string; amount: number; mode: string | null; kind: "in" | "out" }[] | null; // null = مقدرناش نجيبها - couldn't load
   pendingRemoval: { at: string; reason: string; debt: number } | null; // طلب شيل مستني الإدارة - a removal request waiting

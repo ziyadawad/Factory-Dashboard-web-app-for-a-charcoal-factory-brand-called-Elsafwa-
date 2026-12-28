@@ -4,15 +4,19 @@
 // (عشان يقدر يعمل فاتورة من غير نت)، والفاتورة اللي ERPNext ما ردش عليها بتستنى في الطابور وتتطبع "مؤقتة"
 // The rep app: new invoice / today's invoices / settings. Items and customers are kept on the phone (so an invoice can
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
 import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
-import { RepCustomer, RepOptions, RepReceipt } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
-import InvoiceForm, { Draft, emptyDraft, isMoney, methodText, numbersOf, reasonOf, totalsOf } from "./InvoiceForm";
+import FactoryHome from "./FactoryHome";
+import FactoryReceipt from "./FactoryReceipt";
+import FactorySettings from "./FactorySettings";
+import { loadPrintSettings, printFactory } from "@/lib/factory-print";
+import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
@@ -32,7 +36,7 @@ import { appKey } from "@/lib/rep-item-key";
 import { inPreview } from "@/lib/view-as-client";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect";
+type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect" | "home" | "customers"; // home / customers = 🏭 المصنع بس - the factory only
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -51,7 +55,11 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
   const cart = Object.fromEntries(r.items.map((it) => [appKey(it.code), it.qty]));
   const parts = (r.payments ?? []).filter((p) => p.amount > 0);
-  const base = { ...emptyDraft(), customer, cart };
+  const base = {
+    ...emptyDraft(), customer, cart,
+    // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
+    ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [appKey(it.code), String(it.rate)])) } : {}),
+  };
   const discount = {
     discountMode: r.discountMode ?? "amount",
     discount: r.discountValue ? String(r.discountValue) : r.discount ? String(r.discount) : "",
@@ -76,6 +84,15 @@ export default function RepApp() {
   const messages = useRepMessages(true);
   const repPhoto = messages.data?.photo ? `/api/rep/photo?v=${messages.data.photo}` : null;
   const [options, setOptions] = useState<RepOptions | null>(null);
+  // 🏭 المصنع بيفتح على شاشته الرئيسية (مرة واحدة أول ما نعرف مين) - the factory opens on its own home (once, as soon as we know who it is)
+  const isFactoryApp = !!options?.rep.factory;
+  const landed = useRef(false);
+  useEffect(() => {
+    if (!options || landed.current) return;
+    landed.current = true;
+    if (options.rep.factory) setTab((t) => (t === "new" ? "home" : t));
+  }, [options]);
+  const factoryOptions = useMemo(() => (options?.rep.factory ? { ...options, customers: options.customers.filter((c) => c.own) } : null), [options]);
   setExtraVersions(options?.priceVersions); // 💲 أسعار صفحة الإدارة قبل أي حساب على الشاشة - the control page's prices, before any math on screen
   const [optionsError, setOptionsError] = useState<string | null>(null);
   // تحديث الخلفية: كام مرة فشل ورا بعض، والموبايل متصل ولا لأ، والوقت (عشان "آخر تحديث من X دقيقة")
@@ -352,12 +369,17 @@ export default function RepApp() {
 
   // بعد الحفظ: الرصيد في العربية بيقل على الموبايل لحد التحديث الجاي - after saving: lower the van stock locally
   const takeStock = (cart: Record<string, number>) =>
-    setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
+    draft.kind !== "sacks" && setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
 
   // اتحفظت: الطباعة اختياره، والطابعة بتتوصل من دلوقتي - saved: printing is his choice; the printer connects meanwhile
   const markSaved = (uuid: string, r: RepReceipt, at: RepOptions, priceDate: string) => {
     setSaved({ uuid, receipt: r, options: at, priceDate });
     setPrintError(null);
+    // 🏭 شباك طباعة المتصفح لوحده لو متفعّل في الإعدادات - the factory: the browser's dialog by itself when set
+    if (at.rep.factory) {
+      if (loadPrintSettings().auto) printFactory(r).catch((e) => setPrintError(e instanceof Error ? e.message : "الطباعة ما فتحتش"));
+      return;
+    }
     if (!needsBluefy()) connectPrinterEarly();
   };
   // خلص: فاتورة جديدة فاضية - done: a new empty invoice
@@ -368,8 +390,26 @@ export default function RepApp() {
     setDraft(emptyDraft());
     setBalance(undefined);
   };
+  // 🛍️ / 📦 المصنع: فاتورة جديدة بالنوع ده. نفس النوع مفتوح = بيكمّلها - the factory: a new invoice of this kind; the same kind open = carry on
+  const startKind = (kind: RepSaleKind, customer?: RepCustomer) => {
+    if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
+    if (saving || printing) return;
+    const same = !saved && !draft.addTo && (draft.kind ?? "packets") === kind;
+    const items = !saved && Object.values(draft.cart).some((q) => q > 0);
+    if (!same && items && !window.confirm("فيه فاتورة لسه مكملتهاش — تسيبها وتبدأ واحدة جديدة؟")) return;
+    if (saved) finishInvoice();
+    setDraft((d) => (same ? { ...d, kind, ...(customer ? { customer } : {}) } : { ...emptyDraft(), kind, customer: customer ?? null }));
+    setSaveError(null);
+    setTab("new");
+  };
+  // خلصت: المصنع بيرجع للرئيسية، والمندوب على فاتورة جديدة - done: the factory returns home, a rep gets a new invoice
+  const leaveInvoice = () => {
+    finishInvoice();
+    if (isFactoryApp) setTab("home");
+  };
   // 🧾 «فاتورة جديدة» من لوحة العميل: تاب الفاتورة بالعميل ده (الأصناف اللي اتختارت بتفضل) - a new invoice for him (the cart stays)
-  const invoiceFor = (c: RepCustomer) => {
+  const invoiceFor = (c: RepCustomer, kind?: RepSaleKind) => {
+    if (kind) return startKind(kind, c);
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
     if (saved) finishInvoice();
@@ -386,7 +426,7 @@ export default function RepApp() {
     setTab("collect");
   };
   // ➕ «إضافة على الفاتورة» من فواتيري النهارده: فاتورة جديدة لنفس العميل مربوطة بالأصلية - a new invoice linked to the original
-  const addToInvoice = (inv: { name: string; customer?: string; customerName: string; total: number }) => {
+  const addToInvoice = (inv: { name: string; customer?: string; customerName: string; total: number; saleKind?: RepSaleKind }) => {
     if (!options) return;
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
@@ -395,7 +435,7 @@ export default function RepApp() {
     const c = options.customers.find((x) => x.id === inv.customer) ?? (inv.customer ? { id: inv.customer, name: inv.customerName, phone: null } : null);
     if (!c) return setToast({ text: "مش لاقي عميل الفاتورة دي — حدّث التطبيق وجرب تاني", tone: "err" });
     if (saved) finishInvoice();
-    setDraft({ ...emptyDraft(), customer: c, addTo: { name: inv.name, total: inv.total } });
+    setDraft({ ...emptyDraft(), customer: c, addTo: { name: inv.name, total: inv.total }, ...(inv.saleKind ? { kind: inv.saleKind } : {}) });
     setSaveError(null);
     setTab("new");
   };
@@ -405,6 +445,10 @@ export default function RepApp() {
     setPrinting(true);
     setPrintError(null);
     try {
+      if (isFactoryApp) {
+        await printFactory(saved.receipt); // الشاشة بتفضل عشان لو عايز يطبع تاني - stays open in case he prints again
+        return;
+      }
       await printReceiptAsking(saved.receipt);
       finishInvoice();
       setToast({ text: "✓ الفاتورة اتطبعت", tone: "ok" });
@@ -420,9 +464,10 @@ export default function RepApp() {
     const edit = editing;
     const now = Date.now();
     const priceDate = priceDateAt(now);
-    const t = totalsOf(draft, options.products, options, priceDate);
+    const sale = formOptions(options, draft); // 🛍️ أصناف الشكاير لو فاتورة شكاير - the sack items on a sack invoice
+    const t = totalsOf(draft, sale.products, sale, priceDate);
     // اليوم اتغير والفورم مفتوح: المندوب يشوف الإجمالي الجديد الأول - the day changed with the form open: the rep sees the new total first
-    if (t.total !== totalsOf(draft, options.products, options, priceDateAt(clock)).total) {
+    if (t.total !== totalsOf(draft, sale.products, sale, priceDateAt(clock)).total) {
       setClock(now);
       setSaveError(`الأسعار الجديدة بدأت — الإجمالي بقى ${money(t.total)} ج.م. راجع الفاتورة واحفظ تاني`);
       return;
@@ -430,7 +475,7 @@ export default function RepApp() {
     const request = {
       uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
-      items: t.lines.map((l) => ({ code: l.code, qty: l.qty })),
+      items: t.lines.map((l) => ({ code: l.code, qty: l.qty, ...(draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
       paid: t.paid,
       payMethod: t.method ?? undefined,
       payTarget: t.method && t.method !== "cash" ? t.parts[0]?.target ?? null : null,
@@ -448,6 +493,7 @@ export default function RepApp() {
       ...(edit ? { queued: true } : {}),
       // ➕ إضافة على فاتورة متسجلة - an add-on to a saved invoice
       ...(draft.addTo ? { addTo: draft.addTo.name } : {}),
+      ...(isFactoryApp ? { kind: draft.kind ?? ("packets" as const), ...(draft.kind === "sacks" ? { warehouse: draft.warehouse ?? null } : {}) } : {}),
     };
     setSaving(true);
     setSaveError(null);
@@ -486,7 +532,7 @@ export default function RepApp() {
           time,
           repName: options.rep.name,
           van: options.rep.van,
-          ...(options.rep.factory ? { factory: true } : {}),
+          ...(options.rep.factory ? { factory: true, saleKind: draft.kind ?? ("packets" as const), customerPhone: draft.customer.phone ?? null } : {}),
           customerName: draft.customer.name,
           customerAddress: draft.customer.address ?? draft.customer.area ?? null,
           items: t.lines.map((l) => ({ name: l.name, qty: l.qty, rate: l.rate, amount: l.amount })),
@@ -523,7 +569,8 @@ export default function RepApp() {
           await refreshQueue();
         }
         const fixed = e instanceof RepFetchError ? (e.body.prices as Record<string, number | null> | undefined) : undefined;
-        if (fixed) {
+        if (fixed && draft.kind === "sacks") loadOptions();
+        else if (fixed) {
           // السيرفر حسب إجمالي تاني: أسعاره ويومه بيتحطوا على طول - the server's total differs: its prices and day are applied at once
           setOptions((o) => (o ? { ...o, products: o.products.map((p) => (p.code in fixed ? { ...p, rate: fixed[p.code] } : p)) } : o));
           const versions = (e as RepFetchError).body.priceVersions as RepOptions["priceVersions"];
@@ -560,7 +607,15 @@ export default function RepApp() {
   ];
   // 🏭 المصنع ملوش عربية ولا خزنة مندوب: من غير "تحميل" - the factory has no van and no rep box: no loads
   const factory = !!options?.rep.factory;
-  const shownTabs = factory ? tabs.filter(([id]) => id !== "loads") : tabs;
+  const shownTabs: typeof tabs = factory
+    ? [
+        ["home", "🏠", "الرئيسية"],
+        ["today", "📋", "فواتير النهارده"],
+        ["collect", "💵", "تحصيل"],
+        ["customers", "👥", "العملاء"],
+        ["settings", "⚙️", "الإعدادات"],
+      ]
+    : tabs;
   const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
@@ -576,7 +631,7 @@ export default function RepApp() {
     }
     if (l.type === "customer") {
       setCustomerQuery(l.label);
-      setTab("profile");
+      setTab(factory ? "customers" : "profile");
       return;
     }
     setToast({ text: `${l.label}: الصفحة دي على الداشبورد بس`, tone: "err" });
@@ -592,9 +647,9 @@ export default function RepApp() {
         <button type="button" onClick={() => options && (setCustomerQuery(null), setTile(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
           {options &&
             (factory ? (
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" aria-hidden>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" data-factory-avatar aria-hidden>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {repPhoto ? <img src={repPhoto} alt="" className="h-full w-full object-cover" /> : "🏭"}
+                {repPhoto ? <img src={repPhoto} alt="" className="h-full w-full bg-white object-contain p-1" /> : "🏭"}
               </span>
             ) : (
               <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} photo={repPhoto} />
@@ -639,9 +694,10 @@ export default function RepApp() {
             </span>
           )}
         </button>
-        <button type="button" onClick={() => (setCustomerQuery(null), setTile(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
+        {/* المصنع: الإعدادات تاب تحت - the factory: settings is a bottom tab */}
+        {!factory && <button type="button" onClick={() => (setCustomerQuery(null), setTile(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
-        </button>
+        </button>}
         {/* 🔄 تحديث كل حاجة من غير reload: الكاش بيتعدّى (السيرفر + ERPNext)، الأصناف والتحويلات والحمولة والفواتير والخزنة والبروفايل
             Refresh everything without a reload: caches skipped (server + ERPNext), items, transfers, load, invoices, box, profile */}
         <button type="button" onClick={refreshEverything} disabled={refreshing} className={iconBtn} aria-label="تحديث" title={refreshedAt ? `اتحدّث ✓ ${refreshedAt}` : "تحديث"}>
@@ -668,17 +724,18 @@ export default function RepApp() {
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 ${factory ? "grid-cols-4" : "grid-cols-5"}`}>
+        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 grid-cols-5`}>
           {shownTabs.map(([id, icon, label]) => (
             <button
               key={id}
               type="button"
+              data-tab={id}
               aria-current={tab === id ? "page" : undefined}
               onClick={() => (setCustomerQuery(null), setTile(null), setTab(id))}
               className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
             >
               <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
-              <span className="text-[12px] font-extrabold leading-tight">{label}</span>
+              <span className={`font-extrabold leading-tight ${factory ? "whitespace-nowrap text-[12px] max-[380px]:text-[10.5px]" : "text-[12px]"}`}>{label}</span>
               <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
             </button>
           ))}
@@ -701,9 +758,23 @@ export default function RepApp() {
 
       {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
       <div key={tab} className="rep-tab-in">
+      {tab === "home" && options && (
+        <FactoryHome refreshKey={listVersion} waiting={queue.length} onNew={startKind} onDetails={openDetails} onWaiting={() => setTab("today")} />
+      )}
+      {tab === "customers" && factoryOptions && (
+        <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={factoryOptions} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} version={people} />
+      )}
       {tab === "new" &&
         (options ? (
           <>
+            {factory && (
+              <div className="mb-3 flex items-center gap-2">
+                <button type="button" onClick={() => (saved ? leaveInvoice() : setTab("home"))} aria-label="ارجع للرئيسية" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-card/80 text-gray-200">
+                  <ArrowRight size={20} />
+                </button>
+                <h1 data-kind={draft.kind ?? "packets"} className={`text-[22px] font-black ${draft.kind === "sacks" ? "text-emerald-300" : "text-brandOrange"}`}>{draft.kind === "sacks" ? "🛍️ فاتورة شكاير" : "📦 فاتورة باكتات"}</h1>
+              </div>
+            )}
             {editing && (
               <div className="mb-3 flex items-center gap-2 rounded-2xl border border-brandBlue/60 bg-brandBlue/10 px-3 py-2">
                 <p className="flex-1 text-[15px] font-extrabold text-sky-300">✏️ بتعدّل فاتورة مستنية — {editing.receipt.customerName}. «حفظ» = تتبعت</p>
@@ -737,7 +808,7 @@ export default function RepApp() {
               printing={printing}
               printError={printError}
               onPrint={printSaved}
-              onFinish={finishInvoice}
+              onFinish={leaveInvoice}
               onSettings={() => setTab("settings")}
             />
           </>
@@ -798,14 +869,15 @@ export default function RepApp() {
         <div className={customerQuery !== null || tile ? "hidden" : ""}>
           <MyProfile
             customersCount={options?.customers.length ?? null}
-            onOpenCustomers={(name = "") => setCustomerQuery(name)}
+            onOpenCustomers={(name = "") => (setCustomerQuery(name), factory && setTab("customers"))}
             onOpenTile={(id, month, monthLabel) => (setTile({ id, month, monthLabel }), window.scrollTo(0, 0))}
             version={people}
             treasury={factory ? null : <TreasuryCard data={treasury.data} error={treasury.error} onReload={treasury.load} />}
           />
         </div>
       )}
-      {tab === "settings" && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
+      {tab === "settings" && factory && options && <FactorySettings options={options} />}
+      {tab === "settings" && !factory && options && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
       </div>
       {/* 💵 تحصيل (من غير بيع): برّه التاب المتغير عشان التحصيل اللي مفتوح ميضيعش لما يروح تاب تاني (مستخبي بس)
           A collection (no sale): outside the keyed tab so an open collection survives a tab switch (only hidden) */}
@@ -817,6 +889,7 @@ export default function RepApp() {
             preset={collectFor}
             onSettings={() => setTab("settings")}
             onDetails={openDetails}
+            onPrint={factory ? printFactory : undefined}
             refreshKey={listVersion}
             onSaved={() => {
               setListVersion((v) => v + 1);
@@ -920,7 +993,8 @@ export default function RepApp() {
           </div>
         </div>
       )}
-      {receipt && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} details={!!receipt.details} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
+      {receipt && factory && <FactoryReceipt receipt={receipt.r} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onError={(text) => setToast({ text, tone: "err" })} />}
+      {receipt && !factory && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} details={!!receipt.details} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
     </RepShell>
     </CardContext.Provider>
   );

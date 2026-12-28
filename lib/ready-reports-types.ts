@@ -62,6 +62,7 @@ export interface ReadySnapshot {
     split: { cash: number; vodafone: number; debt: number; instapay: number; other: number };
     wholesaleMin: number;
   };
+  coal?: { day: { count: number; value: number }; month: { count: number; value: number } }; // 🛍️ شكاير الفحم من المصنع (لوحدها، مش في إجمالي الباكت) - the factory's charcoal sacks (apart from the packets)
   checks: ReadyCheck[]; // الفروقات بس - differences only
   passed: string[]; // الفحوصات السليمة - the checks that passed
   notes: string[];
@@ -193,7 +194,9 @@ export function reportModel(s: ReadySnapshot, overrides: ReadyOverride[]) {
       split: split.filter((x) => x.key !== "other" || Math.abs(x.cell.v) > 0.5),
     };
   };
+  const pair = (id: string) => ({ count: at(`${id}.count`), value: at(`${id}.value`) });
   return {
+    coal: s.coal ? { day: pair("coal.day"), month: pair("coal.month") } : null,
     r1: s.r1 ? daily("r1", ["karim", "islam", "mostafa", "ibrahim"].map((k) => s.names.reps.find((r) => r.key === k)).filter((x): x is Named => !!x)) : null,
     r2: s.r2 ? daily("r2", s.names.r2) : null,
     r3: s.r3 ? (() => { const x = debt("r3", s.names.reps, s.r3!.months); return { ...x, rows: [...x.rows].sort((a, b) => b.total.v - a.total.v) }; })() : null,
@@ -205,7 +208,7 @@ export type ReportModel = ReturnType<typeof reportModel>;
 
 // ===== اسم الخانة بالعربي (للفروقات والسجل) - a cell's Arabic name (for differences and the log) =====
 const FIELD: Record<string, string> = {
-  packets: "عدد الباكت", value: "النقديه", paid: "المتحصل", credit: "الباقي", sacks: "الأكياس", old: "قديم", total: "إجمالي المديونية", share: "النسبة", lastDate: "تاريخ آخر دفعة", lastAmount: "مبلغ آخر دفعة",
+  packets: "عدد الباكت", value: "النقديه", paid: "المتحصل", credit: "الباقي", sacks: "الأكياس", count: "عدد الشكاير", old: "قديم", total: "إجمالي المديونية", share: "النسبة", lastDate: "تاريخ آخر دفعة", lastAmount: "مبلغ آخر دفعة",
   dPackets: "عدد الباكت (اليومي)", cPackets: "عدد الباكت (التراكمي)", wholesale: "الجملة", retail: "القطاعي", dVisits: "الزيارات (اليومي)", cVisits: "الزيارات (التراكمي)", dPressed: "المضغوط (اليومي)", cPressed: "المضغوط (التراكمي)",
   visits: "الزيارات", pressed: "المضغوط", avg: "متوسط السعر", all: "إجمالي المديونية", days: "أيام البيع", perDay: "متوسط الباكت في اليوم", sackAvg: "متوسط سعر الكيس", sacksValue: "قيمة الأكياس", valueReps: "قيمة مبيعات المناديب", valueDists: "قيمة مبيعات الموزعين",
   cash: "خزنة", vodafone: "فودافون كاش", debt: "مديونية", instapay: "انستا باي", other: "تسويات", wholesaleMin: "حد الجملة",

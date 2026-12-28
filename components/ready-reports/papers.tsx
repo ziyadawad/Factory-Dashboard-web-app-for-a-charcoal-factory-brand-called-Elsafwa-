@@ -212,7 +212,7 @@ const REP_PIE: Record<string, [string, string]> = { karim: ["#9DC3E6", "#5B9BD5"
 const HEADS = ["عدد", "النقديه", "المتحصل", "الباقي"] as const;
 const COL = ["packets", "value", "paid", "credit"] as const;
 
-function Daily({ id, s, m, logo, hidden }: { id: "r1" | "r2"; s: ReadySnapshot; m: NonNullable<ReportModel["r1"]>; logo: string; hidden: Set<string> }) {
+function Daily({ id, s, m, logo, hidden, coal = null }: { id: "r1" | "r2"; s: ReadySnapshot; m: NonNullable<ReportModel["r1"]>; logo: string; hidden: Set<string>; coal?: ReportModel["coal"] }) {
   const first = id === "r1";
   const W = 734; // جوه الهامش - inside the margin
   const cw = 162;
@@ -307,6 +307,12 @@ function Daily({ id, s, m, logo, hidden }: { id: "r1" | "r2"; s: ReadySnapshot; 
             ))}
           </tbody>
         </table>
+      )}
+      {/* 🛍️ شكاير المصنع لوحدها (مش في إجمالي الباكت) - the factory's sacks, apart from the packet totals */}
+      {!!coal?.day.count.v && (
+        <div data-coal style={{ ...box, width: 620, margin: "8px auto 0", padding: "4px 6px", fontSize: 17, fontWeight: 700, fontFamily: CALIBRI }}>
+          شكاير الفحم (المصنع): <span style={{ color: RED }}><V c={coal.day.count} /></span> شيكارة بقيمة <span style={{ color: RED }}><V c={coal.day.value} /></span> جنيه — غير إجمالي الباكت
+        </div>
       )}
     </Page>
   );
@@ -406,8 +412,9 @@ const SPLIT: Record<string, { name: string; pie: string; color: string; dark: st
   instapay: { name: "انستا باي", pie: "انستا", color: "#FBCBA8", dark: "#D08B5B", red: true },
   other: { name: "تسويات على الفواتير", pie: "تسويات", color: "#FFE0B2", dark: "#C9A26B", red: false },
 };
-function Details({ s, m, hidden }: { s: ReadySnapshot; m: NonNullable<ReportModel["r5"]>; hidden: Set<string> }) {
+function Details({ s, m, hidden, coal }: { s: ReadySnapshot; m: NonNullable<ReportModel["r5"]>; hidden: Set<string>; coal: ReportModel["coal"] }) {
   const W = 1063;
+  const extra = !!coal?.month.count.v; // سطر الشكاير زيادة: المسافات بتضيق عشان الورقة تكفي - the extra sacks line: tighter spacing so the page still fits
   const day = weekDay(s.day);
   const line = "3px double #1a1a1a";
   const td: CSSProperties = { border: line, height: 27, padding: 0, verticalAlign: "middle", fontFamily: CAMBRIA, fontWeight: 700, fontSize: 18, lineHeight: 1.1, overflow: "hidden", whiteSpace: "nowrap" };
@@ -417,11 +424,11 @@ function Details({ s, m, hidden }: { s: ReadySnapshot; m: NonNullable<ReportMode
   const peach: CSSProperties = { ...td, background: PEACH };
   const many = m.dists.length > 5;
   const table: CSSProperties = { width: W, borderCollapse: "separate", borderSpacing: 0, tableLayout: "fixed" };
-  const band: CSSProperties = { border: line, background: "#DDD9C4", fontWeight: 700, fontSize: 17.5, height: 25, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, whiteSpace: "nowrap" };
+  const band: CSSProperties = { border: line, background: "#DDD9C4", fontWeight: 700, fontSize: 17.5, height: extra ? 23 : 25, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, whiteSpace: "nowrap" };
   const t = m.rt;
   const pair = (a: Cell, b: Cell, key: string) => [<td key={`${key}a`} style={td}><V c={a} /></td>, <td key={`${key}b`} style={peach}><V c={b} /></td>];
   return (
-    <Page id="r5" style={{ padding: "20px 30px 0" }}>
+    <Page id="r5" style={{ padding: `${extra ? 11 : 20}px 30px 0` }}>
       <div style={{ border: "1.5px solid #1a1a1a", width: W, boxSizing: "content-box", marginInline: -1.5 }}>
         {!hidden.has("r5.reps") && (
           <table style={table}>
@@ -523,6 +530,7 @@ function Details({ s, m, hidden }: { s: ReadySnapshot; m: NonNullable<ReportMode
             <div style={band}>اجمالي قيمة المبيعات للمناديب والموزعين = <V c={m.value} /> جنيها</div>
             <div style={band}>اجمالي قيمة المبيعات للمناديب = <V c={m.valueReps} /> جنيها</div>
             <div style={band}>اجمالي قيمة المبيعات للموزعين = <V c={m.valueDists} /> جنيها</div>
+            {coal && extra && <div data-coal style={band}>شكاير الفحم من المصنع: <span style={{ color: RED }}><V c={coal.month.count} /></span> شيكارة بقيمة <V c={coal.month.value} /> جنيه (غير الإجمالي)</div>}
           </>
         )}
         {!hidden.has("r5.split") && (
@@ -551,9 +559,9 @@ function Details({ s, m, hidden }: { s: ReadySnapshot; m: NonNullable<ReportMode
 
 export function ReportPaper({ id, s, m, logo, hidden }: { id: ReportId; s: ReadySnapshot; m: ReportModel; logo: string; hidden: Set<string> }) {
   if (id === "r1" && m.r1) return <Daily id="r1" s={s} m={m.r1} logo={logo} hidden={hidden} />;
-  if (id === "r2" && m.r2) return <Daily id="r2" s={s} m={m.r2} logo={logo} hidden={hidden} />;
+  if (id === "r2" && m.r2) return <Daily id="r2" s={s} m={m.r2} logo={logo} hidden={hidden} coal={m.coal} />;
   if (id === "r3" && m.r3) return <Debt id="r3" s={s} m={m.r3} hidden={hidden} />;
   if (id === "r4" && m.r4) return <Debt id="r4" s={s} m={m.r4} hidden={hidden} />;
-  if (id === "r5" && m.r5) return <Details s={s} m={m.r5} hidden={hidden} />;
+  if (id === "r5" && m.r5) return <Details s={s} m={m.r5} hidden={hidden} coal={m.coal} />;
   return null;
 }

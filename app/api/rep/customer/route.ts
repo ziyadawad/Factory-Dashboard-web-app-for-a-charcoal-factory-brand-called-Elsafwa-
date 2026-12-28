@@ -9,9 +9,9 @@ import { logged } from "@/lib/ops-log";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-// 🏭 المصنع بيبيع لعملاء ERPNext الموجودين بس: مفيش إضافة / تعديل / شيل عملاء من هنا (مفيش كتابة في ERPNext غير الفاتورة والدفع)
-// The factory sells to existing ERPNext customers only: no add / edit / remove here (no ERPNext write but invoice + payment)
-const FACTORY_NO_EDIT = () => repJson({ error: "المصنع بيبيع لعملاء ERPNext الموجودين بس — العميل الجديد يتسجل من الإدارة" }, 403);
+// 🏭 المصنع بيضيف ويعدّل عملاءه (اللوكيشن اختياري)، بس مفيش «شيل من الخط» (ملوش خط) - the factory adds and edits its own customers (the
+// location is optional), but has no route to remove one from
+const FACTORY_NO_REMOVE = () => repJson({ error: "المصنع ملوش خط يشيل منه — النقل من الإدارة" }, 403);
 
 // رصيد عميل: ?id= - a customer's balance
 export async function GET(request: NextRequest) {
@@ -30,10 +30,10 @@ export async function GET(request: NextRequest) {
 async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
-  if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
     const body = (await request.json()) as Partial<RepNewCustomer>;
-    return repJson(await createCustomer(body, rep));
+    const saved = await createCustomer(body, rep);
+    return repJson(isFactory(rep) ? { ...saved, edit: { summary: `➕ عميل مصنع جديد: 👤 ${saved.customer.name}${saved.customer.area ? ` — ${saved.customer.area}` : ""}` } } : saved);
   } catch (e) {
     return repErrorResponse(e, "new customer");
   }
@@ -44,12 +44,12 @@ async function postHandler(request: NextRequest) {
 async function patchHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
-  if (isFactory(rep)) return FACTORY_NO_EDIT();
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const id = typeof body.id === "string" ? body.id : "";
     if (!id) return repJson({ error: "id is required" }, 400);
     if (body.restore === true) {
+      if (isFactory(rep)) return FACTORY_NO_REMOVE();
       const undone = await undoRemoval(id, rep.id, `المندوب ${rep.name}`);
       if (undone) return repJson({ customer: (await routeCustomers(rep)).list.find((c) => c.id === id) ?? null, edit: { summary: undone.summary } });
       const customer = await restoreCustomer(rep, id);
@@ -57,7 +57,7 @@ async function patchHandler(request: NextRequest) {
       return repJson({ customer });
     }
     const { res, by, ...saved } = await editCustomer(rep, id, body);
-    const summary = await recordEdit({ id, name: saved.customer.name, repId: rep.id, by, byKind: "rep", res });
+    const summary = await recordEdit({ id, name: saved.customer.name, repId: isFactory(rep) ? null : rep.id, by, byKind: "rep", res });
     return repJson({ ...saved, ...(summary ? { edit: { summary } } : {}) });
   } catch (e) {
     return repErrorResponse(e, "edit customer");
@@ -69,7 +69,7 @@ async function patchHandler(request: NextRequest) {
 async function deleteHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
-  if (isFactory(rep)) return FACTORY_NO_EDIT();
+  if (isFactory(rep)) return FACTORY_NO_REMOVE();
   try {
     const body = (await request.json()) as { id?: unknown; reason?: unknown; note?: unknown };
     const id = typeof body.id === "string" ? body.id : "";

@@ -24,6 +24,22 @@ export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 export const FACTORY = dashboardConfig.sales.factory;
 export const appUsers = (): RepConfig[] => [...dashboardConfig.sales.reps, FACTORY];
 export const isFactory = (rep: Pick<RepConfig, "id"> | null | undefined) => !!rep && rep.id === FACTORY.id;
+// 🏭 مخازن كل واحد: المندوب = عربيته بس، والمصنع = مخزن الباكتات + مخازن الشكاير - whose warehouses: a rep = his van only; the
+// factory = the packets warehouse + the sack warehouses
+export const SACK_WAREHOUSES = FACTORY.sacks.warehouses.map((w) => w.id);
+export const warehousesOf = (rep: RepConfig): string[] => (isFactory(rep) ? [FACTORY.warehouse, ...SACK_WAREHOUSES] : [rep.warehouse]);
+export const ownsWarehouse = (rep: RepConfig, warehouse: unknown) => warehousesOf(rep).includes(String(warehouse ?? ""));
+export const repOfWarehouse = (warehouse: string): RepConfig | null => (warehouse ? appUsers().find((r) => ownsWarehouse(r, warehouse)) ?? null : null);
+// صاحب الفاتورة من مخازن سطورها - the invoice's owner from its lines' warehouses
+export const repOfWarehouses = (list: Iterable<string>): RepConfig | null => {
+  const whs = new Set(list);
+  return appUsers().find((r) => warehousesOf(r).some((w) => !!w && whs.has(w))) ?? null;
+};
+// فلتر سطور الفاتورة - the invoice-line filter
+export const soldBy = (rep: RepConfig): unknown[] =>
+  isFactory(rep) ? ["Sales Invoice Item", "warehouse", "in", warehousesOf(rep)] : ["Sales Invoice Item", "warehouse", "=", rep.warehouse];
+// اسم اللي عمل الحاجة في السجلات - who did it, for the logs
+export const actorOf = (rep: RepConfig) => (isFactory(rep) ? rep.name : `المندوب ${rep.name}`);
 
 // REP_PINS = {"karim":"1234"} - بيتقري كل طلب، بس أي تعديل في Vercel محتاج Redeploy عشان يوصل
 // Read on every request, but an edit in Vercel only reaches the site after a redeploy

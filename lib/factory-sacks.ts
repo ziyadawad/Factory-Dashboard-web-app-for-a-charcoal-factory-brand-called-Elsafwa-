@@ -1,0 +1,54 @@
+// 🛍️ شكاير الفحم للمصنع (سيرفر): الأصناف من ERPNext (المجموعة + وحدة «شيكارة …»)، ورصيد كل مخزن شكاير. قراية بس
+// The factory's charcoal sacks (server): the items from ERPNext (the group + a «شيكارة …» unit) and each sack warehouse's stock. Read only
+import { erpPost } from "./erp";
+import { FACTORY, SACK_WAREHOUSES } from "./rep-auth";
+import { noCache } from "./no-cache";
+import { sackText } from "./sack-text";
+
+const cfg = FACTORY.sacks;
+export interface SackItem {
+  code: string;
+  name: string;
+  uom: string;
+}
+async function list<T>(body: Record<string, unknown>): Promise<T[]> {
+  const { message } = await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body });
+  return message ?? [];
+}
+
+let memo: { at: number; value: SackItem[] } | null = null;
+export async function sackItems(): Promise<SackItem[]> {
+  if (memo && !noCache() && Date.now() - memo.at < 5 * 60_000) return memo.value;
+  const rows = await list<{ name: string; item_name: string | null; stock_uom: string }>({
+    doctype: "Item",
+    filters: [["item_group", "=", cfg.itemGroup], ["stock_uom", "like", `${cfg.uomPrefix}%`], ["disabled", "=", 0], ["is_sales_item", "=", 1]],
+    fields: ["name", "item_name", "stock_uom"],
+    order_by: "name asc",
+  });
+  const value = rows.map((r) => ({ code: r.name, name: sackText(r.item_name || r.name), uom: r.stock_uom }));
+  memo = { at: Date.now(), value };
+  return value;
+}
+
+// الصنف ← المخزن ← الرصيد - item → warehouse → stock
+export async function sackStock(codes: string[]): Promise<Map<string, Record<string, number>>> {
+  const out = new Map<string, Record<string, number>>();
+  if (!codes.length) return out;
+  const rows = await list<{ item_code: string; warehouse: string; actual_qty: number }>({
+    doctype: "Bin",
+    filters: [["warehouse", "in", SACK_WAREHOUSES], ["item_code", "in", codes]],
+    fields: ["item_code", "warehouse", "actual_qty"],
+  });
+  for (const r of rows) out.set(r.item_code, { ...(out.get(r.item_code) ?? {}), [r.warehouse]: Number(r.actual_qty) || 0 });
+  return out;
+}
+export const isSackLine = (uom: unknown) => String(uom ?? "").startsWith(cfg.uomPrefix);
+export const isSackWarehouse = (w: unknown) => SACK_WAREHOUSES.includes(String(w ?? ""));
+
+// 🏷️ علامة نوع فاتورة المصنع في الملاحظات - the factory invoice kind's tag in the remarks
+export const kindTag = (kind: "sacks" | "packets") => `[factory:${kind}]`;
+// النوع: من العلامة، وإلا من مخزن الفاتورة (اللي اتعملت من ERPNext) - the kind: from the tag, else the invoice's warehouse (made in ERPNext)
+export function saleKindOf(remarks: unknown, warehouses: unknown[]): "sacks" | "packets" {
+  const tag = /\[factory:(sacks|packets)\]/.exec(String(remarks ?? ""))?.[1];
+  return tag ? (tag as "sacks" | "packets") : warehouses.some(isSackWarehouse) ? "sacks" : "packets";
+}

@@ -9,6 +9,7 @@ import { lastDayOf } from "./month";
 import { devCheckPackets, factoryKindOf, loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
+import { isSackLine } from "./factory-sacks";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
 import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
 import type { CustomerDetails, CustomerInvoice, CustomerNote, CustomerPayment, CustomerRow, CustomersData, MonthSales, Totals } from "./customer-types";
@@ -55,7 +56,7 @@ type InvoiceDoc = {
   outstanding_amount: number;
   is_return: number;
 };
-type LineDoc = { name: string; item_code: string; warehouse: string | null; qty: number };
+type LineDoc = { name: string; item_code: string; warehouse: string | null; uom?: string | null; qty: number };
 
 type Invoice = {
   name: string;
@@ -69,6 +70,7 @@ type Invoice = {
   packets: number;
   products: number[]; // باكتات كل منتج (sales.products) - packets per product
   van: string | null; // مخزن العربية - the van warehouse
+  sacks: number; // 🛍️ شكاير فحم - charcoal sacks
   bySource: Record<string, number>; // باكت كل مصدر: id المندوب، أو "" = المصنع - packets per source: rep id, "" = the factory
 };
 
@@ -171,8 +173,8 @@ async function loadRaw(): Promise<Raw> {
     list<LineDoc>({
       doctype: "Sales Invoice",
       filters: [["docstatus", "=", 1]],
-      fields: ["name", `${child}.item_code as item_code`, `${child}.warehouse as warehouse`, `sum(${child}.stock_qty) as qty`],
-      group_by: `name, ${child}.item_code, ${child}.warehouse`,
+      fields: ["name", `${child}.item_code as item_code`, `${child}.warehouse as warehouse`, `${child}.stock_uom as uom`, `sum(${child}.stock_qty) as qty`],
+      group_by: `name, ${child}.item_code, ${child}.warehouse, ${child}.stock_uom`,
     }),
     loadUnlinkedPayments().catch(() => new Map<string, number>()),
     // المناطق الموجودة في ERPNext (لقايمة المناطق في التعديل ولملف Territory.csv) - existing territories (edit dropdown + Territory.csv)
@@ -196,6 +198,7 @@ async function loadRaw(): Promise<Raw> {
       packets: 0,
       products: sales.products.map(() => 0),
       van: null,
+      sacks: 0,
       bySource: {},
     });
   }
@@ -203,6 +206,7 @@ async function loadRaw(): Promise<Raw> {
     const inv = invoices.get(l.name);
     if (!inv) continue;
     if (l.warehouse && vanToRep.has(l.warehouse)) inv.van ??= l.warehouse;
+    if (isSackLine(l.uom)) inv.sacks += num(l.qty);
     const index = products.get(l.item_code);
     if (index === undefined) continue;
     const packets = packetsOf(l.item_code, num(l.qty));
@@ -691,6 +695,7 @@ export async function customerDetails(id: string): Promise<CustomerDetails | nul
       date: inv.date,
       time: inv.time,
       packets: Math.round(inv.packets),
+      ...(inv.sacks ? { sacks: Math.round(inv.sacks) } : {}),
       amount: inv.total,
       paid: money(inv.total - inv.rawOutstanding),
       outstanding: inv.outstanding,

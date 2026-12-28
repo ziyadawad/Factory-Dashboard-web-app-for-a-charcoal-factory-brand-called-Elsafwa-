@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import type { ViewAsInfo } from "@/lib/view-as-info";
 import { clearPreviewStorage, TABS_KEY, tellTabs } from "@/lib/view-as-client";
 import { VIEW_AS_API, VIEW_AS_PAGE } from "@/lib/view-as";
-import { Avatar, btnMain, btnPlain, errorText, postJson } from "../control/ui";
+import { Avatar, btnMain, btnPlain, errorText, LOGO_USER, postJson } from "../control/ui";
 
 export default function ViewAsShell({ info, src }: { info: ViewAsInfo; src: string }) {
   const rep = info.kind === "rep";
@@ -44,7 +44,7 @@ export default function ViewAsShell({ info, src }: { info: ViewAsInfo; src: stri
   return (
     <div className="fixed inset-0 flex flex-col bg-background" dir="rtl">
       <header className="z-10 flex shrink-0 items-center gap-2 border-b-2 border-amber-400 bg-amber-400 px-3 py-1.5 text-black max-[1023px]:flex-wrap max-[1023px]:gap-y-1" style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))" }}>
-        <Avatar src={info.photo} name={info.name} color={info.color} size={34} />
+        <Avatar src={info.photo} name={info.name} color={info.color} size={34} contain={info.id === LOGO_USER} />
         <p className="min-w-0 flex-1 text-[17px] font-extrabold leading-tight max-[1023px]:min-w-[calc(100%-60px)] max-[1023px]:text-[15px]">
           👁️ انت شايف السيستم كـ <span className="whitespace-nowrap">{info.name}</span> — مشاهدة فقط
           {error && <span role="alert" className="block text-[14px] text-red-800">⚠️ {error}</span>}

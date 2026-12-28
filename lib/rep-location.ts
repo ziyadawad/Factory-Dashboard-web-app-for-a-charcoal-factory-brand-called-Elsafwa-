@@ -5,7 +5,7 @@ import { customerRows, invalidateCustomers } from "./customers";
 import { erpPost } from "./erp";
 import { allNewCustomers, movePending } from "./new-customers";
 import { mapsLink, type GeoPoint, type NearCustomer } from "./new-customers-types";
-import type { RepConfig } from "./rep-auth";
+import { isFactory, type RepConfig } from "./rep-auth";
 import { forgetRoutes, RepError, routeCustomers } from "./rep-sales";
 
 export function gpsOrThrow(raw: unknown): CheckedGps {
@@ -24,7 +24,7 @@ export async function updateLocation(rep: RepConfig, id: string, raw: unknown): 
   gpsOrThrow(raw);
   const route = await routeCustomers(rep);
   const mine = route.list.find((c) => c.id === id);
-  if (!mine) throw new RepError("العميل ده مش على خطك", 403);
+  if (!mine || (isFactory(rep) && !mine.own)) throw new RepError("العميل ده مش على خطك", 403);
   return saveLocation(id, mine.name, raw, rep.name);
 }
 // الحفظ نفسه (المندوب لعملاء خطه، والأدمن لأي عميل): نفس فحص الـ GPS - the save itself (a rep for his route, an admin for anyone): the same GPS check

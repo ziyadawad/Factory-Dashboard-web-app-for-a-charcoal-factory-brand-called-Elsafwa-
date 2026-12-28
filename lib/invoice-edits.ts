@@ -393,7 +393,7 @@ async function postDoc(row: EditRow, actor: Actor, req: EditRequest & { account?
       docstatus: 1,
     };
     delete ret.amended_from;
-    const name = await erpReturnInvoice(auth, { against: row.invoice, warehouse: rep.warehouse, customer: data.customerId }, ret);
+    const name = await erpReturnInvoice(auth, { against: row.invoice, warehouse: isFactory(rep) ? str(items[0]?.warehouse) || rep.warehouse : rep.warehouse, customer: data.customerId }, ret);
     return [{ doctype: "Sales Invoice", name, url: null }];
   }
   // to_paid

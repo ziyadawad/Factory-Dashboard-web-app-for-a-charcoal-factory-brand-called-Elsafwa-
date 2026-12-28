@@ -36,6 +36,7 @@ function infoOf(c: RepCustomer, r: CustomerRow | undefined, debt: number, last: 
     address: c.address ?? null,
     governorate: r?.addr?.state || null,
     ...(c.distributor ? { distributor: true } : {}),
+    ...(c.own ? { own: true } : {}),
     debt: r2(debt),
     lastDate: r?.lastDate ?? null,
     lastAmount: last.get(c.id)?.amount ?? null,
@@ -60,7 +61,8 @@ export async function repCustomerList(rep: RepConfig, monthRaw: string | null = 
     monthRaw !== null && !isFactory(rep) ? repDetails(rep.warehouse, month) : null,
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const customers = route.list.map((c) => {
+  // 🏭 «العملاء» عند المصنع = عملاء المصنع والموزعين بس (الفاتورة والتحصيل بيلاقوا الكل بالبحث) - the factory's customers page: its own only
+  const customers = (isFactory(rep) ? route.list.filter((c) => c.own) : route.list).map((c) => {
     const r = byId.get(c.id);
     return infoOf(c, r, balances ? balances[c.id] ?? 0 : r?.debt ?? 0, last, month, current);
   });
@@ -104,13 +106,15 @@ export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepC
   return {
     id,
     customer: { ...infoOf(own ?? { id, name: r!.name, phone: r!.mobile, area: r!.area, address: r!.address }, r, debt, last, current, current), ...(own ? {} : { offRoute: true }) },
-    canEdit: !!own && !isFactory(rep),
+    canEdit: !!own && (!isFactory(rep) || !!own.own),
+    canRemove: !!own && !isFactory(rep),
     balance: debt,
     months: months.map((m) => ({ month: m.month, packets: m.packets, amount: m.amount })),
     invoices: (details?.invoices ?? []).slice(0, 8).map((i) => ({
       name: i.name,
       date: i.date,
       packets: i.packets,
+      ...(isFactory(rep) && i.sacks ? { sacks: i.sacks } : {}),
       amount: i.amount,
       paid: i.paid,
       remaining: i.outstanding,

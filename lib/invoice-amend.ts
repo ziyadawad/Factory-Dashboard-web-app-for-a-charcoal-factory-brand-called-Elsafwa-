@@ -9,16 +9,16 @@
 // payment by the chosen method. Stock follows (update_stock). 🔗 Merge: the return and add-on are cancelled and the original
 // is amended with the NET items (same rates, same total). Every check runs before any write (the preview is the same
 // computation); a failure after the cancel = everything goes back from the saved copies.
-import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpGetRaw, erpPost, erpToday, salesErpAuth } from "./erp";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn } from "./erp-amend-safe";
 import { copyOf } from "./date-move";
 import { heldCash, resized } from "./cash-cut";
-import { FACTORY, isFactory, repById, type RepConfig } from "./rep-auth";
+import { FACTORY, isFactory, repById, repOfWarehouse, type RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentForInvoice, payMarker, payTargets, prices, RepError, vanStock } from "./rep-sales";
 import { priceInvoice } from "./price-book";
 import { loadPriceVersions } from "./control-store";
 import { itemKey } from "./rep-item-key";
+import { isSackWarehouse, sackItems } from "./factory-sacks";
 import { editDays } from "./invoice-payments";
 import { EDITS_TABLE, editsDb } from "./invoice-edit-store";
 import { basketDatabaseUrl } from "./customer-store";
@@ -128,7 +128,6 @@ async function partyBalance(customer: string): Promise<number> {
   const rows = await list<{ bal: number }>({ doctype: "GL Entry", filters: [["party_type", "=", "Customer"], ["party", "=", customer], ["is_cancelled", "=", 0]], fields: ["sum(debit) - sum(credit) as bal"] });
   return r2(num(rows[0]?.bal));
 }
-const repOfWarehouse = (wh: string): RepConfig | null => [...dashboardConfig.sales.reps, FACTORY].find((r) => r.warehouse === wh) ?? null;
 
 // ===== 🔎 الخطة (المعاينة = نفس الحساب) - the plan (the preview = the same computation) =====
 async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
@@ -219,7 +218,15 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   const oldPaid = r2(Array.from(pes.values()).reduce((t, pe) => t + paidOf(pe), 0));
 
   // 🧾 بعد - after
-  const known = new Map(catalog().map((c) => [c.code, c]));
+  // 🛍️ فاتورة شكاير: أصنافها هي، وسعر السطر اللي على الفاتورة بيفضل زي ما هو (المصنع كتبه) - a sack invoice: its own items, and a line's
+  // price already on the invoice stays (the factory typed it)
+  const sacks = isSackWarehouse(wh);
+  const items = sacks ? (await sackItems()).map((c) => ({ code: c.code, name: c.name })) : catalog().map((c) => ({ code: c.code, name: c.name }));
+  const known = new Map(items.map((c) => [c.code, c]));
+  const rateFor = (code: string, listed: number | undefined) => {
+    const was = beforeLines.find((l) => l.code === code)?.rate;
+    return sacks ? was ?? (FACTORY.sacks.askPrice.includes(code) ? null : listed ?? null) : listed ?? was ?? null;
+  };
   let afterLines: Line[];
   let discount: number;
   if (merge) {
@@ -238,7 +245,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     await loadPriceVersions();
     const priceMap = codes.length ? await prices(codes, true, priceDate) : new Map<string, { rate: number; uom: string }>();
     // الشرايح من الكونفج بتتحسب تاني على الكميات الجديدة؛ الداشبورد يقدر يكتب سعر بإيده - tiers recalculated; the dashboard may set a rate
-    const priced = priceInvoice(wanted.map((i) => ({ key: itemKey(i.code), name: known.get(i.code)?.name ?? i.code, qty: i.qty, rate: priceMap.get(i.code)?.rate ?? beforeLines.find((l) => l.code === i.code)?.rate ?? null })), priceDate);
+    const priced = priceInvoice(wanted.map((i) => ({ key: itemKey(i.code), name: known.get(i.code)?.name ?? i.code, qty: i.qty, rate: rateFor(i.code, priceMap.get(i.code)?.rate) })), priceDate);
     afterLines = wanted.map((i, idx) => {
       const auto = r2(priced.lines[idx]?.price ?? 0);
       const rate = !actor.rep && i.rate !== null && i.rate > 0 ? r2(i.rate) : auto;
@@ -372,7 +379,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
     cancel,
     merged: { returns, addons },
     stock,
-    catalog: catalog().map((c) => ({ code: c.code, name: c.name })),
+    catalog: items,
     discountInput: req.discount ?? (num(si.additional_discount_percentage) > 0 ? { mode: "percent", value: num(si.additional_discount_percentage) } : { mode: "amount", value: num(si.discount_amount) }),
     payTargets: targetsOut,
     problems,

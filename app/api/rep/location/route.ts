@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { logged } from "@/lib/ops-log";
-import { isFactory, repAuth } from "@/lib/rep-auth";
+import { actorOf, isFactory, repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { noteChange } from "@/lib/customer-changes";
 import { nearCustomers, updateLocation } from "@/lib/rep-location";
@@ -26,13 +26,12 @@ export async function GET(request: NextRequest) {
 async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
   if (!rep) return error;
-  if (isFactory(rep)) return repJson({ error: "المصنع مبيعدلش بيانات العملاء من هنا" }, 403);
   try {
     const body = (await request.json()) as { id?: unknown; gps?: unknown };
     if (typeof body.id !== "string" || !body.id) return repJson({ error: "id is required" }, 400);
     const { from, to, ...saved } = await updateLocation(rep, body.id, body.gps);
-    const by = `المندوب ${rep.name}`;
-    await noteChange({ customerId: body.id, name: saved.name, kind: "location", repId: rep.id, by, byKind: "rep", changes: [{ field: "اللوكيشن", from, to }] });
+    const by = actorOf(rep);
+    await noteChange({ customerId: body.id, name: saved.name, kind: "location", repId: isFactory(rep) ? null : rep.id, by, byKind: "rep", changes: [{ field: "اللوكيشن", from, to }] });
     return repJson({ ...saved, edit: { summary: `📍 👤 ${saved.name} — اللوكيشن: من ${from || "—"} لـ ${to}` } });
   } catch (e) {
     return repErrorResponse(e, "customer location");

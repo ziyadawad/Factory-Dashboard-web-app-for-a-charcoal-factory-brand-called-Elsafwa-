@@ -13,7 +13,7 @@ import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
-import { FACTORY, isFactory, RepConfig } from "./rep-auth";
+import { FACTORY, isFactory, repOfWarehouses, RepConfig } from "./rep-auth";
 import { METHOD_LABEL, paymentSetup, payTargets, RepError, walletNumberOf } from "./rep-sales";
 import { walletOfHolding } from "./wallet-holding";
 import { postTransfer, treasuryAccounts } from "./rep-treasury";
@@ -274,7 +274,7 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
     throw e;
   }
   const whs = new Set(((doc.items as Record<string, unknown>[] | undefined) ?? []).map((i) => str(i.warehouse)));
-  const rep = [...dashboardConfig.sales.reps, FACTORY].find((r) => r.warehouse && whs.has(r.warehouse)) ?? null;
+  const rep = repOfWarehouses(whs);
   // تطبيق المناديب: فواتيره هو بس - the rep app: only his own invoices
   if (opts.rep && rep?.id !== opts.rep.id) throw new RepError("الفاتورة دي مش بتاعتك", 404);
   const PER = "`tabPayment Entry Reference`";

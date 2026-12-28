@@ -9,7 +9,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpAdminCancel, erpDocUrl, erpGetRaw, erpPost } from "./erp";
 import { docStates, isGone, markGone, type DocState } from "./erp-alive";
-import { FACTORY, type RepConfig } from "./rep-auth";
+import { FACTORY, repOfWarehouse } from "./rep-auth";
 import { forgetRepLists, RepError, voidCancelledTransfers } from "./rep-sales";
 import { listTransfers } from "./rep-transfers";
 import { basketDatabaseUrl } from "./customer-store";
@@ -34,7 +34,6 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
   const { message } = await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body });
   return message ?? [];
 }
-const repOfWarehouse = (wh: string): RepConfig | null => [...dashboardConfig.sales.reps, FACTORY].find((r) => r.warehouse === wh) ?? null;
 
 export interface DeletePreview {
   invoice: string;

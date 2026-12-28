@@ -448,7 +448,11 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
                             <td className={`${td} font-numbers text-gray-400 text-[12px]`} dir="ltr">
                               {inv.name} {inv.isReturn && <span className="text-statusRed">(مرتجع)</span>}
                             </td>
-                            <td className={td}><N value={inv.packets} className={inv.isReturn ? "" : "text-brandYellow font-bold"} /></td>
+                            <td className={td}>
+                              {(!inv.sacks || inv.packets !== 0) && <N value={inv.packets} className={inv.isReturn ? "" : "text-brandYellow font-bold"} />}
+                              {/* 🛍️ فاتورة شكاير من المصنع - a factory sack invoice */}
+                              {!!inv.sacks && <span className="block whitespace-nowrap text-[13px] font-bold text-emerald-300">🛍️ <N value={inv.sacks} /> شيكارة</span>}
+                            </td>
                             <td className={td}><N value={inv.amount} /></td>
                             <td className={td}>
                               <N value={inv.paid} className="text-statusGreen" />

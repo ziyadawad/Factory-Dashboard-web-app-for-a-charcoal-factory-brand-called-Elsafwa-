@@ -150,6 +150,7 @@ export type CustomerInvoice = {
   date: string;
   time: string | null;
   packets: number;
+  sacks?: number; // 🛍️ شكاير فحم من المصنع - the factory's charcoal sacks
   amount: number;
   paid: number;
   outstanding: number;

@@ -165,6 +165,14 @@ export async function excelOf(s: ReadySnapshot, m: ReportModel, ids: ReportId[],
           put(r, 2, label, { ...st, color: "#000000" }, [r, 3]);
           put(r, 4, c, st);
         }
+        if (!first && m.coal?.day.count.v) {
+          r++;
+          put(r, 2, "شكاير الفحم (المصنع) — عدد", {}, [r, 3]);
+          put(r, 4, m.coal.day.count, {});
+          r++;
+          put(r, 2, "شكاير الفحم (المصنع) — قيمة", {}, [r, 3]);
+          put(r, 4, m.coal.day.value, {});
+        }
         r++;
       }
       if (!hidden.has(`${id}.charts`)) {
@@ -266,6 +274,10 @@ export async function excelOf(s: ReadySnapshot, m: ReportModel, ids: ReportId[],
         line("اجمالي قيمة المبيعات للمناديب والموزعين", x.value, "جنيه");
         line("اجمالي قيمة المبيعات للمناديب", x.valueReps, "جنيه");
         line("اجمالي قيمة المبيعات للموزعين", x.valueDists, "جنيه");
+        if (m.coal?.month.count.v) {
+          line("شكاير الفحم من المصنع (غير الإجمالي)", m.coal.month.count, "شيكارة");
+          line("قيمة شكاير الفحم من المصنع", m.coal.month.value, "جنيه");
+        }
       }
       if (!hidden.has("r5.split")) {
         const names: Record<string, string> = { cash: "خزنة", vodafone: "تحويل فودافون كاش", debt: "مديونية", instapay: "انستا باي", other: "تسويات على الفواتير" };

@@ -54,17 +54,18 @@ export default function NewCustomer({
   const [error, setError] = useState<string | null>(null);
   const [existing, setExisting] = useState<RepCustomer | null>(null);
 
+  const factory = !!options.rep.factory; // 🏭 العنوان واللوكيشن اختياري للمصنع - the address and location are optional for the factory
   const digits = latin(phone);
   const phoneBad = digits.length > 0 && !EG_MOBILE.test(digits);
-  const ready = name.trim().length >= 2 && !phoneBad && area.trim().length > 0 && address.trim().length > 0 && gps !== null && !busy;
+  const ready = name.trim().length >= 2 && !phoneBad && area.trim().length > 0 && (factory || (address.trim().length > 0 && gps !== null)) && !busy;
 
   const save = async () => {
-    if (!gps) return;
+    if (!gps && !factory) return;
     setBusy(true);
     setError(null);
     setExisting(null);
     try {
-      const body: RepNewCustomer = { name, phone: digits, area, address, type, gps: pinBody(gps) };
+      const body: RepNewCustomer = { name, phone: digits, area, address, type, gps: gps ? pinBody(gps) : null };
       const r = await repFetch<{ customer: RepCustomer; warning: string | null }>("/api/rep/customer", { json: body });
       options.customers.unshift(r.customer);
       onCreated(r.customer, r.warning);
@@ -95,7 +96,7 @@ export default function NewCustomer({
           <div className="min-w-0 flex-1">
             <h2 className="text-[24px] font-extrabold leading-tight text-white">عميل جديد</h2>
             <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-cardBorder bg-card/80 px-2.5 py-0.5 text-[13px] font-bold text-gray-300">
-              🚚 {options.rep.name} · {options.rep.van}
+              {factory ? "🏭 عميل مصنع" : <>🚚 {options.rep.name} · {options.rep.van}</>}
             </span>
           </div>
           <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder bg-card/80 p-2.5 text-gray-300" aria-label="إغلاق">
@@ -136,13 +137,13 @@ export default function NewCustomer({
               big
             />
           </Field>
-          <Field icon={<Store size={18} />} label="العنوان بالتفصيل" hint="(مطلوب)">
+          <Field icon={<Store size={18} />} label="العنوان بالتفصيل" hint={factory ? "(اختياري)" : "(مطلوب)"}>
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="الشارع / علامة مميزة" className={input} />
           </Field>
           {/* 📍 لوكيشن العميل (إجباري) - the customer's location (required) */}
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-200">
-              <MapPin size={18} className="text-brandOrange" /> لوكيشن العميل <span className="text-[13px] font-semibold text-gray-400">(مطلوب — وانت عند المحل)</span>
+              <MapPin size={18} className="text-brandOrange" /> لوكيشن العميل <span className="text-[13px] font-semibold text-gray-400">{factory ? "(اختياري)" : "(مطلوب — وانت عند المحل)"}</span>
             </span>
             <GpsPin value={gps} onChange={setGps} />
           </div>
@@ -181,7 +182,7 @@ export default function NewCustomer({
         )}
         {error && <p className="rounded-2xl border border-statusRed/50 bg-statusRed/10 px-4 py-3 text-[16px] font-bold text-statusRed">⚠ {error}</p>}
 
-        {!gps && !busy && <p className="text-center text-[15px] font-bold text-statusAmber">📍 مش هينفع تسجّل العميل من غير اللوكيشن</p>}
+        {!gps && !busy && !factory && <p className="text-center text-[15px] font-bold text-statusAmber">📍 مش هينفع تسجّل العميل من غير اللوكيشن</p>}
         <button
           type="button"
           disabled={!ready}

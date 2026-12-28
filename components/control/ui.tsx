@@ -40,13 +40,15 @@ export function when(iso: string): string {
   return day === cairoToday() ? time : `${Number(day.slice(8))}/${Number(day.slice(5, 7))} ${time}`;
 }
 
-export function Avatar({ src, name, color, size = 44, online }: { src: string | null; name: string; color?: string | null; size?: number; online?: boolean }) {
+// contain = 🏭 لوجو المصنع: كله باين جوه الدايرة - contain = the factory's logo: all of it inside the circle
+export const LOGO_USER = "rep:factory";
+export function Avatar({ src, name, color, size = 44, online, contain = false }: { src: string | null; name: string; color?: string | null; size?: number; online?: boolean; contain?: boolean }) {
   const [bad, setBad] = useState<string | null>(null);
   return (
     <span className="relative shrink-0" style={{ width: size, height: size }}>
       {src && bad !== src ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={name} onError={() => setBad(src)} className="h-full w-full rounded-full border-2 object-cover" style={{ borderColor: color ?? "#FBBF24" }} />
+        <img src={src} alt={name} onError={() => setBad(src)} className={`h-full w-full rounded-full border-2 ${contain ? "bg-white object-contain" : "object-cover"}`} style={{ borderColor: color ?? "#FBBF24", ...(contain ? { padding: size * 0.1 } : {}) }} />
       ) : (
         <span className="absolute inset-0 grid place-items-center rounded-full border-2 border-cardBorder bg-cardBorder">
           <UserRound className="text-gray-300" style={{ width: size * 0.5, height: size * 0.5 }} />

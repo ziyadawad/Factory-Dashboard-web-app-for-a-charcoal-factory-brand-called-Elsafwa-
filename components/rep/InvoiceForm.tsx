@@ -8,8 +8,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
-import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind } from "@/lib/rep-types";
 import { priceInvoice } from "@/lib/price-book";
+import { sackColor, sackTotals } from "@/lib/sack-text";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
 import { money } from "./api";
@@ -42,11 +43,34 @@ export type Draft = {
   managerPin: string;
   // ➕ إضافة على فاتورة متسجلة النهارده (فاتورة جديدة مربوطة بيها): العميل ثابت، ومفيش خصم - an add-on to a saved invoice
   addTo?: { name: string; total: number } | null;
+  // 🏭 المصنع: نوع الفاتورة، ومخزن الشكاير، والأسعار اللي اتكتبت - the factory: the invoice kind, the sack warehouse, the typed prices
+  kind?: RepSaleKind;
+  warehouse?: string | null;
+  rates?: Record<string, string>;
 };
 export const emptyDraft = (): Draft => ({
   customer: null, cart: {}, pay: "cash", partMethod: "cash", target: null, payRef: "", partPaid: "", parts: [emptyPart()],
   discountMode: "amount", discount: "", discountReason: "", discountNote: "", managerPin: "",
 });
+
+// 🛍️ فاتورة شكاير: الأصناف = الشكاير برصيد المخزن المختار وسعرها (المكتوب أو القايمة). غير كده الأوبشنز زي ما هي
+// A sack invoice: the items are the sacks with the chosen warehouse's stock and their price (typed or list). Otherwise unchanged
+export const typedRate = (d: Draft, code: string): number | null => {
+  const t = d.rates?.[code];
+  const v = t === undefined || t === "" ? 0 : Number(t);
+  return v > 0 ? Math.round(v * 100) / 100 : null;
+};
+export function formOptions(options: RepOptions, d: Draft): RepOptions {
+  if (d.kind !== "sacks" || !options.sacks) return options;
+  const wh = d.warehouse ?? options.sacks.warehouses[0]?.id;
+  return {
+    ...options,
+    products: options.sacks.products.map((p) => ({ ...p, stock: Math.max(0, p.stocks?.[wh] ?? 0) })),
+    sections: [],
+    sectionNotes: [],
+    quickQty: options.sacks.quickQty,
+  };
+}
 
 // سبب الخصم مكتوب سطر واحد - the discount reason on one line
 export const reasonOf = (d: Draft) => [d.discountReason, d.discountNote.trim()].filter(Boolean).join(" — ").slice(0, 120);
@@ -90,9 +114,12 @@ function InstapayAccount({ options }: { options: RepOptions }) {
 export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptions | undefined, priceDate: string) {
   const byCode = new Map(products.map((p) => [p.code, p]));
   const cart = Object.entries(draft.cart).filter(([, q]) => q > 0);
-  const priced = priceInvoice(cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
-  const lines = priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
-  const subtotal = priced.total;
+  const sacks = draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: typedRate(draft, code) ?? byCode.get(code)?.rate ?? null }))) : null;
+  const priced = priceInvoice(sacks ? [] : cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
+  const lines = sacks
+    ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(l.code)?.name ?? l.code, qty: l.qty, rate: l.rate, base: byCode.get(l.code)?.rate ?? l.rate, amount: l.amount }))
+    : priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
+  const subtotal = sacks ? sacks.total : priced.total;
   // النسبة بتتحسب من الإجمالي قبل الخصم - a percent is taken from the total before the discount
   const value = Math.max(0, Number(draft.discount) || 0);
   const discount = Math.min(subtotal, Math.round((draft.discountMode === "percent" ? (subtotal * value) / 100 : value) * 100) / 100);
@@ -136,9 +163,10 @@ function CustomerPicker({
   const norm = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, "").toLowerCase();
   const byId = useMemo(() => new Map(options.customers.map((c) => [c.id, c])), [options.customers]);
   const recent = options.recent.map((id) => byId.get(id)).filter(Boolean) as RepCustomer[];
-  // 🏭 المصنع: الموزعين تحت الأخيرين على طول (من غير بحث)، ومفيش "عميل جديد" (المصنع بيبيع لعملاء ERPNext الموجودين بس)
-  // The factory: the distributors listed under the recent ones (no search needed), and no "new customer"
+  // 🏭 المصنع: الموزعين وعملاء المصنع تحت الأخيرين على طول (من غير بحث)، والبحث بيلاقي كل العملاء
+  // The factory: the distributors and its own customers under the recent ones (no search needed); the search finds everyone
   const factory = !!options.rep.factory;
+  const mine = factory ? options.customers.filter((c) => c.own && !c.distributor && !options.recent.includes(c.id)).slice(0, 80) : [];
   const distributors = factory ? options.customers.filter((c) => c.distributor && !options.recent.includes(c.id)) : [];
   // البحث بالاسم أو الموبايل أو المنطقة / العنوان - search by name, mobile or area / address
   const found = useMemo(() => {
@@ -180,11 +208,9 @@ function CustomerPicker({
           <Search size={20} className="text-gray-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوّر بالاسم أو الموبايل أو المنطقة" className="flex-1 bg-transparent text-[18px] text-white outline-none" autoFocus />
         </label>
-        {!factory && (
-          <button type="button" onClick={() => setCreating(true)} className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-statusGreen/60 text-[17px] font-bold text-statusGreen">
-            <UserPlus size={20} /> عميل جديد
-          </button>
-        )}
+        <button type="button" onClick={() => setCreating(true)} className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-statusGreen/60 text-[17px] font-bold text-statusGreen">
+          <UserPlus size={20} /> عميل جديد
+        </button>
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pb-4">
           {q.trim() ? (
             found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
@@ -196,6 +222,10 @@ function CustomerPicker({
               ))}
               {distributors.length > 0 && <p className="pt-2 text-[14px] font-bold text-gray-400">الموزعين</p>}
               {distributors.map((c) => (
+                <Row key={c.id} c={c} />
+              ))}
+              {mine.length > 0 && <p className="pt-2 text-[14px] font-bold text-gray-400">عملاء المصنع</p>}
+              {mine.map((c) => (
                 <Row key={c.id} c={c} />
               ))}
               <p className="pt-2 text-[14px] text-gray-400">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>
@@ -230,9 +260,10 @@ function TierNudge({ s }: { s: GroupState }) {
 }
 
 // price = سعر الشريحة الحالية، base = السعر من غير كمية (مشطوب لما الشريحة أرخص) - price = the current tier's, base = with no quantity (struck when cheaper)
-function ProductCard({ p, price, base, qty, onQty, quick, where = "في العربية" }: { p: RepProduct; price: number | null; base: number | null; qty: number; onQty: (q: number) => void; quick: number[]; where?: string }) {
+// rate = 🏭 سعر الشيكارة ممكن يتكتب (المصنع بس) - rate = the sack price can be typed (factory only)
+function ProductCard({ p, price, base, qty, onQty, quick, where = "في العربية", rate }: { p: RepProduct; price: number | null; base: number | null; qty: number; onQty: (q: number) => void; quick: number[]; where?: string; rate?: { value: string; onChange: (v: string) => void } }) {
   const max = Math.floor(p.stock);
-  const unregistered = p.registered === false || price === null;
+  const unregistered = p.registered === false || (price === null && !rate);
   const disabled = unregistered || max <= 0;
   const set = (q: number) => onQty(Math.max(0, Math.min(max, q)));
   // الصورة مش موجودة (لسه متحطتش): .jpg بنفس الاسم، وبعدين الأيقونة (نفس /prices) - a missing photo: same-name .jpg, then the icon
@@ -246,13 +277,18 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
           {pic < pics.length ? (
             <img key={pics[pic]} src={pics[pic]} alt="" className="h-full w-full object-contain" onError={() => setPic((n) => n + 1)} />
           ) : (
-            <span className="text-[36px]">{p.icon ?? (p.group === "sacks" ? "🛍️" : "📦")}</span>
+            <span data-sack={rate ? "" : undefined} className={rate ? "flex h-full w-full items-center justify-center rounded-xl text-[40px]" : "text-[36px]"} style={rate ? { background: `${sackColor(p.name)}33`, boxShadow: `inset 0 -5px 0 ${sackColor(p.name)}` } : undefined}>{p.icon ?? (p.group === "sacks" ? "🛍️" : "📦")}</span>
           )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold text-white leading-tight">{p.name}</p>
           <p className="text-[15px] text-gray-300">
-            {unregistered || price === null ? (
+            {rate ? (
+              <>
+                <span className="text-gray-400">{p.uom} · الموجود </span>
+                <b className={`font-numbers ${max > 0 ? "text-gray-100" : "text-statusRed"}`}>{max}</b>
+              </>
+            ) : unregistered || price === null ? (
               <span className="font-bold text-statusAmber">مش متسجل في السيستم</span>
             ) : (
               <>
@@ -262,6 +298,29 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
               </>
             )}
           </p>
+          {/* ✏️ سعر الشيكارة: القايمة، وممكن يتغيّر للسطر ده (بيتسجل) - the sack price: the list's, may be changed for this line (logged) */}
+          {rate && max > 0 && (
+            <label className={`mt-1 flex h-11 items-center gap-1.5 rounded-xl border bg-background/60 px-2.5 focus-within:border-brandOrange ${price === null && qty > 0 ? "border-statusRed" : "border-cardBorder"}`}>
+              <span className="shrink-0 text-[13px] text-gray-400">السعر</span>
+              <input
+                value={rate.value}
+                onChange={(e) => rate.onChange(e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").slice(0, 8))}
+                disabled={p.fixedPrice}
+                inputMode="decimal"
+                dir="ltr"
+                placeholder={p.rate ? String(p.rate) : "اكتبه"}
+                aria-label={`سعر ${p.name}`}
+                className="min-w-0 flex-1 bg-transparent text-center font-numbers text-[19px] font-extrabold text-brandOrange outline-none placeholder:text-gray-500"
+              />
+              <span className="shrink-0 text-[13px] text-gray-400">ج.م</span>
+            </label>
+          )}
+          {rate && base !== null && price !== null && Math.abs(price - base) > 0.004 && (
+            <p className="mt-0.5 text-[13px] font-bold text-statusAmber">
+              ✏️ متغيّر — القايمة <span className="font-numbers">{money(base)}</span>{" "}
+              <button type="button" onClick={() => rate.onChange("")} className="underline underline-offset-4">رجّعه</button>
+            </p>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2">
@@ -285,7 +344,7 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
 }
 
 export default function InvoiceForm({
-  options,
+  options: allOptions,
   priceDate,
   draft,
   setDraft,
@@ -315,6 +374,9 @@ export default function InvoiceForm({
   onFinish: () => void;
   onSettings: () => void;
 }) {
+  const options = useMemo(() => formOptions(allOptions, { kind: draft.kind, warehouse: draft.warehouse } as Draft), [allOptions, draft.kind, draft.warehouse]);
+  const factory = !!options.rep.factory;
+  const sacks = draft.kind === "sacks" ? allOptions.sacks : undefined;
   const [picking, setPicking] = useState(false);
   // تحذير بعد عميل جديد (زي "العنوان ما اتسجلش") - a warning after a new customer (e.g. the address didn't save)
   const [notice, setNotice] = useState<string | null>(null);
@@ -330,7 +392,7 @@ export default function InvoiceForm({
   const t = totalsOf(draft, options.products, options, priceDate);
   // سعر كل كارت دلوقتي: شريحة مجموعته من اللي في الفاتورة (قبل يوم السريان = سعر ERPNext) - every card's price now: its group's
   // tier from what's in the invoice (before the effective date = the ERPNext price)
-  const shelf = priceInvoice(options.products.map((p) => ({ key: p.code, name: p.name, qty: draft.cart[p.code] ?? 0, rate: p.rate })), priceDate);
+  const shelf = priceInvoice((sacks ? [] : options.products).map((p) => ({ key: p.code, name: p.name, qty: draft.cart[p.code] ?? 0, rate: p.rate })), priceDate);
   const cards = new Map(shelf.lines.map((l) => [l.id, l]));
   // الأصناف في أقسام بعناوين (نفس /prices): صغير · وسط · كبير · جامبو، وبعدين ربع · نص · كيلو · 2 كيلو · 3 كيلو
   // The items in titled sections (same as /prices)
@@ -368,6 +430,8 @@ export default function InvoiceForm({
   const blocked = (): string | null => {
     if (!draft.customer) return "اختار العميل الأول";
     if (!t.lines.length) return "اختار صنف واحد على الأقل";
+    const unpriced = sacks && t.lines.find((l) => !(l.rate > 0));
+    if (unpriced) return `اكتب سعر الشيكارة: ${unpriced.name}`;
     if (!discountReady) return draft.discountMode === "percent" ? "الخصم مينفعش يعدي 100%" : "الخصم أكبر من إجمالي الفاتورة — قلله";
     if (t.over) return "المدفوع أكبر من الإجمالي — راجع المبالغ";
     if (draft.pay === "part" && t.paid <= 0) return "اكتب المبلغ المدفوع في التقسيم";
@@ -381,7 +445,7 @@ export default function InvoiceForm({
   const canSave = !saveBlock && !saving && !saved;
   // الحفظ مقفول: الضغط بيروح للخانة الناقصة وينورها - a blocked save: the tap goes to the missing field and lights it up
   const needOf = (why: string) =>
-    why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
+    why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" || why.startsWith("اكتب سعر الشيكارة") ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
   const trySave = () => {
     if (saving || saved) return;
     if (saveBlock) return showMissing(lockRef.current?.querySelector(`[data-need="${needOf(saveBlock)}"]`));
@@ -403,7 +467,7 @@ export default function InvoiceForm({
             <span className="block text-[13px] font-bold text-gray-300">فاتورة جديدة صغيرة لنفس العميل — أصناف بس، وبتتسعّر بشريحتها هي</span>
           </p>
           {!saved && (
-            <button type="button" onClick={() => setDraft(emptyDraft())} className="shrink-0 rounded-xl border border-cardBorder px-3 py-2 text-[14px] font-bold text-gray-200">
+            <button type="button" onClick={() => setDraft({ ...emptyDraft(), ...(draft.kind ? { kind: draft.kind } : {}) })} className="shrink-0 rounded-xl border border-cardBorder px-3 py-2 text-[14px] font-bold text-gray-200">
               إلغاء
             </button>
           )}
@@ -426,6 +490,20 @@ export default function InvoiceForm({
       </button>
 
       {notice && <p className="rounded-2xl border border-statusAmber/50 bg-statusAmber/10 px-4 py-2 text-[14px] font-bold text-statusAmber">⚠ {notice}</p>}
+      {/* 🏬 أنهي مخزن شكاير (المصنع بس) - which sack warehouse (factory only) */}
+      {sacks && sacks.warehouses.length > 1 && (
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="مخزن الشكاير">
+          {sacks.warehouses.map((w, i) => {
+            const on = (draft.warehouse ?? sacks.warehouses[0].id) === w.id;
+            return (
+              // تغيير المخزن بيقلل الكمية لرصيد المخزن الجديد - switching caps the quantities to the new warehouse's stock
+              <button key={w.id} type="button" aria-pressed={on} onClick={() => setDraft({ ...draft, warehouse: i ? w.id : null, cart: Object.fromEntries(Object.entries(draft.cart).map(([code, q]) => [code, Math.min(q, Math.max(0, Math.floor(sacks.products.find((p) => p.code === code)?.stocks?.[w.id] ?? 0)))])) })} className={`h-12 rounded-xl border text-[16px] font-extrabold ${on ? "border-emerald-400 bg-emerald-400/15 text-emerald-300" : "border-cardBorder bg-background/60 text-gray-300"}`}>
+                🏬 {w.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {/* الأصناف بأقسامها - the items by section */}
       {options.products.length === 0 && <p className="py-6 text-center text-gray-400">مفيش أصناف</p>}
       {sections
@@ -448,7 +526,7 @@ export default function InvoiceForm({
                 </div>
               ))}
             {sec.items.map((p) => (
-              <ProductCard key={p.code} p={p} price={cards.get(p.code)?.price || null} base={cards.get(p.code)?.base || null} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
+              <ProductCard key={p.code} p={p} price={sacks ? typedRate(draft, p.code) ?? p.rate : cards.get(p.code)?.price || null} base={sacks ? p.rate : cards.get(p.code)?.base || null} rate={sacks ? { value: draft.rates?.[p.code] ?? "", onChange: (v) => setDraft({ ...draft, rates: { ...draft.rates, [p.code]: v } }) } : undefined} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
             ))}
           </section>
         ))}
@@ -813,7 +891,7 @@ export default function InvoiceForm({
             </p>
           )}
           {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
-          <PrinterBar busy={printing} onSettings={onSettings} />
+          {!factory && <PrinterBar busy={printing} onSettings={onSettings} />}
           <button
             type="button"
             // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
@@ -842,7 +920,7 @@ export default function InvoiceForm({
               onClick={onFinish}
               className={`flex h-[52px] flex-col items-center justify-center rounded-2xl text-[16px] font-extrabold leading-[1.45] ${saved ? "rep-ready bg-statusGreen text-black disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
-              🌱 حافظ على البيئة
+              {factory ? "✓ تمام" : "🌱 حافظ على البيئة"}
               <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>
             </button>
           </div>

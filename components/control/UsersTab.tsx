@@ -11,7 +11,7 @@ import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { moved, useReorder } from "./useReorder";
-import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, Modal, postJson, Toggle, when } from "./ui";
+import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
 
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
 const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length;
@@ -103,7 +103,7 @@ function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" |
               className={`${card} flex items-stretch transition-colors hover:border-brandOrange/60 ${canOrder ? "select-none [-webkit-touch-callout:none]" : ""} ${drag.dragging === u.id ? "!border-brandOrange shadow-2xl ring-2 ring-brandOrange/60" : ""} ${u.control.off ? "opacity-60" : ""}`}
             >
               <button type="button" onClick={() => !(canOrder && drag.wasDrag()) && onOpen(u.id)} className={`flex min-w-0 flex-1 items-center gap-3 p-3 text-start ${canOrder ? "pe-1" : ""}`}>
-                <Avatar src={u.photo} name={u.name} color={u.color} size={56} online={u.online} />
+                <Avatar src={u.photo} name={u.name} color={u.color} size={56} online={u.online} contain={u.id === LOGO_USER} />
                 <span className="min-w-0 flex-1 leading-snug">
                   {/* الاسم كامل دايما (سطرين لو طويل)، والشارات على سطر لوحدها تحته - the full name always (two lines if long); the badges on their own line under it */}
                   <b data-user-name className="block break-words text-[18px] text-white">{u.name}</b>
@@ -140,18 +140,25 @@ function RoleBadge({ u }: { u: ControlUser }) {
 }
 
 // 🖼️ الصورة بتتصغّر على الجهاز: مربع 160×160 - the photo is shrunk on the device: a 160×160 square
-async function shrink(file: File): Promise<string> {
+// contain = 🏭 اللوجو كله جوه المربع بخلفية بيضا (من غير قص) - contain = the whole logo inside the square on white (no crop)
+async function shrink(file: File, contain = false): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const side = contain ? Math.max(img.naturalWidth, img.naturalHeight) : Math.min(img.naturalWidth, img.naturalHeight);
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 160;
     const ctx = canvas.getContext("2d");
     if (!side || !ctx) throw new Error();
-    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
+    if (contain) {
+      const w = (img.naturalWidth * 160) / side;
+      const h = (img.naturalHeight * 160) / side;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, 160, 160);
+      ctx.drawImage(img, (160 - w) / 2, (160 - h) / 2, w, h);
+    } else ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
     return canvas.toDataURL("image/jpeg", 0.85);
   } catch {
     throw new Error("الملف ده مش صورة مدعومة");
@@ -200,7 +207,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
   const upload = async (f: File | undefined) => {
     if (!f) return;
     try {
-      await run({ action: "photo", image: await shrink(f) }, "✅ الصورة اتغيرت");
+      await run({ action: "photo", image: await shrink(f, u.id === LOGO_USER) }, "✅ الصورة اتغيرت");
     } catch (e) {
       setNote({ ok: false, text: errorText(e) });
     }
@@ -222,7 +229,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
     <Modal title={`${u.kind === "rep" ? "📱" : "👤"} ${u.name}`} onClose={close} wide={perms}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <Avatar src={u.photo} name={u.name} color={u.color} size={84} online={u.online} />
+          <Avatar src={u.photo} name={u.name} color={u.color} size={84} online={u.online} contain={u.id === LOGO_USER} />
           <div className="min-w-[180px] flex-1 text-[15px] leading-relaxed text-gray-300">
             <p className="break-words">{u.role}</p>
             <p className={u.control.off ? "font-bold text-statusRed" : u.online ? "font-bold text-statusGreen" : ""}>{status(u)}</p>

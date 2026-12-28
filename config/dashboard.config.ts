@@ -1564,11 +1564,36 @@ export const dashboardConfig = {
       warehouse: "مخزن منتج تام - تعبئة - AC",
       target: 0, // مفيش تارجت - no target
       salesPerson: "",
-      modeOfPayment: "", // فاضي = repApp.modeOfPayment (الخزينة) - empty = repApp.modeOfPayment
+      // 💵 خزنة المصنع لوحده: أول ما Mode of Payment بالاسم ده يتعمل في ERPNext (بحساب مش الخزينة الرئيسية) النقدي بيشتغل لوحده،
+      // ولحد ما يتعمل النقدي مقفول (قفل الخزينة الرئيسية) - the factory's own cash box: once a Mode of Payment with this name
+      // exists in ERPNext (its account not the main treasury) cash works by itself; until then cash is refused (the treasury lock)
+      modeOfPayment: "خزنة المصنع",
       cashAccount: "",
+      customerGroup: "عملاء مصنع الانتاج", // مجموعة العميل الجديد من تطبيق المصنع - the Customer Group of a customer added from the factory's app
+      // 🛍️ شكاير الفحم: كل صنف شغال في المجموعة دي وحدته «شيكارة …» (بيتقرا من ERPNext، أي صنف جديد بيظهر لوحده)، بيتباع من
+      // مخازن الشكاير (الأول = الافتراضي) بمركز التكلفة والفرع بتوع مصنع الإنتاج. askPrice = سعر القايمة مش سعر الشيكارة، فالسعر
+      // بيتكتب. fixedPrice = مينفعش سعره يتغيّر من التطبيق
+      // Charcoal sacks: every enabled item in this group sold in «شيكارة …» units (read from ERPNext, a new item shows by itself),
+      // sold from the sack warehouses (the first = default) with the production factory's cost center and branch. askPrice = the
+      // list price isn't per sack, so the price is typed; fixedPrice = its price can't be changed in the app
+      sacks: {
+        itemGroup: "منتج تام",
+        uomPrefix: "شيكارة",
+        warehouses: [
+          { id: "مخزن منتج تام - انتاج", label: "مخزن الإنتاج" },
+          { id: "مخزن قطاعى - انتاج - AC", label: "مخزن القطاعي" },
+        ],
+        costCenter: "تسويقية - انتاج - AC",
+        branch: "مصنع الانتاج",
+        quickQty: [5, 10, 50],
+        askPrice: ["شيكارة درس"],
+        fixedPrice: [],
+      },
     } as {
       id: string;
       name: string;
+      customerGroup: string;
+      sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
       subtitle: string;
       van: string;
       warehouse: string;

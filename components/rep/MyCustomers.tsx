@@ -43,6 +43,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
   onToast: (text: string, tone?: "ok" | "err", action?: { label: string; run: () => void }) => void;
 }) {
   const card = useCard();
+  const factory = !!options.rep.factory;
   const [q, setQ] = useState(initialQuery);
   const [creating, setCreating] = useState(false);
   const [cat, setCat] = useState<Cat>("all");
@@ -107,7 +108,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
           setCustomers((l) => [c, ...l.filter((x) => x.id !== c.id)]);
           setCreating(false);
           setQ("");
-          onToast(warning ? `✓ اتسجل «${c.name}» — ${warning}` : `✓ «${c.name}» اتسجل على خطك — ⏳ مستني تأكيد الإدارة`, warning ? "err" : "ok");
+          onToast(warning ? `✓ اتسجل «${c.name}» — ${warning}` : factory ? `✓ «${c.name}» اتسجل في عملاء المصنع` : `✓ «${c.name}» اتسجل على خطك — ⏳ مستني تأكيد الإدارة`, warning ? "err" : "ok");
         }}
         onBack={() => setCreating(false)}
         onClose={() => setCreating(false)}
@@ -147,7 +148,7 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
         </div>
       )}
       <p className="text-[14px] text-gray-400">
-        {list.length === options.customers.length ? `${options.customers.length} عميل على خطك` : `${list.length} من ${options.customers.length}`}
+        {list.length === options.customers.length ? factory ? `${options.customers.length} عميل مصنع` : `${options.customers.length} عميل على خطك` : `${list.length} من ${options.customers.length}`}
         {cat === "inactive" && details && ` · مشتروش من ${details.stoppedDays}+ يوم أو عمرهم ما اشتروا`}
         {cat === "notActive" && details && ` · آخر شرا من ${details.activeDays + 1}–${details.stoppedDays} يوم`}
         {!details && (detailsError ? " · التفاصيل مش متاحة دلوقتي" : " · بيجيب التفاصيل…")}
@@ -163,15 +164,13 @@ export default function MyCustomers({ options, setCustomers, onToast, initialQue
               </p>
               {(c.address || c.area) && <p className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</p>}
             </button>
-            {!options.rep.factory && (
-              <>
-                <button type="button" aria-label="تعديل البيانات" onClick={() => card?.(c, "edit")} className="flex h-11 w-11 items-center justify-center rounded-xl border border-cardBorder text-gray-200">
-                  <Pencil size={18} />
-                </button>
+            <button type="button" aria-label="تعديل البيانات" onClick={() => card?.(c, "edit")} className="flex h-11 w-11 items-center justify-center rounded-xl border border-cardBorder text-gray-200">
+              <Pencil size={18} />
+            </button>
+            {!factory && (
                 <button type="button" aria-label="شيله من خطي" onClick={() => card?.(c, "remove")} className="flex h-11 w-11 items-center justify-center rounded-xl border border-statusRed/50 text-statusRed">
                   <Trash2 size={18} />
                 </button>
-              </>
             )}
             </div>
             {/* المديونية وآخر شرا وباكت الشهر - debt, last purchase, month packets */}

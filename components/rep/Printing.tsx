@@ -71,7 +71,7 @@ const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justi
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 // 📄 التفاصيل على الشاشة بس (العميل، الأصناف بسعر الشريحة، الخصم، الدفع، الباقي، الرصيد، ملاحظة) - the details on screen only
-function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
+export function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
   const row = (label: string, value: string, cls = "text-white") => (
     <p className="flex justify-between gap-3 text-[16px]">
       <span className="text-gray-400">{label}</span>
@@ -137,7 +137,7 @@ function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
 }
 
 // ✏️ سجل التصحيحات (الفاتورة بس) - the corrections history (invoices only)
-function Corrections({ invoice }: { invoice: string }) {
+export function Corrections({ invoice }: { invoice: string }) {
   const [data, setData] = useState<InvoicePayments | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
