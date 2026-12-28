@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-export type ExportFile = { kind: "png" | "pdf" | "print"; name: string; blob: Blob; pages: string[] };
+export type ExportFile = { kind: "png" | "pdf" | "print"; name: string; blob: Blob; pages: string[]; fullPage?: string[] };
+// fullPage: صفحات A4 جاهزة بتتطبع بعرض الورقة كله (الهامش جوه الصورة نفسها) - ready A4 pages printed edge to edge (the margin is inside the picture)
 
 export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -22,14 +23,17 @@ export function saveBlob(blob: Blob, name: string) {
 }
 
 // 🖨️ طباعة الصفحات (صور جوه iframe مخفي، كل صورة في صفحة) - print the pages (images in a hidden iframe, one per page)
-export async function printImages(srcs: string[], title: string) {
+const PRINT_CSS = "@page{size:A4;margin:8mm}html,body{margin:0}img{width:100%;display:block;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}";
+// 794/1121 (مش 1123): شعرة أقصر من الورقة عشان متطلعش صفحة فاضية وراها - a hair shorter than A4, so no blank page follows
+const FULL_CSS = "@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0}img{width:100%;aspect-ratio:794/1121;display:block;break-inside:avoid;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}";
+export async function printImages(srcs: string[], title: string, full = false) {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   document.body.appendChild(frame);
   const doc = frame.contentDocument!;
   doc.open();
   doc.write(
-    `<!doctype html><html><head><title>${title.replace(/[<>&]/g, "")}</title><style>@page{size:A4;margin:8mm}html,body{margin:0}img{width:100%;display:block;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}</style></head><body>${srcs.map((s) => `<img src="${s}">`).join("")}</body></html>`
+    `<!doctype html><html><head><title>${title.replace(/[<>&]/g, "")}</title><style>${full ? FULL_CSS : PRINT_CSS}</style></head><body>${srcs.map((s) => `<img src="${s}">`).join("")}</body></html>`
   );
   doc.close();
   await Promise.all(
@@ -105,7 +109,7 @@ function ExportPreview({ file, onClose }: { file: ExportFile; onClose: () => voi
             📤 مشاركة
           </button>
         )}
-        <button type="button" onClick={() => printImages(file.pages, file.name)} className={`${btn} border-cardBorder bg-background text-gray-100 hover:bg-cardBorder`}>
+        <button type="button" onClick={() => printImages(file.fullPage ?? file.pages, file.name, !!file.fullPage)} className={`${btn} border-cardBorder bg-background text-gray-100 hover:bg-cardBorder`}>
           🖨️ طباعة
         </button>
         <button type="button" onClick={onClose} className={`${btn} border-cardBorder bg-background text-gray-300 hover:bg-cardBorder`} aria-label="إغلاق">
