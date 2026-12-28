@@ -5,6 +5,7 @@ import { VIEW_AS_BLOCKED } from "./view-as";
 import { viewAsNow } from "./view-as-server";
 import { cairoToday } from "./cairo-day";
 import { mainTreasuryAccount } from "./wallet-holding";
+import { fixCasuarina } from "./casuarina";
 import { buildItemMaps, EMPTY_MAPS, translateBody, translateResponse, translateUrl, type ItemMaps } from "./item-identity";
 // اتصال ERPNext - ERPNext connection
 // السيرفر بس: المفاتيح بتتقري من process.env (من غير NEXT_PUBLIC_) فعمرها ما بتوصل للمتصفح
@@ -37,6 +38,7 @@ function erpSettings() {
 // رابط مستند في ERPNext (للزرار "افتح في ERPNext") - a document's ERPNext desk link
 export function erpDocUrl(doctype: string, name: string): string {
   const slug = doctype.toLowerCase().replace(/ /g, "-");
+  if (doctype === "Item") name = itemMaps?.maps.toActual.get(name) ?? name; // اللينك بالكود اللي في ERPNext - the link uses ERPNext's own code
   return `${erpSettings().baseUrl}/app/${slug}/${encodeURIComponent(name)}`;
 }
 
@@ -226,6 +228,8 @@ function guardWrite(path: string, init: RequestInit) {
       return;
     // 👤 موظف: خاناته المسموحة بس، ومن erpUpdateEmployee بس - an employee: the allowed fields only, through erpUpdateEmployee only
     if (doctype === "Employee" && employeeChecked.has(String(body.name)) && fields.length && fields.every((f) => EMPLOYEE_FIELDS.has(f))) return;
+    // 🌲 اسم ووصف صنف «جازوارينا»: من erpFixCasuarinaItemText بس - a «جازوارينا» item's name and description: through erpFixCasuarinaItemText only
+    if (doctype === "Item" && itemRenameChecked.has(`text:${body.name}`) && fields.length && fields.every((f) => f === "item_name" || f === "description")) return;
     // حالة الفرن (لوحة الإنتاج): Workstation.status بس - a kiln's status (production page): Workstation.status only
     if (doctype === "Workstation" && fields.length === 1 && fields[0] === "status") return;
     // تعديل طرحة (شاشة الأوبريتر): Kiln Exit مسودة بس، ومن erpEditKilnExit بس - a batch edit: a draft Kiln Exit, through erpEditKilnExit only
@@ -236,6 +240,8 @@ function guardWrite(path: string, init: RequestInit) {
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
   // تغيير اسم من غير دمج: من erpRenameCustomer بس - a rename without merge: through erpRenameCustomer only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !body.merge && renameChecked.has(`${body.old_name}→${body.new_name}`)) return;
+  // 🌲 تصحيح «جازوارينا» في كود صنف: من erpRenameCasuarinaItem بس - the «جازوارينا» fix of an item code: through erpRenameCasuarinaItem only
+  if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Item" && !body.merge && itemRenameChecked.has(`${body.old_name}→${body.new_name}`)) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
@@ -252,6 +258,7 @@ const kilnExitChecked = new Set<string>();
 const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
+const itemRenameChecked = new Set<string>();
 const renameChecked = new Set<string>(); // تغيير الاسم بيعدّي من erpRenameCustomer بس - renames go through erpRenameCustomer only
 
 // ===== 💲 سعر بيع جديد (Item Price) - a new selling price =====
@@ -536,7 +543,9 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if (!salesUser && method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
   if (Number(body.docstatus) === 2) throw new ErpWriteBlocked("🔒 الإلغاء (docstatus 2) ممنوع");
   const pair = `${body.old_name}→${body.new_name}`;
-  const rename = plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && !salesUser && (mergeChecked.has(pair) || (!body.merge && renameChecked.has(pair)));
+  const rename =
+    plain === "/api/method/frappe.client.rename_doc" && !salesUser &&
+    ((doctype === "Customer" && (mergeChecked.has(pair) || (!body.merge && renameChecked.has(pair)))) || (doctype === "Item" && !body.merge && itemRenameChecked.has(pair)));
   if (!rename && BLOCKED_METHODS.test(plain) && !(plain === "/api/method/frappe.client.set_value" && !salesUser && !isTxn))
     throw new ErpWriteBlocked(`🔒 ممنوع: ${plain}`);
   if (!salesUser) return;
@@ -1033,6 +1042,31 @@ export async function erpRenameCustomer(oldName: string, newName: string): Promi
   }
 }
 
+// 🌲 كود صنف فيه كتابة قديمة لـ «جازوارينا» ← نفس الكود بالكتابة الجديدة بس (من غير دمج). scripts/rename-casuarina.ts
+// An item code with an old «جازوارينا» spelling → the same code in the new spelling only (never a merge)
+export async function erpRenameCasuarinaItem(oldName: string): Promise<string> {
+  const newName = fixCasuarina(oldName);
+  if (newName === oldName) throw new ErpWriteBlocked("🔒 الكود ده مفيهوش كتابة قديمة");
+  const key = `${oldName}→${newName}`;
+  itemRenameChecked.add(key);
+  try {
+    const { message } = await erpPost<{ message: string }>("/api/method/frappe.client.rename_doc", { doctype: "Item", old_name: oldName, new_name: newName, merge: 0 });
+    return message || newName;
+  } finally {
+    itemRenameChecked.delete(key);
+  }
+}
+export async function erpFixCasuarinaItemText(name: string, now: { item_name: string; description: string }): Promise<void> {
+  const values = { item_name: fixCasuarina(now.item_name), description: fixCasuarina(now.description) };
+  const key = `text:${name}`;
+  itemRenameChecked.add(key);
+  try {
+    await erpPost("/api/method/frappe.client.set_value", { doctype: "Item", name, fieldname: values });
+  } finally {
+    itemRenameChecked.delete(key);
+  }
+}
+
 // ===== 🏷️ أكواد الأصناف = أسمائها (lib/item-identity.ts) - item codes = their names =====
 // قايمة الأصناف (name + item_name) كل 30 ثانية؛ الكتابة اللي فيها item_code (فاتورة المندوب) بتقراها جديدة الأول ولو القراية
 // فشلت الكتابة بتقف (عمرها ما تبعت صنف غلط)
@@ -1150,7 +1184,7 @@ async function erpAttempt<T>(path: string, url: URL, init: RequestInit, authOver
 
   console.log(`[erp] ${path} OK in ${Date.now() - started}ms at ${new Date().toISOString()}`);
   // الرد: أكواد ERPNext ← الأكواد الجديدة (أسماء الأصناف) - the response: ERPNext's codes → the new codes (the item names)
-  return (translate ? translateResponse(path, url, sentBody, body, maps) : body) as T;
+  return (raw ? body : translateResponse(path, url, sentBody, body, maps)) as T;
 }
 
 // رسالة الخطأ اللي ERPNext كتبها (frappe.throw) - the error text ERPNext wrote (frappe.throw)
@@ -1258,6 +1292,7 @@ function amendOk(doctype: string, body: Record<string, unknown>, init: RequestIn
 // ERPNext's own codes (no item translation) so the copy is sent exactly as it was
 export async function erpGetRaw<T = Record<string, unknown>>(doctype: string, name: string): Promise<T> {
   const { baseUrl } = erpSettings();
+  if (doctype === "Item") name = (await loadItemMaps()).toActual.get(name) ?? name;
   const path = "/api/method/frappe.client.get";
   const body = await erpAttempt<{ message: T }>(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) }, undefined, true);
   return body.message;

@@ -11,10 +11,11 @@
 //  - requests: item_code (and Item name) filter values and invoice lines → the code ERPNext uses right now
 // The app sees the same codes before and after the rename; once every code equals its name the maps are empty (no work)
 import { dashboardConfig } from "@/config/dashboard.config";
+import { CASUARINA, fixCasuarina } from "./casuarina";
 
 // تطبيع عربي للمقارنة (أ/إ/آ، ة/ه، ى/ي، المسافات والتشكيل) - Arabic normalizing for the comparison
 export const normItem = (s: string) =>
-  s
+  fixCasuarina(s)
     .replace(/[ً-ْـ]/g, "")
     .replace(/[أإآ]/g, "ا")
     .replace(/ة/g, "ه")
@@ -46,7 +47,9 @@ export function buildItemMaps(items: { name: string; item_name: string | null }[
   const canonByNorm = new Map(configuredItemCodes().map((c) => [normItem(c), c]));
   const byCanon = new Map<string, string[]>();
   for (const it of items) {
-    const canon = canonByNorm.get(normItem(it.item_name ?? ""));
+    // 🌲 أي صنف فيه جازوارينا (حتى اللي مش في الكونفج) كوده عندنا بالكتابة الجديدة - any casuarina item, configured or not, gets the new spelling
+    const fixed = fixCasuarina(it.name);
+    const canon = canonByNorm.get(normItem(it.item_name ?? "")) ?? (fixed.includes(CASUARINA) ? fixed : undefined);
     if (canon) byCanon.set(canon, [...(byCanon.get(canon) ?? []), it.name]);
   }
   const maps: ItemMaps = { toCanon: new Map(), toActual: new Map() };
@@ -104,6 +107,9 @@ export function translateUrl(path: string, url: URL, m: ItemMaps): URL {
     const actual = m.toActual.get(code);
     if (actual) out.pathname = item[1] + encodeURIComponent(actual);
   }
+  // has_permission وأمثالها: docname - has_permission and the like
+  const docname = doctype === "Item" ? m.toActual.get(out.searchParams.get("docname") ?? "") : undefined;
+  if (docname) out.searchParams.set("docname", docname);
   for (const key of ["filters", "or_filters"]) {
     const raw = out.searchParams.get(key);
     if (!raw) continue;
@@ -116,13 +122,36 @@ export function translateUrl(path: string, url: URL, m: ItemMaps): URL {
   return out;
 }
 
-function mapItemCodes(value: unknown, map: Map<string, string>, nameToo: boolean): unknown {
-  if (Array.isArray(value)) return value.map((v) => mapItemCodes(v, map, nameToo));
+// نصوص الأصناف في الرد: مستند قديم سطره متسجل بالكتابة القديمة بيتعرض بالجديدة - item texts in responses: an old document's stored line shows the new spelling
+const TEXT_FIELDS = ["item_name", "description", "item_description", "charcoal_type"];
+// الأسماء المستعارة من الطلب نفسه: "item_code as code" و"item_name as title" - the aliases, from the request itself
+type Keys = { codes: Set<string>; texts: Set<string> };
+function responseKeys(url: URL, body: Record<string, unknown> | null): Keys {
+  const keys: Keys = { codes: new Set(), texts: new Set(TEXT_FIELDS) };
+  let fields: unknown = body?.fields ?? url.searchParams.get("fields");
+  if (typeof fields === "string") {
+    try {
+      fields = JSON.parse(fields);
+    } catch {
+      fields = null;
+    }
+  }
+  if (Array.isArray(fields))
+    for (const f of fields) {
+      const alias = typeof f === "string" ? /(?:^|[`.])(item_code|item_name|description)`? as `?(\w+)`?$/i.exec(f.trim()) : null;
+      if (alias) (alias[1] === "item_code" ? keys.codes : keys.texts).add(alias[2]);
+    }
+  return keys;
+}
+function mapItemCodes(value: unknown, map: Map<string, string>, nameToo: boolean, response?: Keys): unknown {
+  if (Array.isArray(value)) return value.map((v) => mapItemCodes(v, map, nameToo, response));
   if (!value || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if ((k === "item_code" || (nameToo && k === "name")) && typeof v === "string") out[k] = map.get(v) ?? v;
-    else if (v && typeof v === "object") out[k] = mapItemCodes(v, map, nameToo && k !== "uoms" && k !== "item_defaults");
+    else if (typeof v === "string" && response?.codes.has(k)) out[k] = map.get(v) ?? v;
+    else if (typeof v === "string" && response?.texts.has(k)) out[k] = fixCasuarina(v);
+    else if (v && typeof v === "object") out[k] = mapItemCodes(v, map, nameToo && k !== "uoms" && k !== "item_defaults", response);
     else out[k] = v;
   }
   return out;
@@ -138,7 +167,7 @@ export function translateBody(path: string, url: URL, body: Record<string, unkno
 // الرد: item_code ← الكود الجديد، وname كمان لو الطلب على Item - the response: item_code → the new code, name too on Item
 export function translateResponse<T>(path: string, url: URL, body: Record<string, unknown> | null, response: T, m: ItemMaps): T {
   const onItem = doctypeOf(path, url, body) === "Item";
-  return mapItemCodes(response, m.toCanon, onItem) as T;
+  return mapItemCodes(response, m.toCanon, onItem, responseKeys(url, body)) as T;
 }
 
 export const hasItemCode = (s: string) => s.includes("item_code") || /\/api\/resource\/Item\//.test(s);

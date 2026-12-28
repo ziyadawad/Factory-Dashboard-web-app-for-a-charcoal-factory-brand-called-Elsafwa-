@@ -38,7 +38,7 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
 // من غير فئة ولا "سعر خاص" (الخصم في مكانه)
 // The price per invoice: only the packet rate actually sold ("530"); items at different rates = each with its rate
 // ("كبير 530 · 2 كيلو 630"). No tier, no "special price" wording (the discount stays in its own place)
-const itemLabel = (code: string) => code.replace(/^باكت\s+/, "").replace(/^كيس\s+/, "").replace(/\s*جازورينا$/, "").replace(/^كارتونة فحم مضغوط$/, "كرتونة").trim();
+const itemLabel = (code: string) => code.replace(/^باكت\s+/, "").replace(/^كيس\s+/, "").replace(/\s*جازوارينا$/, "").replace(/^كارتونة فحم مضغوط$/, "كرتونة").trim();
 export function packetPriceText(lines: { code: string; rate: number }[]): string | null {
   const byItem = new Map<string, number>();
   for (const l of lines) if (l.rate > 0 && !byItem.has(l.code)) byItem.set(l.code, l.rate);

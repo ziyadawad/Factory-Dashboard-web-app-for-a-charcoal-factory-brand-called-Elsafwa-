@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { chromium } from "playwright-core";
+import { fixCasuarina } from "../lib/casuarina.ts";
 
 // ============================================================
 // الإعدادات - settings
@@ -29,7 +30,7 @@ const PACKAGED = [
   "كرتونة 1 كيلو",
   "باكت 2 كيلو",
   "كرتونة 2 كيلو",
-  "كيس 3 كيلو جازورينا",
+  "كيس 3 كيلو جازوارينا",
 ];
 
 // منتجات تانية عادي تطلع من Manufacture (شكاير مصنع الإنتاج + فحم فواكه للتعبئة) - other usual finished items
@@ -38,8 +39,8 @@ const OTHER_USUAL = [
   "شيكارة فحم برتقال خشن",
   "شيكارة فحم مانجة ناعم",
   "شيكارة فحم مانجة خشن",
-  "شيكارة فحم جازورينا ناعم",
-  "شيكارة فحم جازورينا خشن",
+  "شيكارة فحم جازوارينا ناعم",
+  "شيكارة فحم جازوارينا خشن",
   "فحم فواكه",
 ];
 
@@ -53,7 +54,7 @@ const KEY_PACKAGING: Record<string, string[]> = {
   "كرتونة 1 كيلو": ["بوكس كيلو"],
   "باكت 2 كيلو": ["بوكس 2 كيلو"],
   "كرتونة 2 كيلو": ["بوكس 2 كيلو"],
-  "كيس 3 كيلو جازورينا": ["بوكس 3 كيلو"],
+  "كيس 3 كيلو جازوارينا": ["بوكس 3 كيلو"],
 };
 
 // خامات التعبئة اللي بنراجع نسبتها للمنتج - packaging materials whose ratio to the product is checked
@@ -177,7 +178,8 @@ async function getList<T>(body: Record<string, unknown>): Promise<T[]> {
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`ERPNext ${body.doctype}: HTTP ${response.status} ${text.slice(0, 200)}`);
-  return (JSON.parse(text) as { message: T[] }).message;
+  // re-stringify: ERPNext بيبعت العربي \uXXXX - ERPNext sends Arabic escaped
+  return (JSON.parse(fixCasuarina(JSON.stringify(JSON.parse(text)))) as { message: T[] }).message;
 }
 
 // ============================================================

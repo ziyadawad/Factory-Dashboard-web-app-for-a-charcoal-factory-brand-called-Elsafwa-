@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { chromium } from "playwright-core";
+import { fixCasuarina } from "../lib/casuarina.ts";
 
 // ============================================================
 // الإعدادات - settings
@@ -35,7 +36,7 @@ const ITEMS = [
   { label: "باكت 2 كيلو", code: "باكت 2 كيلو" },
   { label: "كرتونة 1 كيلو", code: "كرتونة 1 كيلو" },
   { label: "كرتونة 2 كيلو", code: "كرتونة 2 كيلو" },
-  { label: "كيس 3 كيلو جازورينا", code: "كيس 3 كيلو جازورينا" },
+  { label: "كيس 3 كيلو جازوارينا", code: "كيس 3 كيلو جازوارينا" },
   { label: "كارتون فحم مضغوط", code: "كارتونة فحم مضغوط" },
   { label: "باكت ربع كامل", code: "باكت ربع كامل" },
   { label: "باكت نص كامل", code: "باكت نص كامل" },
@@ -149,7 +150,7 @@ function loadSnapshot(arg: string | undefined) {
     : undefined;
   const file = arg ?? latest;
   if (!file || !fs.existsSync(file)) throw new Error("مفيش لقطة من ERPNext — شغّل الأول: npm run audit:snapshot");
-  return { file, snapshot: JSON.parse(fs.readFileSync(file, "utf8")) as Snapshot };
+  return { file, snapshot: JSON.parse(fixCasuarina(fs.readFileSync(file, "utf8"))) as Snapshot };
 }
 
 // ============================================================
@@ -207,7 +208,7 @@ function loadExcelInput(file: string): ExcelInput {
     fs.writeFileSync(file, JSON.stringify(DEFAULT_EXCEL, null, 2) + "\n", "utf8");
     console.log(`اتعمل ${path.relative(process.cwd(), file)} بأرقام الإكسيل - عدّل فيه لو الأرقام اتغيرت`);
   }
-  const input = JSON.parse(fs.readFileSync(file, "utf8")) as ExcelInput;
+  const input = JSON.parse(fixCasuarina(fs.readFileSync(file, "utf8"))) as ExcelInput;
   for (const key of ROW_KEYS)
     if (!Array.isArray(input.rows?.[key]) || input.rows[key].length !== ITEMS.length)
       throw new Error(`excel-input.json: rows.${key} لازم يبقى فيه ${ITEMS.length} رقم بنفس ترتيب items`);

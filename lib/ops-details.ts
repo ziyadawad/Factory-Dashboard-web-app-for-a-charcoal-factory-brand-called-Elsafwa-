@@ -3,6 +3,7 @@
 // An operations-log row's details in Arabic, from the request itself (customer, items, amounts, payment method,
 // weight…) + its category (invoices / collections / edits / cancels / logins) + whether it is a system event
 // (the scale, the operator's logins…)
+import { fixCasuarina } from "./casuarina";
 import type { OpRow } from "./ops-log";
 import { OP_LABELS } from "./ops-labels";
 
@@ -72,7 +73,7 @@ const KILN_STATUS: Record<string, string> = { working: "شغال", maintenance: 
 const METHODS: Record<string, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي", credit: "آجل", transfer: "تحويل" };
 const method = (m: string) => METHODS[m] ?? m;
 // "name:باكت وسط" ← "وسط" - "name:باكت وسط" → "وسط"
-const item = (code: string) => code.replace(/^name:/, "").replace(/^باكت\s+/, "").trim();
+const item = (code: string) => fixCasuarina(code).replace(/^name:/, "").replace(/^باكت\s+/, "").trim();
 function itemsOf(v: unknown): string {
   return arr(v)
     .map((it) => {

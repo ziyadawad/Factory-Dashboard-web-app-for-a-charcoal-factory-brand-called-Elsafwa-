@@ -7,6 +7,8 @@
 // ("باكت ربع" was صغير and becomes ربع), so the app never sends a bare code: "name:باكت ربع" is always ربع. A bare code
 // was made from the items before this change (an invoice waiting in a phone's queue) = the OLD ERPNext code, read
 // through this fixed table only (old code → the product it was then)
+import { fixCasuarina } from "./casuarina";
+
 export const ITEM_KEY = "name:";
 const LEGACY_APP_CODES: Record<string, string> = {
   "باكت ربع": "باكت صغير",
@@ -19,7 +21,8 @@ const LEGACY_APP_CODES: Record<string, string> = {
   "كرتونة 2 كيلو": "باكت 2 كيلو",
 };
 export const itemKey = (code: string) => ITEM_KEY + code;
-export const codeOfKey = (key: string) => (key.startsWith(ITEM_KEY) ? key.slice(ITEM_KEY.length) : LEGACY_APP_CODES[key] ?? key);
+// 🌲 مفتاح متخزن بالكتابة القديمة (فاتورة في الطابور) ← الكتابة الجديدة - a key stored in the old spelling (a queued invoice) → the new one
+export const codeOfKey = (key: string) => fixCasuarina(key.startsWith(ITEM_KEY) ? key.slice(ITEM_KEY.length) : LEGACY_APP_CODES[key] ?? key);
 
 // أي مفتاح (جديد أو قديم من طابور / نسخة قديمة) ← مفتاح التطبيق الحالي - any key (new, or an old queued one) → the current app key
 export const appKey = (key: string) => itemKey(codeOfKey(key));

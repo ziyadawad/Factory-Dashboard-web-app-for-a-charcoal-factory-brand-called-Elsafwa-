@@ -5,6 +5,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { ErpError, erpInsert, erpPost, erpToday } from "./erp";
 import { normalizeArabic } from "./data-source";
+import { fixCasuarina } from "./casuarina";
 import { BatchesMapping, doctypeInfo } from "./production";
 import { getPending, restorePending, takePending } from "./scale-pending";
 import { OperatorBatchSummary, OperatorExit, OperatorOptions, OperatorSaveRequest, OperatorTrolley } from "./types";
@@ -53,12 +54,14 @@ export async function trolleys(fresh = false): Promise<OperatorTrolley[]> {
   return list;
 }
 
-// الأنواع بنفس كتابة ERPNext بالظبط (Select لازم يتطابق)، واللون من erp.batches.types
-// Types spelled exactly like the ERPNext options (a Select must match), colored from erp.batches.types
+// النوع بالكتابة الموحدة ← خيار ERPNext بالظبط وقت الحفظ (Select لازم يتطابق) - our spelling → the exact ERPNext option on save
+export const erpType = (options: string[], type: string) => options.find((o) => fixCasuarina(o) === type) ?? type;
+// الأنواع من خيارات ERPNext (الحفظ بيعدّي على erpType)، واللون من erp.batches.types
+// Types from the ERPNext options (saving goes through erpType), colored from erp.batches.types
 export function typesFrom(options: string[], m: BatchesMapping) {
   const colorOf = (label: string) =>
     m.types.find((t) => [t.label, ...(t.aliases ?? [])].some((n) => normalizeArabic(n) === normalizeArabic(label)))?.color ?? m.defaultTypeColor;
-  const labels = options.length ? options : m.types.map((t) => t.label);
+  const labels = options.length ? options.map(fixCasuarina) : m.types.map((t) => t.label);
   return labels.map((label) => ({ label, color: colorOf(label) }));
 }
 
@@ -158,6 +161,7 @@ export async function saveExit(
   input: OperatorSaveRequest
 ): Promise<{ name: string; netKg: number; trolleyCreated: boolean; batch: OperatorBatchSummary | null }> {
   const m = mapping();
+  input = { ...input, type: fixCasuarina(input.type) }; // صفحة مفتوحة من قبل الاسم الجديد - a page opened before the new name
   const [info, known] = await Promise.all([doctypeInfo(m), trolleys(true)]);
   const has = (f: string) => info.fields.includes(f);
   // حقول الطرحة موجودة في الـ DocType؟ (لو لأ بتتجمع بالقاعدة بس) - batch fields present? (else rule grouping only)
@@ -244,7 +248,7 @@ export async function saveExit(
   const doc: Record<string, unknown> = {
     kiln: input.kiln,
     [m.roomField]: input.room,
-    [m.typeField]: input.type,
+    [m.typeField]: erpType(info.options, input.type),
     exit_time: exitTime,
     [m.weightField]: net,
   };

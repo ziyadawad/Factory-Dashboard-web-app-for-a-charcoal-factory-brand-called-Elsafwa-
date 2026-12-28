@@ -1,6 +1,7 @@
 // ملف إعدادات الداشبورد - غير الأرقام هنا عشان تغير المظهر
 // Dashboard settings file - edit the numbers here to change the dashboard appearance
 
+import { CASUARINA_OLD } from "../lib/casuarina";
 import type {
   ConfigKiln,
   ConfigPackagedProduct,
@@ -22,14 +23,14 @@ import type {
 
 // ===== أنواع الخشب (الفحم): لون وأيقونة كل نوع - wood (charcoal) types: each one's color and icon =====
 // القايمة دي هي production.types وهي نفسها erp.batches.types (الترتيب والأسامي التانية "aliases").
-// الأيقونة: "orange" برتقانة بورقة، "mango" مانجاية، "guava" جوافة (نصها مقطوع)، "grill" شواية بنار (الجازورينا للشوي).
+// الأيقونة: "orange" برتقانة بورقة، "mango" مانجاية، "guava" جوافة (نصها مقطوع)، "grill" شواية بنار (الجازوارينا للشوي).
 // أي نوع مش في القايمة بيظهر بنقطة رمادي (defaultTypeColor). اللون بالشكل "#RRGGBB"
 // This list is production.types and also erp.batches.types (order and alternative spellings). Icons: "orange",
-// "mango", "guava" (half cut), "grill" (a grill with a flame: جازورينا is for grilling). Unknown types get a gray dot
+// "mango", "guava" (half cut), "grill" (a grill with a flame: جازوارينا is for grilling). Unknown types get a gray dot
 const PRODUCTION_TYPES: ConfigBatchType[] = [
   { label: "برتقال", color: "#F97316", icon: "orange" }, // برتقالي - orange
   { label: "مانجا", aliases: ["مانجو"], color: "#FACC15", icon: "mango" }, // أصفر - yellow
-  { label: "جازورينا", aliases: ["كازوارينا", "كازورينا"], color: "#22C55E", icon: "grill" }, // أخضر - green
+  { label: "جازوارينا", aliases: CASUARINA_OLD, color: "#22C55E", icon: "grill" }, // أخضر - green
   { label: "جوافة", color: "#F43F5E", icon: "guava" }, // أحمر وردي - pink red
 ];
 const DEFAULT_TYPE_COLOR = "#9CA3AF"; // نوع مش معروف: نقطة رمادي - an unknown type: a gray dot
@@ -337,7 +338,7 @@ export const dashboardConfig = {
     kilns: { source: "erp" } as ConfigErpSource,
 
     // الإنتاج والأفران (الصفحة 2 + كارت "إنتاج النهارده" في الرئيسية) - بيتحدث كل production.refreshSeconds
-    // خروج طرحات = سجلات "Kiln Exit": سجل لكل طرحة، فيه نوع الفحم (charcoal_type: برتقال / مانجا / جازورينا / جوافة)
+    // خروج طرحات = سجلات "Kiln Exit": سجل لكل طرحة، فيه نوع الفحم (charcoal_type: برتقال / مانجا / جازوارينا / جوافة)
     // والفرن (kiln = Workstation) ووقت الخروج (exit_time) والوزن بالكيلو (weight_kg). النهارده / الشهر بتوقيت القاهرة
     // فالأرقام بتتصفر لوحدها. السجلات الملغية (Cancelled) مش بتتعد. سجل من غير وزن (القديم) بيتعد طرحة
     // ويتكتب "بدون وزن" ومش بيدخل في الأطنان ولا متوسط الوزن
@@ -507,7 +508,7 @@ export const dashboardConfig = {
           كامل: { source: "erp", itemCodes: ["باكت 2 كيلو"], warehouses: [] },
         },
         "3 كيلو": {
-          عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازورينا"], warehouses: [] }, // مفيش كرتونة 3 كيلو
+          عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازوارينا"], warehouses: [] }, // مفيش كرتونة 3 كيلو
         },
         "فحم مضغوط": {
           كرتونة: { source: "erp", itemCodes: ["كارتونة فحم مضغوط"], warehouses: [] },
@@ -527,20 +528,20 @@ export const dashboardConfig = {
           ناعم: { source: "erp", itemCodes: ["شيكارة فحم مانجة ناعم"], warehouses: [] },
           خشن: { source: "erp", itemCodes: ["شيكارة فحم مانجة خشن"], warehouses: [] },
         },
-        "شكاير كازوارينا": {
-          ناعم: { source: "erp", itemCodes: ["شيكارة فحم جازورينا ناعم"], warehouses: [] },
-          خشن: { source: "erp", itemCodes: ["شيكارة فحم جازورينا خشن"], warehouses: [] },
-          مكمورة: { source: "erp", itemCodes: ["فحم جازورينا مكمورة", "فحم جازورينا مكمورة مصنع"], warehouses: [] },
+        "شكاير جازوارينا": {
+          ناعم: { source: "erp", itemCodes: ["شيكارة فحم جازوارينا ناعم"], warehouses: [] },
+          خشن: { source: "erp", itemCodes: ["شيكارة فحم جازوارينا خشن"], warehouses: [] },
+          مكمورة: { source: "erp", itemCodes: ["فحم جازوارينا مكمورة", "فحم جازوارينا مكمورة مصنع"], warehouses: [] },
         },
       } as Record<string, ConfigErpStockMap>,
 
-      // الأخشاب: باسم النوع أو النوع الفرعي (كازوارينا/توت/زيتون جوه بلدي) - wood: by type or sub-type name
+      // الأخشاب: باسم النوع أو النوع الفرعي (جازوارينا/توت/زيتون جوه بلدي) - wood: by type or sub-type name
       // الوحدة اللي بتظهر = وحدة أول صنف خشب في ERPNext - the unit shown is the first wood item's ERPNext unit
       wood: {
         برتقال: { source: "erp", itemCodes: ["خشب برتقال"], warehouses: [] },
         مانجو: { source: "erp", itemCodes: ["خشب مانجة"], warehouses: [] },
         جوافة: { source: "erp", itemCodes: ["خشب جوافة"], warehouses: [] },
-        كازوارينا: { source: "erp", itemCodes: ["خشب جازورينا"], warehouses: [] },
+        جازوارينا: { source: "erp", itemCodes: ["خشب جازوارينا"], warehouses: [] },
         توت: { source: "erp", itemCodes: ["خشب توت"], warehouses: [] },
         زيتون: { source: "erp", itemCodes: ["خشب زايتون"], warehouses: [] },
         "بيت نار": { source: "erp", itemCodes: ["خشب بيت نار"], warehouses: [] },
@@ -1371,7 +1372,7 @@ export const dashboardConfig = {
       { itemCode: "باكت 2 كيلو", name: "2 كيلو", bags: 5, bag: "", image: "2 كيلو" },
       { itemCode: "باكت جامبو", name: "جامبو", bags: 5, bag: "", image: "2 كيلو" },
       // كيس لوحده (مش باكت): bags = 0 فالشريحة بتكتب bag بدل "📦 الباكت = …" - a single bag: the chip shows `bag` instead
-      { itemCode: "كيس 3 كيلو جازورينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", image: "3 كيلو" },
+      { itemCode: "كيس 3 كيلو جازوارينا", name: "3 كيلو", bags: 0, bag: "كيس 3 كيلو", image: "3 كيلو" },
       // 🧱 فحم مضغوط: chip = كلام الشريحة كامل (بدل "📦 الباكت = …")، photo = صورة مباشرة من public (لو مش موجودة = icon مكانها)
       // Compressed charcoal: chip = the whole chip text, photo = a direct public file (missing = the icon in its place)
       { itemCode: "كارتونة فحم مضغوط", name: "كرتونة فحم مضغوط", bags: 0, bag: "", chip: "📦 الكرتونة", image: "", photo: "/products/compressed-carton.webp", icon: "🧱" },
@@ -1404,7 +1405,7 @@ export const dashboardConfig = {
             tiers: [{ from: 1, price: 630 }, { from: 10, price: 625 }, { from: 15, price: 620 }, { from: 25, price: 615 }, { from: 50, price: 610 }, { from: 100, price: 605 }, { from: 150, price: 600 }],
           },
         ],
-        fixed: { "كيس 3 كيلو جازورينا": 140, "كارتونة فحم مضغوط": 500 },
+        fixed: { "كيس 3 كيلو جازوارينا": 140, "كارتونة فحم مضغوط": 500 },
       },
     ] as {
       effectiveFrom: string;
@@ -1422,12 +1423,12 @@ export const dashboardConfig = {
     sections: [
       { title: "🔥 صغير · وسط · كبير · جامبو", itemCodes: ["باكت صغير", "باكت وسط", "باكت كبير", "باكت جامبو"], withErp: false },
       // note = كلام صغير بعد العنوان على نفس السطر (/prices وتطبيق المناديب) - small text after the title, same line
-      { title: "📦 ربع · نص · كيلو · 2 كيلو", note: "(الوزن الفعلي)", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو", "كيس 3 كيلو جازورينا"], withErp: true },
+      { title: "📦 ربع · نص · كيلو · 2 كيلو", note: "(الوزن الفعلي)", itemCodes: ["باكت ربع", "باكت نص", "باكت 1 كيلو", "باكت 2 كيلو", "كيس 3 كيلو جازوارينا"], withErp: true },
       // publicOnly: true = على /prices بس، مش في أصناف تطبيق المناديب - /prices only, not among the rep app items
       { title: "🧱 فحم مضغوط", itemCodes: ["كارتونة فحم مضغوط"], withErp: false },
     ] as { title: string; note?: string; itemCodes: string[]; withErp: boolean; publicOnly?: boolean }[],
     sacks: [
-      { name: "شكارة كازوارينا", price: 575, grade: "", accent: "#22C55E" },
+      { name: "شكارة جازوارينا", price: 575, grade: "", accent: "#22C55E" },
       { name: "شكارة مانجو", price: 575, grade: "", accent: "#F5B800" },
       { name: "شكارة برتقال", price: 600, grade: "", accent: "#F97316" },
     ] as { name: string; price: number; grade: string; accent: string }[],
@@ -1837,7 +1838,7 @@ export const dashboardConfig = {
               name: "بلدي",
               // الأنواع الفرعية للبلدي - بلدي sub-types (بلدي total = their sum)
               subTypes: [
-                { name: "كازوارينا", quantity: 60 },
+                { name: "جازوارينا", quantity: 60 },
                 { name: "توت", quantity: 30 },
                 { name: "زيتون", quantity: 25 },
               ] as ConfigWoodSubType[],
@@ -1884,7 +1885,7 @@ export const dashboardConfig = {
           ] as ConfigVariant[],
         },
         {
-          name: "شكاير كازوارينا",
+          name: "شكاير جازوارينا",
           unit: "شكارة",
           variants: [
             { label: "ناعم", quantity: 1058 },
@@ -2105,7 +2106,7 @@ export const dashboardConfig = {
         packaged: 60, // المنتجات المعبأة (على اليمين) - packaged products (right)
         sacks: 40, // الشكاير (على الشمال) - sacks (left)
       },
-      // عرض كل كارت جوه قسم الشكاير بالنسبة لبعض (بالترتيب: برتقال، مانجو، كازوارينا)، مانجو أضيق عشان فيه نوعين بس
+      // عرض كل كارت جوه قسم الشكاير بالنسبة لبعض (بالترتيب: برتقال، مانجو، جازوارينا)، مانجو أضيق عشان فيه نوعين بس
       // Each card's width inside the sacks section (orange, mango, casuarina); mango has two types only
       sackColumns: [1, 0.8, 1],
       // تعويض أرقام الأنواع عن تضييق الكروت فوق (الرقم بيتحسب من عرض العمود): الرقم مضروب في المعامل ده عشان يفضل نفس حجمه قبل التضييق
@@ -2113,7 +2114,7 @@ export const dashboardConfig = {
       // Variant-number boost for the narrower top cards (numbers follow the column width): the number is multiplied by this
       // so it keeps its pre-narrowing size. A number that doesn't fit still steps down 1px at a time, so it's never cut
       packagedNumberBoost: 1.055, // المنتجات المعبأة - packaged products
-      sackNumberBoost: [1.09, 1.66, 1.09], // برتقال، مانجو، كازوارينا - orange, mango, casuarina
+      sackNumberBoost: [1.09, 1.66, 1.09], // برتقال، مانجو، جازوارينا - orange, mango, casuarina
       // كروت الصف اللي فوق (المعبأة والشكاير) أضيق، فالمسافات جواها أقل عشان أرقام الإجمالي تفضل بنفس حجمها
       // The top-row cards are narrower, so their inner spacing is smaller and the total numbers keep their size
       topCardPaddingX: 7, // المسافة يمين وشمال جوه الكارت (العادي 10) - card left/right padding (normally 10)
@@ -2132,7 +2133,7 @@ export const dashboardConfig = {
       minVariantLabelFontSize: 11, // أصغر حجم لاسم النوع لو مش واخد مكانه (بدل ما يتقص) - smallest type label size (instead of cutting it)
       numberFontSize: 30, // حجم رقم الكمية (بيصغر لوحده لو مش واخد العرض) - quantity font size (auto-shrinks to fit the width)
       singleNumberFontSize: 34, // حجم الرقم الكبير في الكروت اللي فيها رقم واحد (مواد التعبئة والخشب العادي) - big number in one-number cards
-      subTypeNumberFontSize: 26, // حجم أرقام أنواع البلدي (كازوارينا/توت/زيتون) - بلدي sub-type numbers
+      subTypeNumberFontSize: 26, // حجم أرقام أنواع البلدي (جازوارينا/توت/زيتون) - بلدي sub-type numbers
       minNumberFontSize: 18, // أصغر حجم للرقم لما يصغر - smallest quantity font size when shrinking
       unitFontSize: 14, // حجم الوحدة الصغيرة جنب الرقم الكبير (كجم/رول/كيس/طن) - small unit next to the big number
     },

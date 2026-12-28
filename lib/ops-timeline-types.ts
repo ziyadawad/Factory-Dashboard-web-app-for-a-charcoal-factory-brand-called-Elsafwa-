@@ -4,6 +4,7 @@
 // manual work in ERPNext. The shape, the categories, the totals and the filter live here only (the server, the page and the
 // daily report share them). No server imports
 import type { OpRow } from "./ops-log";
+import { withOldCasuarina } from "./casuarina";
 
 export type TlSource = "dashboard" | "rep" | "erp" | "operator" | "other";
 export const SOURCE_BADGE: Record<TlSource, { icon: string; label: string; short: string }> = {
@@ -135,7 +136,7 @@ export function matches(r: TlRow, f: TlFilter): boolean {
   if (f.category === "failed" ? r.status !== "failed" : f.category && r.category !== f.category) return false;
   if (f.customer && !fold(r.customer ?? "").includes(fold(f.customer))) return false;
   if (f.q) {
-    const text = fold([r.who, r.label, r.rep, r.customer, r.amount, ...r.details, ...r.docs.flatMap((d) => [d.name, d.replacedBy]), r.statusNote, r.op?.path].filter(Boolean).join(" "));
+    const text = fold(withOldCasuarina([r.who, r.label, r.rep, r.customer, r.amount, ...r.details, ...r.docs.flatMap((d) => [d.name, d.replacedBy]), r.statusNote, r.op?.path].filter(Boolean).join(" ")));
     if (!fold(f.q).split(/\s+/).filter(Boolean).every((w) => text.includes(w) || text.includes(w.replace(/,/g, "")))) return false;
   }
   return true;

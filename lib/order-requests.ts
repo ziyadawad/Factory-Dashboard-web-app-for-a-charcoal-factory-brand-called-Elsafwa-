@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { hitLimit, peekLimit } from "./login-limit";
 import { isOrderGovernorate, routeOrder, type Routed } from "./order-areas";
+import { fixCasuarina } from "./casuarina";
 import { orderCatalog, OTHER_LINE, tierGroups, type OrderProduct } from "./order-catalog";
 import { priceCart, type PricedLine } from "./price-tiers";
 import { cleanCode, cleanPhone, CODE_ALPHABET, ORDER_LIMITS, PHONE_RE } from "./order-rules";
@@ -146,7 +147,7 @@ const fromRow = (r: Record<string, unknown>): OrderRequest => ({
   routed: r.routed_by === "area" || r.routed_by === "governorate" || r.routed_by === "other" ? r.routed_by : null,
   moved: r.moved_at ? { from: knownLine(r.line_from), by: String(r.moved_by ?? ""), at: iso(r.moved_at)! } : null,
   notes: String(r.notes ?? ""),
-  items: (typeof r.items === "string" ? JSON.parse(r.items) : r.items) as OrderItem[],
+  items: JSON.parse(fixCasuarina(typeof r.items === "string" ? r.items : JSON.stringify(r.items ?? []))) as OrderItem[],
   total: Number(r.total),
   status: statusOf(r.status),
   handledBy: r.handled_by ? String(r.handled_by) : null,
@@ -199,8 +200,9 @@ function readItems(raw: unknown): { id: string; qty: number }[] {
   if (raw.length > ORDER_LIMITS.lines) throw new OrderError("الأصناف كتير قوي");
   const seen = new Set<string>();
   return raw.map((r) => {
-    const { id, qty } = (r ?? {}) as Record<string, unknown>;
-    if (typeof id !== "string" || seen.has(id)) throw new OrderError("فيه صنف غلط في الطلب");
+    const { id: sent, qty } = (r ?? {}) as Record<string, unknown>;
+    const id = typeof sent === "string" ? fixCasuarina(sent) : null; // صفحة مفتوحة من قبل الاسم الجديد - a page opened before the new name
+    if (id === null || seen.has(id)) throw new OrderError("فيه صنف غلط في الطلب");
     if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > ORDER_LIMITS.qty) throw new OrderError(`الكمية لازم تبقى من 1 لـ ${ORDER_LIMITS.qty}`);
     seen.add(id);
     return { id, qty };

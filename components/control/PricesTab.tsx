@@ -5,6 +5,7 @@
 // (old → new) → confirm
 import { useMemo, useState } from "react";
 import type { PricePreview, PricesPayload, PriceTarget } from "@/lib/control-types";
+import { withOldCasuarina } from "@/lib/casuarina";
 import { usePolling } from "@/lib/usePolling";
 import { tierRange } from "@/lib/price-tiers";
 import { btnGreen, btnMain, btnPlain, card, errorText, field, getJson, Modal, postJson } from "./ui";
@@ -25,7 +26,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
   const [history, setHistory] = useState<PriceTarget | null>(null);
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (data?.targets ?? []).filter((t) => words.every((w) => `${t.title} ${t.items.map((i) => `${i.name} ${i.code}`).join(" ")}`.toLowerCase().includes(w)));
+    return (data?.targets ?? []).filter((t) => words.every((w) => withOldCasuarina(`${t.title} ${t.items.map((i) => `${i.name} ${i.code}`).join(" ")}`).toLowerCase().includes(w)));
   }, [data, q]);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
   return (

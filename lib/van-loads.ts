@@ -7,6 +7,7 @@
 // Van loading: rep requests (Neon) + dashboard approval = a NEW submitted Stock Entry (Material Transfer). Never cancels /
 // edits / deletes a Stock Entry (a mistake = a reverse transfer). Approval happens once: a Neon lock (approving) before
 // ERPNext, and [van-load:<id>] in the remarks is looked up before any retry. Everything is logged in van_load_log
+import { fixCasuarina } from "./casuarina";
 import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
@@ -115,6 +116,8 @@ function docUrl(name: string | null): string | null {
     return null;
   }
 }
+// 🌲 تحميلات متسجلة بالكتابة القديمة - loads stored in the old spelling
+const itemsOf = (v: unknown): VanLoadItem[] | null => (Array.isArray(v) ? (v as VanLoadItem[]).map((i) => ({ ...i, code: fixCasuarina(i.code) })) : null);
 const toLoad = (r: Record<string, unknown>): VanLoad => ({
   id: Number(r.id),
   repId: String(r.rep_id),
@@ -122,8 +125,8 @@ const toLoad = (r: Record<string, unknown>): VanLoad => ({
   kind: r.kind === "unload" ? "unload" : "load",
   origin: r.origin === "dashboard" ? "dashboard" : "rep",
   status: (STATUSES.includes(r.status as VanLoadStatus) ? r.status : "pending") as VanLoadStatus,
-  items: Array.isArray(r.items) ? (r.items as VanLoadItem[]) : [],
-  approvedItems: Array.isArray(r.approved_items) ? (r.approved_items as VanLoadItem[]) : null,
+  items: itemsOf(r.items) ?? [],
+  approvedItems: itemsOf(r.approved_items),
   note: String(r.note ?? ""),
   rejectReason: r.reject_reason ? String(r.reject_reason) : null,
   error: r.error ? String(r.error) : null,
@@ -163,7 +166,7 @@ export function cleanItems(raw: unknown): VanLoadItem[] {
   const allowed = new Set(catalog().map((i) => i.code));
   const sum = new Map<string, number>();
   for (const it of raw as { code?: unknown; qty?: unknown }[]) {
-    const code = String(it?.code ?? "").replace(/^name:/, "");
+    const code = fixCasuarina(String(it?.code ?? "").replace(/^name:/, ""));
     const qty = Number(it?.qty);
     if (!code || !Number.isFinite(qty) || qty === 0) continue;
     if (!allowed.has(code)) throw new RepError(`الصنف "${code}" مش في قايمة التحميل`);
@@ -279,7 +282,7 @@ async function getLoad(id: number): Promise<VanLoad | null> {
 export async function loadHistory(id: number) {
   const sql = await db();
   const rows = (await sql.query(`SELECT * FROM van_load_log WHERE request_id = $1 ORDER BY at ASC`, [id])) as Record<string, unknown>[];
-  return rows.map((r) => ({ at: iso(r.at), actor: currentName(String(r.actor ?? "")), action: String(r.action), old: r.old_items as VanLoadItem[] | null, new: r.new_items as VanLoadItem[] | null, stockEntry: r.stock_entry ? String(r.stock_entry) : null, note: r.note ? String(r.note) : null }));
+  return rows.map((r) => ({ at: iso(r.at), actor: currentName(String(r.actor ?? "")), action: String(r.action), old: itemsOf(r.old_items), new: itemsOf(r.new_items), stockEntry: r.stock_entry ? String(r.stock_entry) : null, note: r.note ? String(r.note) : null }));
 }
 
 // ===== المندوب: طلب جديد / تعديل / إلغاء (وهو مستني بس) - the rep: new / edit / cancel (while pending only) =====

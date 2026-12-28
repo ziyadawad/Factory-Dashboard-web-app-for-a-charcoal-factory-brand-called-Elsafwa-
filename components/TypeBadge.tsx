@@ -78,7 +78,7 @@ export function TypeIcon({ label, size = 22, className = "" }: { label: string; 
     case "grill":
       return (
         <svg {...common}>
-          {/* شواية بنار (الجازورينا للشوي) - a grill with a flame (جازورينا is for grilling) */}
+          {/* شواية بنار (الجازوارينا للشوي) - a grill with a flame (جازوارينا is for grilling) */}
           <path d="M12 2.2 C13.8 4.2 14.6 5.8 13.6 7.6 C13.2 6.6 12.6 6.2 12 6 C12.4 7.4 11.6 8.4 10.6 8.6 C9.6 7.2 10.2 5 12 2.2 Z" fill="#F97316" />
           <path d="M12 5.2 C12.9 6.4 12.9 7.6 12 8.4 C11.2 7.6 11.2 6.4 12 5.2 Z" fill="#FACC15" />
           <path d="M3.5 10 H20.5" stroke="#9CA3AF" strokeWidth="1.4" strokeLinecap="round" />

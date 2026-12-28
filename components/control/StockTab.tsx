@@ -4,6 +4,7 @@
 // Stock and production: the live balances per warehouse + the actions (the admin only) + the latest movements. The kilns
 // stay on the production page
 import { useMemo, useState } from "react";
+import { withOldCasuarina } from "@/lib/casuarina";
 import { usePolling } from "@/lib/usePolling";
 import type { StockKind, StockMove, StockPayload, WarehouseKind } from "@/lib/stock-admin-types";
 import { ChangeDialog, StockDialog } from "./StockDialogs";
@@ -28,7 +29,7 @@ const TYPE_AR: Record<string, string> = {
   "Material Receipt": "➕ إضافة", "Material Issue": "➖ صرف", "Material Transfer": "🔁 تحويل", Manufacture: "🏭 إنتاج / تعبئة", Repack: "🏭 إعادة تعبئة", "Material Transfer for Manufacture": "🔧 تجهيز خامات", "Stock Reconciliation": "⚖️ جرد",
 };
 const SOURCE_AR: Record<StockMove["source"], string> = { page: "من الصفحة دي", van: "طلبات التحميل", app: "من التطبيق", manual: "يدوي في ERPNext" };
-const matches = (q: string, text: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w));
+const matches = (q: string, text: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean).every((w) => withOldCasuarina(text).toLowerCase().includes(w));
 
 export default function StockTab({ admin, active }: { admin: boolean; active: boolean }) {
   const { data, error } = usePolling<StockPayload>("/api/control/stock", getJson, 60_000, active, { keepPreviousData: true });

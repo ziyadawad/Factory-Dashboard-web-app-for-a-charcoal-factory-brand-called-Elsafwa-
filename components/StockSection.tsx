@@ -147,7 +147,7 @@ function ProgressBar({ variant }: { variant: StockVariant }) {
   );
 }
 
-// عمود نوع واحد (صغير، ربع، ناعم، كازوارينا...): اسم / رقم / شريط - one type column: label / number / bar
+// عمود نوع واحد (صغير، ربع، ناعم، جازوارينا...): اسم / رقم / شريط - one type column: label / number / bar
 function VariantColumn({
   variant,
   numberFontSize,

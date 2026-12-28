@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { chromium } from "playwright-core";
+import { fixCasuarina } from "../lib/casuarina.ts";
 
 // ============================================================
 // الإعدادات - settings
@@ -33,7 +34,7 @@ const ITEMS = [
   "باكت 2 كيلو",
   "كرتونة 1 كيلو",
   "كرتونة 2 كيلو",
-  "كيس 3 كيلو جازورينا",
+  "كيس 3 كيلو جازوارينا",
   "كارتونة فحم مضغوط",
   "باكت ربع كامل",
   "باكت نص كامل",
@@ -59,10 +60,12 @@ const ITEM_NAMES: Record<string, string> = {
   "كرتونه 2 كيلو": "كرتونة 2 كيلو",
   "كرتونه 2 ك": "كرتونة 2 كيلو",
   "كرتونه2ك": "كرتونة 2 كيلو",
-  "كيس 3 كيلو": "كيس 3 كيلو جازورينا",
-  "كيس 3 كيلو جازورينا": "كيس 3 كيلو جازورينا",
-  "كبس 3 كيلو جازورينا": "كيس 3 كيلو جازورينا",
-  "كبس 3 كيلو": "كيس 3 كيلو جازورينا",
+  "كيس 3 كيلو": "كيس 3 كيلو جازوارينا",
+  "كيس 3 كيلو جازوارينا": "كيس 3 كيلو جازوارينا",
+  "كيس 3 كيلو جازورينا": "كيس 3 كيلو جازوارينا", // الكتابة القديمة - the old spelling
+  "كبس 3 كيلو جازوارينا": "كيس 3 كيلو جازوارينا",
+  "كبس 3 كيلو جازورينا": "كيس 3 كيلو جازوارينا", // الكتابة القديمة - the old spelling
+  "كبس 3 كيلو": "كيس 3 كيلو جازوارينا",
   "فحم مضغوط": "كارتونة فحم مضغوط",
   "كرتونه مضغوط": "كارتونة فحم مضغوط",
   "كرتونه فحم مضغوط": "كارتونة فحم مضغوط",
@@ -178,7 +181,7 @@ function loadSnapshot(arg: string | undefined) {
     : undefined;
   const file = arg ?? latest;
   if (!file || !fs.existsSync(file)) throw new Error("مفيش لقطة من ERPNext — شغّل الأول: npm run audit:snapshot");
-  return { file, snapshot: JSON.parse(fs.readFileSync(file, "utf8")) as Snapshot };
+  return { file, snapshot: JSON.parse(fixCasuarina(fs.readFileSync(file, "utf8"))) as Snapshot };
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;

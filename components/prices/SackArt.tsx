@@ -1,5 +1,5 @@
 // 🛍️ رسمة شكارة الفحم (SVG جوه الصفحة، بتظهر على طول من غير تحميل): شكارة منسوجة مربوطة من فوق، حتت فحم طالعة منها،
-// واسم الصفوة على الوش، واللون حسب النوع (كازوارينا أخضر، مانجو أصفر، برتقال برتقالي)
+// واسم الصفوة على الوش، واللون حسب النوع (جازوارينا أخضر، مانجو أصفر، برتقال برتقالي)
 // The charcoal sack illustration (inline SVG, shows instantly with no download): a woven sack tied at the top with
 // charcoal pieces peeking out, the Elsafwa name on the front, accent color per type
 export default function SackArt({ accent, id }: { accent: string; id: string }) {

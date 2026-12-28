@@ -13,6 +13,7 @@
 // share of the voucher's cash movement in the chosen scope (this account only, or every money account: an internal
 // transfer then nets to zero and is dropped). A 13-month index is built once and cached for 10 minutes (served stale
 // while it refreshes in the background); an older range gets its own cached index
+import { withOldCasuarina } from "./casuarina";
 import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
@@ -297,7 +298,7 @@ async function buildIndex(from: string, to: string): Promise<Index> {
   const lines: Line[] = [];
   const push = (v: Voucher, w: number, l: Omit<Line, "id" | "v" | "w" | "hay" | "partyN" | "typeN" | "accountN">, extra = "") => {
     const id = `${v.type}|${v.no}|${lines.length}`;
-    const hay = normalizeAr([l.desc, l.detail, l.type, l.vehicle, l.party, l.account, v.no, extra].join(" | "));
+    const hay = normalizeAr(withOldCasuarina([l.desc, l.detail, l.type, l.vehicle, l.party, l.account, v.no, extra].join(" | ")));
     lines.push({ ...l, id, v, w, hay, partyN: normalizeAr(l.party), typeN: normalizeAr(l.type), accountN: normalizeAr(l.account) });
   };
   const claimLinesFor = (v: Voucher, claim: string, share: number, extra: string) => {
@@ -523,7 +524,7 @@ export async function suggest(q: string): Promise<SearchSuggestions> {
   const index = await mainIndex();
   const pick = (m: Map<string, Agg>, kind: SearchKind, limit: number): SearchSuggestion[] =>
     Array.from(m.entries())
-      .filter(([key]) => matchesTokens(key, tokens))
+      .filter(([key]) => matchesTokens(normalizeAr(withOldCasuarina(key)), tokens))
       // آخر حاجة الاسم الموحد: نفس الترتيب دايما مهما اتكتب البحث - the folded name last: the same order however the search is spelled
       .sort((a, b) => b[1].count - a[1].count || round(b[1].total) - round(a[1].total) || (a[0] < b[0] ? -1 : 1))
       .slice(0, limit)

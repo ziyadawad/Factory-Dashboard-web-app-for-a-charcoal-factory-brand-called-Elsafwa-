@@ -16,7 +16,8 @@ import { basketDatabaseUrl } from "./customer-store";
 import { doctypeInfo, invalidateProduction } from "./production";
 import { invalidateActivity } from "./activity";
 import { makeBatchId, minutesOf, REMOVED_PREFIX } from "./batches";
-import { batchExits, mapping, OperatorError, trolleys, typesFrom } from "./operator";
+import { batchExits, erpType, mapping, OperatorError, trolleys, typesFrom } from "./operator";
+import { fixCasuarina } from "./casuarina";
 import { OperatorBatchEditLog, OperatorBatchEditRequest } from "./types";
 
 const cfg = dashboardConfig.operator;
@@ -82,7 +83,7 @@ export async function batchEditHistory(batchId: string, names: string[]): Promis
     batchId: String(r.batch_id ?? ""),
     exitName: String(r.exit_name),
     action: String(r.action) as OperatorBatchEditLog["action"],
-    changes: (typeof r.changes === "string" ? JSON.parse(r.changes) : r.changes) as Changes,
+    changes: JSON.parse(fixCasuarina(typeof r.changes === "string" ? r.changes : JSON.stringify(r.changes ?? {}))) as Changes,
     by: String(r.edited_by ?? ""),
     at: new Date(String(r.at)).toISOString(),
   }));
@@ -160,6 +161,7 @@ export async function saveBatchEdit(input: OperatorBatchEditRequest, ip: string)
   if (!cfg.kilns.includes(input.kiln)) throw new OperatorError("اختار الفرن");
   if (input.room && !cfg.rooms.includes(input.room)) throw new OperatorError("اختار الغرفة");
   if (!input.room && rows.some((r) => String(r[field.room] ?? "").trim())) throw new OperatorError("اختار الغرفة");
+  input = { ...input, type: fixCasuarina(input.type) };
   if (!typesFrom(info.options, m).some((t) => t.label === input.type)) throw new OperatorError("اختار النوع");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || input.date > erpToday()) throw new OperatorError("التاريخ غلط");
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw new OperatorError("الوقت غلط");
@@ -263,13 +265,15 @@ export async function saveBatchEdit(input: OperatorBatchEditRequest, ip: string)
   let done = 0;
   const counts = { updated: 0, added: 0, removed: 0 };
   try {
+    // الحفظ بخيار ERPNext بالظبط - saved as the exact ERPNext option
+    const forErp = (v: Record<string, unknown>) => (typeof v[field.type] === "string" ? { ...v, [field.type]: erpType(info.options, v[field.type] as string) } : v);
     for (const plan of plans) {
       if (plan.kind === "add") {
-        const saved = await erpInsert<{ name: string }>(m.exitsDoctype, plan.doc);
+        const saved = await erpInsert<{ name: string }>(m.exitsDoctype, forErp(plan.doc));
         await logEdit(sql, { batchId, exitName: saved.name, action: "add", changes: plan.changes, by, ip });
         counts.added += 1;
       } else {
-        await erpEditKilnExit(plan.name, plan.values);
+        await erpEditKilnExit(plan.name, forErp(plan.values));
         await logEdit(sql, { batchId: batchId || oldBatchId, exitName: plan.name, action: plan.kind, changes: plan.changes, by, ip });
         counts[plan.kind === "remove" ? "removed" : "updated"] += 1;
       }

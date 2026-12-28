@@ -5,6 +5,7 @@
 // (before → after) comes from the live balance and is recomputed before writing. Packing follows the factory's own way: a
 // Manufacture entry with one product, its materials from the last real entry of that product. An edit = cancel + amend (put
 // back on its own if it stops half-way)
+import { fixCasuarina } from "./casuarina";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { addDays, isDay } from "./cairo-day";
 import { cancelPreview } from "./audit-admin";
@@ -256,7 +257,7 @@ const costCenter = (factory: boolean) => (factory ? "تشغيلية - انتاج
 
 async function planItem(input: StockInput): Promise<Plan> {
   const it = input.item;
-  const name = s(it?.name).replace(/\s+/g, " ").trim();
+  const name = fixCasuarina(s(it?.name)).replace(/\s+/g, " ").trim();
   if (name.length < 2 || name.length > 120 || /[<>"'%[\]]/.test(name)) throw new StockError("اسم المنتج غلط");
   const [whs, its] = await Promise.all([warehouses(), items()]);
   if (!its.some((i) => i.item_group === it!.group)) throw new StockError("اختار المجموعة");

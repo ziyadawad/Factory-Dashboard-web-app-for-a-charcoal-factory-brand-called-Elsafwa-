@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { ProductionData, ProductionExit } from "./types";
 import { usePageVisible } from "./usePolling";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { fixCasuarina } from "./casuarina";
 
 const cfg = dashboardConfig.production;
 const BASE = dashboardConfig.it.agentBaseUrl.replace(/\/+$/, "");
@@ -65,7 +66,7 @@ function parseExit(raw: unknown): LiveExit | null {
     ...cairoParts(at),
     at,
     kiln: text(e.kiln),
-    type: text(e.type ?? e.charcoal_type),
+    type: fixCasuarina(text(e.type ?? e.charcoal_type)),
     kg: net,
     fullKg: full,
     emptyKg: empty,
