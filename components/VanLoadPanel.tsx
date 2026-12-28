@@ -12,6 +12,7 @@ import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import type { VanLoad, VanLoadItem, VanLoadKind, VanNow } from "@/lib/van-loads";
 import VanNowBox from "./VanNowBox";
+import VanMovesLog, { latestNow } from "./VanMovesLog";
 
 type Product = { code: string; name: string; section?: number; image: string | null; icon?: string; van: number; source: number };
 type Sheet = {
@@ -114,6 +115,8 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
   const url = `/api/sales/van-loads?rep=${encodeURIComponent(repId)}${source ? `&source=${encodeURIComponent(source)}` : ""}`;
   const sheet = usePolling<Sheet>(url, jsonFetcher, 60_000, true, { revalidateOnFocus: true, keepPreviousData: true });
   const data = sheet.data;
+  // آخر رصيد من السجل (نفس قراية الحركات) - the latest balance from the history (read with the movements)
+  const [logNow, setLogNow] = useState<VanNow | null>(null);
   const [kind, setKind] = useState<VanLoadKind>("load");
   const [qty, setQty] = useState<Record<string, number>>({});
   const [note, setNote] = useState("");
@@ -249,7 +252,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           {!data && !sheet.error && <p className="text-center text-gray-400 text-lg py-6">جاري التحميل…</p>}
           {msg && <p className={`rounded-xl border px-4 py-2 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
 
-          {data?.vanNow && <VanNowBox van={data.vanNow} after={after} afterLabel={afterLabel} />}
+          {data?.vanNow && <VanNowBox van={latestNow(data.vanNow, logNow)} after={after} afterLabel={afterLabel} />}
 
           {/* ===== طلبات المندوب المستنية - the rep's pending requests ===== */}
           {pending.length > 0 && (
@@ -404,15 +407,25 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
           )}
 
           {/* ===== السجل - the history ===== */}
-          {history.length > 0 && (
-            <section className="flex flex-col gap-2">
-              <h3 className="text-[16px] font-bold text-gray-400">السجل (آخر 14 يوم)</h3>
-              <ul className="flex flex-col gap-2">
-                {history.map((l) => (
-                  <LoadCard key={l.id} l={l} names={names} />
-                ))}
-              </ul>
-            </section>
+          {data && (
+            <VanMovesLog
+              base={`/api/sales/van-loads?rep=${encodeURIComponent(repId)}&moves=1`}
+              fetcher={jsonFetcher}
+              now={data.vanNow}
+              onNow={setLogNow}
+              renderLoad={(l, extra) => (
+                <LoadCard l={l} names={names}>
+                  {extra}
+                </LoadCard>
+              )}
+              fallback={
+                <ul className="flex flex-col gap-2">
+                  {history.map((l) => (
+                    <LoadCard key={l.id} l={l} names={names} />
+                  ))}
+                </ul>
+              }
+            />
           )}
         </div>
         {/* 📱 الشريط الثابت تحت: الإجمالي + التأكيد - the fixed bottom bar: the total + confirm */}

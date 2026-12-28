@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { RepError } from "@/lib/rep-sales";
-import { approveLoad, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad } from "@/lib/van-loads";
+import { approveLoad, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad, vanRepOf } from "@/lib/van-loads";
+import { vanMoves } from "@/lib/van-moves";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +12,7 @@ export const maxDuration = 30;
 
 // 🚚 تحميل العربيات للداشبورد (الدخول بالباسورد، أو لينك المبيعات وكتاباته بتتسجل share:sales)
 // GET → ملخص الطلبات المستنية (الشارات والصوت) | ?rep=<id>&source=<مخزن> → لوحة المندوب | ?history=<id> → سجل الطلب
+// ?rep=<id>&moves=1&from=&to= → سجل كل حركات مخزن العربية (قراية بس) - every movement of the van warehouse (read-only)
 // Van loading for the dashboard (the password login, or the sales share link, whose writes are logged as share:sales)
 // GET → pending summary (badges + chime) | ?rep=<id>&source=<wh> → the rep's sheet | ?history=<id> → a request's log
 function fail(e: unknown, what: string) {
@@ -25,6 +27,7 @@ export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   try {
     if (q.get("history")) return NextResponse.json({ log: await loadHistory(Number(q.get("history"))) }, { headers: NO_STORE });
+    if (q.get("rep") && q.get("moves")) return NextResponse.json(await vanMoves(vanRepOf(q.get("rep")!), q.get("from"), q.get("to")), { headers: NO_STORE });
     if (q.get("rep")) return NextResponse.json(await loadSheet(q.get("rep")!, q.get("source")), { headers: NO_STORE });
     return NextResponse.json(await pendingSummary(), { headers: NO_STORE });
   } catch (e) {

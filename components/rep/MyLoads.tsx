@@ -8,11 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import type { RepOptions, RepProduct } from "@/lib/rep-types";
 import type { VanLoad, VanLoadItem, VanNow } from "@/lib/van-loads";
+import type { VanMoves } from "@/lib/van-moves";
 import VanNowBox from "../VanNowBox";
+import VanMovesLog, { latestNow } from "../VanMovesLog";
 import { codeOfKey, itemKey } from "@/lib/rep-item-key";
 import { repFetch, RepFetchError } from "./api";
 
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const fetchMoves = (url: string) => repFetch<VanMoves>(url);
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const cairoTime = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
@@ -76,6 +79,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
   const [loads, setLoads] = useState<VanLoad[] | null>(null);
   // 🚚 حمولة العربية دلوقتي (من ERPNext، قراية بس) - the current van load (ERPNext, read-only)
   const [van, setVan] = useState<VanNow | null>(null);
+  const [logNow, setLogNow] = useState<VanNow | null>(null); // من السجل - from the history
   const [listError, setListError] = useState<string | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [note, setNote] = useState("");
@@ -186,7 +190,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
 
   return (
     <div className="flex flex-col gap-4 pb-28">
-      {van && <VanNowBox van={van} after={afterMap} afterLabel="بعد التحميل" />}
+      {van && <VanNowBox van={latestNow(van, logNow)} after={afterMap} afterLabel="بعد التحميل" />}
 
       <div className="rounded-2xl border border-cardBorder bg-card/80 p-4">
         <h2 className="text-[22px] font-extrabold text-white">{editing ? `✏️ بتعدّل طلب #${editing.id}` : "🚚 حمّلت إيه؟"}</h2>
@@ -252,6 +256,9 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
           );
         })}
       </div>
+
+      {/* 🧾 كل حركات العربية (قراية بس) - every movement of the van (read-only) */}
+      <VanMovesLog base="/api/rep/loads?moves=1" fetcher={fetchMoves} now={van} onNow={setLogNow} links={false} />
 
       {/* شريط الإرسال تحت (فوق التابات) - the send bar at the bottom (above the tabs) */}
       <div className="fixed inset-x-0 bottom-[calc(68px+env(safe-area-inset-bottom))] z-30 border-t border-white/10 bg-background/90 px-4 py-3 backdrop-blur-md md:bottom-0">

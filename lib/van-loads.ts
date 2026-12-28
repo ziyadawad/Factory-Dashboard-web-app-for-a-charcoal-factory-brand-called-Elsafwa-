@@ -178,7 +178,7 @@ export function cleanItems(raw: unknown): VanLoadItem[] {
   return items;
 }
 const cleanText = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
-const repOrThrow = (repId: string): RepConfig => {
+export const vanRepOf = (repId: string): RepConfig => {
   const rep = repById(repId);
   if (!rep) throw new RepError("المندوب ده مش في الكونفج", 404);
   // 🏭 المصنع ملوش عربية: مفيش تحميل ولا تفريغ - the factory has no van: no load / unload
@@ -217,20 +217,24 @@ export async function vanLoadNow(rep: RepConfig): Promise<VanNow> {
     fields: ["item_code", "actual_qty"],
     limit_page_length: 0,
   });
+  const sum = new Map<string, number>();
+  for (const r of message ?? []) sum.set(r.item_code, (sum.get(r.item_code) ?? 0) + (Number(r.actual_qty) || 0));
+  return vanNowOf(rep.warehouse, sum);
+}
+// نفس الحساب للصندوق فوق وللسجل - the same maths for the box on top and the history
+export function vanNowOf(warehouse: string, sum: Map<string, number>): VanNow {
   const cat = catalog();
   const order = new Map(cat.map((c, i) => [c.code, i]));
   const names = new Map(cat.map((c) => [c.code, c.name]));
-  const sum = new Map<string, number>();
-  for (const r of message ?? []) sum.set(r.item_code, (sum.get(r.item_code) ?? 0) + (Number(r.actual_qty) || 0));
   const items = Array.from(sum, ([code, qty]) => ({ code, name: names.get(code) ?? code, qty: Math.round(qty * 1000) / 1000 }))
     .filter((i) => i.qty > 0)
     .sort((a, b) => (order.get(a.code) ?? 999) - (order.get(b.code) ?? 999) || a.name.localeCompare(b.name, "ar"));
-  return { warehouse: rep.warehouse, items, total: Math.round(items.reduce((t, i) => t + i.qty, 0) * 1000) / 1000, at: new Date().toISOString() };
+  return { warehouse, items, total: Math.round(items.reduce((t, i) => t + i.qty, 0) * 1000) / 1000, at: new Date().toISOString() };
 }
 
 // ===== لوحة المندوب في الداشبورد: الأصناف + الأرصدة + الطلبات - the dashboard sheet: items + balances + requests =====
 export async function loadSheet(repId: string, sourceRaw: unknown) {
-  const rep = repOrThrow(repId);
+  const rep = vanRepOf(repId);
   const source = typeof sourceRaw === "string" && cfg.sources.includes(sourceRaw) ? sourceRaw : cfg.defaultSource;
   const { items, sections } = loadCatalog();
   const codes = items.map((i) => i.code);
@@ -256,6 +260,22 @@ export async function listLoads(opts: { repId?: string | null; days?: number }):
      ORDER BY CASE WHEN status IN ('pending', 'approving') THEN 0 ELSE 1 END, created_at DESC
      LIMIT 200`,
     [opts.repId ?? null, opts.days ?? cfg.historyDays]
+  )) as Record<string, unknown>[];
+  return rows.map(toLoad);
+}
+// كروت السجل: اللي ليها Stock Entry في الحركات دي، واللي ملهاش حركة (مرفوض / ملغي / ما اتسجلش) في نفس الفترة. المستني فوق لوحده
+// History cards: those whose Stock Entry is among these movements, plus the ones with no movement (rejected / cancelled /
+// failed) in the same range. Pending rep requests are listed apart
+export async function historyLoads(repId: string, entries: string[], from: string, to: string): Promise<VanLoad[]> {
+  const sql = await db();
+  const rows = (await sql.query(
+    `SELECT * FROM van_load_requests
+     WHERE rep_id = $1 AND NOT (origin = 'rep' AND status IN ('pending', 'approving'))
+       AND (stock_entry = ANY($2::text[])
+         OR (COALESCE(decided_at, created_at) AT TIME ZONE 'Africa/Cairo')::date BETWEEN $3::date AND $4::date)
+     ORDER BY COALESCE(decided_at, created_at) DESC
+     LIMIT 500`,
+    [repId, entries, from, to]
   )) as Record<string, unknown>[];
   return rows.map(toLoad);
 }
@@ -356,7 +376,7 @@ export async function rejectLoad(idRaw: unknown, reasonRaw: unknown, actor = DAS
 // تحميل / تفريغ مباشر من الداشبورد: صف جديد (المفتاح بيمنع التكرار) وبعدين نفس طريق الاعتماد
 // A direct load / unload from the dashboard: a new row (the key prevents duplicates), then the same approval path
 export async function directLoad(body: { rep?: unknown; kind?: unknown; source?: unknown; items?: unknown; note?: unknown; key?: unknown }, actor = DASHBOARD_ACTOR): Promise<VanLoad> {
-  const rep = repOrThrow(String(body.rep ?? ""));
+  const rep = vanRepOf(String(body.rep ?? ""));
   const kind: VanLoadKind = body.kind === "unload" ? "unload" : "load";
   const items = cleanItems(body.items);
   const note = cleanText(body.note, 300);
@@ -395,7 +415,7 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
   if (!current) throw new RepError("الطلب ده مش موجود", 404);
   if (current.status === "approved") return current; // اتعمل قبل كده (ضغطتين / إعادة) - already done
   if (current.status === "rejected" || current.status === "cancelled") throw new RepError(current.status === "rejected" ? "الطلب ده اترفض" : "المندوب لغى الطلب ده", 409);
-  const rep = repOrThrow(current.repId);
+  const rep = vanRepOf(current.repId);
 
   // التعديل والمخزن قبل القفل (وهو مستني بس) - edits and the source before the lock (while pending only)
   const edited = itemsRaw === undefined || itemsRaw === null ? null : cleanItems(itemsRaw);

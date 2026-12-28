@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { repAuth, isFactory } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repCancelLoad, repCreateLoad, repEditLoad, repLoads, vanLoadNow } from "@/lib/van-loads";
+import { vanMoves } from "@/lib/van-moves";
 import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,9 @@ export async function GET(request: NextRequest) {
   if (!rep) return error;
   if (isFactory(rep)) return NO_TRUCK();
   try {
+    // ?moves=1&from=&to= → سجل حركة عربيته (قراية بس) - his van's movement history (read-only)
+    const q = request.nextUrl.searchParams;
+    if (q.get("moves")) return repJson(await vanMoves(rep, q.get("from"), q.get("to")));
     // الطلبات + حمولة العربية دلوقتي (من ERPNext، قراية بس) - the requests + the current van load (ERPNext, read-only)
     const [loads, van] = await Promise.all([repLoads(rep), vanLoadNow(rep).catch(() => null)]);
     return repJson({ loads, van });
