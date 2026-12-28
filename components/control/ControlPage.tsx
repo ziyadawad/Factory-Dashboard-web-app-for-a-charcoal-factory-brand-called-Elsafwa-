@@ -10,6 +10,7 @@ import type { SectionId } from "@/lib/perms";
 import { useViewer } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
 import AuditLogPage from "../audit/AuditLogPage";
+import ReadyReportsTab, { readyDeptsOf } from "../ready-reports/ReadyReportsTab";
 import { useMessages } from "./MessageBell";
 import MessagesTab from "./MessagesTab";
 import PricesTab from "./PricesTab";
@@ -18,19 +19,22 @@ import StockTab from "./StockTab";
 import UsersTab from "./UsersTab";
 import { errorText, getJson } from "./ui";
 
-const TABS: { id: SectionId; icon: string; title: string; short: string }[] = [
+type TabId = SectionId | "control.reports"; // 📑 التقارير: بصلاحية كل قسم مش بجزء مستخبي - reports: by each department's permission, not a hidden section
+const TABS: { id: TabId; icon: string; title: string; short: string }[] = [
   { id: "control.users", icon: "👥", title: "المستخدمين والصلاحيات", short: "المستخدمين" },
   { id: "control.messages", icon: "💬", title: "الرسائل والإشعارات", short: "الرسائل" },
   { id: "control.prices", icon: "💲", title: "الأسعار", short: "الأسعار" },
   { id: "control.log", icon: "🧾", title: "سجل العمليات", short: "السجل" },
   { id: "control.stock", icon: "📦", title: "المخزن والإنتاج", short: "المخزن" },
+  { id: "control.reports", icon: "📑", title: "التقارير الجاهزة", short: "التقارير" },
   { id: "control.settings", icon: "🛠️", title: "الإعدادات", short: "الإعدادات" },
 ];
 
-export default function ControlPage({ active }: { active: boolean }) {
+export default function ControlPage({ active, onOverlayChange }: { active: boolean; onOverlayChange: (open: boolean) => void }) {
   const viewer = useViewer();
-  const tabs = TABS.filter((t) => !viewer.hide.includes(t.id));
-  const [picked, setPicked] = useState<SectionId | null>(null);
+  const [picked, setPicked] = useState<TabId | null>(null);
+  const [reportsOn, setReportsOn] = useState(viewer.settings.readyReports); // ⚙️ من الإعدادات - from the settings
+  const tabs = TABS.filter((t) => (t.id === "control.reports" ? reportsOn && readyDeptsOf(viewer).length > 0 : !viewer.hide.includes(t.id)));
   const [to, setTo] = useState<string | null>(null);
   // ?ctl=settings | user:<id> (راجعين من المعاينة): التاب بيتفتح مرة واحدة - back from a preview: opens that tab once
   const [user, setUser] = useState<string | null>(null);
@@ -45,11 +49,14 @@ export default function ControlPage({ active }: { active: boolean }) {
   }, []);
   const tab = tabs.find((t) => t.id === picked)?.id ?? tabs[0]?.id ?? null;
   const { data, error, mutate } = usePolling<ControlPayload>("/api/control", getJson, 60_000, active && tab !== "control.log", { keepPreviousData: true, revalidateOnFocus: true });
+  useEffect(() => {
+    if (data) setReportsOn(data.settings.readyReports);
+  }, [data]);
   const unread = useMessages().unread.length;
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
-      <div className="flex shrink-0 items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-6 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
+      <div className="flex shrink-0 items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -82,6 +89,8 @@ export default function ControlPage({ active }: { active: boolean }) {
           <AuditLogPage active={active} />
         ) : tab === "control.stock" ? (
           <StockTab admin={viewer.admin} active={active} />
+        ) : tab === "control.reports" ? (
+          <ReadyReportsTab active={active} onOverlayChange={onOverlayChange} />
         ) : (
           <SettingsTab data={data!} onChanged={() => mutate()} />
         )}

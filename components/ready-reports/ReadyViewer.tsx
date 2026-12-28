@@ -27,7 +27,7 @@ export async function call<T>(url: string, body?: unknown): Promise<T> {
 const n = (v: number | string | null | undefined) => (typeof v === "number" ? v.toLocaleString("en-US") : v ?? "—");
 type Kind = "pdf" | "png" | "xlsx" | "print" | "wa-pdf" | "wa-png" | "all";
 
-export default function ReadyViewer({ day, onDay, report, onReport, onChanged, onClose }: { day: string; onDay: (d: string) => void; report: ReportId; onReport: (r: ReportId) => void; onChanged: () => void; onClose: () => void }) {
+export default function ReadyViewer({ day, onDay, report, downloadAll = false, onReport, onChanged, onClose }: { day: string; onDay: (d: string) => void; report: ReportId; downloadAll?: boolean; onReport: (r: ReportId) => void; onChanged: () => void; onClose: () => void }) {
   const [data, setData] = useState<ReadyPayload | null>(null);
   const [live, setLive] = useState<ReadyPayload | null>(null);
   const [liveState, setLiveState] = useState<"off" | "checking" | "done" | "failed">("off");
@@ -164,6 +164,13 @@ export default function ReadyViewer({ day, onDay, report, onReport, onChanged, o
       setBusy(null);
     }
   };
+  // ⬇️ «الكل في PDF واحد» من التاب: بينزل مرة واحدة أول ما الورق يجهز - "all in one PDF" from the tab: downloads once, when the papers are ready
+  const askedAll = useRef(downloadAll);
+  useEffect(() => {
+    if (!askedAll.current || !shown || !model) return;
+    askedAll.current = false;
+    void run("all");
+  });
   // 🔄 الأدمن: لقطة جديدة بتتحفظ | غيره (أو يوم قبل الأرشيف): بيعرض اللايف من غير حفظ - admin: a new saved snapshot | others (or a day before the archive): shows live, unsaved
   const regenerate = async () => {
     if (busy || !data) return;

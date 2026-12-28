@@ -1077,7 +1077,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         );
       case "audit":
         // 🛡️ سجل العمليات: للأدمن بس (الصفحة مش في القايمة لغيره، والسيرفر بيرفض) - the operations log: admin only
-        return admin ? <ControlPage active={pageId === "audit"} /> : null;
+        return admin ? <ControlPage active={pageId === "audit"} onOverlayChange={setWaChatOpen} /> : null;
       case "charity":
         return (
           <div className={`h-full ${flashClass("charity")}`}>

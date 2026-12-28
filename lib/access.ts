@@ -7,6 +7,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
 import { ACTIONS, actionsOf, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
+import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
 
 // ===== الشاشات - the screens =====
 export type ScreenId = "main" | "treasury" | "wallets" | "debtors" | "charity" | "suppliers" | "production" | "stock" | "sales" | "customers" | "month" | "whatsapp";
@@ -177,6 +178,8 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
     case "deposit":
       return !viewer.legacy && viewer.all;
     case "ready_reports":
+    case "ready_hr":
+    case "ready_production":
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
@@ -306,7 +309,8 @@ export const canConfirmWallets = (viewer: Viewer) => can(viewer, "wallet_confirm
 // 📑 تقارير جاهزة: الأسامي اللي في readyReports.users بس (مش كل الـ "ALL" ولا لينكات)، والتعديل / الإخفاء للأدمن بس (بيتفحص في الـ route)
 // Ready reports: only the names in readyReports.users (not every "ALL" user, no links); overrides / hiding: admin only (checked in the route)
 export const READY_REPORTS_API = "/api/ready-reports";
-export const canReadyReports = (viewer: Viewer) => can(viewer, "ready_reports");
+// كل قسم بصلاحيته، ولازم صفحة إدارة المصنع تبقى ظاهرة - each department by its permission, and the control page must be visible
+export const canReadyDept = (viewer: Viewer, id: ReadyDeptId) => seesControl(viewer) && READY_DEPTS.some((d) => d.id === id && can(viewer, d.action));
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -329,6 +333,8 @@ export const isMoneyAction = (path: string, method: string) => MONEY_ACTIONS.som
 // الـ API ده مسموح للمستخدم ده؟ body = قيمة action في الـ body (السيرفر بس) - is this API allowed for this viewer? body = the body's `action` (server only)
 export function apiAllowed(viewer: Viewer, pathname: string, method: string, query: URLSearchParams = new URLSearchParams(), body?: string): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
+  // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
+  if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   // ⚙️ اختيارات الأدمن الأول: جزء مستخبي أو عملية مقفولة = 403، وعملية متفتحاله = مسموحة - the admin's choices first
   if (viewer.control) {
     if (sectionsOf(path).some((s) => !sectionOn(viewer, s.id))) return false;
@@ -344,7 +350,6 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 💬 رسايله وصورته: أي مستخدم داخل - its own messages and photos: any signed-in user
   if (path === "/api/control/messages" || path === "/api/control/photo") return !viewer.legacy || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
-  if (path === READY_REPORTS_API) return canReadyReports(viewer);
   if (path === "/api/customers/new") return seesNewCustomers(viewer); // 🆕 العملاء الجدد (القرار للأدمن: في الـ route) - new customers (deciding: checked in the route)
   if (path === WALLET_CONFIRM_API && method.toUpperCase() === "POST") return canConfirmWallets(viewer);
   if (seesAll(viewer)) return true;
@@ -361,7 +366,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   return apis.some((api) => matches(api, path) && queryOk(api, path, query));
 }
 // كل اللي تحت المسار ده بتاع الشاشة (حتى لو مش مكتوب في apis) - everything under this path belongs to the screen (even if not in apis)
-const SCREEN_ROOTS: Partial<Record<ScreenId, string[]>> = { sales: ["/api/sales/"], customers: ["/api/customers"], whatsapp: ["/api/wa/", "/api/ready-reports"], main: ["/api/salaries", "/api/hr-reports"] };
+const SCREEN_ROOTS: Partial<Record<ScreenId, string[]>> = { sales: ["/api/sales/"], customers: ["/api/customers"], whatsapp: ["/api/wa/"], main: ["/api/salaries", "/api/hr-reports"] };
 
 // النطاق للواجهة (زي لينكات المشاركة): مجموع شاشات المستخدم - the UI scope (like share links): the union of its screens
 export interface ScopeView {

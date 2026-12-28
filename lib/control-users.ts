@@ -6,6 +6,7 @@ import type { ControlUser } from "./control-types";
 import { controlSnapshot, lastSeen } from "./control-store";
 import { opsDb, OPS_TABLE } from "./ops-log";
 import { ACTION_IDS, ACTIONS, SECTION_IDS, SECTIONS, type ActionId, type UserControl } from "./perms";
+import { isReadyAction } from "./ready-departments";
 import { appUsers, isFactory, repPins } from "./rep-auth";
 import { photoUrl } from "./viewer";
 
@@ -78,7 +79,8 @@ export function cleanControl(id: string, raw: unknown, photo: string | undefined
     const hide = Array.isArray(r.hide) ? SECTION_IDS.filter((s) => (r.hide as unknown[]).includes(s)) : [];
     if (hide.length) out.hide = hide;
     const actions: NonNullable<UserControl["actions"]> = {};
-    for (const a of ACTION_IDS) if (typeof r.actions?.[a] === "boolean" && r.actions[a] !== actionDefault(v, a)) actions[a] = r.actions[a] as boolean;
+    // 📑 التقارير جوه إدارة المصنع: لأصحاب الصفحة بس - reports live on the control page: its viewers only
+    for (const a of ACTION_IDS) if ((isManager(id) || !isReadyAction(a)) && typeof r.actions?.[a] === "boolean" && r.actions[a] !== actionDefault(v, a)) actions[a] = r.actions[a] as boolean;
     if (Object.keys(actions).length) out.actions = actions;
   }
   if (photo) out.photo = photo;

@@ -7,6 +7,7 @@
 import { useRef, useState } from "react";
 import { SCREENS, SCREEN_IDS, type ScreenId } from "@/lib/access";
 import type { ControlPayload, ControlUser } from "@/lib/control-types";
+import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type ActionId, type SectionId, type UserControl } from "@/lib/perms";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, Modal, postJson, Toggle, when } from "./ui";
 
@@ -23,22 +24,24 @@ const toControl = (d: Draft) => ({ off: d.off, screens: { ...d.screens, control:
 
 const ACCOUNTANT_PAGES: ScreenId[] = ["main", "treasury", "wallets", "debtors", "charity", "suppliers", "sales", "customers", "month"];
 const ACCOUNTANT_ACTIONS: ActionId[] = ["date_move", "deposit", "tasweya", "wallet_confirm", "invoice_edit", "collection_edit", "transfers", "debts", "ready_reports", "customer_export"];
+// 📑 صلاحيات التقارير لأصحاب صفحة الإدارة بس: عند غيرهم بتفضل زي ما هي - the reports' permissions are for the control page's viewers only: others keep theirs
+const pickActions = (u: ControlUser, d: Draft, on: (id: ActionId) => boolean) => Object.fromEntries(ACTIONS.map((a) => [a.id, !u.manager && isReadyAction(a.id) ? d.actions[a.id] : on(a.id)])) as Record<ActionId, boolean>;
 const PRESETS: { id: string; title: string; hint: string; make: (u: ControlUser, d: Draft) => Draft }[] = [
   { id: "default", title: "↩️ الافتراضي", hint: "زي ما كان قبل أي تعديل", make: (u, d) => ({ ...draftOf(u, {}), off: d.off }) },
   { id: "view", title: "👁️ مشاهدة فقط", hint: "نفس صفحاته، وكل العمليات ممنوعة", make: (_u, d) => ({ ...d, actions: Object.fromEntries(ACTIONS.map((a) => [a.id, a.read ? d.actions[a.id] : false])) as Record<ActionId, boolean> }) },
   {
     id: "accountant", title: "🧮 محاسب", hint: "صفحات الفلوس والمبيعات والعملاء وعملياتهم — من غير إلغاء فواتير ولا مسح عملاء",
-    make: (_u, d) => ({
+    make: (u, d) => ({
       ...d, hide: new Set(Array.from(d.hide).filter((s) => s.startsWith("control."))),
       screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, ACCOUNTANT_PAGES.includes(s)])) as Record<ScreenId, boolean>,
-      actions: Object.fromEntries(ACTIONS.map((a) => [a.id, ACCOUNTANT_ACTIONS.includes(a.id)])) as Record<ActionId, boolean>,
+      actions: pickActions(u, d, (id) => ACCOUNTANT_ACTIONS.includes(id)),
     }),
   },
   {
     id: "manager", title: "👔 مدير", hint: "كل الصفحات وكل العمليات",
-    make: (_u, d) => ({
+    make: (u, d) => ({
       ...d, hide: new Set(), screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, true])) as Record<ScreenId, boolean>,
-      actions: Object.fromEntries(ACTIONS.map((a) => [a.id, true])) as Record<ActionId, boolean>,
+      actions: pickActions(u, d, () => true),
     }),
   },
 ];
@@ -150,6 +153,7 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
   });
   const sections = (screen: ScreenId | "control") =>
     SECTIONS.filter((s) => s.screen === screen).map((s) => <Toggle key={s.id} on={!d.hide.has(s.id)} label={s.title} readOnly={readOnly} changed={d.hide.has(s.id)} onChange={(on) => setSection(s.id, on)} />);
+  const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
   return (
     <Modal title={`${u.kind === "rep" ? "📱" : "👤"} ${u.name}`} onClose={close} wide={perms}>
       <div className="flex flex-col gap-4">
@@ -206,7 +210,7 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
                 {u.manager && (
                   <div className="flex flex-col gap-1.5 rounded-2xl border border-cardBorder bg-background/30 p-2">
                     <Toggle on={d.control} label={<b className="text-[17px]">⚙️ إدارة المصنع (مشاهدة)</b>} readOnly={readOnly} changed={!d.control} onChange={(control) => setD((x) => ({ ...x, control }))} />
-                    {d.control && <div className="flex flex-col gap-1.5 ps-4">{sections("control")}</div>}
+                    {d.control && <div className="flex flex-col gap-1.5 ps-4">{sections("control")}{ACTIONS.filter((a) => isReadyAction(a.id)).map(actionToggle)}</div>}
                   </div>
                 )}
               </div>
@@ -215,9 +219,7 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
               <h3 className="text-[17px] font-extrabold text-white">🔐 العمليات</h3>
               <p className="text-[14px] text-gray-400">العملية بتشتغل جوه الصفحة بتاعتها: لازم الصفحة كمان تبقى ظاهرة.</p>
               <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-                {ACTIONS.map((a) => (
-                  <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />
-                ))}
+                {ACTIONS.filter((a) => !isReadyAction(a.id)).map(actionToggle)}
               </div>
             </div>
             {admin && (

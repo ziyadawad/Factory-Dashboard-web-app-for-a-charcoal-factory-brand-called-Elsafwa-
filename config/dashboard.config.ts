@@ -715,9 +715,9 @@ export const dashboardConfig = {
   // files to /api/wa/upload with x-it-secret (schema in docs/whatsapp-agent.md). Messages in Neon Postgres
   // (DATABASE_URL), files in Vercel Blob (private)
   // ============================================================
-  // ===== 📑 تقارير جاهزة (في صفحة الواتساب): 5 تقارير يومية بشكل شيتات الإكسيل =====
-  // users = اللي بيشوفوها وينزلوها بس (والـ API كمان). التعديل / الإخفاء للأدمن (users.admin) بس. كل يوم بيتحفظ منه أرقام بس في Neon
-  // Ready reports (on the WhatsApp page): 5 daily reports in the Excel sheets' look. users = the only ones who see and
+  // ===== 📑 التقارير الجاهزة (تاب في إدارة المصنع): 5 تقارير يومية بشكل شيتات الإكسيل =====
+  // users = اللي بيشوفوها وينزلوها (والـ API كمان)، وغيرهم بصلاحية لكل قسم من المستخدمين والصلاحيات. التعديل / الإخفاء للأدمن (users.admin) بس. كل يوم بيتحفظ منه أرقام بس في Neon
+  // Ready reports (a tab on the control page): 5 daily reports in the Excel sheets' look. users = the only ones who see and
   // download them (the API too). Overrides / hiding: users.admin only. Each day keeps numbers only in Neon
   readyReports: {
     users: ["ziyad", "hamada", "ashraf"] as string[],

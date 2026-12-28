@@ -1,11 +1,12 @@
 import { controlSettings } from "@/lib/control-store";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { canReadyReports } from "@/lib/access";
+import { canReadyDept } from "@/lib/access";
 import { cairoToday, isDay } from "@/lib/cairo-day";
 import { withErpTimeout } from "@/lib/erp";
 import { logOperation } from "@/lib/ops-log";
 import { archived, generate, hiddenParts, listDays, overridesOf, removeOverride, savedSnapshot, saveSnapshot, setHidden, setOverride } from "@/lib/ready-reports-store";
+import { READY_DEPTS, type ReadyDeptId } from "@/lib/ready-departments";
 import { cellLabel, EDITABLE, REPORTS, snapshotValue, reportModel, type Cell, type ReadyPayload, type ReadySnapshot } from "@/lib/ready-reports-types";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
@@ -16,14 +17,15 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status, headers: NO_STORE });
-// 🔒 ziyad / hamada / ashraf بس (readyReports.users)، من الدخول الرئيسي - only those three, signed in to the main dashboard
-async function gate(request: NextRequest): Promise<{ error: NextResponse } | { admin: boolean }> {
+// 🔒 صلاحية القسم (الافتراضي readyReports.users + اختيارات الأدمن)، من الدخول الرئيسي - the department's permission (readyReports.users by
+// default + the admin's choices), signed in to the main dashboard
+async function gate(request: NextRequest, dept: ReadyDeptId = "sales"): Promise<{ error: NextResponse } | { admin: boolean }> {
   if (shareScopeOf(request)) return { error: bad("🔒 مش مسموح", 403) };
   const auth = dashboardAuthError(request);
   if (auth) return { error: auth };
   if (!(await controlSettings()).readyReports) return { error: bad("📑 التقارير الجاهزة مقفولة من الإعدادات", 403) };
   const viewer = viewerOf(request);
-  return viewer && canReadyReports(viewer) ? { admin: viewer.admin } : { error: bad("🔒 مش مسموح", 403) };
+  return viewer && canReadyDept(viewer, dept) ? { admin: viewer.admin } : { error: bad("🔒 مش مسموح", 403) };
 }
 const failed = (e: unknown) => {
   console.error("[ready-reports] failed:", e instanceof Error ? e.message : e);
@@ -45,12 +47,16 @@ function currentValue(s: ReadySnapshot, id: string): number | string | null {
   return cell ? cell.text ?? cell.v : null;
 }
 
+// ?dept= القسم (من غيره = المبيعات) - the department (sales by default)
 // GET = الأرشيف | ?day= اللقطة (لو مش محفوظة بتتحسب) | &live=1 حساب جديد من ERPNext من غير حفظ (للمقارنة)
 // GET = the archive | ?day= the snapshot (computed when missing) | &live=1 a fresh computation, not saved (to compare)
 export async function GET(request: NextRequest) {
-  const g = await gate(request);
-  if ("error" in g) return g.error;
   const p = request.nextUrl.searchParams;
+  const dept = READY_DEPTS.find((d) => d.id === (p.get("dept") ?? "sales"))?.id;
+  if (!dept) return bad("القسم غلط");
+  const g = await gate(request, dept);
+  if ("error" in g) return g.error;
+  if (dept !== "sales") return bad("📑 تقارير القسم ده لسه هتتضاف", 404);
   const day = p.get("day");
   try {
     if (!day) return NextResponse.json({ ...(await listDays()), canEdit: g.admin }, { headers: NO_STORE });

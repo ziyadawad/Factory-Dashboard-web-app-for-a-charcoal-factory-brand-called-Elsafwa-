@@ -3,6 +3,7 @@
 // The permissions catalog edited on the "إدارة المصنع" page: the sections inside each page + the actions. No Node imports
 // (middleware, server and browser). Only the difference from config is stored: no difference = exactly as before
 import type { ScreenId } from "./access";
+import { READY_DEPTS, type ReadyAction } from "./ready-departments";
 
 // جزء جوه صفحة: إخفاؤه = الـ APIs دي بترد 403، أو الأرقام بتتشال من الرد (strip) - a section inside a page: hiding it
 // makes these APIs answer 403, or takes the numbers out of the response (strip)
@@ -48,7 +49,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "orders" | "ready_reports" | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
+  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -71,7 +72,8 @@ export const ACTIONS: ActionDef[] = [
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
-  { id: "ready_reports", title: "📑 التقارير الجاهزة", apis: ["/api/ready-reports"], read: true, money: false },
+  // صلاحية لكل قسم، وجوه إدارة المصنع بس (canReadyDept) - one per department, inside the control page only (canReadyDept)
+  ...READY_DEPTS.map((d): ActionDef => ({ id: d.action, title: `📑 التقارير الجاهزة: ${d.icon} ${d.title}`, apis: ["/api/ready-reports"], read: true, money: false })),
   { id: "customer_edit", title: "👥 تعديل بيانات العملاء", apis: ["/api/customers/basket", "/api/customers/notes", "/api/customers/link-sheet", "/api/customers/review-migrate"], notBody: ["erpDelete", "merge", "linked"], money: false },
   { id: "customer_delete", title: "🗑️ مسح / دمج عميل", apis: ["/api/customers/basket"], body: ["erpDelete", "merge"], money: true },
   { id: "customer_export", title: "📤 تصدير العملاء Excel", apis: ["/api/customers/export"], money: false },
@@ -123,7 +125,7 @@ export type SettingDef =
   | { key: keyof ControlSettings; group: string; title: string; hint: string; kind: "number"; min: number; max: number; unit: string };
 // إعداد جديد = سطر هنا + قيمته الافتراضية تحت - a new setting = one row here + its default below
 export const SETTINGS: SettingDef[] = [
-  { key: "readyReports", group: "📑 التقارير الجاهزة", title: "تشغيل التقارير الجاهزة", hint: "مقفولة = بتختفي من صفحة الواتساب عند الكل", kind: "toggle" },
+  { key: "readyReports", group: "📑 التقارير الجاهزة", title: "تشغيل التقارير الجاهزة", hint: "مقفولة = التاب بيختفي من إدارة المصنع عند الكل", kind: "toggle" },
   { key: "readyReportsAuto", group: "📑 التقارير الجاهزة", title: "التحضير الأوتوماتيك كل ليلة", hint: "مقفول = بتتعمل بالضغط بس", kind: "toggle" },
   { key: "newCustomerBell", group: "🔔 الإشعارات", title: "جرس العملاء الجدد في الهيدر", hint: "الصفحة نفسها بتفضل شغالة من العملاء", kind: "toggle" },
   { key: "popup", group: "🔔 الإشعارات", title: "الرسالة الجديدة تفتح شباك", hint: "مقفول = الجرس بالرقم الأحمر بس", kind: "toggle" },
