@@ -11,12 +11,11 @@ import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
 import { LogOut, Maximize2, Minimize2, SlidersHorizontal, UserRound } from "lucide-react";
 import RefreshButton from "./RefreshButton";
-import NewCustomerBell from "./NewCustomerBell";
 import MessageBell from "./control/MessageBell";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import { DATE_LOCALE } from "@/lib/format";
 
-export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive, onNewCustomers, onCustomerChanges }: { onNewCustomers?: () => void; onCustomerChanges?: () => void; title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
+export default function MobileHeader({ title, isConnected, actions, onAudit, auditActive, bell }: { bell?: React.ReactNode; title: string; isConnected: boolean; actions?: ReactNode; onAudit?: () => void; auditActive?: boolean }) {
   const [date, setDate] = useState("");
   const [canFull, setCanFull] = useState(false);
   const [isFull, setIsFull] = useState(false);
@@ -44,14 +43,14 @@ export default function MobileHeader({ title, isConnected, actions, onAudit, aud
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="الصفوة" className="h-10 w-auto shrink-0" draggable={false} />
         <div className="min-w-0 flex-1 leading-tight">
-          <h1 className="truncate text-[19px] font-extrabold text-white">{title}</h1>
+          <h1 className={`font-extrabold text-white ${bell ? "line-clamp-2 text-[17px] leading-tight" : "truncate text-[19px]"}`}>{title}</h1>
           <p className="truncate text-[12px] text-gray-400">
             {!isConnected && <span className="font-bold text-statusRed">● غير متصل · </span>}
             {date}
           </p>
         </div>
         <RefreshButton className="m-icon-btn" />
-        <NewCustomerBell onOpen={onNewCustomers} onOpenChanges={onCustomerChanges} className="grid h-11 w-11 place-items-center" />
+        {bell}
         <MessageBell className="grid h-11 w-11 place-items-center" />
         {canFull && (
           <button type="button" onClick={toggleFull} className="m-icon-btn grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background max-[479px]:hidden" aria-label={isFull ? "خروج من ملء الشاشة" : "ملء الشاشة"}>

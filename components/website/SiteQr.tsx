@@ -1,12 +1,9 @@
 "use client";
 
-// 🔳 QR الفاتورة: نفس الـ QR اللي بيتطبع على الفواتير (← صفحة /prices) كبير، مع اللوجو و"امسح وشوف منتجاتنا وأسعارنا"،
-// وتحميل صورة PNG (1200px، خلفية بيضا) أو PDF بوستر A4 للطباعة (لوجو + QR + الكلام + أرقام التواصل)
-// The receipt QR: the same QR printed on receipts (→ /prices) shown big with the logo and text, plus a PNG download
-// (1200 px, white background) and a printable A4 PDF poster (logo, QR, text and the contact numbers)
+// 🔳 QR الويب سايت (نفس اللي بيتطبع على الفواتير ← صفحة /prices): اللينك، وتحميل صورة PNG أو بوستر PDF، وطباعة البوستر A4
+// The website QR (the one printed on receipts → /prices): the link, a PNG or PDF-poster download, and printing the A4 poster
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { X } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 const URL_ = dashboardConfig.publicPrices.url;
@@ -98,11 +95,29 @@ function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
 }
 
-export default function ReceiptQrModal({ onClose }: { onClose: () => void }) {
-  const qrRef = useRef<HTMLCanvasElement>(null);
-  const [busy, setBusy] = useState<"png" | "pdf" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+// 🖨️ البوستر A4 من شباك طباعة المتصفح (iframe مستخبي) - the A4 poster through the browser's print dialog (a hidden iframe)
+async function printPoster(): Promise<void> {
+  const src = (await renderPoster("pdf")).toDataURL("image/jpeg", 0.92);
+  document.getElementById("site-qr-print")?.remove();
+  const frame = document.createElement("iframe");
+  frame.id = "site-qr-print";
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;left:-9999px";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument!;
+  doc.write(`<!doctype html><title>QR الصفوة</title><style>@page{size:A4;margin:0}html,body{margin:0}img{display:block;width:210mm;height:296mm}</style><img alt="">`);
+  doc.close();
+  const img = doc.querySelector("img")!;
+  img.src = src;
+  await img.decode();
+  frame.contentWindow!.focus();
+  frame.contentWindow!.print();
+}
 
+export default function SiteQr() {
+  const qrRef = useRef<HTMLCanvasElement>(null);
+  const [busy, setBusy] = useState<"png" | "pdf" | "print" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     const c = qrRef.current;
     if (!c) return;
@@ -112,16 +127,11 @@ export default function ReceiptQrModal({ onClose }: { onClose: () => void }) {
     ctx.fillRect(0, 0, 600, 600);
     drawQr(ctx, 30, 30, 540);
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const save = async (kind: "png" | "pdf") => {
+  const run = async (kind: "png" | "pdf" | "print") => {
     setBusy(kind);
     setError(null);
     try {
+      if (kind === "print") return await printPoster();
       const canvas = await renderPoster(kind);
       if (kind === "png") {
         const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
@@ -140,37 +150,35 @@ export default function ReceiptQrModal({ onClose }: { onClose: () => void }) {
       setBusy(null);
     }
   };
-
+  const copy = () =>
+    navigator.clipboard
+      ?.writeText(URL_)
+      .then(() => (setCopied(true), window.setTimeout(() => setCopied(false), 2000)))
+      .catch(() => setError("النسخ مش متاح في المتصفح ده"));
+  const btn = "flex min-h-[44px] items-center justify-center rounded-xl border px-2 text-[15px] font-extrabold disabled:opacity-50";
   return (
-    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="QR الفاتورة">
-      <div className="relative bg-card border border-cardBorder rounded-2xl shadow-2xl p-6 flex flex-col items-center gap-4 max-w-full max-h-full overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="إغلاق"
-          className="absolute top-3 end-3 p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white hover:border-gray-500"
-        >
-          <X className="w-5 h-5" />
-        </button>
-        <div className="flex items-center gap-3">
-          <img src={LOGO_SRC} alt="الصفوة" className="w-14 h-14 rounded-full" />
-          <h2 className="text-[26px] font-extrabold text-white">{COMPANY}</h2>
-        </div>
-        <canvas ref={qrRef} className="bg-white rounded-xl w-[min(calc(52*var(--vh,1vh)),420px)] h-[min(calc(52*var(--vh,1vh)),420px)]" aria-label={`QR: ${URL_}`} />
-        <p className="text-[24px] font-extrabold text-brandOrange">{TEXT}</p>
-        <a href={URL_} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-[16px] text-gray-400 hover:underline">
-          {URL_.replace(/^https?:\/\//, "")}
-        </a>
-        <div className="grid grid-cols-2 gap-3 w-full max-w-[460px]">
-          <button type="button" disabled={busy !== null} onClick={() => save("png")} className="h-14 rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white text-[18px] font-extrabold disabled:opacity-50 hover:brightness-110">
-            {busy === "png" ? "بيتعمل…" : "⬇️ تحميل صورة"}
-          </button>
-          <button type="button" disabled={busy !== null} onClick={() => save("pdf")} className="h-14 rounded-2xl border border-brandOrange/70 bg-brandOrange/10 text-brandOrange text-[18px] font-extrabold disabled:opacity-50 hover:bg-brandOrange/20">
-            {busy === "pdf" ? "بيتعمل…" : "⬇️ تحميل PDF"}
-          </button>
-        </div>
-        {error && <p className="text-statusRed font-bold">{error}</p>}
+    <section data-site-qr className="flex shrink-0 flex-col items-center gap-2.5 rounded-2xl border border-cardBorder bg-card p-4">
+      <h2 className="flex items-center gap-2 text-[19px] font-extrabold text-white">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={LOGO_SRC} alt="" className="h-9 w-9 rounded-full" /> لينك الويب سايت
+      </h2>
+      <canvas ref={qrRef} className="h-[min(calc(30*var(--vh,1vh)),290px)] w-[min(calc(30*var(--vh,1vh)),290px)] rounded-xl bg-white" aria-label={`QR: ${URL_}`} />
+      <p className="text-[16px] font-extrabold text-brandOrange">{TEXT}</p>
+      <a href={URL_} target="_blank" rel="noreferrer" dir="ltr" className="max-w-full truncate font-numbers text-[15px] text-sky-300 hover:underline">
+        {URL_.replace(/^https?:\/\//, "")}
+      </a>
+      <div className="grid w-full grid-cols-2 gap-2">
+        <a href={URL_} target="_blank" rel="noreferrer" className={`${btn} border-transparent bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>🌐 افتح الموقع</a>
+        <button type="button" onClick={copy} className={`${btn} border-cardBorder bg-background text-gray-200 hover:bg-cardBorder`}>{copied ? "✓ اتنسخ" : "📋 انسخ اللينك"}</button>
       </div>
-    </div>
+      <div className="grid w-full grid-cols-3 gap-2">
+        {([["png", "⬇️ صورة"], ["pdf", "⬇️ PDF"], ["print", "🖨️ طباعة"]] as const).map(([kind, label]) => (
+          <button key={kind} type="button" disabled={busy !== null} onClick={() => run(kind)} className={`${btn} border-brandOrange/60 bg-brandOrange/10 text-brandOrange hover:bg-brandOrange/20`}>
+            {busy === kind ? "بيتجهز…" : label}
+          </button>
+        ))}
+      </div>
+      {error && <p role="alert" className="font-bold text-statusRed">{error}</p>}
+    </section>
   );
 }

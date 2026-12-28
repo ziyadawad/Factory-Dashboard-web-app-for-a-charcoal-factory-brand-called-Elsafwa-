@@ -1036,6 +1036,19 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
     --rep-tabbar: 0px;
   }
 }
+/* 💻 المصنع على لابتوب: الزراير بترد على الماوس - the factory on a laptop: buttons answer the mouse */
+@media (hover: hover) {
+  .rep-wide button:not(:disabled) {
+    cursor: pointer;
+    transition: filter 0.15s ease;
+  }
+  .rep-wide button:not(:disabled):hover {
+    filter: brightness(1.18);
+  }
+}
+.rep-wide ::-webkit-scrollbar {
+  width: 10px;
+}
 .rep-glow-top {
   background: radial-gradient(closest-side, rgba(255, 122, 0, 0.32), rgba(255, 122, 0, 0.1) 55%, transparent);
   animation: rep-breathe 7s ease-in-out infinite;
@@ -1564,24 +1577,38 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 6 + 6 كروت (لما كارت «إدارة المصنع» ظاهر): الصف الأول أضيق، فالخط ليه حد على عرض الكارت عشان مفيش اسم ولا رقم يتقص
-   6 + 6 tiles (when the control tile shows): the top row is narrower, so the type is capped by the tile's width - no title or number is cut */
-.lt-six .lt-title {
-  font-size: min(clamp(16px, calc(3 * var(--vh, 1vh)), 34px), calc(calc(1.7 * var(--vw, 1vw)) - 3.4px));
+/* 3 صفوف (15 كارت = 5 × 3): الخط ليه حد على ارتفاع الصف وعرض الكارت عشان مفيش اسم ولا رقم يتقص
+   3 rows (15 tiles = 5 × 3): the type is capped by the row height and the tile width - no title or number is cut */
+.lt-three .lt-title {
+  font-size: min(clamp(15px, calc(2.5 * var(--vh, 1vh)), 30px), calc(1.75 * var(--vw, 1vw)));
 }
-.lt-six .lt-value {
-  font-size: min(clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px), calc(calc(3 * var(--vw, 1vw)) - 5.8px));
+.lt-three .lt-value {
+  font-size: min(clamp(20px, calc(3.5 * var(--vh, 1vh)), 44px), calc(3 * var(--vw, 1vw)));
 }
-/* 7 + 6 كروت (الواتساب + إدارة المصنع): نفس الفكرة على عرض أضيق، وكل الكروت بعرض السُبع
-   7 + 6 tiles (WhatsApp + the control tile): the same idea on a narrower width; every tile is a seventh wide */
-.lt-seven .lt-tile {
-  padding-inline: 8px;
+.lt-three .lt-sub {
+  font-size: clamp(11px, calc(1.45 * var(--vh, 1vh)), 16px);
 }
-.lt-seven .lt-title {
-  font-size: min(clamp(16px, calc(3 * var(--vh, 1vh)), 34px), calc(calc(1.5 * var(--vw, 1vw)) - 3.2px));
+.lt-three .lt-art {
+  flex-basis: 44%;
 }
-.lt-seven .lt-value {
-  font-size: min(clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px), calc(calc(2.6 * var(--vw, 1vw)) - 5px));
+/* 🔴 رقم على ركن الكارت (طلبات جديدة / عملاء مستنيين) - the count on the tile's corner (new orders / waiting customers) */
+.lt-badge {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 12px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  min-width: clamp(28px, calc(3.6 * var(--vh, 1vh)), 40px);
+  height: clamp(28px, calc(3.6 * var(--vh, 1vh)), 40px);
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-weight: 800;
+  font-size: clamp(16px, calc(2.1 * var(--vh, 1vh)), 23px);
+  line-height: 1;
+  box-shadow: 0 0 0 3px rgba(11, 15, 26, 0.85), 0 0 18px rgba(239, 68, 68, 0.7);
 }
 /* وحدة طويلة على سطرين جنب الرقم (الواتساب)، والرقم ما بيتقصش - a long unit on two lines beside the number (WhatsApp); the number is never cut */
 .lt-unit-2 {
@@ -2795,6 +2822,20 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .m-page .lt-row {
   display: contents;
+}
+/* آخر كارت بيكمّل الصف: من غير فراغ - the last tile fills its row: no gap */
+@media (max-width: 639.98px) {
+  .m-page .lt-grid[data-n2="1"] .lt-row:last-child .lt-tile:last-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 640px) {
+  .m-page .lt-grid[data-n3="1"] .lt-row:last-child .lt-tile:last-child {
+    grid-column: 1 / -1;
+  }
+  .m-page .lt-grid[data-n3="2"] .lt-row:last-child .lt-tile:last-child {
+    grid-column: span 2;
+  }
 }
 .m-page .lt-tile {
   width: auto;

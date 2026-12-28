@@ -6,8 +6,9 @@
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
-import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowRight, HandCoins, LayoutGrid, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import RepShell from "./RepShell";
+import { useWide } from "./useWide";
 import { RepCustomer, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
@@ -78,7 +79,9 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   };
 }
 
-export default function RepApp() {
+// factoryUser = 🏭 داخل بالمصنع (من السيرفر)، fromDashboard = اتفتح من كارت «البيع» من غير رقم - signed in as the factory (from the server); opened from the dashboard's sell tile with no PIN
+export default function RepApp({ factoryUser = false, fromDashboard = false }: { factoryUser?: boolean; fromDashboard?: boolean }) {
+  const wide = useWide(factoryUser);
   const [tab, setTab] = useState<Tab>("new");
   // 💬 رسايل الإدارة + صورته المرفوعة - the management's messages + his uploaded photo
   const messages = useRepMessages(true);
@@ -594,7 +597,8 @@ export default function RepApp() {
       forgetProfiles();
     } catch {}
     await fetch("/api/rep/login", { method: "DELETE" }).catch(() => {});
-    window.location.reload();
+    if (fromDashboard) window.location.assign("/?page=home");
+    else window.location.reload();
   };
 
   // يمين ← شمال (RTL). ⚙️ الإعدادات و💸 التحويلات بقوا زراير فوق - right → left (RTL); settings and transfers are top buttons
@@ -606,7 +610,7 @@ export default function RepApp() {
     ["collect", "💵", "تحصيل"],
   ];
   // 🏭 المصنع ملوش عربية ولا خزنة مندوب: من غير "تحميل" - the factory has no van and no rep box: no loads
-  const factory = !!options?.rep.factory;
+  const factory = options ? !!options.rep.factory : factoryUser; // من السيرفر لحد ما البيانات توصل - from the server until the data arrives
   const shownTabs: typeof tabs = factory
     ? [
         ["home", "🏠", "الرئيسية"],
@@ -619,7 +623,7 @@ export default function RepApp() {
   const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
-  const iconBtn = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform min-[440px]:h-10 min-[440px]:w-10";
+  const iconBtn = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform min-[440px]:h-10 min-[440px]:w-10" + (wide ? " min-[1280px]:h-12 min-[1280px]:w-12" : "");
 
   // 💬 لينك في رسالة: فاتورته / عميله (بصلاحياته هو) - a link in a message: his invoice / customer (with his own access)
   const openMessageLink = (l: MessageLink) => {
@@ -637,14 +641,38 @@ export default function RepApp() {
     setToast({ text: `${l.label}: الصفحة دي على الداشبورد بس`, tone: "err" });
   };
 
+  // 💻 المصنع على لابتوب: التابات جوه الهيدر - the factory on a laptop: the tabs sit in the header
+  const nav = (
+    <nav className={wide ? "min-w-0 flex-1" : "fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0"}>
+      <div className={wide ? "mx-auto grid h-[62px] max-w-[860px] grid-cols-5 gap-1.5" : "mx-auto grid h-[68px] max-w-[560px] px-1 grid-cols-5"}>
+        {shownTabs.map(([id, icon, label]) => (
+          <button
+            key={id}
+            type="button"
+            data-tab={id}
+            aria-current={tab === id ? "page" : undefined}
+            onClick={() => (setCustomerQuery(null), setTile(null), setTab(id))}
+            className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${wide ? "rounded-xl hover:bg-white/5" : ""} ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
+          >
+            <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
+            <span className={`font-extrabold leading-tight ${factory ? "whitespace-nowrap text-[12px] max-[380px]:text-[10.5px] min-[1024px]:text-[14px]" : "text-[12px]"}`}>{label}</span>
+            <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
+          </button>
+        ))}
+      </div>
+    </nav>
+  );
+  // الصفحة تحت الهيدر بتتزحلق لوحدها (والفاتورة: كل عمود لوحده) - the page under the header scrolls on its own (the invoice: each column)
+  const pane = (id: Tab) =>
+    !wide ? "" : id === "new" ? "flex min-h-0 flex-1 flex-col" : id === "home" ? "min-h-0 flex-1 overflow-y-auto pe-1" : `min-h-0 flex-1 overflow-y-auto pe-1 [&>*]:mx-auto [&>*]:w-full ${id === "collect" ? "[&>*]:max-w-[820px]" : "[&>*]:max-w-[1000px]"}`;
   return (
     <CardContext.Provider value={openCard}>
-    <RepShell>
-      <header className="flex items-center gap-1.5 pb-4 min-[440px]:gap-2">
+    <RepShell wide={wide}>
+      <header className={wide ? "flex shrink-0 items-center gap-2 pb-3" : "flex items-center gap-1.5 pb-4 min-[440px]:gap-2"}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
         {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
-        <button type="button" onClick={() => options && (setCustomerQuery(null), setTile(null), setTab("profile"))} className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-label="بروفايلي">
+        <button type="button" onClick={() => options && (setCustomerQuery(null), setTile(null), setTab("profile"))} className={`flex min-w-0 items-center gap-2 text-start ${wide ? "w-[190px] shrink-0 min-[1280px]:w-[260px]" : "flex-1"}`} aria-label="بروفايلي">
           {options &&
             (factory ? (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" data-factory-avatar aria-hidden>
@@ -672,10 +700,17 @@ export default function RepApp() {
             </span>
           </span>
         </button>
+        {wide && nav}
         {queue.length > 0 && (
           <button type="button" onClick={() => setTab("today")} className="shrink-0 whitespace-nowrap rounded-full bg-statusAmber/15 px-1.5 py-1 text-[12px] font-bold text-statusAmber min-[440px]:px-2.5 min-[440px]:text-[13px]">
             ⏳ {queue.length}
           </button>
+        )}
+        {/* 🧾 اتفتح من الداشبورد: رجوع بضغطة - opened from the dashboard: one tap back */}
+        {fromDashboard && (
+          <a href="/?page=home" className={iconBtn} aria-label="ارجع للداشبورد" title="ارجع للداشبورد">
+            <LayoutGrid size={20} />
+          </a>
         )}
         <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
         {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
@@ -723,24 +758,7 @@ export default function RepApp() {
         </div>
       )}
       {/* التابات: تحت ثابتة على الموبايل (للصباع)، وفوق على الشاشات الواسعة - bottom bar on phones, top on wide screens */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0">
-        <div className={`mx-auto grid h-[68px] max-w-[560px] px-1 grid-cols-5`}>
-          {shownTabs.map(([id, icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-tab={id}
-              aria-current={tab === id ? "page" : undefined}
-              onClick={() => (setCustomerQuery(null), setTile(null), setTab(id))}
-              className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
-            >
-              <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
-              <span className={`font-extrabold leading-tight ${factory ? "whitespace-nowrap text-[12px] max-[380px]:text-[10.5px]" : "text-[12px]"}`}>{label}</span>
-              <span className={`rep-tab-line absolute bottom-1 h-[3px] rounded-full bg-brandOrange transition-all duration-300 md:bottom-0 ${tab === id ? "w-10 opacity-100" : "w-0 opacity-0"}`} />
-            </button>
-          ))}
-        </div>
-      </nav>
+      {!wide && nav}
       {/* "آخر تحديث من X دقيقة": بس لو البيانات أقدم من 10 دقايق والموبايل فعلا من غير نت أو آخر 3 تحديثات فشلت
           "Last updated X min ago": only if the data is older than 10 min and the phone is really offline or the last 3
           refreshes failed */}
@@ -757,9 +775,9 @@ export default function RepApp() {
       })()}
 
       {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
-      <div key={tab} className="rep-tab-in">
+      <div key={tab} className={`rep-tab-in ${wide && tab === "collect" ? "hidden" : pane(tab)}`}>
       {tab === "home" && options && (
-        <FactoryHome refreshKey={listVersion} waiting={queue.length} onNew={startKind} onDetails={openDetails} onWaiting={() => setTab("today")} />
+        <FactoryHome wide={wide} refreshKey={listVersion} waiting={queue.length} onNew={startKind} onDetails={openDetails} onWaiting={() => setTab("today")} />
       )}
       {tab === "customers" && factoryOptions && (
         <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={factoryOptions} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} version={people} />
@@ -793,6 +811,8 @@ export default function RepApp() {
               </div>
             )}
             <InvoiceForm
+              wide={wide}
+              lift={wide && !editing}
               options={saved?.options ?? options}
               priceDate={saved?.priceDate ?? priceDateAt(clock)}
               draft={draft}
@@ -882,7 +902,7 @@ export default function RepApp() {
       {/* 💵 تحصيل (من غير بيع): برّه التاب المتغير عشان التحصيل اللي مفتوح ميضيعش لما يروح تاب تاني (مستخبي بس)
           A collection (no sale): outside the keyed tab so an open collection survives a tab switch (only hidden) */}
       {options ? (
-        <div className={tab === "collect" ? "rep-tab-in" : "hidden"}>
+        <div className={tab === "collect" ? `rep-tab-in ${pane("collect")}` : "hidden"}>
           <Collect
             options={options}
             onBusy={setCollectBusy}

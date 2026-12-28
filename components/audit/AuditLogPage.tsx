@@ -12,6 +12,9 @@
 import { useViewer } from "@/lib/share-context";
 import { DateMoveButton, type MoveTargetInput } from "@/components/DateMoveDialog";
 import { Fragment, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import CustomerChangesView from "../customers/CustomerChangesView";
+import { useCustomerChanges } from "../NewCustomerBell";
 import { ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { DateButton, shortDate } from "../DatePick";
 import { usePolling } from "@/lib/usePolling";
@@ -84,8 +87,11 @@ const DAY_TOTALS: (TlCategory | "failed")[] = ["invoices", "collections", "depos
 const LABEL_OF = Object.fromEntries([...TL_CATEGORIES, ["failed", "❌ فشل"]]) as Record<TlCategory | "failed", string>;
 const PAGE = 400; // سطور بتترسم في المرة - rows drawn at a time
 
-export default function AuditLogPage({ active }: { active: boolean }) {
+const ANY_CUSTOMER = { has: () => true };
+export default function AuditLogPage({ active, changes, onChanges }: { active: boolean; changes: boolean; onChanges: (on: boolean) => void }) {
   const viewer = useViewer();
+  const router = useRouter();
+  const news = useCustomerChanges();
   const [range, setRange] = useState<Range>("today");
   const [custom, setCustom] = useState(() => ({ from: addDays(cairoToday(), -7), to: cairoToday() }));
   const [f, setF] = useState<TlFilter>(NO_FILTER);
@@ -382,7 +388,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
           </button>
         </span>
         {/* الفلاتر - the filters */}
-        <div className="basis-full flex flex-wrap items-center gap-2 max-[639px]:grid max-[639px]:grid-cols-2 max-[639px]:[&>*]:!w-full max-[639px]:[&>*]:!max-w-none">
+        <div className={changes ? "hidden" : "basis-full flex flex-wrap items-center gap-2 max-[639px]:grid max-[639px]:grid-cols-2 max-[639px]:[&>*]:!w-full max-[639px]:[&>*]:!max-w-none"}>
           <select value={f.source} onChange={(e) => set({ source: e.target.value as TlSource | "" })} className={`${field} ${f.source ? "!border-brandOrange" : ""}`} aria-label="المصدر">
             <option value="">كل المصادر</option>
             {(Object.keys(SOURCE_BADGE) as TlSource[]).map((x) => (
@@ -420,7 +426,14 @@ export default function AuditLogPage({ active }: { active: boolean }) {
 
       {/* 📊 ملخص الفترة: الضغط بيفلتر (وتاني ضغطة بتشيل الفلتر) - the period's summary: a click filters (again = clear) */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto max-[639px]:[&>*]:shrink-0">
-        {CHIPS.map((c) => {
+        {/* 👥 تغييرات العملاء (للأدمن): كل تعديل / لوكيشن / شيل، والطلبات المستنية موافقة - customer changes (admins): edits, locations, removals and the requests waiting for approval */}
+        {news.allowed && (
+          <button type="button" data-changes-filter aria-pressed={changes} onClick={() => onChanges(!changes)} className={`flex items-center gap-2 ${chip(changes)}`}>
+            👥 تغييرات العملاء
+            {news.pending + news.unseen > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{news.pending + news.unseen}</span>}
+          </button>
+        )}
+        {!changes && CHIPS.map((c) => {
           const s = summary[c];
           const on = f.category === c;
           const red = c === "failed";
@@ -441,7 +454,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
           );
         })}
         {/* 🔴 المراجعة: السجل قدام ERPNext - the reconciliation: the log against ERPNext */}
-        {data && (
+        {!changes && data && (
           <button
             type="button"
             onClick={() => setOpenChecks((x) => !x)}
@@ -455,7 +468,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
           </button>
         )}
       </div>
-      {openChecks && data && data.checks.length > 0 && (
+      {!changes && openChecks && data && data.checks.length > 0 && (
         <div className="shrink-0 max-h-[calc(34*var(--vh,1vh))] overflow-auto rounded-2xl border border-statusRed/50 bg-card p-2 flex flex-col gap-1">
           {data.checks.map((c, i) => (
             <div key={i} className={`flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-xl px-3 py-1.5 text-[14px] ${c.level === "red" ? "bg-statusRed/10" : "bg-background/40"}`}>
@@ -474,7 +487,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
           ))}
         </div>
       )}
-      {data?.notes.map((x) => (
+      {!changes && data?.notes.map((x) => (
         <p key={x} className="shrink-0 rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-1.5 text-[14px] text-statusAmber">
           {x}
         </p>
@@ -485,8 +498,13 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         </button>
       )}
 
+      {changes && news.allowed && (
+        <div className="min-h-0 flex-1 max-[1023px]:flex-none">
+          <CustomerChangesView onOpen={(id) => router.push(`/customers?customer=${encodeURIComponent(id)}`)} known={ANY_CUSTOMER} onDecided={() => void mutate()} />
+        </div>
+      )}
       {/* الجدول - the table */}
-      <div className="flex-1 min-h-0 overflow-auto rounded-2xl border border-cardBorder bg-card max-[639px]:flex-none max-[639px]:overflow-visible">
+      <div className={changes ? "hidden" : "flex-1 min-h-0 overflow-auto rounded-2xl border border-cardBorder bg-card max-[639px]:flex-none max-[639px]:overflow-visible"}>
         {!data ? (
           <p className="p-6 text-center text-gray-400">{error ? `مش قادر أقرا السجل — ${error.message}` : "بيقرا السجل وشغل ERPNext…"}</p>
         ) : rows.length === 0 ? (

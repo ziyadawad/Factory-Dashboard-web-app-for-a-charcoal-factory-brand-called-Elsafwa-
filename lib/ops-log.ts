@@ -10,7 +10,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { clientIp } from "./login-limit";
 import { shareScopeOf } from "./share";
 import { realPath, viewerOf, viewAsRefused, writeRefused } from "./viewer";
-import { repFromCookie, REP_COOKIE } from "./rep-auth";
+import { repFromCookie, REP_COOKIE, repOpenedBy } from "./rep-auth";
 import { OPERATOR_COOKIE, operatorSessionValid } from "./operator-auth";
 import { erpDocUrl } from "./erp";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -204,6 +204,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
   const a = String(body?.action ?? "");
   const kind = String(body?.kind ?? "");
   switch (path) {
+    case "/api/factory-sell":
+      return "factory_open";
     case "/api/rep/login":
     case "/api/operator/login":
       return method === "DELETE" ? "logout" : "login";
@@ -421,7 +423,8 @@ async function record(request: NextRequest, path: string, method: string, body: 
     http,
     method,
     path,
-    summary: summaryOf(action, body, res),
+    // 🧾 المصنع مفتوح من الداشبورد: السطر بيقول من حساب مين - the factory opened from the dashboard: the row says from whose account
+    summary: [summaryOf(action, body, res), who.source === "rep" && repOpenedBy(request.cookies.get(REP_COOKIE)?.value)].filter(Boolean).join(" · من حساب "),
     amount,
     qty: qtyOf(body),
     invoice: invoice || null,

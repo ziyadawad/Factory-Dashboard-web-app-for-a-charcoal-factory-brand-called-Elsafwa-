@@ -14,6 +14,7 @@ import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import OrderCart, { CardPrice, OrderEntry, PriceLadder, QtyStepper } from "@/components/prices/OrderCart";
 import SackArt from "@/components/prices/SackArt";
+import VisitCounter from "@/components/prices/VisitCounter";
 import ProductPhoto from "@/components/prices/ProductPhoto";
 
 // ثابتة من الـ CDN: الأسعار بتتجاب بطلبات ERPNext "no-store" اللي كانت بتخلي الصفحة تتعمل مع كل فتحة، فـ force-static
@@ -239,6 +240,7 @@ export default async function PricesPage() {
         <p className="pr-note">الأسعار بتتحدث أول بأول · {COMPANY}</p>
       </footer>
       </OrderCart>
+      <VisitCounter />
     </main>
   );
 }

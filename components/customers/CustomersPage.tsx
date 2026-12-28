@@ -8,7 +8,8 @@
 // a customer opens his panel. The place is kept in the URL (?route=karim&view=areas) so a refresh stays there
 
 import { forgetReturn, peekReturn } from "@/lib/customer-link";
-import { useAccess, useShareHref, useAllowed } from "@/lib/share-context";
+import { useAccess, useShareHref, useAllowed, useViewer } from "@/lib/share-context";
+import { useRouter } from "next/navigation";
 import UserChip from "@/components/UserChip";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { preload } from "swr";
@@ -31,9 +32,8 @@ import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
 import CustomerPanel from "./CustomerPanel";
 import NewCustomersView from "./NewCustomersView";
-import CustomerChangesView from "./CustomerChangesView";
 import ToFactoryDialog, { type FactoryReason } from "./ToFactoryDialog";
-import { useCustomerChanges, usePendingNewCustomers } from "../NewCustomerBell";
+import { CHANGES_URL, usePendingNewCustomers } from "../NewCustomerBell";
 import GlobalSearch from "./GlobalSearch";
 import MonthPicker from "./MonthPicker";
 import RepAvatar from "../RepAvatar";
@@ -441,7 +441,7 @@ function QualityView({ rows, reps, onOpen }: { rows: CustomerRow[]; reps: Map<st
 // Navigation inside the page (the URL is updated so a refresh returns to the same place):
 //   (لا حاجة) = الخطوط · ?route=karim = صفحة خط · ?route=karim&view=areas|insights · ?view=all|areas|quality|insights|misfits
 //   &area=<key> &status=<status> &customer=<id>
-type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "newcustomers" | "changes";
+type GlobalView = "all" | "areas" | "quality" | "insights" | "misfits" | "distributors" | "review" | "basket" | "newcustomers";
 // newcustomers = 🆕 العملاء الجدد من التطبيق (مستني / تمام / مرفوض + العمولة) - new customers from the app (approval + commission)
 // review = مراجعة وتصحيح، basket = السلة، print = تقرير الخط للطباعة - review, basket, print
 type RouteView = "areas" | "insights" | "review" | "basket" | "print";
@@ -455,7 +455,7 @@ type Nav = {
   list: ListKpi | null; // صفحة الخط: قايمة عملاء كارت مؤشر - a route page: a KPI card's customer list
 };
 const EMPTY_NAV: Nav = { route: null, view: null, area: null, status: null, customer: null, seg: null, rf: null, kpi: null, box: null, list: null };
-const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "newcustomers", "changes"]);
+const GLOBAL_VIEWS = new Set(["all", "areas", "quality", "insights", "misfits", "distributors", "review", "basket", "newcustomers"]);
 const ROUTE_VIEWS = new Set(["areas", "insights", "review", "basket", "print"]);
 const STATUSES = new Set(["active", "notActive", "inactive", "new", "debt", "lost", "month"]);
 
@@ -1174,7 +1174,6 @@ const GLOBAL_TITLES: Record<GlobalView, string> = {
   basket: "🛠️ المراجعة — كل الخطوط",
   distributors: "🚛 الموزعين",
   newcustomers: "🆕 العملاء الجدد",
-  changes: "🔔 تغييرات العملاء",
 };
 
 // هيكل خفيف مكان الصفحة لحد ما بيانات العملاء توصل أول مرة (بعد كده بتيجي من الكاش على طول)
@@ -1234,7 +1233,12 @@ export default function CustomersPage() {
   }, [data, selectedMonth]);
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
   const newCustomers = usePendingNewCustomers();
-  const changes = useCustomerChanges();
+  const { admin: isAdmin } = useViewer();
+  const router = useRouter();
+  // 🔔 «تغييرات العملاء» بقت في إدارة المصنع ← سجل العمليات: اللينك القديم بيروح هناك - customer changes moved to the operations log: the old link goes there
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "changes") router.replace(CHANGES_URL);
+  }, [router]);
   const basketIdsRef = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("top");
@@ -2175,12 +2179,6 @@ export default function CustomersPage() {
               {newCustomers.pending > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{newCustomers.pending}</span>}
             </button>
           )}
-          {changes.allowed && (
-            <button type="button" onClick={() => go({ view: "changes" })} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-cardBorder bg-card px-3 py-1 text-[14px] font-extrabold text-gray-200 hover:bg-cardBorder max-[1023px]:min-h-[44px]">
-              🔔 تغييرات العملاء
-              {changes.pending + changes.unseen > 0 && <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white">{changes.pending + changes.unseen}</span>}
-            </button>
-          )}
           <p className="text-gray-500 text-[14px] max-[1023px]:basis-full">اختار خط عشان تشوف عملاؤه</p>
           {!mobile && (
             <span className="ms-auto">
@@ -2862,7 +2860,6 @@ export default function CustomersPage() {
         <div className="flex-1 min-h-0">
           {view === "all" && <TableView rows={globalFiltered} reps={reps} inactiveDays={inactiveDays} onOpen={openCustomer} moves={moveApi} />}
           {view === "newcustomers" && <NewCustomersView onOpen={openCustomer} known={rawById} />}
-          {view === "changes" && changes.allowed && <CustomerChangesView onOpen={openCustomer} known={rawById} onDecided={() => void mutate()} />}
           {view === "distributors" && <DistributorsView rows={distributors} products={data.products} inactiveDays={inactiveDays} onOpen={openCustomer} />}
           {view === "review" && (
             <ReviewView
@@ -2934,8 +2931,6 @@ export default function CustomersPage() {
 
       {/* نفس هيدر الداشبورد (اللوجو والساعة وملء الشاشة و F) - the dashboard header */}
       <Header
-        onNewCustomers={() => go({ view: "newcustomers" })}
-        onCustomerChanges={() => go({ view: "changes" })}
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
         besidePill={data ? <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} /> : undefined}
@@ -3075,7 +3070,7 @@ export default function CustomersPage() {
           edit={basketData?.enabled ? { areas: draftApi.areas, routeAreas, moves: moveApi, routeKey: moveApi.keyOf(open), onSave: saveCustomer } : undefined}
         />
       )}
-      {toFactory && <ToFactoryDialog rows={toFactory.rows} admin={changes.allowed} onDone={toFactory.done} />}
+      {toFactory && <ToFactoryDialog rows={toFactory.rows} admin={isAdmin} onDone={toFactory.done} />}
       {/* ➕ عميل جديد - a new customer */}
       {newFor !== null && data && (
         <div className="fixed inset-0 below-hdr z-[60] flex items-center justify-center bg-black/70 p-3" onClick={() => !creating && setNewFor(null)} role="dialog" aria-modal="true" aria-label="عميل جديد">

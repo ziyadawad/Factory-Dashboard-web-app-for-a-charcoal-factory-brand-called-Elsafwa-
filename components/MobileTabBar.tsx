@@ -8,8 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { useAccess, useShareHref, useViewer } from "@/lib/share-context";
+import { openFactoryApp } from "@/lib/factory-open";
 import { HOME_URL, setLaunchMark } from "@/lib/home-launch";
-import { ChartColumn, Factory, HandCoins, HandHeart, House, LucideIcon, MessageCircle, MoreHorizontal, SlidersHorizontal, Truck, UserCheck, Users, Wallet, Warehouse, X, Landmark, TreePine } from "lucide-react";
+import { ChartColumn, Factory, HandCoins, HandHeart, Globe, House, ReceiptText, LucideIcon, MessageCircle, MoreHorizontal, SlidersHorizontal, Truck, UserCheck, Users, Wallet, Warehouse, X, Landmark, TreePine } from "lucide-react";
 
 export type MobileNavItem = { id: string; title: string; color?: string; onOpen: () => void };
 
@@ -28,6 +29,8 @@ export const NAV_ICONS: Record<string, LucideIcon> = {
   month: ChartColumn,
   whatsapp: MessageCircle,
   audit: SlidersHorizontal,
+  sell: ReceiptText,
+  website: Globe,
 };
 const TAB_IDS = ["home", "sales", "customers", "treasury"];
 const SHORT: Record<string, string> = { home: "الرئيسية", sales: "المناديب", customers: "العملاء", treasury: "الخزنة" };
@@ -117,7 +120,8 @@ export function useRouteNav(): MobileNavItem[] {
     const items: MobileNavItem[] = [{ id: "home", title: "الرئيسية", onOpen: go(HOME_URL) }];
     for (const t of tiles) items.push({ id: t.id, title: t.title, color: t.color, onOpen: go(t.href) });
     if (!access || access.pages.includes("whatsapp")) items.push({ id: "whatsapp", title: "واتساب", color: "#22C55E", onOpen: go("/?page=whatsapp") });
+    if (viewer.can.factory_sell || !access || access.pages.includes("sales")) items.push({ id: "sell", title: dashboardConfig.home.sellTile.title, color: dashboardConfig.home.sellTile.color, onOpen: () => void openFactoryApp(!!viewer.can.factory_sell).then((e) => e && window.alert(e)) });
     if (viewer.control) items.push({ id: "audit", title: "إدارة المصنع", color: "#F59E0B", onOpen: go("/?page=audit") });
     return items;
-  }, [access, viewer.control, router, shareHref]);
+  }, [access, viewer.control, viewer.can, router, shareHref]);
 }

@@ -1,7 +1,7 @@
-import { actorName } from "@/lib/viewer";
+import { actorName, viewAsRefused } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
-import { decideOrder, moveOrder, OrderError, orderList, orderSummary, type OrderAction } from "@/lib/order-requests";
+import { decideOrder, markOpened, moveOrder, OrderError, orderList, orderSummary, siteStats, type OrderAction } from "@/lib/order-requests";
 import { auditShareWrite, shareSource } from "@/lib/share-audit";
 import { logged } from "@/lib/ops-log";
 
@@ -26,9 +26,23 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   const status = request.nextUrl.searchParams.get("status");
   try {
-    return NextResponse.json(status ? await orderList(status) : await orderSummary(), { headers: NO_STORE });
+    if (request.nextUrl.searchParams.has("stats")) return NextResponse.json(await siteStats(), { headers: NO_STORE }); // 🌐 أرقام الويب سايت - the website's numbers
+    return NextResponse.json(status ? await orderList(status) : await orderSummary(actorName(request)), { headers: NO_STORE });
   } catch (e) {
     return fail(e, "read");
+  }
+}
+
+// PATCH { opened: [ids] } ← المستخدم ده فتح الطلبات دي (الرقم الأحمر بس، مفيش تغيير حالة) - this user opened these orders (the red badge only)
+export async function PATCH(request: NextRequest) {
+  const denied = salaryAuthError(request) ?? viewAsRefused(request);
+  if (denied) return denied;
+  try {
+    await markOpened(((await request.json()) as { opened?: unknown } | null)?.opened, actorName(request));
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
+  } catch (e) {
+    if (e instanceof SyntaxError) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+    return fail(e, "open");
   }
 }
 

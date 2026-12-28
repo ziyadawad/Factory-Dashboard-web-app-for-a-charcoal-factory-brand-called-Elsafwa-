@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import Link from "next/link";
 import { usePolling } from "@/lib/usePolling";
 import Header from "@/components/Header";
 import AttendanceSection from "@/components/AttendanceSection";
@@ -15,9 +14,9 @@ import ProductionMonthPanel from "@/components/ProductionMonthPanel";
 import CharitySection from "@/components/CharitySection";
 import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/CharityDetailsPanel";
 import SalesRepsSection from "@/components/SalesRepsSection";
-import OrderRequestsPanel from "@/components/OrderRequestsPanel";
-import ReceiptQrModal from "@/components/ReceiptQrModal";
-import { QrCode } from "lucide-react";
+import WebsitePage from "@/components/website/WebsitePage";
+import NewCustomerBell, { BellButton } from "@/components/NewCustomerBell";
+import { openFactoryApp } from "@/lib/factory-open";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
 import HrTools from "./hr/HrTools";
@@ -31,7 +30,7 @@ import WaSpotlight from "@/components/whatsapp/WaSpotlight";
 import SuppliersPage from "@/components/SuppliersPage";
 import SupplierDetailsPanel from "@/components/SupplierDetailsPanel";
 import LoadError from "@/components/LoadError";
-import OperatorQrButton, { REP_APP } from "@/components/OperatorQrButton";
+import OperatorQrButton from "@/components/OperatorQrButton";
 import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
 import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
@@ -47,7 +46,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import AlertToasts, { type AlertToast } from "@/components/AlertToasts";
 import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch";
 import { announceGoHome } from "@/lib/go-home";
-import { badgeText, useNewOrders } from "@/lib/order-alerts";
+import { useNewOrders } from "@/lib/order-alerts";
 import { requestVanLoadOpen, useVanLoadPending } from "@/lib/van-load-alerts";
 import LauncherPage from "@/components/home/LauncherPage";
 import MonthSummaryView from "@/components/home/MonthSummaryView";
@@ -78,7 +77,7 @@ const fetcher = async (url: string) => {
 };
 
 // صفحات بتجيب بياناتها لوحدها: بتظهر على طول من غير ما تستنى /api/dashboard - pages with their own data: shown at once, without waiting for /api/dashboard
-const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit"]);
+const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit", "website"]);
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
 // حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
@@ -160,7 +159,9 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const kilnAlertsOn = !access || access.pages.includes("production");
   const vanOn = (!access || access.pages.includes("sales")) && shown("sales.vans");
   const ordersOn = (!access || access.pages.includes("sales")) && shown("sales.orders"); // 🛎️ طلبات العملاء - customer orders
-  const customersOn = !access || access.routes.includes("/customers"); // 👥 العملاء - the customers page
+  // 🧾 «البيع»: معاه «بيع المصنع» = يدخل على طول، وصاحب صفحة المناديب = بالرقم - the sell tile: with "factory sales" straight in; a reps' page holder uses the PIN
+  const sellOneTap = !share && !!viewer?.can.factory_sell;
+  const sellOn = !share && (sellOneTap || !access || access.pages.includes("sales"));
   const waAllowed = !access || access.pages.includes("whatsapp");
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
@@ -268,10 +269,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     return withLiveExits({ ...base, kilns }, liveExits.exits);
   }, [productionRaw, productionError, liveExits.exits, kilnOverrides, kilnLive]);
   const [operatorQrOpen, setOperatorQrOpen] = useState(false);
-  // QR تطبيق "فواتير مصنع الصفوة" (صفحة مبيعات المناديب) - the invoices app QR (reps sales page)
-  const [receiptQrOpen, setReceiptQrOpen] = useState(false);
-  const [ordersOpen, setOrdersOpen] = useState(false);
-  const [repQrOpen, setRepQrOpen] = useState(false);
+  const [ordersFocus, setOrdersFocus] = useState(0); // 🔔 جرس صفحة الويب سايت - the website page's bell
   // لوحة "📊 ملخص الشهر" (زرار في هيدر صفحة الإنتاج) - the "📊 ملخص الشهر" panel (production page header button)
   const [monthSummaryOpen, setMonthSummaryOpen] = useState(false);
   // صفحة تانية = الـ QR واللوحة يتقفلوا (عشان التقليب ميفضلش واقف) - another page closes them (rotation never stays paused)
@@ -446,7 +444,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || ordersOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -515,9 +513,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     setSupplierName(null);
     setProductionTarget(null);
     setOperatorQrOpen(false);
-    setRepQrOpen(false);
-    setReceiptQrOpen(false);
-    setOrdersOpen(false);
     setSalesDetailsOpen(false);
     setWaChatOpen(false);
     setKilnEditing(false);
@@ -566,6 +561,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       window.setTimeout(() => {
         launchingRef.current = false;
         const url = new URL(tile.href, window.location.origin);
+        if (url.pathname === "/rep") {
+          void openFactoryApp(sellOneTap).then((problem) => problem && addToast({ icon: "🧾", title: "البيع مفتحش", sub: problem, color: "#ef4444", onGo: () => {} }));
+          return;
+        }
         if (url.pathname === "/" && url.searchParams.get("view") === "month-summary") {
           setDebtorsView(false);
           setMonthView(true);
@@ -593,7 +592,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         setLaunch(Date.now());
       }, 170);
     },
-    [changePage, router, PAGES, inShare]
+    [changePage, router, PAGES, inShare, sellOneTap, addToast]
   );
   // 📱 الشريط اللي تحت + «المزيد»: كروت الرئيسية المسموحة (نفس الصلاحيات) + واتساب + سجل العمليات (الأدمن)
   // The bottom bar + "More": the allowed launcher tiles (same permissions) + WhatsApp + the operations log (admin)
@@ -601,13 +600,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     const tiles = access ? access.tiles.flatMap((id) => dashboardConfig.home.tiles.filter((t) => t.id === id)) : dashboardConfig.home.tiles;
     const items: MobileNavItem[] = homeIndex >= 0 ? [{ id: "home", title: "الرئيسية", onOpen: goHome }] : [];
     for (const t of tiles) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), openFromLauncher(t)) });
+    if (sellOn) items.push({ id: "sell", title: dashboardConfig.home.sellTile.title, color: dashboardConfig.home.sellTile.color, onOpen: () => openFromLauncher(dashboardConfig.home.sellTile) });
     for (const id of ["whatsapp", "audit"]) {
       const i = PAGES.findIndex((p) => p.id === id);
       if (i >= 0) items.push({ id, title: PAGES[i].title, color: id === "whatsapp" ? "#22C55E" : "#F59E0B", onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), navigate(i, 1)) });
     }
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access, PAGES, homeIndex, goHome, openFromLauncher, closePanels]);
+  }, [access, PAGES, homeIndex, goHome, openFromLauncher, closePanels, sellOn]);
   // 💬 لينك صفحة من رسالة: نفس فتح الكارت من غير تحميل - a page link in a message: opens like its tile, no reload
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -784,7 +784,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // Customer orders from /prices (dashboard + sales link): the badge, and for each new one the chime and a toast (🔕 on the
   // launcher = silent)
   const orders = useNewOrders(ordersOn);
-  const newOrders = orders.data?.total ?? 0;
+  const unopenedOrders = orders.data?.unopened ?? 0;
+  const websiteIndex = PAGES.findIndex((p) => p.id === "website");
+  const orderSound = viewer?.settings.orderSound ?? true; // ⚙️ من الإعدادات - from the settings
+  const orderPopup = viewer?.settings.orderPopup ?? true;
   const ordersSeen = useRef<Set<number> | null>(null);
   const orderIdsKey = (orders.data?.ids ?? []).join(",");
   useEffect(() => {
@@ -793,22 +796,22 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     const fresh = seen ? orders.data.ids.filter((id) => !seen.has(id)) : [];
     ordersSeen.current = new Set(orders.data.ids);
     if (!fresh.length || silentRef.current) return;
-    chime.play();
+    if (orderSound) chime.play();
+    if (!orderPopup) return;
     addToast({
       icon: "🛎️",
-      title: "طلب جديد من صفحة الأسعار",
+      title: "طلب جديد من ويب سايت المصنع",
       sub: `طلب رقم ${fresh[fresh.length - 1]}`,
       color: "#ff6c00",
       onGo: () => {
-        if (salesIndex >= 0 && pageIndexRef.current !== salesIndex) navigate(salesIndex, 1);
-        setOrdersOpen(true);
+        if (websiteIndex >= 0 && pageIndexRef.current !== websiteIndex) navigate(websiteIndex, 1);
+        setOrdersFocus((n) => n + 1);
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderIdsKey, !!orders.data]);
   const refreshOrders = orders.mutate;
   const ordersChanged = useCallback(() => void refreshOrders(), [refreshOrders]);
-  const closeOrders = useCallback(() => setOrdersOpen(false), []);
 
   // تنقل بإيد في النص = خلاص مش راجعين للرئيسية - manual navigation meanwhile = no return home
   // متثبتة على صفحة تانية غير الواتساب: الكارت الكبير مستخبي - pinned on another page: the big card stays hidden
@@ -1018,6 +1021,9 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           />;
       case "suppliers":
         return <SuppliersPage active={pageId === "suppliers"} onOpen={setSupplierName} />;
+      case "website":
+        // 🌐 اللينك والـ QR والزيارات والطلبات (كانت زراير في هيدر مبيعات المناديب) - the link, QR, visits and orders (once buttons on the reps' sales header)
+        return <WebsitePage active={pageId === "website"} ordersOn={ordersOn} summary={orders.data} canCancel={!share} onChanged={ordersChanged} focus={ordersFocus} />;
       case "whatsapp":
         return (
           <WhatsAppPage
@@ -1086,6 +1092,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         pageTitles={NUMBERED_PAGES.map((p) => p.title)}
         onHome={goHome}
         onAudit={auditIndex >= 0 ? () => navigate(auditIndex, 1) : undefined}
+        // 🔔 كل جرس في صفحته بس: العملاء الجدد في مبيعات المناديب، والطلبات في الويب سايت - each bell on its own page only
+        bell={
+          viewOpen ? undefined : pageId === "sales" ? (
+            <NewCustomerBell />
+          ) : pageId === "website" && ordersOn ? (
+            <BellButton n={unopenedOrders} text={unopenedOrders ? `🛎️ ${unopenedOrders} طلب جديد لسه متفتحش` : "🛎️ مفيش طلبات جديدة"} onClick={() => setOrdersFocus((n) => n + 1)} />
+          ) : undefined
+        }
         actions={
           <>
             {/* 🚚 طلبات تحميل مستنية: الضغط = صفحة المناديب ولوحة أقدم مندوب - pending van loads: tap = the sales page + the oldest rep's sheet */}
@@ -1126,44 +1140,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                 height (like the customers pages); under 1800 wide there's no room there, so it sits right of the page pill */}
             {/* صفحة الإنتاج: "📱 شاشة الأوبريتر" وتحته "📊 ملخص الشهر" (فوق بعض، عشان الساعة والتاريخ يفضلوا باينين)
                 The production page: the operator button with the month summary under it (stacked, so the clock stays visible) */}
-            {/* صفحة المناديب: "📱 أبلكيشن المناديب" (QR) وتحته "👥 العملاء" (صفحة /customers كاملة) - the rep app QR, with the customers page under it */}
-            {pageId === "sales" && (
-              <div className="flex flex-col items-stretch gap-1">
-                <div className="flex items-stretch gap-1">
-                  <OperatorQrButton open={repQrOpen} setOpen={setRepQrOpen} app={REP_APP} className="flex-1" />
-                  {/* 🔳 QR الفاتورة (نفس اللي على الفواتير ← /prices): صورة / PDF - the receipt QR (→ /prices): PNG / PDF */}
-                  <button type="button" onClick={() => setReceiptQrOpen(true)} className="px-2 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap" title="QR صفحة منتجاتنا وأسعارنا (اللي على الفواتير) — تحميل صورة أو PDF" aria-label="QR الفاتورة">
-                    <QrCode size={15} className="inline -mt-0.5" />
-                    <span className="hdr-long ms-1">QR</span>
-                  </button>
-                </div>
-                <div className="flex items-stretch gap-1">
-                  {/* جوه الأبلكيشن (من غير تحميل من الأول، وملء الشاشة بيفضل)، والصفحة متجهزة مسبقا - in-app, prefetched */}
-                  {customersOn && (
-                  <Link
-                    href={inShare(`/customers?month=${selectedMonth}`)}
-                    prefetch
-                    className="flex-1 px-2 min-[1600px]:px-3 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap text-center"
-                    title="قاعدة بيانات العملاء بالمندوب والمنطقة"
-                    aria-label="العملاء"
-                  >
-                    <span className="hdr-long">👥 العملاء</span>
-                    <span className="hdr-short">👥 العملاء</span>
-                    <span className="hdr-icon">👥</span>
-                  </Link>
-                  )}
-                  {/* 🛎️ طلبات العملاء من /prices: الشارة = الجديد بس - customer orders from /prices: the badge = new ones only */}
-                  {ordersOn && (
-                    <button type="button" onClick={() => setOrdersOpen(true)} className="relative flex-1 px-2 py-1 bg-background border border-cardBorder rounded-xl hover:bg-cardBorder transition-colors text-[13px] min-[1600px]:text-[14px] leading-tight font-bold text-gray-200 whitespace-nowrap" title="طلبات العملاء من صفحة الأسعار" aria-label={newOrders > 0 ? `طلبات العملاء: ${newOrders} جديد` : "طلبات العملاء"}>
-                      <span className="hdr-long">🛎️ الطلبات</span>
-                      <span className="hdr-short">🛎️ الطلبات</span>
-                      <span className="hdr-icon">🛎️</span>
-                      {newOrders > 0 && <span className="absolute -top-1.5 -end-1.5 min-w-[20px] h-[20px] px-1 rounded-full bg-statusRed text-white text-[12px] font-extrabold font-numbers grid place-items-center">{badgeText(newOrders)}</span>}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
             {pageId === "production" && (
               <div className="flex flex-col items-stretch gap-1">
                 <OperatorQrButton open={operatorQrOpen} setOpen={setOperatorQrOpen} />
@@ -1226,8 +1202,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
             <DebtorsView />
           </div>
         )}
-        {ordersOpen && ordersOn && <OrderRequestsPanel summary={orders.data} canCancel={!share} onClose={closeOrders} onChanged={ordersChanged} />}
-        {receiptQrOpen && <ReceiptQrModal onClose={() => setReceiptQrOpen(false)} />}
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID || OWN_DATA_PAGES.has(pageId ?? "") ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible

@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
+  | "debtors_edit" | "factory_sell" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -69,6 +69,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "van_loads", title: "🚚 موافقة / رفض تحميل", apis: ["/api/sales/van-loads"], money: false },
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
+  { id: "factory_sell", title: "🧾 بيع المصنع (فتح شاشة البيع من غير رقم سري)", apis: ["/api/factory-sell"], money: true },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
   // صلاحية لكل قسم، وجوه إدارة المصنع بس (canReadyDept) - one per department, inside the control page only (canReadyDept)
   ...READY_DEPTS.map((d): ActionDef => ({ id: d.action, title: `📑 التقارير الجاهزة: ${d.icon} ${d.title}`, apis: ["/api/ready-reports"], read: true, money: false })),
@@ -115,7 +116,9 @@ export const sectionsOf = (path: string): SectionDef[] => SECTIONS.filter((s) =>
 export interface ControlSettings {
   readyReports: boolean; // 📑 صفحة التقارير الجاهزة - the ready-reports feature
   readyReportsAuto: boolean; // ⏰ التحضير الأوتوماتيك كل يوم - the nightly automatic run
-  newCustomerBell: boolean; // 🔔 جرس العملاء الجدد في الهيدر - the header bell of new customers
+  newCustomerBell: boolean; // 🔔 جرس العملاء الجدد في مبيعات المناديب - the new customers' bell on the reps' sales page
+  orderSound: boolean; // 🛎️ صوت مع كل طلب جديد من الويب سايت - a chime for each new website order
+  orderPopup: boolean; // 🛎️ تنبيه في الركن مع كل طلب جديد - a corner popup for each new website order
   refreshSeconds: number; // تحديث أرقام الداشبورد - the dashboard's refresh
   bellSeconds: number; // تحديث جرس الرسايل - the message bell's refresh
   popup: boolean; // الرسالة الجديدة تفتح شباك - a new message opens a popup
@@ -128,14 +131,16 @@ export type SettingDef =
 export const SETTINGS: SettingDef[] = [
   { key: "readyReports", group: "📑 التقارير الجاهزة", title: "تشغيل التقارير الجاهزة", hint: "مقفولة = التاب بيختفي من إدارة المصنع عند الكل", kind: "toggle" },
   { key: "readyReportsAuto", group: "📑 التقارير الجاهزة", title: "التحضير الأوتوماتيك كل ليلة", hint: "مقفول = بتتعمل بالضغط بس", kind: "toggle" },
-  { key: "newCustomerBell", group: "🔔 الإشعارات", title: "جرس العملاء الجدد في الهيدر", hint: "الصفحة نفسها بتفضل شغالة من العملاء", kind: "toggle" },
+  { key: "newCustomerBell", group: "🔔 الإشعارات", title: "جرس العملاء الجدد في مبيعات المناديب", hint: "الصفحة نفسها بتفضل شغالة من العملاء", kind: "toggle" },
+  { key: "orderSound", group: "🔔 الإشعارات", title: "صوت مع كل طلب جديد من الويب سايت", hint: "الرقم الأحمر على الكارت والجرس بيفضل شغال في الحالتين", kind: "toggle" },
+  { key: "orderPopup", group: "🔔 الإشعارات", title: "تنبيه يظهر مع كل طلب جديد من الويب سايت", hint: "الضغط عليه بيفتح صفحة ويب سايت المصنع", kind: "toggle" },
   { key: "popup", group: "🔔 الإشعارات", title: "الرسالة الجديدة تفتح شباك", hint: "مقفول = الجرس بالرقم الأحمر بس", kind: "toggle" },
   { key: "repMessages", group: "🔔 الإشعارات", title: "الرسايل في تطبيق المناديب", hint: "مقفول = المناديب مش بيشوفوا الجرس", kind: "toggle" },
   { key: "bellSeconds", group: "🔔 الإشعارات", title: "الجرس يتحدث كل", hint: "كل ما قل الرقم الرسالة تظهر أسرع", kind: "number", min: 15, max: 600, unit: "ثانية" },
   { key: "refreshSeconds", group: "🔄 التحديث", title: "أرقام الداشبورد تتحدث كل", hint: "بيشتغل بعد ما الصفحة تتفتح من جديد", kind: "number", min: 30, max: 1800, unit: "ثانية" },
 ];
 export function settingsWith(stored: Partial<ControlSettings> | null | undefined, refreshSeconds: number): ControlSettings {
-  const base: ControlSettings = { readyReports: true, readyReportsAuto: true, newCustomerBell: true, refreshSeconds, bellSeconds: 30, popup: true, repMessages: true };
+  const base: ControlSettings = { readyReports: true, readyReportsAuto: true, newCustomerBell: true, orderSound: true, orderPopup: true, refreshSeconds, bellSeconds: 30, popup: true, repMessages: true };
   return { ...base, ...(stored ?? {}) };
 }
 

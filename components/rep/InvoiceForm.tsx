@@ -150,10 +150,12 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
 }
 
 function CustomerPicker({
+  wide,
   options,
   onPick,
   onClose,
 }: {
+  wide: boolean;
   options: RepOptions;
   onPick: (c: RepCustomer, warning?: string | null) => void;
   onClose: () => void;
@@ -197,7 +199,7 @@ function CustomerPicker({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true">
-      <div className="mx-auto flex w-full max-w-[560px] flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+      <div className={`mx-auto flex w-full flex-1 min-h-0 flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4 ${wide ? "max-w-[1200px]" : "max-w-[560px]"}`}>
         <div className="flex items-center gap-2">
           <h2 className="flex-1 text-[22px] font-extrabold text-white">اختار العميل</h2>
           <button type="button" onClick={onClose} className="rounded-xl border border-cardBorder p-2 text-gray-300" aria-label="إغلاق">
@@ -211,7 +213,7 @@ function CustomerPicker({
         <button type="button" onClick={() => setCreating(true)} className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-statusGreen/60 text-[17px] font-bold text-statusGreen">
           <UserPlus size={20} /> عميل جديد
         </button>
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pb-4">
+        <div className={`flex-1 min-h-0 overflow-y-auto gap-2 pb-4 ${wide ? "grid grid-cols-2 content-start [&>p]:col-span-full min-[1500px]:grid-cols-3" : "flex flex-col"}`}>
           {q.trim() ? (
             found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
           ) : (
@@ -344,6 +346,8 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
 }
 
 export default function InvoiceForm({
+  wide = false,
+  lift = false,
   options: allOptions,
   priceDate,
   draft,
@@ -359,6 +363,8 @@ export default function InvoiceForm({
   onFinish,
   onSettings,
 }: {
+  wide?: boolean; // 💻 المصنع على لابتوب: العميل والأصناف في عمود، والملخص والدفع والحفظ ثابتين في عمود - the factory on a laptop: customer + items in one column; summary, payment and save fixed in the other
+  lift?: boolean; // عمود الملخص بيبدأ من جنب العنوان (56px فوق) - the summary column starts beside the title (56px up)
   options: RepOptions;
   priceDate: string; // أسعار أنهي يوم (القاهرة) - which day's prices (Cairo)
   draft: Draft;
@@ -411,9 +417,11 @@ export default function InvoiceForm({
     if (savedName) showActions(barRef.current);
   }, [savedName]);
   // inert = ولا لمس ولا كيبورد على فاتورة اتحفظت - inert = no touch or keyboard on a saved invoice
+  const rootRef = useRef<HTMLDivElement>(null);
   const lockRef = useRef<HTMLDivElement>(null);
+  const payRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    lockRef.current?.toggleAttribute("inert", !!saved);
+    for (const el of [lockRef.current, payRef.current]) el?.toggleAttribute("inert", !!saved);
   }, [saved]);
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
@@ -448,16 +456,17 @@ export default function InvoiceForm({
     why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" || why.startsWith("اكتب سعر الشيكارة") ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
   const trySave = () => {
     if (saving || saved) return;
-    if (saveBlock) return showMissing(lockRef.current?.querySelector(`[data-need="${needOf(saveBlock)}"]`));
+    if (saveBlock) return showMissing(rootRef.current?.querySelector(`[data-need="${needOf(saveBlock)}"]`));
     onSave();
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={rootRef} className={wide ? "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(380px,31%)] gap-5" : "flex flex-col gap-4"}>
       {/* بعد الحفظ: الفاتورة للعرض بس - after saving the invoice is read-only */}
       <div
         ref={lockRef}
-        className={`flex flex-col gap-4 ${saved ? "pointer-events-none opacity-60" : ""}`}
+        data-invoice-items
+        className={`flex flex-col gap-4 ${wide ? "min-h-0 overflow-y-auto pe-2" : ""} ${saved ? "pointer-events-none opacity-60" : ""}`}
       >
       {/* ➕ إضافة على فاتورة: العميل ثابت - an add-on: the customer is fixed */}
       {draft.addTo && (
@@ -509,10 +518,10 @@ export default function InvoiceForm({
       {sections
         .filter((sec) => sec.items.length > 0)
         .map((sec) => (
-          <section key={sec.title || "all"} data-need={sec === sections.find((x) => x.items.length > 0) ? "items" : undefined} className="flex flex-col gap-3 rounded-2xl">
+          <section key={sec.title || "all"} data-need={sec === sections.find((x) => x.items.length > 0) ? "items" : undefined} className={wide ? "grid grid-cols-[repeat(auto-fill,minmax(335px,1fr))] gap-3 rounded-2xl" : "flex flex-col gap-3 rounded-2xl"}>
             {sec.title && (
               // اللي بعده كلام بيصغر شوية على الموبايل الضيق بس عشان يفضل سطر واحد - shrinks a bit on narrow phones only, to stay one line
-              <h3 className={`pt-1 font-extrabold text-brandOrange ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
+              <h3 className={`pt-1 font-extrabold text-brandOrange ${wide ? "col-span-full" : ""} ${sec.note ? "whitespace-nowrap text-[length:min(19px,calc((100vw-32px)*19/330))]" : "text-[19px]"}`}>
                 {sec.title}
                 {sec.note && <span className="text-[0.72em] font-bold opacity-80"> {sec.note}</span>}
               </h3>
@@ -520,7 +529,7 @@ export default function InvoiceForm({
             {shelf.states
               .filter((s) => shelf.lines.some((l) => l.group === s.group.id && sec.items.some((p) => p.code === l.id)))
               .map((s) => (
-                <div key={s.group.id} className="-mt-1">
+                <div key={s.group.id} className={wide ? "col-span-full -mt-1" : "-mt-1"}>
                   <TierStrip state={s} compact />
                   <TierNudge s={s} />
                 </div>
@@ -531,6 +540,10 @@ export default function InvoiceForm({
           </section>
         ))}
 
+      </div>
+
+      <div data-invoice-side className={wide ? `flex min-h-0 flex-col gap-3 ${lift ? "-mt-14" : ""}` : "contents"}>
+      <div ref={payRef} className={`flex flex-col ${wide ? "min-h-0 flex-1 gap-3 overflow-y-auto pe-1" : "gap-4"} ${saved ? "pointer-events-none opacity-60" : ""}`}>
       {/* الدفع - payment */}
       <div data-need="pay" className={`${card} flex flex-col gap-3`}>
         <p className="text-[17px] font-extrabold text-white">الدفع</p>
@@ -808,7 +821,7 @@ export default function InvoiceForm({
       )}
 
       {/* الملخص - summary */}
-      <div className={`${card} flex flex-col gap-1.5 text-[17px]`}>
+      <div data-invoice-summary className={`${card} ${wide ? "order-first" : ""} flex flex-col gap-1.5 text-[17px]`}>
         <p className="text-[17px] font-extrabold text-white mb-1">الملخص</p>
         {t.lines.map((l) => (
           <p key={l.code} className="flex justify-between gap-2 text-gray-300">
@@ -873,7 +886,7 @@ export default function InvoiceForm({
 
       {/* الحفظ، وتحته طباعة / من غير ورق بعد ما تتحفظ — في آخر الصفحة (مش مثبت تحت) عشان الأصناف تاخد الشاشة كلها
           Save, then print / no paper once saved — at the page end (not pinned) so the items get the whole screen */}
-      <div ref={barRef} style={{ scrollMarginBottom: "calc(var(--rep-tabbar, 0px) + 1rem)" }}>
+      <div ref={barRef} className={wide ? "shrink-0 rounded-2xl border border-cardBorder bg-card p-3" : ""} style={{ scrollMarginBottom: "calc(var(--rep-tabbar, 0px) + 1rem)" }}>
         <div className="flex flex-col gap-2">
           {saved && (
             <p role="status" className={`text-center text-[16px] font-extrabold ${saved.temporary ? "text-statusAmber" : "text-statusGreen"}`}>
@@ -910,7 +923,7 @@ export default function InvoiceForm({
               type="button"
               disabled={!saved || printing}
               onClick={onPrint}
-              className={`h-[52px] rounded-2xl text-[18px] font-extrabold ${saved ? "rep-ready bg-brandBlue text-white disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
+              className={`${wide && !saved ? "h-11" : "h-[52px]"} rounded-2xl text-[18px] font-extrabold ${saved ? "rep-ready bg-brandBlue text-white disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
               {printing ? "بيطبع…" : "🖨️ طباعة"}
             </button>
@@ -918,7 +931,7 @@ export default function InvoiceForm({
               type="button"
               disabled={!saved || printing}
               onClick={onFinish}
-              className={`flex h-[52px] flex-col items-center justify-center rounded-2xl text-[16px] font-extrabold leading-[1.45] ${saved ? "rep-ready bg-statusGreen text-black disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
+              className={`flex ${wide && !saved ? "h-11" : "h-[52px]"} flex-col items-center justify-center rounded-2xl text-[16px] font-extrabold leading-[1.45] ${saved ? "rep-ready bg-statusGreen text-black disabled:opacity-50" : "bg-white/10 text-gray-500"}`}
             >
               {factory ? "✓ تمام" : "🌱 حافظ على البيئة"}
               <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>
@@ -927,8 +940,11 @@ export default function InvoiceForm({
         </div>
       </div>
 
+      </div>
+
       {picking && (
         <CustomerPicker
+          wide={wide}
           options={options}
           onClose={() => setPicking(false)}
           onPick={(c, warning) => {

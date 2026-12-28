@@ -2,6 +2,7 @@
 // نوع العملية بالعربي - the action type in Arabic
 export const OP_LABELS: Record<string, string> = {
   login: "🔑 دخول",
+  factory_open: "🧾 فتح بيع المصنع من الداشبورد",
   ready_report: "📑 تقارير جاهزة",
   ready_report_edit: "✏️ تعديل في تقرير جاهز",
   hr_daily: "👥 بيانات الـ HR اليومية",

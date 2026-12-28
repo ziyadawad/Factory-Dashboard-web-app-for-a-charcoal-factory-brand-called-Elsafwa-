@@ -27,10 +27,16 @@ import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
 import { shortWhen, syncIsLate } from "@/components/whatsapp/wa-common";
 
+import { useNewOrders } from "@/lib/order-alerts";
+import type { SiteStats } from "@/lib/order-requests";
+import { SITE_STATS_URL } from "@/components/website/WebsitePage";
+import { usePendingNewCustomers } from "@/components/NewCustomerBell";
+
 const home = dashboardConfig.home;
 const TILES = home.tiles;
 const REFRESH_MS = home.refreshSeconds * 1000;
 // العملاء متكيشين على السيرفر 5 دقايق، فمفيش لازمة نسأل أكتر من كده - customers are cached 5 min on the server anyway
+const SITE_REFRESH_MS = Math.max(REFRESH_MS, 300_000); // زيارات الويب سايت كل 5 دقايق (الطلبات الجديدة أسرع) - website visits every 5 min (new orders are faster)
 const CUSTOMERS_REFRESH_MS = Math.max(REFRESH_MS, dashboardConfig.customers.cacheMinutes * 60_000);
 const SALES_TARGET_FALLBACK = 4000;
 
@@ -90,7 +96,7 @@ type MetricState = Metric | null | undefined;
 
 const money = (v: number) => formatNumber(Math.round(v));
 
-function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolean): Record<HomeMetric, MetricState> {
+function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolean, ordersOn: boolean): Record<HomeMetric, MetricState> {
   const needs = useMemo(() => new Set(tiles.map((t) => t.metric)), [tiles]);
   const needDashboard = ["attendance", "wood", "packaged", "sales", "wallets", "treasury", "charity"].some((m) => needs.has(m as HomeMetric));
   const needProduction = needs.has("production") || needs.has("productionMonth");
@@ -108,6 +114,8 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
   // ⚙️ إدارة المصنع: كام أونلاين + الرسايل الجديدة (من الجرس نفسه: null = قراية من الكاش من غير طلب) - the control tile: who is
   // online + the new messages (the bell's own data: null = read the cache, no request)
   const ctl = usePolling<{ online: number | null }>(needs.has("control") ? "/api/control?summary=1" : null, fetcher, REFRESH_MS, active, opts);
+  const sell = usePolling<{ invoices: number; total: number }>(needs.has("sell") ? "/api/factory-sell" : null, fetcher, REFRESH_MS, active, opts);
+  const site = usePolling<SiteStats>(needs.has("website") && ordersOn ? SITE_STATS_URL : null, fetcher, SITE_REFRESH_MS, active, opts);
   const { data: inbox } = useSWR<MessagesPayload>(needs.has("control") ? "/api/control/messages" : null, null);
   // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
   // (لينك المشاركة مفيهوش ملخص الشهر - a share link has no month summary)
@@ -181,6 +189,8 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
     });
     out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
     out.whatsapp = state(wa, (d) => ({ value: formatNumber(d.messages), unit: "رسالة جديدة\nالنهارده", syncAt: d.lastSyncAt }));
+    out.sell = state(sell, (d) => ({ value: formatNumber(d.invoices), unit: "فاتورة\nالنهارده", sub: `${money(d.total)} ج.م` }));
+    out.website = ordersOn ? state(site, (d) => ({ value: formatNumber(d.visits.today), unit: "زيارة\nالنهارده", sub: `${formatNumber(d.orders.today)} طلب النهارده` })) : { value: "🔳", sub: "اللينك والـ QR" };
     out.debtors = state(debt, (d) => ({ value: money(d.total), unit: "ج.م", negative: d.total < 0, sub: "الرصيد لحد النهارده" }));
     out.control = state(ctl, (d) => {
       const fresh = inbox ? inbox.messages.filter((m) => isUnread(m, inbox.me)).length : null;
@@ -188,7 +198,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
       return d.online === null ? { value: formatNumber(fresh ?? 0), unit: "رسالة جديدة" } : { value: formatNumber(d.online), unit: "أونلاين", sub };
     });
     return out;
-  }, [dash, prod, sup, cust, wa, debt, ctl, inbox]);
+  }, [dash, prod, sup, cust, wa, debt, ctl, inbox, sell, site, ordersOn]);
 }
 
 // آخر أرقام الكروت محفوظة على الجهاز: بتظهر على طول وقت الفتح (من غير skeleton) لحد ما الجديد يوصل، ولو طلب فشل
@@ -291,7 +301,7 @@ function SyncLine({ at }: { at: string | null }) {
 }
 
 // ===== الكارت - a tile =====
-function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
+function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; badge?: { n: number; label: string }; onOpen: (tile: HomeTileConfig) => void }) {
   const shareHref = useShareHref();
   let number;
   if (tile.metric === "none") {
@@ -315,6 +325,12 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
 
   return (
     <PressCard color={tile.color} index={index} href={shareHref(tile.href)} newTab={tile.newTab} onActivate={() => onOpen(tile)}>
+      {/* 🔴 مستني حد يفتحه - waiting to be opened */}
+      {badge && badge.n > 0 && (
+        <span className="lt-badge font-numbers" data-badge={tile.id} role="status" aria-label={`${badge.n} ${badge.label}`} title={`${badge.n} ${badge.label}`}>
+          {badge.n > 99 ? "99+" : badge.n}
+        </span>
+      )}
       <span className="lt-art">
         <TileArt art={tile.art} />
       </span>
@@ -324,12 +340,13 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
   );
 }
 
-// كام كارت في كل صف: home.rows لو مجموعها = عدد الكروت، وإلا تلقائي - tiles per row: home.rows when it sums to the count, else automatic
+// كام كارت في كل صف: home.rows لو مجموعها = عدد الكروت، وإلا بتتوزع بالتساوي (الفرق كارت واحد) وكل صف مليان من غير فراغات
+// Tiles per row: home.rows when it sums to the count, else spread evenly (a difference of one) with every row full, no gaps
 function rowsOf(n: number): number[] {
-  const set = home.extraRows[n] ?? home.rows ?? [];
+  const set = home.rows ?? [];
   if (set.length > 0 && set.every((x) => x > 0) && set.reduce((a, b) => a + b, 0) === n) return set;
-  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
-  return Array.from({ length: Math.max(1, Math.ceil(n / cols)) }, (_, r) => Math.min(cols, n - r * cols));
+  const rows = n <= 4 ? 1 : n <= 10 ? 2 : Math.ceil(n / 5);
+  return Array.from({ length: rows }, (_, r) => Math.floor(n / rows) + (r >= rows - (n % rows) ? 1 : 0));
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
@@ -337,33 +354,40 @@ export default function LauncherPage({ active, onOpen }: { active: boolean; onOp
   const access = useAccess();
   const base = useMemo(() => (access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [access]);
   // ⚙️ «إدارة المصنع» لأصحاب صفحة 9 بس، جنب الصدقات - the control tile: page 9's viewers only, next to الصدقات
-  const { control } = useViewer();
+  const { control, can, hide, settings } = useViewer();
   const share = useShareScope();
   const withControl = control && !share;
   // 💬 «واتساب» لأصحاب صفحة 8 بس - the WhatsApp tile: page 8's viewers only
   const withWhatsApp = !share && (!access || access.pages.includes("whatsapp"));
+  // 🧾 «البيع»: اللي معاه «بيع المصنع»، أو عنده صفحة المناديب (بالرقم) - the sell tile: "factory sales", or the reps' page holders (with the PIN)
+  const withSell = !share && (!!can.factory_sell || !access || access.pages.includes("sales"));
   const { tiles, rows } = useMemo(() => {
     const extra = [...(withWhatsApp ? [home.whatsappTile] : []), ...(withControl ? [home.controlTile] : [])];
     const at = base.findIndex((t) => t.id === home.extraTilesAfter) + 1 || base.length;
     const tiles = [...base.slice(0, at), ...extra, ...base.slice(at)];
+    if (withSell) tiles.splice(tiles.findIndex((t) => t.id === "sales") + 1 || tiles.length, 0, home.sellTile);
     return { tiles, rows: rowsOf(tiles.length) };
-  }, [base, withControl, withWhatsApp]);
-  const widest = Math.max(...rows);
-  const fit = widest >= 7 ? " lt-seven" : (withControl || withWhatsApp) && widest >= 6 ? " lt-six" : "";
-  const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!access && !access.tiles.includes("month")));
-  // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته)، إلا 7 + 6: كله بعرض السُبع والصف الناقص بيتوسّط
-  // Each row on its own (tile width = row width ÷ its tiles), except 7 + 6: all a seventh wide, the short row centered
+  }, [base, withControl, withWhatsApp, withSell]);
+  // 3 صفوف: الخط والرسمة أصغر سنة عشان كله يبان - three rows: slightly smaller type and art so everything fits
+  const fit = rows.length >= 3 ? " lt-three" : "";
+  const ordersOn = tiles.some((t) => t.id === "website") && (!!share || !hide.includes("sales.orders"));
+  const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!access && !access.tiles.includes("month"), ordersOn));
+  const orders = useNewOrders(ordersOn).data?.unopened ?? 0;
+  const waiting = usePendingNewCustomers().pending;
+  const pending = settings.newCustomerBell ? waiting : 0; // ⚙️ نفس إعداد الجرس - follows the bell's setting
+  const badges: Record<string, { n: number; label: string }> = { website: { n: orders, label: "طلب جديد لسه متفتحش" }, sales: { n: pending, label: "عميل جديد مستني التأكيد" } };
+  // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)
   let start = 0;
   return (
-    <div className={`lt-grid${fit}`} style={{ "--rows": rows.length } as CSSProperties}>
+    <div className={`lt-grid${fit}`} data-n2={tiles.length % 2} data-n3={tiles.length % 3} style={{ "--rows": rows.length } as CSSProperties}>
       {rows.map((count, r) => {
         const row = tiles.slice(start, start + count);
         const first = start;
         start += count;
         return (
-          <div key={r} className="lt-row" style={{ "--cols": widest >= 7 ? widest : count } as CSSProperties}>
+          <div key={r} className="lt-row" style={{ "--cols": count } as CSSProperties}>
             {row.map((tile, j) => (
-              <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} onOpen={onOpen} />
+              <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} badge={badges[tile.id]} onOpen={onOpen} />
             ))}
           </div>
         );

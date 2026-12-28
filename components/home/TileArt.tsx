@@ -634,6 +634,135 @@ function ControlArt() {
   );
 }
 
+// 🧾 البيع: شيكارة فحم وباكت قدام فاتورة عليها ✓ - the sell tile: a charcoal sack and a packet in front of an invoice with a check
+function SellArt() {
+  const id = useUid();
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-p`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#FFFFFF" />
+          <stop offset="1" stopColor="#FBCFD8" />
+        </linearGradient>
+        <linearGradient id={`${id}-s`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#6EE7B7" />
+          <stop offset="0.45" stopColor="#10B981" />
+          <stop offset="1" stopColor="#065F46" />
+        </linearGradient>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#FFC58A" />
+          <stop offset="0.45" stopColor="#FF7A00" />
+          <stop offset="1" stopColor="#B34700" />
+        </linearGradient>
+        <radialGradient id={`${id}-c`} cx="35%" cy="28%" r="80%">
+          <stop offset="0" stopColor="#FDA4AF" />
+          <stop offset="0.5" stopColor="#F43F5E" />
+          <stop offset="1" stopColor="#9F1239" />
+        </radialGradient>
+        <radialGradient id={`${id}-l`} cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#FB7185" stopOpacity="0.45" />
+          <stop offset="1" stopColor="#FB7185" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="70" cy="54" rx="72" ry="54" fill={`url(#${id}-l)`} />
+      <Shadow cx={70} cy={104} rx={56} />
+      {/* الفاتورة - the invoice */}
+      <path d="M44 6 h54 v84 l-6.75 -5 -6.75 5 -6.75 -5 -6.75 5 -6.75 -5 -6.75 5 -6.75 -5 -6.75 5 z" transform="translate(3 4)" fill="#4C0519" opacity="0.75" />
+      <path d="M44 6 h54 v84 l-6.75 -5 -6.75 5 -6.75 -5 -6.75 5 -6.75 -5 -6.75 5 -6.75 -5 -6.75 5 z" fill={`url(#${id}-p)`} />
+      <rect x="56" y="13" width="30" height="7" rx="3.5" fill="#F43F5E" />
+      <path d="M52 29 h22 M52 38 h18 M52 47 h21" stroke="#94A3B8" strokeWidth="3" strokeLinecap="round" />
+      <path d="M81 29 h10 M81 38 h10 M81 47 h10" stroke="#475569" strokeWidth="3" strokeLinecap="round" />
+      {/* الشيكارة - the sack */}
+      <path d="M12 52 C20 47 38 47 46 52 L50 96 C40 102 18 102 8 96 Z" transform="translate(2.5 3)" fill="#022C22" opacity="0.7" />
+      <path d="M12 52 C20 47 38 47 46 52 L50 96 C40 102 18 102 8 96 Z" fill={`url(#${id}-s)`} />
+      <path d="M14 52 C18 43 23 45 25 40 L33 40 C35 45 40 43 44 52 C36 56 22 56 14 52 Z" fill="#34D399" />
+      <path d="M20 49 h18" stroke="#FDE68A" strokeWidth="3.4" strokeLinecap="round" />
+      <path d="M16 60 C15 72 14 82 14 92" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="4" strokeLinecap="round" />
+      <g fill="#0B1220">
+        <path d="M22 72 l8 -4 7 5 -2 9 -9 2 -6 -5 z" />
+        <path d="M31 81 l6 -2 4 5 -4 6 -7 -2 z" />
+      </g>
+      {/* الباكت - the packet */}
+      <rect x="93" y="56" width="35" height="45" rx="5" transform="translate(2.5 3)" fill="#431407" opacity="0.75" />
+      <rect x="93" y="56" width="35" height="45" rx="5" fill={`url(#${id}-b)`} />
+      <path d="M93 61 a5 5 0 0 1 5 -5 h25 a5 5 0 0 1 5 5 v4 h-35 z" fill="#7C2D12" />
+      <circle cx="110.5" cy="82" r="10.5" fill="#FFF7ED" />
+      <path d="M110.5 74 C116 80 116.5 84 114.5 87.5 A5 5 0 0 1 106.5 87.5 C104.5 84 107 81 108 79 C109 81 110 80 110.5 74 Z" fill="#EA580C" />
+      <path d="M97.5 68 v27" stroke="#fff" strokeOpacity="0.45" strokeWidth="3" strokeLinecap="round" />
+      {/* ✓ */}
+      <circle cx="104" cy="22" r="15" transform="translate(1.5 2.5)" fill="#4C0519" opacity="0.7" />
+      <circle cx="104" cy="22" r="15" fill={`url(#${id}-c)`} stroke="#FFE4E6" strokeWidth="1.8" />
+      <path d="M97 22.5 l5 5 l9 -10" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// 🌐 ويب سايت المصنع: كرة أرضية ورا شاشة موقع وموبايل عليه QR - the website tile: a globe behind a site window and a phone with a QR
+function WebsiteArt() {
+  const id = useUid();
+  const cells = ["1110111", "1010101", "1110111", "0001000", "1110101", "1010011", "1110110"];
+  return (
+    <svg viewBox="0 0 140 110" aria-hidden>
+      <defs>
+        <radialGradient id={`${id}-g`} cx="34%" cy="26%" r="85%">
+          <stop offset="0" stopColor="#C7D2FE" />
+          <stop offset="0.45" stopColor="#6366F1" />
+          <stop offset="1" stopColor="#312E81" />
+        </radialGradient>
+        <linearGradient id={`${id}-w`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFFFFF" />
+          <stop offset="1" stopColor="#DDE3FF" />
+        </linearGradient>
+        <linearGradient id={`${id}-t`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#FF9A3C" />
+          <stop offset="1" stopColor="#FF6C00" />
+        </linearGradient>
+        <linearGradient id={`${id}-p`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#64748B" />
+          <stop offset="0.5" stopColor="#1E293B" />
+          <stop offset="1" stopColor="#0B1220" />
+        </linearGradient>
+        <radialGradient id={`${id}-l`} cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#818CF8" stopOpacity="0.5" />
+          <stop offset="1" stopColor="#818CF8" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="70" cy="54" rx="72" ry="54" fill={`url(#${id}-l)`} />
+      <Shadow cx={70} cy={105} rx={54} />
+      {/* الكرة - the globe */}
+      <circle cx="48" cy="42" r="37" transform="translate(2 4)" fill="#1E1B4B" />
+      <circle cx="48" cy="42" r="37" fill={`url(#${id}-g)`} />
+      <g fill="none" stroke="#E0E7FF" strokeOpacity="0.6" strokeWidth="1.8">
+        <ellipse cx="48" cy="42" rx="16" ry="37" />
+        <path d="M48 5 V79 M11 42 H85 M17 23 H79 M17 61 H79" />
+      </g>
+      <path d="M20 27 C25 17 34 11 44 10" fill="none" stroke="#fff" strokeOpacity="0.7" strokeWidth="4.5" strokeLinecap="round" />
+      {/* الموقع - the site window */}
+      <rect x="12" y="48" width="78" height="52" rx="7" transform="translate(2.5 4)" fill="#0B1024" opacity="0.8" />
+      <rect x="12" y="48" width="78" height="52" rx="7" fill={`url(#${id}-w)`} />
+      <path d="M12 55 a7 7 0 0 1 7 -7 h64 a7 7 0 0 1 7 7 v5 h-78 z" fill={`url(#${id}-t)`} />
+      {[20, 26.5, 33].map((x) => <circle key={x} cx={x} cy="54" r="2" fill="#fff" opacity="0.9" />)}
+      {[18, 41, 64].map((x) => (
+        <g key={x}>
+          <rect x={x} y="66" width="20" height="17" rx="3" fill="#C7D2FE" />
+          <path d={`M${x + 10} 69 c5 5 4 11 0 11 s-5 -6 0 -11`} fill="#F97316" />
+          <rect x={x + 2} y="88" width="16" height="4.5" rx="2.2" fill="#6366F1" />
+        </g>
+      ))}
+      {/* الموبايل والـ QR - the phone with the QR */}
+      <g transform="rotate(8 108 60)">
+        <rect x="86" y="24" width="42" height="74" rx="8" transform="translate(3 3.5)" fill="#020617" opacity="0.85" />
+        <rect x="86" y="24" width="42" height="74" rx="8" fill={`url(#${id}-p)`} stroke="#A5B4FC" strokeOpacity="0.8" strokeWidth="1.3" />
+        <rect x="90" y="32" width="34" height="58" rx="3.5" fill="#fff" />
+        <rect x="101" y="27.4" width="12" height="2.2" rx="1.1" fill="#94A3B8" />
+        {cells.flatMap((row, y) => row.split("").map((v, x) => v === "1" && <rect key={`${x}-${y}`} x={93.5 + x * 3.9} y={38 + y * 3.9} width="3.9" height="3.9" fill="#0F172A" />))}
+        <rect x="95" y="71" width="24" height="5" rx="2.5" fill="#FF7A00" />
+        <rect x="98" y="80" width="18" height="4" rx="2" fill="#CBD5E1" />
+      </g>
+    </svg>
+  );
+}
+
 export default function TileArt({ art }: { art: string }) {
   switch (art) {
     case "control":
@@ -656,6 +785,10 @@ export default function TileArt({ art }: { art: string }) {
       return <CharityArt />;
     case "suppliers":
       return <SuppliersArt />;
+    case "sell":
+      return <SellArt />;
+    case "website":
+      return <WebsiteArt />;
     case "customers":
       return <CustomersArt />;
     case "whatsapp":

@@ -57,7 +57,17 @@ export type PublicOrder = {
   reason: string | null;
   cancelledBy: "customer" | "dashboard" | null;
 };
-export type OrderSummary = { total: number; byLine: Record<string, number>; ids: number[] };
+// unopened = الجديد اللي المستخدم ده لسه مفتحهوش (الرقم الأحمر) - unopened = new ones this user hasn't opened yet (the red badge)
+export type OrderSummary = { total: number; byLine: Record<string, number>; ids: number[]; unopened: number; unopenedLine: string | null };
+// 🌐 أرقام الويب سايت (الزيارات بتتعد من يوم ما العداد اتركب) - the website's numbers (visits are counted since the counter was added)
+export type SiteStats = {
+  since: string | null;
+  visits: { today: number; week: number; month: number; total: number };
+  visitors: { today: number; week: number; month: number; total: number };
+  orders: { today: number; week: number; month: number; total: number };
+  value: { month: number; delivered: number };
+  status: Record<OrderStatus, number>;
+};
 
 // غلط بيتقال للي باعت. extra = بيانات زيادة للمتصفح (الأسعار الجديدة) - an error shown to the sender; extra = data for the browser (new prices)
 export class OrderError extends Error {
@@ -101,6 +111,10 @@ const SCHEMA = [
      ADD COLUMN IF NOT EXISTS line_from text,
      ADD COLUMN IF NOT EXISTS moved_by text,
      ADD COLUMN IF NOT EXISTS moved_at timestamptz`,
+  // مين فتح الطلب (لكل مستخدم) + عداد زيارات صفحة الأسعار (أرقام بس، من غير أي بيانات عن الزائر)
+  // Who opened the order (per user) + the prices page's visit counter (numbers only, nothing about the visitor)
+  `ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS opened_by text[] NOT NULL DEFAULT '{}'`,
+  `CREATE TABLE IF NOT EXISTS site_visits (day date PRIMARY KEY, visits int NOT NULL DEFAULT 0, visitors int NOT NULL DEFAULT 0)`,
   // "اتنفذ" القديمة = اتأكد - the old "handled" = confirmed
   `UPDATE order_requests SET status = 'confirmed', confirmed_at = coalesce(confirmed_at, handled_at) WHERE status = 'handled'`,
   `UPDATE order_requests SET cancelled_at = handled_at, cancelled_by = 'dashboard' WHERE status = 'cancelled' AND cancelled_at IS NULL`,
@@ -280,13 +294,53 @@ export async function createOrderRequest(body: Record<string, unknown>, ip: stri
 }
 
 // ===== الداشبورد - the dashboard =====
-export async function orderSummary(): Promise<OrderSummary> {
-  const rows = await query(`SELECT id, line FROM order_requests WHERE status = 'new' ORDER BY id`);
+const LIST_MAX = 300;
+export async function orderSummary(user: string): Promise<OrderSummary> {
+  const rows = await query(`SELECT id, line, $1 = ANY(opened_by) AS opened FROM order_requests WHERE status = 'new' ORDER BY id`, [user]);
   const byLine: Record<string, number> = {};
   for (const r of rows) byLine[knownLine(r.line)] = (byLine[knownLine(r.line)] ?? 0) + 1;
-  return { total: rows.length, byLine, ids: rows.map((r) => Number(r.id)) };
+  const first = rows.find((r) => !r.opened); // الجرس بيفتح خطه - the bell opens its line
+  return { total: rows.length, byLine, ids: rows.map((r) => Number(r.id)), unopened: rows.filter((r) => !r.opened).length, unopenedLine: first ? knownLine(first.line) : null };
 }
-const LIST_MAX = 300;
+export async function markOpened(idsRaw: unknown, user: string): Promise<void> {
+  const ids = Array.isArray(idsRaw) ? idsRaw.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, LIST_MAX) : [];
+  if (ids.length) await query(`UPDATE order_requests SET opened_by = array_append(opened_by, $1) WHERE id = ANY($2::bigint[]) AND NOT ($1 = ANY(opened_by))`, [user, ids]);
+}
+
+// ===== 🌐 الويب سايت - the website =====
+const CAIRO_TODAY = `(now() AT TIME ZONE 'Africa/Cairo')::date`;
+export async function countVisit(firstToday: boolean): Promise<void> {
+  await query(
+    `INSERT INTO site_visits (day, visits, visitors) VALUES (${CAIRO_TODAY}, 1, $1)
+     ON CONFLICT (day) DO UPDATE SET visits = site_visits.visits + 1, visitors = site_visits.visitors + EXCLUDED.visitors`,
+    [firstToday ? 1 : 0]
+  );
+}
+export async function siteStats(): Promise<SiteStats> {
+  const day = `(created_at AT TIME ZONE 'Africa/Cairo')::date`;
+  // النهارده / آخر 7 أيام / الشهر ده / الكل - today / the last 7 days / this month / all
+  const spans = (col: string, sum?: string) =>
+    [["today", `${col} = ${CAIRO_TODAY}`], ["week", `${col} > ${CAIRO_TODAY} - 7`], ["month", `${col} >= date_trunc('month', ${CAIRO_TODAY})::date`], ["total", "true"]]
+      .map(([name, cond]) => (sum ? `coalesce(sum(${sum}) FILTER (WHERE ${cond}), 0)::int AS ${sum}_${name}` : `count(*) FILTER (WHERE ${cond})::int AS orders_${name}`))
+      .join(", ");
+  const [v, o, s] = await Promise.all([
+    query(`SELECT min(day)::text AS since, ${spans("day", "visits")}, ${spans("day", "visitors")} FROM site_visits`),
+    query(
+      `SELECT ${spans(day)}, coalesce(sum(total) FILTER (WHERE status <> 'cancelled' AND ${day} >= date_trunc('month', ${CAIRO_TODAY})::date), 0) AS value_month,
+         coalesce(sum(total) FILTER (WHERE status = 'delivered'), 0) AS value_delivered FROM order_requests`
+    ),
+    query(`SELECT status, count(*)::int AS n FROM order_requests GROUP BY status`),
+  ]);
+  const pick = (row: Record<string, unknown> | undefined, key: string) => ({ today: Number(row?.[`${key}_today`] ?? 0), week: Number(row?.[`${key}_week`] ?? 0), month: Number(row?.[`${key}_month`] ?? 0), total: Number(row?.[`${key}_total`] ?? 0) });
+  return {
+    since: v[0]?.since ? String(v[0].since) : null,
+    visits: pick(v[0], "visits"),
+    visitors: pick(v[0], "visitors"),
+    orders: pick(o[0], "orders"),
+    value: { month: Number(o[0]?.value_month ?? 0), delivered: Number(o[0]?.value_delivered ?? 0) },
+    status: Object.fromEntries(ORDER_STATUSES.map((x) => [x, Number(s.find((r) => r.status === x)?.n ?? 0)])) as Record<OrderStatus, number>,
+  };
+}
 export async function orderList(filter: string): Promise<{ requests: OrderRequest[]; more: boolean }> {
   const status = filter === "handled" ? "confirmed" : ORDER_STATUSES.includes(filter as OrderStatus) ? filter : null;
   const rows = await query(`SELECT * FROM order_requests WHERE $1::text IS NULL OR status = $1 ORDER BY created_at DESC LIMIT ${LIST_MAX + 1}`, [status]);

@@ -8,12 +8,13 @@
 // rep) → delivered, or cancelled; the customer sees it on /prices. The sales share link changes status but can't cancel
 import { useAllowed } from "@/lib/share-context";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MapPin, Phone, RefreshCw, X } from "lucide-react";
+import { MapPin, Phone, RefreshCw } from "lucide-react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { toEnglishDigits } from "@/lib/format";
 import { badgeText, ORDERS_REFRESH_MS, ORDERS_URL, ordersFetcher } from "@/lib/order-alerts";
 import type { OrderAction, OrderRequest, OrderStatus, OrderSummary } from "@/lib/order-requests";
 import { usePolling } from "@/lib/usePolling";
+import { inPreview } from "@/lib/view-as-client";
 
 const OTHER_LINE = dashboardConfig.prices.orders.otherLine;
 const REPS = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name }));
@@ -56,13 +57,22 @@ function ago(iso: string, now: number): string {
 // المصدر المسجل ← كلام مفهوم - the stored source in words
 const byText = (by: string | null) => (by === "share:sales" ? "لينك المبيعات" : by ?? "");
 
-export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClose, onChanged }: { summary: OrderSummary | undefined; canCancel: boolean; onClose: () => void; onChanged: () => void }) {
+export default function OrderRequestsPanel({ active, summary, canCancel: cancelOn, onChanged, focus }: { active: boolean; summary: OrderSummary | undefined; canCancel: boolean; onChanged: () => void; focus: number }) {
   const allowed = useAllowed("orders");
   const canCancel = cancelOn && allowed;
   const counts = summary?.byLine ?? {};
   // بيفتح على أول خط عنده طلب جديد - opens on the first line with a new request
   const [tab, setTab] = useState(() => (TABS.find((t) => counts[t.line]) ?? TABS[0]).line);
   const [filter, setFilter] = useState<Filter>("new");
+  // الملخص وصل بعد ما الصفحة اتفتحت / الجرس اتضغط: أول خط عنده جديد - the summary came after the page opened, or the bell was tapped: the first line with a new one
+  const placed = useRef(-1);
+  useEffect(() => {
+    if (!active || !summary || placed.current === focus) return;
+    if (focus) setFilter("new");
+    placed.current = focus;
+    const line = summary.unopenedLine ?? TABS.find((t) => summary.byLine[t.line])?.line;
+    if (line) setTab(line);
+  }, [active, summary, focus]);
   const [busy, setBusy] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState<number | null>(null);
   const [shipping, setShipping] = useState<number | null>(null); // بيختار المندوب - picking the rep
@@ -72,7 +82,7 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
   const [reason, setReason] = useState("");
   const closeForms = () => (setCancelling(null), setShipping(null), setMoving(null));
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const list = usePolling<{ requests: OrderRequest[]; more: boolean }>(`${ORDERS_URL}?status=${filter}`, ordersFetcher, ORDERS_REFRESH_MS, true);
+  const list = usePolling<{ requests: OrderRequest[]; more: boolean }>(`${ORDERS_URL}?status=${filter}`, ordersFetcher, ORDERS_REFRESH_MS, active);
   const shown = list.data?.requests.filter((r) => r.line === tab);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -88,11 +98,24 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
     lastIds.current = ids;
     mutate();
   }, [ids, mutate]);
+  // 🔴 الجديد اللي بان قدامه = اتفتح (الرقم الأحمر بيقل عنده هو بس) - new ones shown to him = opened (the red badge drops, for him only)
+  const opened = useRef(new Set<number>());
+  const fresh = active ? (shown ?? []).filter((r) => r.status === "new" && !opened.current.has(r.id)).map((r) => r.id).join(",") : "";
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    if (!fresh || inPreview()) return;
+    const t = window.setTimeout(() => {
+      if (document.visibilityState !== "visible") return;
+      const list = fresh.split(",").map(Number);
+      list.forEach((id) => opened.current.add(id));
+      fetch(ORDERS_URL, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ opened: list }) })
+        .then((r) => {
+          if (!r.ok) throw new Error();
+          onChanged();
+        })
+        .catch(() => list.forEach((id) => opened.current.delete(id)));
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [fresh, onChanged]);
 
   const decide = useCallback(
     async (r: OrderRequest, action: OrderAction | "move", extra: { rep?: string; reason?: string; line?: string } = {}) => {
@@ -122,13 +145,12 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
   const btn = "rounded-xl border px-3 py-1.5 text-[15px] font-extrabold whitespace-nowrap disabled:opacity-40";
 
   return (
-    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label="طلبات العملاء">
-      <div className="relative w-full max-w-[1200px] h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <section aria-label="طلبات العملاء" data-orders className="flex h-full min-h-0 w-full flex-col rounded-2xl border border-cardBorder bg-card max-[1023px]:h-auto">
         <div className="flex items-center gap-3 border-b border-cardBorder px-5 py-3 flex-wrap">
           <h2 className="text-[24px] font-extrabold text-white">🛎️ طلبات العملاء</h2>
           <span className="text-[14px] text-gray-400">من صفحة الأسعار</span>
           <span className="flex-1" />
-          <div className="flex gap-1 rounded-xl border border-cardBorder bg-background p-1" role="group" aria-label="الحالة">
+          <div className="flex gap-1 rounded-xl border border-cardBorder bg-background p-1 max-[639px]:flex-wrap" role="group" aria-label="الحالة">
             {FILTERS.map((f) => (
               <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => (setFilter(f.id), closeForms())} className={`rounded-lg px-3 py-1 text-[15px] font-bold whitespace-nowrap ${filter === f.id ? "bg-brandOrange text-white" : "text-gray-300 hover:text-white"}`}>
                 {f.label}
@@ -138,12 +160,9 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
           <button type="button" onClick={() => (mutate(), onChanged())} aria-label="تحديث" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
             <RefreshCw className={`w-5 h-5 ${list.isValidating ? "animate-spin" : ""}`} />
           </button>
-          <button type="button" onClick={onClose} aria-label="إغلاق" className="p-2 rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
-        <div className="grid grid-cols-5 gap-2 px-5 pt-3" role="tablist" aria-label="الخطوط">
+        <div className="grid grid-cols-5 gap-2 px-5 pt-3 max-[639px]:grid-cols-2 max-[639px]:gap-y-3 max-[639px]:px-3" role="tablist" aria-label="الخطوط">
           {TABS.map((t) => (
             <button
               key={t.line}
@@ -160,7 +179,7 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
           ))}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-3" role="tabpanel" aria-label={tab}>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-3 max-[1023px]:overflow-visible max-[639px]:p-3" role="tabpanel" aria-label={tab}>
           {msg && (
             <p role="status" className={`rounded-xl border px-4 py-2 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>
               {msg.text}
@@ -343,7 +362,6 @@ export default function OrderRequestsPanel({ summary, canCancel: cancelOn, onClo
           ))}
           {list.data?.more && <p className="text-center text-[14px] text-gray-400">ظاهر آخر {list.data.requests.length} طلب بس</p>}
         </div>
-      </div>
-    </div>
+      </section>
   );
 }

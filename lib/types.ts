@@ -804,6 +804,8 @@ export type HomeMetric =
   | "productionMonth"
   | "debtors"
   | "control"
+  | "sell"
+  | "website"
   | "none";
 export interface HomeTileConfig {
   id: string;

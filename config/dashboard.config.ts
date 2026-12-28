@@ -1129,6 +1129,9 @@ export const dashboardConfig = {
       { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // 8
       { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // 9
       { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // 10
+      // 🌐 صفحة الـ QR (الأسعار والطلبات): اللينك والـ QR والزيارات والطلبات - برّه التقليب التلقائي
+      // The QR website (prices + orders): the link, the QR, visits and orders - outside auto-rotation
+      { id: "website", title: "ويب سايت المصنع", durationSeconds: 60, enabled: true, inRotation: false },
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],
@@ -1155,7 +1158,7 @@ export const dashboardConfig = {
     eventSeconds: 15,
     // كام كارت في كل صف (من فوق لتحت)، والمجموع = عدد الكروت. فاضي = توزيع تلقائي
     // How many tiles per row (top to bottom), summing to the tile count. Empty = automatic
-    rows: [5, 6] as number[],
+    rows: [5, 5, 5] as number[],
     tiles: [
       // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، المدينون المتنوعون، الصدقات - row 1 (right → left)
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
@@ -1168,17 +1171,19 @@ export const dashboardConfig = {
       { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
       { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
       { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
+      { id: "website", title: "ويب سايت المصنع", href: "/?page=website", art: "website", color: "#6366F1", metric: "website" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
-    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (الصفوف ساعتها من extraRows)
-    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); not counted in `rows` (the rows then come from extraRows)
+    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (والصفوف بتتوزع لوحدها)
+    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); the rows rebalance by themselves
     controlTile: { id: "audit", title: "إدارة المصنع", href: "/?page=audit", art: "control", color: "#F97316", metric: "control" } as HomeTileConfig,
     // 💬 كارت «واتساب» قبل «إدارة المصنع» على طول: لأصحاب صفحة 8 بس - the WhatsApp tile, right before the control tile: page 8's viewers only
     whatsappTile: { id: "whatsapp", title: "واتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" } as HomeTileConfig,
     extraTilesAfter: "charity", // الكارتين دول بيتحطوا بعده - these two tiles go after this one
-    // تقسيم الصفوف لما الكارتين (أو واحد منهم) يظهروا - the rows once these tiles (or one of them) show
-    extraRows: { 12: [6, 6], 13: [7, 6] } as Record<number, number[]>,
+    // 🧾 كارت «البيع» بعد «مبيعات المناديب»: بيفتح تطبيق البيع (/rep) باسم المصنع - لأصحاب «بيع المصنع» أو صفحة المناديب
+    // The sell tile, after the reps' sales: opens the sales app (/rep) as the factory - for "factory sales" or the reps' page holders
+    sellTile: { id: "sell", title: "البيع", href: "/rep?login=factory", art: "sell", color: "#F43F5E", metric: "sell" } as HomeTileConfig,
 
     // ===== 💳 المدينون المتنوعون (كارت + شاشة دواير، مش في التقليب) - sundry debtors (a tile + a circles view, not rotated) =====
     // الرصيد الختامي لحد النهارده من GL Entry (المدين − الدائن، من غير الملغي) - نفس طريقة الخزنة والصدقات. قراية بس.
@@ -1558,6 +1563,9 @@ export const dashboardConfig = {
     // the invoice is told apart by the factory warehouse (as the reps are by their vans)
     factory: {
       id: "factory",
+      // مين بيفتح تطبيق البيع باسم المصنع من الداشبورد من غير رقم (وبيتغير لكل مستخدم من المستخدمين والصلاحيات)
+      // Who opens the sales app as the factory from the dashboard with no PIN (per user on the control page)
+      sellers: ["ziyad", "moaaz"] as string[],
       name: "المصنع",
       subtitle: "بيع مباشر من المصنع",
       van: "بيع مباشر", // مكان "العربية" في الفاتورة والطلبات - in place of the van on receipts and requests
@@ -1592,6 +1600,7 @@ export const dashboardConfig = {
     } as {
       id: string;
       name: string;
+      sellers: string[];
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
       subtitle: string;

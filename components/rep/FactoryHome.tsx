@@ -16,7 +16,8 @@ const time12 = (t: string) => {
 };
 const count = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-export default function FactoryHome({ refreshKey, waiting, onNew, onDetails, onWaiting }: {
+export default function FactoryHome({ wide = false, refreshKey, waiting, onNew, onDetails, onWaiting }: {
+  wide?: boolean; // 💻 لابتوب: الكروت والعمليات في ناحية والملخص في ناحية - laptop: tiles and operations on one side, the summary on the other
   refreshKey: number;
   waiting: number; // فواتير لسه على الجهاز - invoices still on the device
   onNew: (kind: RepSaleKind) => void;
@@ -97,18 +98,18 @@ export default function FactoryHome({ refreshKey, waiting, onNew, onDetails, onW
   );
   const isToday = day === (data?.today ?? cairoToday());
   return (
-    <div className="flex flex-col gap-4 pb-4">
-      <div className="grid grid-cols-2 gap-3">
+    <div className={wide ? "grid min-h-full grid-cols-[minmax(0,1fr)_minmax(360px,30%)] grid-rows-[auto_auto_1fr] items-start gap-x-5 gap-y-4 pb-2" : "flex flex-col gap-4 pb-4"}>
+      <div className={`grid grid-cols-2 ${wide ? "col-start-1 row-start-1 gap-4 [&>button]:min-h-[190px]" : "gap-3"}`}>
         <Tile kind="sacks" icon="🛍️" label="شكاير" hint="فاتورة شكاير فحم" cls="border-emerald-400/50 bg-gradient-to-b from-emerald-500/25 to-emerald-950/40" />
         <Tile kind="packets" icon="📦" label="باكتات" hint="فاتورة باكتات" cls="border-brandOrange/60 bg-gradient-to-b from-brandOrange/25 to-orange-950/40" />
       </div>
       {waiting > 0 && (
-        <button type="button" onClick={onWaiting} className="rounded-2xl border border-statusAmber/60 bg-statusAmber/10 px-4 py-2.5 text-[15px] font-extrabold text-statusAmber">
+        <button type="button" onClick={onWaiting} className={`${wide ? "col-start-1 row-start-2" : ""} rounded-2xl border border-statusAmber/60 bg-statusAmber/10 px-4 py-2.5 text-[15px] font-extrabold text-statusAmber`}>
           ⏳ {waiting} فاتورة لسه على الجهاز ومتبعتتش — اضغط تشوفها
         </button>
       )}
 
-      <section data-summary className="flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 p-3">
+      <section data-summary className={`${wide ? "sticky top-0 col-start-2 row-span-3 row-start-1" : ""} flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 p-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[18px] font-extrabold text-white">📊 {isToday ? "ملخص النهارده" : "ملخص اليوم"}</h2>
           <DayPick value={day} onChange={setDay} title="اختار اليوم" />
@@ -139,7 +140,7 @@ export default function FactoryHome({ refreshKey, waiting, onNew, onDetails, onW
         )}
       </section>
 
-      <section data-operations className="flex flex-col gap-2">
+      <section data-operations className={`${wide ? "col-start-1 row-start-3" : ""} flex flex-col gap-2`}>
         <h2 className="text-[18px] font-extrabold text-white">🧾 كل العمليات {data && <span className="font-numbers text-[15px] text-gray-400">({shown.length})</span>}</h2>
         <div className="grid grid-cols-4 gap-1.5">
           {([["all", "الكل"], ["sacks", "🛍️ شكاير"], ["packets", "📦 باكتات"], ["collect", "💵 تحصيل"]] as [Filter, string][]).map(([id, label]) => (

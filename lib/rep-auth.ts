@@ -9,6 +9,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { NO_STORE } from "./api-auth";
 import { LOCKED_MESSAGE, startAttempt } from "./login-limit";
 import { sessionMatches, signSession } from "./session";
+import { openerInCookie } from "./access";
 import { viewAsRep } from "./view-as";
 import { viewAsOf } from "./view-as-server";
 
@@ -142,6 +143,10 @@ export const repsConfigured = () => Object.keys(repPins()).length > 0;
 export const repById = (id: string) => appUsers().find((r) => r.id === id) ?? null;
 
 const tokenText = (id: string, pin: string) => `rep:v2:${id}:${pin}`;
+// 🧾 المصنع اتفتح من الداشبورد بضغطة (من غير رقم): الكوكي فيه اسم اللي فتحه ومعاد انتهائه، والاتنين جوه التوقيع
+// The factory opened from the dashboard in one tap (no PIN): the cookie carries who opened it and when it ends, both signed
+const viaText = (id: string, pin: string, exp: string, user: string) => `rep:via:v1:${id}:${pin}:${exp}:${user}`;
+const VIA_HOURS = 12;
 function same(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -156,14 +161,15 @@ export function pinMatches(id: string, given: string): boolean {
 // المندوب من الكوكي (null = مش داخل) - the rep from the cookie (null = not logged in)
 export function repFromCookie(value: string | undefined): RepConfig | null {
   if (!value) return null;
-  const dot = value.indexOf(".");
-  if (dot <= 0) return null;
-  const id = value.slice(0, dot);
+  const [id, mac = "", exp, ...user] = value.split(".");
   const pin = repPins()[id];
   const rep = repById(id);
-  if (!pin || !rep || !sessionMatches(value.slice(dot + 1), tokenText(id, pin))) return null;
-  return rep;
+  if (!pin || !rep) return null;
+  if (exp === undefined) return sessionMatches(mac, tokenText(id, pin)) ? rep : null;
+  return Number(exp) > Date.now() && user.length > 0 && isFactory(rep) && sessionMatches(mac, viaText(id, pin, exp, user.join("."))) ? rep : null;
 }
+// مين فتح المصنع من الداشبورد (null = دخول عادي بالرقم) - who opened the factory from the dashboard (null = a normal PIN login)
+export const repOpenedBy = (value: string | undefined): string | null => (value && repFromCookie(value) && openerInCookie(value)) || null;
 
 // 👁️ في معاينة الأدمن: المندوب اللي بنشوف بعينه (من غير رقم سري)، وإلا الكوكي - in the admin's preview: the previewed rep (no PIN), else the cookie
 export function currentRep(jar: Parameters<typeof viewAsOf>[0]): RepConfig | null {
@@ -181,6 +187,18 @@ export function setRepCookie(response: NextResponse, rep: RepConfig) {
     maxAge: app.sessionDays * 86_400,
     path: "/",
   });
+}
+
+// 🧾 جلسة للمصنع من الداشبورد: httpOnly وموقّعة، 12 ساعة. الرقم السري عمره ما بيخرج من السيرفر
+// A factory session from the dashboard: httpOnly and signed, 12 hours. The PIN never leaves the server
+export function setFactorySession(response: NextResponse, user: string): boolean {
+  const pin = repPins()[FACTORY.id];
+  if (!pin) return false;
+  const exp = String(Date.now() + VIA_HOURS * 3600_000);
+  const mac = signSession(viaText(FACTORY.id, pin, exp, user));
+  if (!mac) return false;
+  response.cookies.set(REP_COOKIE, `${FACTORY.id}.${mac}.${exp}.${user}`, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: VIA_HOURS * 3600, path: "/" });
+  return true;
 }
 
 export function clearRepCookie(response: NextResponse) {

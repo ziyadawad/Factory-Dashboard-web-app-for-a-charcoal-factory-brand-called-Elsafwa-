@@ -4,7 +4,9 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import RepApp from "@/components/rep/RepApp";
 import RepLogin from "@/components/rep/RepLogin";
 import ViewAsGuard from "@/components/view-as/ViewAsGuard";
-import { currentRep, repPins, repsConfigured } from "@/lib/rep-auth";
+import { factorySellerOk } from "@/lib/access";
+import { controlSnapshot } from "@/lib/control-store";
+import { currentRep, isFactory, REP_COOKIE, repOpenedBy, repPins, repsConfigured } from "@/lib/rep-auth";
 import { viewAsOf } from "@/lib/view-as-server";
 
 // تطبيق "فواتير مصنع الصفوة": برّه تقليب صفحات التلفزيون وليه رقم سري لكل مندوب وللمصنع (الـ middleware سايبه)
@@ -29,15 +31,18 @@ export const viewport: Viewport = {
   themeColor: "#0B0F1A",
 };
 
-export default async function RepPage() {
+export default async function RepPage({ searchParams }: { searchParams: { login?: string } }) {
   const cookieStore = await cookies();
   const rep = currentRep(cookieStore);
   const start = viewAsOf(cookieStore)?.start ?? null;
-  if (rep) return <ViewAsGuard start={start}><RepApp /></ViewAsGuard>;
+  // 🧾 المصنع مفتوح من الداشبورد: لو صلاحية اللي فتحه اتشالت بيرجع لشاشة الرقم - opened from the dashboard: back to the PIN screen once the opener loses the permission
+  const opener = start === null ? repOpenedBy(cookieStore.get(REP_COOKIE)?.value) : null;
+  const ended = !!opener && !factorySellerOk(opener, (await controlSnapshot()).users);
+  if (rep && !ended) return <ViewAsGuard start={start}><RepApp factoryUser={isFactory(rep)} fromDashboard={!!opener} /></ViewAsGuard>;
   const pins = repPins();
   const reps = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, ready: !!pins[r.id] }));
   // 🏭 الكارت الخامس: المصنع (بيع مباشر) - the 5th card: the factory (direct sales)
   const f = dashboardConfig.sales.factory;
   const factory = { id: f.id, name: f.name, van: f.subtitle, ready: !!pins[f.id], factory: true };
-  return <ViewAsGuard start={start}><RepLogin configured={repsConfigured()} reps={[...reps, factory]} /></ViewAsGuard>;
+  return <ViewAsGuard start={start}><RepLogin configured={repsConfigured()} reps={[...reps, factory]} first={searchParams.login === f.id ? f.id : undefined} /></ViewAsGuard>;
 }

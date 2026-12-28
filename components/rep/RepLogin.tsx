@@ -8,8 +8,9 @@ import OperatorShell from "../operator/OperatorShell";
 type RepChoice = { id: string; name: string; van: string; ready: boolean; factory?: boolean };
 
 // الدخول: اختار المندوب، وبعدين الرقم السري (4 أرقام) بيتبعت أول ما الرابع يتكتب - pick the rep, then the 4-digit PIN
-export default function RepLogin({ configured, reps }: { configured: boolean; reps: RepChoice[] }) {
-  const [rep, setRep] = useState<RepChoice | null>(null);
+// first = من كارت «البيع» في الداشبورد: رقم المصنع على طول - from the dashboard's sell tile: straight to the factory's PIN
+export default function RepLogin({ configured, reps, first }: { configured: boolean; reps: RepChoice[]; first?: string }) {
+  const [rep, setRep] = useState<RepChoice | null>(() => reps.find((r) => r.id === first && r.ready && configured) ?? null);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(configured ? null : "الأرقام السرية لسه متظبطتش على السيرفر (REP_PINS)");

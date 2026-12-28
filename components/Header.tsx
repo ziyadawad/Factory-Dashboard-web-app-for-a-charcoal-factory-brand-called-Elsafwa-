@@ -1,9 +1,9 @@
 "use client";
 
 import RefreshButton from "./RefreshButton";
-import NewCustomerBell from "./NewCustomerBell";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode, RefObject } from "react";
-import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse, SlidersHorizontal, MessageCircle } from "lucide-react";
+import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, Globe,
+  House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse, SlidersHorizontal, MessageCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
 import { useShareHref } from "@/lib/share-context";
@@ -59,7 +59,7 @@ interface HeaderProps {
   // 🏠 من غير عد (الصفحة متفتحتش من كارت) - 🏠 without a countdown (the page wasn't opened from a tile)
   onHome?: () => void;
   onAudit?: () => void; // 🛡️ زرار سجل العمليات (الأدمن) - the operations-log button (the admin)
-  onNewCustomers?: () => void; onCustomerChanges?: () => void; // 🆕 الجرس جوه صفحة العملاء بيفتح القايمة على طول - the bell opens the list in place on the customers page
+  bell?: React.ReactNode; // 🔔 جرس الصفحة دي بس (مبيعات المناديب: العملاء الجدد، الويب سايت: الطلبات) - this page's own bell only (reps' sales: new customers; website: orders)
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
@@ -122,6 +122,7 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   it: Network,
   audit: SlidersHorizontal, // ⚙️ إدارة المصنع - the control page
   whatsapp: MessageCircle,
+  website: Globe, // 🌐 ويب سايت المصنع - the factory website
   customers: Users, // صفحة العملاء (/customers) برّه التقليب - the customers page (outside the rotation)
 };
 
@@ -133,7 +134,7 @@ function toggleFullscreen() {
   request?.catch((error) => console.log("Fullscreen error:", error));
 }
 
-export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome, onAudit, onNewCustomers, onCustomerChanges }: HeaderProps) {
+export default function Header({ isConnected, nav, page, pageNumber, pageCount, pinned, waMuted, launcherMute, onPageChange, pageTitles, actions, fullscreenButtonRef, besidePill, launch, onHome, onAudit, bell }: HeaderProps) {
   const mobile = useViewportFit().mobile; // 📱 موبايل / تابلت: الهيدر المختصر (تحت) - phone / tablet: the compact header (below)
   const shareHref = useShareHref(); // لينك مشاركة: 🏠 بيفضل تحت /link/<اللينك> - a share link: 🏠 stays under /link/<link>
   const sizes = dashboardConfig.sizes.header;
@@ -338,7 +339,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     return (
       <MobileHeader
         title={page?.title ?? "لوحة متابعة المصنع"}
-        onNewCustomers={onNewCustomers} onCustomerChanges={onCustomerChanges}
+        bell={bell}
         isConnected={isConnected}
         actions={besidePill || actions ? <>{besidePill}{actions}</> : undefined}
         onAudit={onAudit}
@@ -481,7 +482,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
         {/* 🔄 تحديث البيانات (جنب ملء الشاشة، نفس الشكل) - refresh data (next to fullscreen, same look) */}
         <RefreshButton />
-        <NewCustomerBell onOpen={onNewCustomers} onOpenChanges={onCustomerChanges} />
+        {bell}
 
         {/* زرار ملء الشاشة دايما ظاهر - the fullscreen button is always shown */}
         <button

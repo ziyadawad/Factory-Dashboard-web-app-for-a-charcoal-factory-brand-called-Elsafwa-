@@ -13,6 +13,7 @@ import ActivityFeed from "../ActivityFeed";
 import AuditLogPage from "../audit/AuditLogPage";
 import ReadyReportsTab, { readyDeptsOf } from "../ready-reports/ReadyReportsTab";
 import { useMessages } from "./MessageBell";
+import { useCustomerChanges } from "../NewCustomerBell";
 import MessagesTab from "./MessagesTab";
 import PricesTab from "./PricesTab";
 import SettingsTab from "./SettingsTab";
@@ -40,11 +41,15 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const [to, setTo] = useState<string | null>(null);
   // ?ctl=settings | user:<id> (راجعين من المعاينة): التاب بيتفتح مرة واحدة - back from a preview: opens that tab once
   const [user, setUser] = useState<string | null>(null);
+  // 👥 سجل العمليات على فلتر «تغييرات العملاء» (للأدمن) - the operations log filtered to customer changes (admins)
+  const [changes, setChanges] = useState(false);
+  const news = useCustomerChanges();
   useEffect(() => {
     const url = new URL(window.location.href);
     const ctl = url.searchParams.get("ctl");
     if (!ctl) return;
-    setPicked(ctl === "settings" ? "control.settings" : "control.users");
+    if (ctl === "changes") setChanges(true);
+    setPicked(ctl === "settings" ? "control.settings" : ctl === "changes" || ctl === "log" ? "control.log" : "control.users");
     if (ctl.startsWith("user:")) setUser(ctl.slice(5));
     url.searchParams.delete("ctl");
     window.history.replaceState(null, "", url);
@@ -55,6 +60,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
     if (data) setReportsOn(data.settings.readyReports);
   }, [data]);
   const unread = useMessages().unread.length;
+  const badges: Partial<Record<TabId, number>> = { "control.messages": unread, "control.log": news.pending + news.unseen };
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
@@ -71,7 +77,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
             <span className="text-[20px] leading-none">{t.icon}</span>
             <span className="whitespace-nowrap max-[1023px]:hidden">{t.title}</span>
             <span className="min-[1024px]:hidden">{t.short}</span>
-            {t.id === "control.messages" && unread > 0 && <span className="absolute -top-1.5 end-1 grid h-5 min-w-5 place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] text-white">{unread}</span>}
+            {(badges[t.id] ?? 0) > 0 && <span className="absolute -top-1.5 end-1 grid h-5 min-w-5 place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] text-white">{badges[t.id]!}</span>}
           </button>
         ))}
         {!viewer.admin && <span className="ms-auto rounded-full border border-cardBorder px-3 py-1 text-[14px] font-bold text-gray-300 max-[1023px]:col-span-full max-[1023px]:ms-0 max-[1023px]:text-center">👁️ مشاهدة فقط</span>}
@@ -90,13 +96,13 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ) : tab === "control.log" ? (
           <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto">
             {/* ⚡ لايف للأدمن بس (والسيرفر بيرفض غيره) - live, admins only (the server refuses the rest) */}
-            {viewer.admin && (
+            {viewer.admin && !changes && (
               <div data-live-feed className="shrink-0">
                 <button type="button" aria-expanded={live} onClick={() => setLive((x) => !x)} className="mb-1 text-[14px] font-bold text-gray-300 hover:text-white max-[1023px]:min-h-[44px]">{live ? "▾ اخفي اللايف" : "▸ ⚡ اللي بيحصل دلوقتي"}</button>
                 {live && <div className="h-[212px] min-[1600px]:h-[262px] max-[1023px]:h-[420px]"><ActivityFeed strip active={active} onDetailsChange={onOverlayChange} /></div>}
               </div>
             )}
-            <div className="min-h-0 flex-1"><AuditLogPage active={active} /></div>
+            <div className="min-h-0 flex-1"><AuditLogPage active={active} changes={changes} onChanges={setChanges} /></div>
           </div>
         ) : tab === "control.stock" ? (
           <StockTab admin={viewer.admin} active={active} />

@@ -44,8 +44,8 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
   sales: {
     id: "sales",
     title: "المبيعات",
-    tiles: ["customers", "sales"],
-    pages: ["sales"],
+    tiles: ["customers", "sales", "website"],
+    pages: ["sales", "website"],
     routes: ["/customers"],
     views: [],
     treasury: false,
