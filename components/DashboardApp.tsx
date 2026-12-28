@@ -21,6 +21,7 @@ import ReceiptQrModal from "@/components/ReceiptQrModal";
 import { QrCode } from "lucide-react";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
+import { HrInputPanel } from "@/components/ready-reports/HrReports";
 import AccountDetailsPanel from "@/components/AccountDetailsPanel";
 import { RepTreasuriesLive } from "@/components/RepTreasuries";
 import DistributorsSection from "@/components/DistributorsSection";
@@ -338,6 +339,11 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // لوحة "📥 تقارير الحضور والمرتبات" (من عنوان كارت حضور عمال) - the reports panel (from the workers card title)
   const [hrReportsOpen, setHrReportsOpen] = useState(false);
   const closeHrReports = useCallback(() => setHrReportsOpen(false), []);
+  // ✏️ بيانات الـ HR لليوم: زرار هنا للي بيكتب ومش بيشوف إدارة المصنع (اللي بيشوفها بيكتب من التقارير الجاهزة)
+  // The day's HR data: a button here for those who type but don't see the control page (the others type from the ready reports)
+  const [hrInputOpen, setHrInputOpen] = useState(false);
+  const closeHrInput = useCallback(() => setHrInputOpen(false), []);
+  const hrInput = !!viewer?.can.hr_input && !viewer.control && viewer.settings.readyReports;
   // لوحة تفاصيل الخزنة (من كارت رصيد الخزنة) - the treasury details panel (from the treasury card)
   const [treasuryOpen, setTreasuryOpen] = useState(false);
   const closeTreasury = useCallback(() => setTreasuryOpen(false), []);
@@ -441,7 +447,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || ordersOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrInputOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || ordersOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -504,6 +510,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
     setHrReportsOpen(false);
+    setHrInputOpen(false);
     setWallet(null);
     setCharityTarget(null);
     setStockItem(null);
@@ -967,7 +974,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} />
+                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onHrInput={hrInput ? () => setHrInputOpen(true) : undefined} />
                 )}
               </div>
             </div>
@@ -1012,7 +1019,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                   data={data.attendance}
                   offline={cards.attendance.offline}
                   onOpenSection={setAttendanceSection}
-                  onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined}
+                  onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onHrInput={hrInput ? () => setHrInputOpen(true) : undefined}
                 />
               )}
             </div>
@@ -1338,6 +1345,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       <AlertToasts toasts={toasts} onClose={removeToast} />
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
       {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
+      {hrInputOpen && <HrInputPanel onClose={closeHrInput} />}
       {treasuryOpen && (
         <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} extra={<RepTreasuriesLive />} />
       )}

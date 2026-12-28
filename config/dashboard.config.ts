@@ -721,6 +721,9 @@ export const dashboardConfig = {
   // download them (the API too). Overrides / hiding: users.admin only. Each day keeps numbers only in Neon
   readyReports: {
     users: ["ziyad", "hamada", "ashraf"] as string[],
+    // ✏️ اللي بيكتبوا بيانات الـ HR اليومية (إضافي / يومية / إجازات / الأسامي) - who types the daily HR data
+    hrEditors: ["ziyad", "enas"] as string[],
+    hrMinStayMinutes: 30, // آخر بصمة أقرب من كده لأول بصمة = بصمة مكررة مش انصراف - a last punch closer than this to the first is a repeat, not a departure
     startDay: "2026-12-26", // أول يوم في الأرشيف - the archive's first day
     // جملة = فاتورة فيها كام باكت على الأقل (أقل من كده = قطاعي) - wholesale = an invoice with at least this many packets
     wholesaleMinPackets: 10,

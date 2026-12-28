@@ -10,6 +10,7 @@ import { READY_DEPTS, type ReadyDeptId } from "@/lib/ready-departments";
 import { REPORTS, type ReadyListPayload, type ReportId } from "@/lib/ready-reports-types";
 import { useViewer, type ViewerInfo } from "@/lib/share-context";
 import { arabicDate, cairoToday, DayPick, shortDate } from "../DatePick";
+import HrReports from "./HrReports";
 import ReadyViewer, { call } from "./ReadyViewer";
 
 export const readyDeptsOf = (viewer: ViewerInfo) => READY_DEPTS.filter((d) => viewer.control && viewer.can[d.action]);
@@ -20,7 +21,7 @@ interface PanelProps {
   onOverlayChange: (open: boolean) => void;
 }
 // null = لسه هتتضاف - null = still to be added
-const PANELS: Record<ReadyDeptId, ComponentType<PanelProps> | null> = { sales: SalesReports, hr: null, production: null };
+const PANELS: Record<ReadyDeptId, ComponentType<PanelProps> | null> = { sales: SalesReports, hr: HrReports, production: null };
 
 export default function ReadyReportsTab({ active, onOverlayChange }: Pick<PanelProps, "active" | "onOverlayChange">) {
   const depts = readyDeptsOf(useViewer());

@@ -56,7 +56,8 @@ export async function GET(request: NextRequest) {
   if (!dept) return bad("القسم غلط");
   const g = await gate(request, dept);
   if ("error" in g) return g.error;
-  if (dept !== "sales") return bad("📑 تقارير القسم ده لسه هتتضاف", 404);
+  // 👥 الـ HR ليه مساره (/api/ready-reports/hr) - HR has its own route
+  if (dept !== "sales") return bad(dept === "hr" ? "تقارير الـ HR من /api/ready-reports/hr" : "📑 تقارير القسم ده لسه هتتضاف", 404);
   const day = p.get("day");
   try {
     if (!day) return NextResponse.json({ ...(await listDays()), canEdit: g.admin }, { headers: NO_STORE });

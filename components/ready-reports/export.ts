@@ -17,7 +17,7 @@ const decode = (src: string) =>
     img.src = src;
   });
 const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent) || /iPhone|iPad/.test(navigator.userAgent);
-async function raster(svg: string, w: number, h: number, ratio: number, type: "image/jpeg" | "image/png", first: boolean): Promise<string> {
+export async function raster(svg: string, w: number, h: number, ratio: number, type: "image/jpeg" | "image/png", first: boolean): Promise<string> {
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   let img = await decode(url);
   if (isSafari()) {
@@ -97,7 +97,7 @@ export async function printShots(shots: Shot[], title: string) {
 type Style = { bg?: string; color?: string; size?: number; bold?: boolean; under?: boolean; font?: string; fmt?: string };
 const thin: Partial<Borders> = Object.fromEntries((["top", "left", "bottom", "right"] as const).map((k) => [k, { style: "thin", color: { argb: "FF000000" } }]));
 const argb = (hex: string) => `FF${hex.replace("#", "").toUpperCase()}`;
-function sheetWriter(ws: Worksheet) {
+export function sheetWriter(ws: Worksheet) {
   return (r: number, c: number, v: Cell | string | number | null, st: Style = {}, to?: [number, number]) => {
     if (to) ws.mergeCells(r, c, to[0], to[1]);
     const cell = ws.getCell(r, c);

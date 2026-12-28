@@ -6,7 +6,7 @@
 // username + expiry + an HMAC (SESSION_SECRET) over the password too, so changing a password logs that user out
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
-import { ACTIONS, actionsOf, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
+import { ACTIONS, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
 import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
 
 // ===== الشاشات - the screens =====
@@ -181,6 +181,8 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
     case "ready_hr":
     case "ready_production":
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
+    case "hr_input":
+      return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
     case "debtors_edit":
@@ -311,6 +313,9 @@ export const canConfirmWallets = (viewer: Viewer) => can(viewer, "wallet_confirm
 export const READY_REPORTS_API = "/api/ready-reports";
 // كل قسم بصلاحيته، ولازم صفحة إدارة المصنع تبقى ظاهرة - each department by its permission, and the control page must be visible
 export const canReadyDept = (viewer: Viewer, id: ReadyDeptId) => seesControl(viewer) && READY_DEPTS.some((d) => d.id === id && can(viewer, d.action));
+// ✏️ كتابة بيانات الـ HR: من غير ما تحتاج صفحة إدارة المصنع (مدخلها من صفحة الحضور) - typing the HR data: needs no control page (opened from the attendance page)
+export const HR_DAILY_API = "/api/ready-reports/hr";
+export const canHrInput = (viewer: Viewer) => !viewer.legacy && can(viewer, "hr_input");
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -335,6 +340,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   const path = pathname.replace(/\/+$/, "") || "/";
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
+  if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
   // ⚙️ اختيارات الأدمن الأول: جزء مستخبي أو عملية مقفولة = 403، وعملية متفتحاله = مسموحة - the admin's choices first
   if (viewer.control) {
     if (sectionsOf(path).some((s) => !sectionOn(viewer, s.id))) return false;

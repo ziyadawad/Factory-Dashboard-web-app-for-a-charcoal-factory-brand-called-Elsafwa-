@@ -49,7 +49,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send";
+  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -80,6 +80,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "new_customers", title: "🆕 العملاء الجدد (مشاهدة)", apis: ["/api/customers/new"], read: true, money: false },
   { id: "kiln_status", title: "🔥 تغيير حالة فرن", apis: ["/api/kiln-status"], money: false },
   { id: "wa_send", title: "💬 إرسال واتساب", apis: ["/api/wa/send/*"], money: false },
+  { id: "hr_input", title: "✏️ كتابة بيانات الـ HR (إضافي / يومية / إجازات / الأسامي)", apis: ["/api/ready-reports/hr"], money: false },
 ];
 export const ACTION_IDS = ACTIONS.map((a) => a.id);
 

@@ -27,6 +27,7 @@ interface FloorWorkersSectionProps {
   offline?: boolean; // ERPNext فشل ودي آخر قيمة نجحت - ERPNext failed, these are the last good values
   // الضغط على قسم يفتح تفاصيله (المفتاح من attendance.sections) - clicking a section opens its details
   onOpenSection?: (section: string) => void;
+  onHrInput?: () => void; // ✏️ بيانات الـ HR لليوم - the day's HR data
   onOpenReports?: () => void; // الضغط على العنوان يفتح لوحة التقارير - clicking the title opens the reports panel
 }
 
@@ -57,7 +58,7 @@ const CONTENT_ROWS_2 = "minmax(0,auto) minmax(0,auto)";
 const shownPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status !== "absent");
 const absentPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status === "absent");
 
-export default function FloorWorkersSection({ data, offline = false, onOpenSection, onOpenReports }: FloorWorkersSectionProps) {
+export default function FloorWorkersSection({ data, offline = false, onOpenSection, onOpenReports, onHrInput }: FloorWorkersSectionProps) {
   // مقاسات الكلام من sizes.page1 في الكونفج - text sizes from sizes.page1 in the config
   const text = useWorkerSizes();
 
@@ -82,7 +83,7 @@ export default function FloorWorkersSection({ data, offline = false, onOpenSecti
 
   return (
     <div className="bg-card border border-cardBorder rounded-2xl p-4 h-full flex flex-col overflow-hidden">
-      <div className="flex items-baseline justify-between gap-2 mb-2 shrink-0">
+      <div className="flex items-baseline justify-between gap-2 mb-2 shrink-0 max-[639px]:flex-wrap">
         <div className="flex items-center gap-2">
           {/* الضغط على العنوان يفتح تقارير الحضور والمرتبات - clicking the title opens the attendance / salary reports */}
           {onOpenReports ? (
@@ -98,6 +99,9 @@ export default function FloorWorkersSection({ data, offline = false, onOpenSecti
             <h2 className="text-xl font-bold text-white whitespace-nowrap">حضور عمال</h2>
           )}
           {offline && <OfflineBadge />}
+          {onHrInput && (
+            <button type="button" data-hr-open onClick={onHrInput} className="whitespace-nowrap rounded-lg border border-sky-400/70 bg-sky-400/15 px-2.5 py-0.5 text-[14px] font-extrabold text-white hover:bg-sky-400/30 max-[1023px]:min-h-[44px]">✏️ بيانات اليوم</button>
+          )}
         </div>
         <p className="text-gray-400 text-sm whitespace-nowrap">
           الإجمالي: <span className="text-white font-bold tabular-nums">{formatNumber(workers.present)}</span> حاضر من{" "}

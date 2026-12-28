@@ -4,6 +4,7 @@ export const OP_LABELS: Record<string, string> = {
   login: "🔑 دخول",
   ready_report: "📑 تقارير جاهزة",
   ready_report_edit: "✏️ تعديل في تقرير جاهز",
+  hr_daily: "👥 بيانات الـ HR اليومية",
   login_fail: "⛔ دخول غلط",
   logout: "🚪 خروج",
   invoice: "🧾 فاتورة بيع",
