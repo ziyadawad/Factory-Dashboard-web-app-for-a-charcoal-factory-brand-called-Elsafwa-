@@ -165,7 +165,7 @@ ${event.extra}` : ""}`}
 
 // onDetailsChange: لوحة التفاصيل مفتوحة (عشان التقليب يقف) - the details panel is open (so page rotation pauses)
 // active: الرئيسية على الشاشة (غير كده مفيش طلبات) - the main page is on screen (otherwise no requests)
-export default function ActivityFeed({ active = true, onDetailsChange }: { active?: boolean; onDetailsChange?: (open: boolean) => void }) {
+export default function ActivityFeed({ active = true, strip = false, onDetailsChange }: { active?: boolean; strip?: boolean; onDetailsChange?: (open: boolean) => void }) {
   const compact = useCompact();
   const sizes: Sizes = compact ? dashboardConfig.sizes.activityCard.compact : dashboardConfig.sizes.activityCard;
 
@@ -252,8 +252,16 @@ export default function ActivityFeed({ active = true, onDetailsChange }: { activ
     return () => observer.disconnect();
   }, [sizes.rowHeight]);
 
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const q = window.matchMedia("(max-width: 1023px)");
+    const update = () => setNarrow(q.matches);
+    update();
+    q.addEventListener("change", update);
+    return () => q.removeEventListener("change", update);
+  }, []);
   const offline = !!error || !!data?.offline;
-  const shown = list.slice(0, Math.min(fit, config.listSize));
+  const shown = list.slice(0, Math.min(strip && !narrow ? fit * 2 : fit, config.listSize)); // strip = عمودين - two columns
 
   return (
     <div className="w-full h-full bg-card border border-cardBorder rounded-2xl p-3 min-[1600px]:p-4 flex flex-col gap-2.5 overflow-hidden">
@@ -264,14 +272,14 @@ export default function ActivityFeed({ active = true, onDetailsChange }: { activ
       {!data && !list.length ? (
         <div className="flex-1 flex items-center justify-center">{error ? <OfflineBadge /> : <p className="text-gray-500">جاري التحميل...</p>}</div>
       ) : (
-        <>
+        <div className={strip ? "flex-1 min-h-0 grid grid-cols-3 gap-3 max-[1023px]:grid-cols-1 max-[1023px]:grid-rows-[auto_minmax(0,1fr)]" : "contents"}>
           <Spotlight event={current ?? list[0] ?? null} live={!!current} waiting={queue.length} now={now} sizes={sizes} onOpen={openDetails} />
-          <div ref={listRef} className="flex-1 min-h-0 overflow-hidden flex flex-col" style={{ gap }}>
+          <div ref={listRef} className={strip ? "col-span-2 min-h-0 overflow-hidden grid content-start grid-cols-2 max-[1023px]:col-span-1 max-[1023px]:grid-cols-1" : "flex-1 min-h-0 overflow-hidden flex flex-col"} style={{ gap }}>
             {shown.map((event, index) => (
               <Row key={event.id} event={event} index={index} fresh={event.id === freshId} now={now} sizes={sizes} onOpen={openDetails} />
             ))}
           </div>
-        </>
+        </div>
       )}
       {opened && <ActivityDetailsPanel event={opened} icon={KINDS[opened.kind].icon} color={KINDS[opened.kind].color} onClose={closeDetails} />}
     </div>

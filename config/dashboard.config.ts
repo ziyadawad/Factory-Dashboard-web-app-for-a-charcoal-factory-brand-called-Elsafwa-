@@ -728,6 +728,8 @@ export const dashboardConfig = {
     users: ["ziyad", "hamada", "ashraf"] as string[],
     // ✏️ اللي بيكتبوا بيانات الـ HR اليومية (إضافي / يومية / إجازات / الأسامي) - who types the daily HR data
     hrEditors: ["ziyad", "enas"] as string[],
+    // 📁 الملفات القانونية للموظفين: الأدمن ودول بس - the employees' legal files: the admins and these only
+    hrFiles: ["enas"] as string[],
     hrMinStayMinutes: 30, // آخر بصمة أقرب من كده لأول بصمة = بصمة مكررة مش انصراف - a last punch closer than this to the first is a repeat, not a departure
     startDay: "2026-12-26", // أول يوم في الأرشيف - the archive's first day
     // جملة = فاتورة فيها كام باكت على الأقل (أقل من كده = قطاعي) - wholesale = an invoice with at least this many packets
@@ -1109,21 +1111,23 @@ export const dashboardConfig = {
     // ترتيب الصفحات - عشان تفتح صفحة معينة على التلفزيون اكتب في اللينك ?page=2
     // Page order - open a specific page directly with ?page=2 in the URL
     list: [
-      // الصفحة 1: صفحة البداية (كروت كبيرة للمس، كل كارت بيفتح صفحة لمدة home.returnSeconds) - page 1: the touch launcher
+      // نفس ترتيب كروت الرئيسية (home.tiles + whatsappTile + controlTile) - the launcher tiles' own order
+      // صفحة البداية (كروت كبيرة للمس، كل كارت بيفتح صفحة لمدة home.returnSeconds)، من غير رقم - the touch launcher, not numbered
       { id: "home", title: "الرئيسية", durationSeconds: 60 },
-      { id: "main", title: "الحضور", durationSeconds: 60 }, // الصفحة 2: الخزنة والحضور واللي بيحصل دلوقتي - page 2
-      { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // الصفحة 2: المخازن - page 2
-      { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // الصفحة 3: الإنتاج والأفران - page 3
-      { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // الصفحة 4: مبيعات المناديب - page 4
-      { id: "wallets", title: "الخزن والمحافظ", durationSeconds: 60 }, // الصفحة 5: الخزن والمحافظ - page 5
-      { id: "charity", title: "الصدقات", durationSeconds: 60 }, // الصفحة 6 (الأخيرة): صناديق الصدقات - page 6 (last)
-      { id: "suppliers", title: "الموردين", durationSeconds: 60, enabled: true }, // الصفحة 7: موردين الخشب والبلاستيك - page 7
-      // الصفحة 8 (الأخيرة): واتساب (قراية بس) - في الأسهم والنقط بس، والتقليب التلقائي على التلفزيون بيعديها (inRotation: true = تدخل)
-      // Page 7: WhatsApp (read-only) - arrows/dots only; the TV auto-rotation skips it (inRotation: true = include it)
+      { id: "main", title: "الحضور", durationSeconds: 60 }, // 1: الحضور والموظفين - attendance and employees
+      { id: "treasury", title: "الخزنة الرئيسية", durationSeconds: 60 }, // 2
+      { id: "wallets", title: "انستا والمحافظ", durationSeconds: 60 }, // 3
+      { id: "charity", title: "الصدقات", durationSeconds: 60 }, // 4 (المدينون المتنوعون شاشة ?view=debtors مش صفحة - debtors is a view, not a page)
+      // 5: واتساب - في الأسهم والنقط بس، والتقليب التلقائي على التلفزيون بيعديها (inRotation: true = تدخل)
+      // WhatsApp - arrows/dots only; the TV auto-rotation skips it (inRotation: true = include it)
       { id: "whatsapp", title: "واتساب", durationSeconds: 60, enabled: true, inRotation: false },
-      // الصفحة 9 (الأدمن + users.managers): ⚙️ إدارة المصنع (المستخدمين، الرسايل، الأسعار، سجل العمليات، الإعدادات) - برّه التقليب التلقائي
-      // Page 9 (the admin + users.managers): the control page (users, messages, prices, the operations log, settings) - outside auto-rotation
+      // 6 (الأدمن + users.managers): ⚙️ إدارة المصنع - برّه التقليب التلقائي
+      // The control page (the admins + users.managers) - outside auto-rotation
       { id: "audit", title: "إدارة المصنع", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true },
+      { id: "suppliers", title: "الموردين", durationSeconds: 60, enabled: true }, // 7
+      { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // 8
+      { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // 9
+      { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // 10
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],
@@ -1154,7 +1158,7 @@ export const dashboardConfig = {
     tiles: [
       // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، المدينون المتنوعون، الصدقات - row 1 (right → left)
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
-      { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=main&open=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
+      { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
       { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "debtors", title: "المدينون المتنوعون", href: "/?view=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },

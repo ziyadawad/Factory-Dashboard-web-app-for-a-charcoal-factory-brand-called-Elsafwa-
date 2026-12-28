@@ -10,7 +10,6 @@ import FloorWorkersSection from "@/components/FloorWorkersSection";
 import TreasurySection from "@/components/TreasurySection";
 import PageNav from "@/components/PageNav";
 import ProductionPage, { ProductionTarget } from "@/components/ProductionPage";
-import ActivityFeed from "@/components/ActivityFeed";
 import ProductionDetailsPanel from "@/components/ProductionDetailsPanel";
 import ProductionMonthPanel from "@/components/ProductionMonthPanel";
 import CharitySection from "@/components/CharitySection";
@@ -21,7 +20,7 @@ import ReceiptQrModal from "@/components/ReceiptQrModal";
 import { QrCode } from "lucide-react";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
-import { HrInputPanel } from "@/components/ready-reports/HrReports";
+import HrTools from "./hr/HrTools";
 import AccountDetailsPanel from "@/components/AccountDetailsPanel";
 import { RepTreasuriesLive } from "@/components/RepTreasuries";
 import DistributorsSection from "@/components/DistributorsSection";
@@ -331,32 +330,32 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   }, [PAGES, pageFromUrl]);
   // لوحة تفاصيل مفتوحة = التقليب واقف (والأسهم كمان) - a details panel is open: rotation (and arrow keys) paused
   const [salesDetailsOpen, setSalesDetailsOpen] = useState(false);
-  // تفاصيل حدث من "اللي بيحصل دلوقتي" مفتوحة - an activity event's details are open
-  const [activityDetailsOpen, setActivityDetailsOpen] = useState(false);
   // قسم الحضور المفتوح (من كروت الحضور في الرئيسية) - the open attendance section (from the main page cards)
   const [attendanceSection, setAttendanceSection] = useState<string | null>(null);
   const closeAttendance = useCallback(() => setAttendanceSection(null), []);
   // لوحة "📥 تقارير الحضور والمرتبات" (من عنوان كارت حضور عمال) - the reports panel (from the workers card title)
   const [hrReportsOpen, setHrReportsOpen] = useState(false);
   const closeHrReports = useCallback(() => setHrReportsOpen(false), []);
-  // ✏️ بيانات الـ HR لليوم: زرار هنا للي بيكتب ومش بيشوف إدارة المصنع (اللي بيشوفها بيكتب من التقارير الجاهزة)
-  // The day's HR data: a button here for those who type but don't see the control page (the others type from the ready reports)
-  const [hrInputOpen, setHrInputOpen] = useState(false);
-  const closeHrInput = useCallback(() => setHrInputOpen(false), []);
-  const hrInput = !!viewer?.can.hr_input && !viewer.control && viewer.settings.readyReports;
-  // لوحة تفاصيل الخزنة (من كارت رصيد الخزنة) - the treasury details panel (from the treasury card)
-  const [treasuryOpen, setTreasuryOpen] = useState(false);
-  const closeTreasury = useCallback(() => setTreasuryOpen(false), []);
+  // 👤 ملف موظف مفتوح، ولوحات شريط الحضور - an open employee profile, and the attendance toolbar's panels
+  const [person, setPerson] = useState<string | null>(null);
+  const [hrToolsOpen, setHrToolsOpen] = useState(false);
+  const openPerson = share ? undefined : setPerson;
   // ?open=treasury / ?open=month-summary (من كروت /home): اللوحة بتتفتح على طول مرة واحدة، وبعدين بتتشال من اللينك
   // ?open=treasury / ?open=month-summary (from the /home tiles): opens that panel once, then drops it from the URL
   useEffect(() => {
     const url = new URL(window.location.href);
     const open = url.searchParams.get("open");
     if (!open) return;
-    if (open === "treasury") setTreasuryOpen(true);
+    // لينك قديم للخزنة: بقت صفحة - an old treasury link: it is a page now
+    const treasury = PAGES.findIndex((p) => p.id === "treasury");
+    if (open === "treasury" && treasury >= 0) {
+      setPageIndex(treasury);
+      url.searchParams.set("page", "treasury");
+    }
     if (open === "month-summary") setMonthSummaryOpen(true);
     url.searchParams.delete("open");
     window.history.replaceState(null, "", url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // المحفظة المفتوحة (من كروت صفحة الخزن والمحافظ) - the open wallet (from the wallets page cards)
   const [wallet, setWallet] = useState<{ accountNumber: string; title: string } | null>(null);
@@ -447,7 +446,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrInputOpen || treasuryOpen || wallet !== null || stockItem !== null || productionTarget !== null || activityDetailsOpen || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || ordersOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || repQrOpen || receiptQrOpen || ordersOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -506,11 +505,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // كل اللوحات والبوب أب بتتقفل (🏠، أو تنقل بالأسهم / النقط من الهيدر وهو باين فوق اللوحة)
   // Close every panel / popup (🏠, or arrows / dots in the header, which stays visible above an open panel)
   const closePanels = useCallback(() => {
-    setTreasuryOpen(false);
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
     setHrReportsOpen(false);
-    setHrInputOpen(false);
+    setPerson(null);
     setWallet(null);
     setCharityTarget(null);
     setStockItem(null);
@@ -521,7 +519,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     setReceiptQrOpen(false);
     setOrdersOpen(false);
     setSalesDetailsOpen(false);
-    setActivityDetailsOpen(false);
     setWaChatOpen(false);
     setKilnEditing(false);
     // اللوحات اللي جوه الصفحات نفسها (المناديب، الأحداث، الواتساب، حالة الفرن) بتقفل من الحدث ده
@@ -587,24 +584,16 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           router.push(inShare(tile.href));
           return;
         }
-        // لينك الفلوس: الخزنة بتتفتح لوحة فوق صفحة البداية (صفحة الحضور مش في نطاقه)
-        // The money link: the treasury opens as a panel over the launcher (the attendance page is out of its scope)
-        if (access && !access.pages.includes("main") && url.searchParams.get("open") === "treasury") {
-          setTreasuryOpen(true);
-          setLaunch(Date.now());
-          return;
-        }
         const id = url.searchParams.get("page");
         const index = PAGES.findIndex((p) => p.id === id);
         if (index < 0) return;
         changePage(index, 1);
         const open = url.searchParams.get("open");
-        if (open === "treasury") setTreasuryOpen(true);
         if (open === "month-summary") setMonthSummaryOpen(true);
         setLaunch(Date.now());
       }, 170);
     },
-    [changePage, router, PAGES, access, inShare]
+    [changePage, router, PAGES, inShare]
   );
   // 📱 الشريط اللي تحت + «المزيد»: كروت الرئيسية المسموحة (نفس الصلاحيات) + واتساب + سجل العمليات (الأدمن)
   // The bottom bar + "More": the allowed launcher tiles (same permissions) + WhatsApp + the operations log (admin)
@@ -636,7 +625,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     window.addEventListener(OPEN_PAGE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_PAGE_EVENT, onOpen);
   }, [PAGES, closePanels, openFromLauncher, navigate]);
-  const mobileActive = monthView ? "month" : debtorsView ? "debtors" : treasuryOpen ? "treasury" : pageId ?? null;
+  const mobileActive = monthView ? "month" : debtorsView ? "debtors" : pageId ?? null;
   useMobileBack(fit.mobile);
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
@@ -957,76 +946,35 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     const data = loaded as DashboardData; // صفحات OWN_DATA_PAGES مش بتستخدمه - the OWN_DATA_PAGES never read it
     switch (id) {
       case "main":
-        // لينك الحضور: كروت الحضور بكل أزرارها (والتقارير)، من غير الخزنة و"اللي بيحصل دلوقتي" (دول برّه نطاقه)
-        // The attendance link: the attendance cards with all their buttons (reports included), without the treasury and the
-        // live feed (those are outside its scope)
-        if (access && !access.treasury)
-          return (
-            <div data-m-stack className="grid gap-4 h-full" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
+        // لينك المشاركة: الكروت من غير شريط الموظفين (برّه نطاقه) - a share link: the cards without the employees toolbar (out of its scope)
+        return (
+          <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto max-[1023px]:gap-3">
+            {!share && <HrTools active={pageId === "main"} person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onOverlayChange={setHrToolsOpen} />}
+            <div data-m-stack className="grid min-h-0 flex-1 gap-4" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور الإدارة" />
                 ) : (
-                  <AttendanceSection data={data.attendance.management} updatedAt={data.updatedAt} offline={cards.attendance.offline} onOpen={() => setAttendanceSection("management")} />
+                  <AttendanceSection data={data.attendance.management} updatedAt={data.updatedAt} offline={cards.attendance.offline} onOpen={() => setAttendanceSection("management")} onPerson={openPerson} />
                 )}
               </div>
               <div className={flashClass("floorWorkers")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onHrInput={hrInput ? () => setHrInputOpen(true) : undefined} />
+                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onPerson={openPerson} />
                 )}
               </div>
             </div>
-          );
+          </div>
+        );
+      case "treasury":
         return (
-          <div
-            data-m-stack
-            className="grid gap-4 h-full"
-            style={{
-              gridTemplateColumns: `minmax(0,${cols.treasury}fr) minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr) minmax(0,${cols.activity}fr)`,
-              gridTemplateRows: "minmax(0,1fr)",
-            }}
-          >
-            <div className={flashClass("treasury")}>
-              {cards.treasury.missing ? (
-                <OfflineCard title="رصيد الخزنة" />
-              ) : (
-                <TreasurySection
-                  data={data.treasury}
-                  offline={cards.treasury.offline}
-                  onOpen={() => setTreasuryOpen(true)}
-                />
-              )}
+          <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] gap-4 min-[1024px]:grid-cols-[minmax(0,22fr)_minmax(0,78fr)] max-[1023px]:h-auto">
+            <div className={`min-h-0 ${flashClass("treasury")}`}>
+              {cards.treasury.missing ? <OfflineCard title="رصيد الخزنة" /> : <TreasurySection data={data.treasury} offline={cards.treasury.offline} />}
             </div>
-            <div className={flashClass("attendance")}>
-              {cards.attendance.missing ? (
-                <OfflineCard title="حضور الإدارة" />
-              ) : (
-                <AttendanceSection
-                  data={data.attendance.management}
-                  updatedAt={data.updatedAt}
-                  offline={cards.attendance.offline}
-                  onOpen={() => setAttendanceSection("management")}
-                />
-              )}
-            </div>
-            <div className={flashClass("floorWorkers")}>
-              {cards.attendance.missing ? (
-                <OfflineCard title="حضور عمال" />
-              ) : (
-                <FloorWorkersSection
-                  data={data.attendance}
-                  offline={cards.attendance.offline}
-                  onOpenSection={setAttendanceSection}
-                  onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onHrInput={hrInput ? () => setHrInputOpen(true) : undefined}
-                />
-              )}
-            </div>
-            {/* اللي بيحصل دلوقتي (بيفضل شغال حتى والصفحة متقلبة) - the live feed (keeps running while pages rotate) */}
-            <div className="min-h-0">
-              {shown("treasury.activity") && <ActivityFeed active={pageId === "main"} onDetailsChange={setActivityDetailsOpen} />}
-            </div>
+            <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="حركة الخزنة" mode="recent" active={pageId === "treasury"} extra={pageId === "treasury" && <RepTreasuriesLive />} />
           </div>
         );
       case "production":
@@ -1345,10 +1293,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       <AlertToasts toasts={toasts} onClose={removeToast} />
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
       {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
-      {hrInputOpen && <HrInputPanel onClose={closeHrInput} />}
-      {treasuryOpen && (
-        <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="رصيد الخزنة" mode="recent" onClose={closeTreasury} extra={<RepTreasuriesLive />} />
-      )}
       {wallet && <AccountDetailsPanel accountNumber={wallet.accountNumber} title={wallet.title} mode="months" onClose={closeWallet} />}
       {charityTarget && <CharityDetailsPanel target={charityTarget} onClose={closeCharity} />}
       {supplierName && <SupplierDetailsPanel key={supplierName} name={supplierName} onClose={closeSupplier} />}

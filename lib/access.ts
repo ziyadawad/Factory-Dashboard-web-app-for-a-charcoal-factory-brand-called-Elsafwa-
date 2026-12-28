@@ -35,17 +35,17 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     views: [],
     treasury: false,
     sections: ["attendance"],
-    apis: ["/api/attendance/details", "/api/reps/attendance", "/api/salaries/*", "/api/hr-reports"],
+    apis: ["/api/attendance/details", "/api/reps/attendance", "/api/salaries/*", "/api/hr-reports", "/api/employees", "/api/employees/photo"],
   },
   treasury: {
     title: "الخزنة الرئيسية",
     tiles: ["treasury"],
-    pages: [],
+    pages: ["treasury"],
     routes: [],
     views: [],
     treasury: true,
     sections: ["treasury"],
-    apis: ["/api/account/details", "/api/account/search", "/api/activity", "/api/activity/details", "/api/duplicates", "/api/sales/treasuries", "/api/sales/treasuries/ledger", "/api/sales/treasuries/days"],
+    apis: ["/api/account/details", "/api/account/search", "/api/activity/details", "/api/duplicates", "/api/sales/treasuries", "/api/sales/treasuries/ledger", "/api/sales/treasuries/days"],
   },
   wallets: {
     title: "انستا والمحافظ",
@@ -129,7 +129,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
 const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
 // صفحة الأدمن بس - the admin page only
-const ADMIN_APIS = ["/api/audit/*", "/api/control/*", "/api/sales/collection-delete"];
+const ADMIN_APIS = ["/api/activity", "/api/audit/*", "/api/control/*", "/api/sales/collection-delete"];
 
 // ===== عمليات الفلوس: لـ "ALL" بس - money actions: "ALL" users only =====
 // (path + methods). تأكيد / رفض التحويل الآجل = Payment Entry → فلوس - confirming a later transfer posts money
@@ -194,6 +194,8 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
     case "ready_production":
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
     case "hr_input":
+      return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
+    case "hr_employees":
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
@@ -329,6 +331,12 @@ export const canReadyDept = (viewer: Viewer, id: ReadyDeptId) => seesControl(vie
 // ✏️ كتابة بيانات الـ HR: من غير ما تحتاج صفحة إدارة المصنع (مدخلها من صفحة الحضور) - typing the HR data: needs no control page (opened from the attendance page)
 export const HR_DAILY_API = "/api/ready-reports/hr";
 export const canHrInput = (viewer: Viewer) => !viewer.legacy && can(viewer, "hr_input");
+// 👤 ملفات الموظفين: المشاهدة لأصحاب صفحة الحضور، والكتابة بصلاحية hr_employees
+// 📁 الملفات القانونية: الأدمن + readyReports.hrFiles بس — مفيش زرار صلاحية يفتحها لحد تاني
+// Employee profiles: viewing for the attendance page's users, writing by hr_employees. The legal files: the admins +
+// readyReports.hrFiles only — no permission toggle opens them to anyone else
+export const canHrEmployees = (viewer: Viewer) => !viewer.legacy && can(viewer, "hr_employees");
+export const canHrFiles = (viewer: Viewer) => !viewer.legacy && (viewer.admin || (dashboardConfig.readyReports.hrFiles.map(normalizeUser).includes(viewer.name) && canHrEmployees(viewer)));
 function matches(api: string, path: string): boolean {
   const base = api.split("?")[0];
   if (base.endsWith("/*")) {
@@ -354,6 +362,8 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
+  if (path === "/api/employees/files") return canHrFiles(viewer);
+  if (path === "/api/employees" || path === "/api/employees/photo") return isWrite(method) ? canHrEmployees(viewer) : viewer.screens.includes("main");
   // ⚙️ اختيارات الأدمن الأول: جزء مستخبي أو عملية مقفولة = 403، وعملية متفتحاله = مسموحة - the admin's choices first
   if (viewer.control) {
     if (sectionsOf(path).some((s) => !sectionOn(viewer, s.id))) return false;
@@ -385,7 +395,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   return apis.some((api) => matches(api, path) && queryOk(api, path, query));
 }
 // كل اللي تحت المسار ده بتاع الشاشة (حتى لو مش مكتوب في apis) - everything under this path belongs to the screen (even if not in apis)
-const SCREEN_ROOTS: Partial<Record<ScreenId, string[]>> = { sales: ["/api/sales/"], customers: ["/api/customers"], whatsapp: ["/api/wa/"], main: ["/api/salaries", "/api/hr-reports"] };
+const SCREEN_ROOTS: Partial<Record<ScreenId, string[]>> = { sales: ["/api/sales/"], customers: ["/api/customers"], whatsapp: ["/api/wa/"], main: ["/api/salaries", "/api/hr-reports", "/api/employees"] };
 
 // النطاق للواجهة (زي لينكات المشاركة): مجموع شاشات المستخدم - the UI scope (like share links): the union of its screens
 export interface ScopeView {

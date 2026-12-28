@@ -79,7 +79,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     id: "money",
     title: "الفلوس",
     tiles: ["treasury", "wallets", "debtors", "charity"],
-    pages: ["wallets", "charity"],
+    pages: ["treasury", "wallets", "charity"],
     routes: [],
     views: ["debtors"],
     treasury: true,

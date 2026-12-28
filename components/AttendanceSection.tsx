@@ -16,6 +16,7 @@ interface AttendanceSectionProps {
   data: AttendanceGroup;
   updatedAt: string;
   offline?: boolean; // ERPNext فشل ودي آخر قيمة نجحت - ERPNext failed, these are the last good values
+  onPerson?: (id: string) => void; // الضغط على اسم يفتح ملفه - clicking a name opens the profile
   onOpen?: () => void; // الضغط على الكارت يفتح التفاصيل - clicking the card opens the details
 }
 
@@ -37,12 +38,14 @@ function NameList({
   title,
   icon,
   names,
+  onPerson,
   colors,
   chipFontSize,
 }: {
   title: string;
   icon?: ReactNode;
-  names: string[];
+  names: { id?: string; name: string }[];
+  onPerson?: (id: string) => void;
   colors: { label: string; chip: string };
   chipFontSize: number;
 }) {
@@ -58,9 +61,11 @@ function NameList({
       </p>
       {names.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {names.map((name, index) => (
+          {names.map(({ id, name }, index) => (
             <span
               key={index}
+              onClick={id && onPerson ? (e) => (e.stopPropagation(), onPerson(id)) : undefined}
+              role={id && onPerson ? "button" : undefined}
               className={`rounded-md whitespace-nowrap max-w-full overflow-hidden text-ellipsis ${colors.chip}`}
               style={{
                 fontSize: `${chipFontSize}px`,
@@ -80,12 +85,12 @@ function NameList({
   );
 }
 
-export default function AttendanceSection({ data, updatedAt, offline = false, onOpen }: AttendanceSectionProps) {
+export default function AttendanceSection({ data, updatedAt, offline = false, onOpen, onPerson }: AttendanceSectionProps) {
   const absent = data.total - data.present - data.leave;
   const { count: presentCount } = useCountUp(data.present, 600);
   const { count: absentCount } = useCountUp(absent, 600);
   const sizes = dashboardConfig.sizes.attendance;
-  const namesWith = (status: string) => data.people.filter((p) => p.status === status).map((p) => p.name);
+  const namesWith = (status: string) => data.people.filter((p) => p.status === status);
 
   // لو الأسامي مش واخدة مكانها في الكارت خط الكبسولات بيصغر (لحد minChipFontSize)
   // The chip font shrinks (down to minChipFontSize) until everything fits in the card height
@@ -222,14 +227,14 @@ export default function AttendanceSection({ data, updatedAt, offline = false, on
           icon={<Check className="w-4 h-4" strokeWidth={3} />}
           names={namesWith("present")}
           colors={LIST_COLORS.present}
-          chipFontSize={chipFontSize}
+          chipFontSize={chipFontSize} onPerson={onPerson}
         />
         <NameList
           title="الغائبين"
           icon={<X className="w-4 h-4" strokeWidth={3} />}
           names={namesWith("absent")}
           colors={LIST_COLORS.absent}
-          chipFontSize={chipFontSize}
+          chipFontSize={chipFontSize} onPerson={onPerson}
         />
         {data.leave > 0 && (
           <NameList
@@ -237,7 +242,7 @@ export default function AttendanceSection({ data, updatedAt, offline = false, on
             icon={<Palmtree className="w-4 h-4" strokeWidth={2.5} />}
             names={namesWith("leave")}
             colors={LIST_COLORS.leave}
-            chipFontSize={chipFontSize}
+            chipFontSize={chipFontSize} onPerson={onPerson}
           />
         )}
       </div>

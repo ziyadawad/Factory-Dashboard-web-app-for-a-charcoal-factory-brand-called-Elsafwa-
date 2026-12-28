@@ -4,6 +4,7 @@ export type KilnStatus = "working" | "maintenance" | "stopped";
 export type PersonStatus = "present" | "absent" | "leave";
 
 export interface AttendancePerson {
+  id?: string; // Employee ID (بيفتح ملفه - opens the profile)
   name: string; // أول اسمين من employee_name - first two words of employee_name
   status: PersonStatus;
 }

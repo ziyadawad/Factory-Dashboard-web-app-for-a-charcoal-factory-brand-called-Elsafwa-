@@ -9,7 +9,6 @@ import { READY_DEPTS, type ReadyAction } from "./ready-departments";
 // makes these APIs answer 403, or takes the numbers out of the response (strip)
 export type SectionId =
   | "main.salaries" | "main.reports" | "main.reps"
-  | "treasury.activity"
   | "sales.debt" | "sales.boxes" | "sales.collections" | "sales.transfers" | "sales.cancels" | "sales.addons" | "sales.vans" | "sales.orders" | "sales.report"
   | "wallets.inbox"
   | "customers.statement"
@@ -24,7 +23,6 @@ export const SECTIONS: SectionDef[] = [
   { id: "main.salaries", screen: "main", title: "💰 المرتبات", apis: ["/api/salaries/*"] },
   { id: "main.reports", screen: "main", title: "📑 تقارير الموظفين", apis: ["/api/hr-reports"] },
   { id: "main.reps", screen: "main", title: "🚚 حضور المناديب", apis: ["/api/reps/attendance"] },
-  { id: "treasury.activity", screen: "treasury", title: "🕓 اللي بيحصل دلوقتي", apis: ["/api/activity"] },
   { id: "sales.debt", screen: "sales", title: "📒 عمود المديونية", apis: ["/api/sales/debt-review"] },
   { id: "sales.boxes", screen: "sales", title: "💼 خزن المناديب والتسوية", apis: ["/api/sales/treasuries/*"] },
   { id: "sales.collections", screen: "sales", title: "💵 التحصيلات", apis: ["/api/sales/collections"] },
@@ -49,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input";
+  | "debtors_edit" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -81,6 +79,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "kiln_status", title: "🔥 تغيير حالة فرن", apis: ["/api/kiln-status"], money: false },
   { id: "wa_send", title: "💬 إرسال واتساب", apis: ["/api/wa/send/*"], money: false },
   { id: "hr_input", title: "✏️ كتابة بيانات الـ HR (إضافي / يومية / إجازات / الأسامي)", apis: ["/api/ready-reports/hr"], money: false },
+  { id: "hr_employees", title: "👤 الموظفين (إضافة / تعديل / نقل لقسم / إيقاف)", apis: ["/api/employees", "/api/employees/photo"], money: false },
 ];
 export const ACTION_IDS = ACTIONS.map((a) => a.id);
 

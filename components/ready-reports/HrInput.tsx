@@ -12,7 +12,7 @@ import { arabicDate, DayPick } from "../DatePick";
 
 type OverDraft = { person: number | ""; hours: string; rate: string; tasks: string };
 type DailyDraft = Omit<HrDaily, "amount" | "person"> & { amount: string; factory: boolean };
-type Tab = "over" | "daily" | "att" | "new" | "names";
+export type Tab = "over" | "daily" | "att" | "new" | "names";
 type Post = (body: Record<string, unknown>, ok: string) => Promise<boolean>;
 
 const overOf = (d: HrDayPayload): OverDraft[] => d.overtime.map((o) => ({ person: o.person, hours: String(o.hours), rate: String(o.rate), tasks: o.tasks }));
@@ -21,8 +21,8 @@ const Label = ({ text, children, className = "" }: { text: string; children: Rea
   <label className={`flex min-w-0 flex-col gap-1 text-[13px] font-bold text-gray-300 ${className}`}>{text}{children}</label>
 );
 
-export default function HrInput({ day, onDay, data, error, onData, onClose }: { day: string; onDay: (d: string) => void; data: HrDayPayload | null; error: string | null; onData: (d: HrDayPayload) => void; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>("over");
+export default function HrInput({ day, onDay, data, error, onData, onClose, first = "over" }: { first?: Tab; day: string; onDay: (d: string) => void; data: HrDayPayload | null; error: string | null; onData: (d: HrDayPayload) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<Tab>(first);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [over, setOver] = useState<OverDraft[]>([]);

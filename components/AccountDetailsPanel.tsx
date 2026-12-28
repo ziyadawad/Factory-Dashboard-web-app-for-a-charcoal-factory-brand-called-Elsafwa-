@@ -362,18 +362,20 @@ export interface AccountDetailsPanelProps {
   accountNumber: string; // رقم الحساب في دليل الحسابات (1110، 1112...) - Chart of Accounts number
   title: string; // اسم الكارت - the card's name
   mode: "recent" | "months";
-  onClose: () => void;
+  onClose?: () => void; // من غيرها = جزء من الصفحة (صفحة الخزنة) مش لوحة فوقها - without it: part of the page, not an overlay
+  active?: boolean;
   extra?: React.ReactNode; // قسم زيادة فوق الحركات (💼 خزن المناديب في الخزينة الرئيسية) - an extra section above the movements
 }
 
-export default function AccountDetailsPanel({ accountNumber, title, mode, onClose, extra = null }: AccountDetailsPanelProps) {
+export default function AccountDetailsPanel({ accountNumber, title, mode, onClose, active = true, extra = null }: AccountDetailsPanelProps) {
   const months = mode === "months";
   const [month, setMonth] = useState(cairoMonth);
   const url = `/api/account/details?account=${encodeURIComponent(accountNumber)}${months ? `&month=${month}` : ""}`;
-  const { data, error, isLoading } = useSWR<AccountDetails>(url, fetcher, {
+  const { data, error, isLoading } = useSWR<AccountDetails>(active ? url : null, fetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
+    refreshInterval: !onClose && active ? 60_000 : 0, // الصفحة بتفضل مفتوحة على التلفزيون - the page stays open on the TV
     keepPreviousData: true, // الشهر القديم يفضل باين لحد ما الجديد يوصل - the old month stays until the new one arrives
   });
   const [range, setRange] = useState<Range>("half");
@@ -392,6 +394,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
       setPicked(null);
       return false;
     }
+    if (!onClose) return false;
     onClose();
   });
   useEffect(() => {
@@ -464,13 +467,13 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
     }`;
 
   return (
-    <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose} role="dialog" aria-modal="true">
+    <div {...(onClose ? { className: "fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4", onClick: onClose, role: "dialog", "aria-modal": true } : { className: "h-full min-h-0 min-w-0 max-[1023px]:h-[80vh]" })}>
       <div
         className="w-full h-full max-w-[1880px] bg-card border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl text-[15px] min-[1600px]:text-[17px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* العنوان والرصيد - title and balance */}
-        <div className="shrink-0 flex items-center gap-4 px-5 py-3 border-b border-cardBorder">
+        <div className={`shrink-0 flex items-center gap-4 px-5 py-3 border-b border-cardBorder ${onClose ? "" : "max-[1023px]:flex-wrap"}`}>
           <Icon size={26} className={`${months ? "text-statusGreen" : "text-brandOrange"} shrink-0`} />
           <h2 className="font-extrabold text-white text-[24px] min-[1600px]:text-[26px] leading-[1.6] whitespace-nowrap">{title}</h2>
           {months && (
@@ -497,6 +500,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                 <span className={`${pill} bg-gray-500/20 text-gray-200`}>حركات النهارده {n(data.movesToday)}</span>
               </>
             )}
+            {onClose && (
             <button
               type="button"
               onClick={onClose}
@@ -505,6 +509,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
             >
               <X size={26} />
             </button>
+            )}
           </div>
         </div>
 

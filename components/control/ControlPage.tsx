@@ -9,6 +9,7 @@ import type { ControlPayload } from "@/lib/control-types";
 import type { SectionId } from "@/lib/perms";
 import { useViewer } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
+import ActivityFeed from "../ActivityFeed";
 import AuditLogPage from "../audit/AuditLogPage";
 import ReadyReportsTab, { readyDeptsOf } from "../ready-reports/ReadyReportsTab";
 import { useMessages } from "./MessageBell";
@@ -35,6 +36,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const [picked, setPicked] = useState<TabId | null>(null);
   const [reportsOn, setReportsOn] = useState(viewer.settings.readyReports); // ⚙️ من الإعدادات - from the settings
   const tabs = TABS.filter((t) => (t.id === "control.reports" ? reportsOn && readyDeptsOf(viewer).length > 0 : !viewer.hide.includes(t.id)));
+  const [live, setLive] = useState(true);
   const [to, setTo] = useState<string | null>(null);
   // ?ctl=settings | user:<id> (راجعين من المعاينة): التاب بيتفتح مرة واحدة - back from a preview: opens that tab once
   const [user, setUser] = useState<string | null>(null);
@@ -86,7 +88,16 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ) : tab === "control.prices" ? (
           <PricesTab admin={viewer.admin} active={active} />
         ) : tab === "control.log" ? (
-          <AuditLogPage active={active} />
+          <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto">
+            {/* ⚡ لايف للأدمن بس (والسيرفر بيرفض غيره) - live, admins only (the server refuses the rest) */}
+            {viewer.admin && (
+              <div data-live-feed className="shrink-0">
+                <button type="button" aria-expanded={live} onClick={() => setLive((x) => !x)} className="mb-1 text-[14px] font-bold text-gray-300 hover:text-white max-[1023px]:min-h-[44px]">{live ? "▾ اخفي اللايف" : "▸ ⚡ اللي بيحصل دلوقتي"}</button>
+                {live && <div className="h-[212px] min-[1600px]:h-[262px] max-[1023px]:h-[420px]"><ActivityFeed strip active={active} onDetailsChange={onOverlayChange} /></div>}
+              </div>
+            )}
+            <div className="min-h-0 flex-1"><AuditLogPage active={active} /></div>
+          </div>
         ) : tab === "control.stock" ? (
           <StockTab admin={viewer.admin} active={active} />
         ) : tab === "control.reports" ? (

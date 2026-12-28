@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { canHrInput, canReadyDept } from "@/lib/access";
+import { canHrEmployees, canHrInput, canReadyDept } from "@/lib/access";
 import { cairoToday, isDay } from "@/lib/cairo-day";
 import { controlSettings } from "@/lib/control-store";
 import { withErpTimeout } from "@/lib/erp";
@@ -16,7 +16,7 @@ export const maxDuration = 60;
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status, headers: NO_STORE });
 // 🔒 القراية: صلاحية تقارير الـ HR أو كتابة بيانات اليوم. الكتابة: صلاحية «بيانات الـ HR» بس (الافتراضي readyReports.hrEditors)
 // Reading: the HR reports' permission or typing the day's data. Writing: the "HR data" permission only (readyReports.hrEditors by default)
-async function gate(request: NextRequest): Promise<{ error: NextResponse } | { edit: boolean }> {
+async function gate(request: NextRequest): Promise<{ error: NextResponse } | { edit: boolean; move: boolean }> {
   if (shareScopeOf(request)) return { error: bad("🔒 مش مسموح", 403) };
   const auth = dashboardAuthError(request);
   if (auth) return { error: auth };
@@ -24,7 +24,7 @@ async function gate(request: NextRequest): Promise<{ error: NextResponse } | { e
   const viewer = viewerOf(request);
   if (!viewer) return { error: bad("🔒 مش مسموح", 403) };
   const edit = canHrInput(viewer);
-  return edit || canReadyDept(viewer, "hr") ? { edit } : { error: bad("🔒 مش مسموح", 403) };
+  return edit || canReadyDept(viewer, "hr") ? { edit, move: canHrEmployees(viewer) } : { error: bad("🔒 مش مسموح", 403) };
 }
 const dayOf = (v: unknown) => (isDay(v) && v <= cairoToday() && v >= "2026-01-01" ? v : null);
 const failed = (e: unknown) => {
@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
   if (!day) return bad("اليوم غلط");
   const by = actorName(request);
   try {
-    const summary = await withErpTimeout(40_000, () => hrWrite(body, day, by));
+    const summary = await withErpTimeout(40_000, () => hrWrite(body, day, by, g.move));
     await logOperation({ actor: by, actorKind: "user", source: "dashboard", method: "POST", path: "/api/ready-reports/hr", ip: clientIp(request), status: "ok", http: 200, action: "hr_daily", summary, request: body });
     return NextResponse.json(await withErpTimeout(40_000, () => hrDay(day, true)), { headers: NO_STORE });
   } catch (e) {

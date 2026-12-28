@@ -9,6 +9,8 @@ import { erpGet } from "./erp";
 import { bioSection, normalizeArabic, outsideStatus } from "./data-source";
 import { weekdayOf } from "./attendance-details";
 import { toEnglishDigits } from "./format";
+import { setEmployeeSection } from "./employee-section";
+import { markedSection } from "./hr-sections";
 import { HR_SECTIONS, type HrAuto, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrMark, type HrOvertime, type HrPerson, type HrStatus } from "./hr-daily-types";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
@@ -74,7 +76,7 @@ async function q(text: string, params: unknown[] = []): Promise<Row[]> {
 }
 
 // ===== البصمة من ERPNext (قراية بس) - the fingerprint from ERPNext (read-only) =====
-interface EmpRow { name: string; employee_name: string | null; attendance_device_id: string | null; status: string; bio?: string | null }
+interface EmpRow { name: string; employee_name: string | null; attendance_device_id: string | null; status: string; bio?: string | null; designation?: string | null; relieving_date?: string | null }
 interface DayRows {
   employees: Map<string, EmpRow>;
   punches: Map<string, { in: string; out: string | null }>;
@@ -85,9 +87,10 @@ const list = async <T,>(doctype: string, fields: string[], filters: unknown[] = 
 const cleanName = (s: string | null | undefined) => toEnglishDigits(String(s ?? "")).replace(/\s+/g, " ").trim();
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
+const EMP_FIELDS = ["name", "employee_name", "attendance_device_id", "status", "bio", "designation", "relieving_date"];
 async function loadDay(day: string): Promise<DayRows> {
   const [employees, checkins, attendance, leaves] = await Promise.all([
-    list<EmpRow>("Employee", ["name", "employee_name", "attendance_device_id", "status", "bio"]),
+    list<EmpRow>("Employee", EMP_FIELDS),
     list<{ employee: string; time: string }>("Employee Checkin", ["employee", "time"], [["time", ">=", `${day} 00:00:00`], ["time", "<=", `${day} 23:59:59`]]),
     list<{ employee: string; status: string }>("Attendance", ["employee", "status"], [["attendance_date", "=", day], ["docstatus", "=", 1]]),
     list<{ employee: string }>("Leave Application", ["employee"], [["from_date", "<=", day], ["to_date", ">=", day], ["status", "=", "Approved"], ["docstatus", "=", 1]]).catch(() => []),
@@ -146,10 +149,59 @@ function autoOf(emp: string | null, day: string, r: DayRows): { onDevice: boolea
   return { onDevice: onDevice && !mode, code, auto: { ...none, status } };
 }
 
+// ===== 🔗 الشيت تابع لـ ERPNext - the sheet follows ERPNext =====
+// السطر «قسم الحضور» على الموظف هو الأصل: قسم اتغير = بيتنقل، موظف متسجل جديد = بيتضاف، وساب الشغل = بيخرج من بعد آخر يوم.
+// اللي HR شالوه من الشيت بإيدهم مبيرجعش لوحده. الاسم والترتيب بتوع الشيت بيفضلوا زي ما هما
+// The employee's "قسم الحضور" line is the source: a changed section moves the row, a new marked employee is added, one who left drops
+// out after the last day. Whoever HR removed from the sheet by hand never comes back by itself. The sheet's own names / order stay
+async function followErp(employees: EmpRow[], by: string): Promise<void> {
+  const day = today();
+  const rows = await q(`SELECT DISTINCT ON (emp) id, emp, section, to_day FROM ${PEOPLE} WHERE emp IS NOT NULL ORDER BY emp, (to_day IS NULL) DESC, to_day DESC, id`);
+  const byEmp = new Map(rows.map((r) => [String(r.emp), r]));
+  for (const e of employees) {
+    const row = byEmp.get(e.name);
+    if (e.status !== "Active") {
+      if (!row || row.to_day) continue;
+      const after = new Date(Date.parse(`${e.relieving_date || day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      // إضافي مكتوب بعد كده؟ الاسم بيفضل لحد آخره - overtime typed later keeps the name until its last day
+      await q(`UPDATE ${PEOPLE} SET to_day = greatest($2, (SELECT to_char(max(day)::date + 1, 'YYYY-MM-DD') FROM ${DAYS} WHERE overtime @> $3::jsonb)) WHERE id = $1`, [Number(row.id), after, JSON.stringify([{ person: Number(row.id) }])]);
+      continue;
+    }
+    const section = markedSection(e.bio);
+    if (!section) continue;
+    if (row) {
+      if (!row.to_day && row.section !== section) await q(`UPDATE ${PEOPLE} SET section = $2, pos = (SELECT coalesce(max(pos), 0) + 1 FROM ${PEOPLE} WHERE section = $2) WHERE id = $1`, [Number(row.id), section]);
+    } else {
+      const title = cleanName(e.designation).slice(0, 40) || HR_SECTIONS.find((s) => s.id === section)!.job;
+      await q(
+        `INSERT INTO ${PEOPLE} (section, pos, name, title, emp, from_day, made_by) SELECT $1, (SELECT coalesce(max(pos), 0) + 1 FROM ${PEOPLE} WHERE section = $1), $2, $3, $4, $5, $6
+         WHERE NOT EXISTS (SELECT 1 FROM ${PEOPLE} WHERE emp = $4)`,
+        [section, cleanName(e.employee_name).slice(0, 80) || e.name, title, e.name, day, by]
+      );
+    }
+  }
+}
+export async function syncSheet(by: string): Promise<void> {
+  cache.clear();
+  await followErp(await list<EmpRow>("Employee", EMP_FIELDS), by);
+}
+// موظف ← قسمه في الشيت النهارده - employee → the sheet's section today
+export async function sheetSections(): Promise<Map<string, string>> {
+  return new Map((await q(`SELECT emp, section FROM ${PEOPLE} WHERE emp IS NOT NULL AND ${alive} ORDER BY id DESC`, [today()])).map((r): [string, string] => [String(r.emp), String(r.section)]));
+}
+// الاسم / الوظيفة في الشيت بيتغيروا مع ERPNext لو كانوا نفسهم (اسم مكتوب بإيد HR بيفضل) - the sheet's name / title follow ERPNext only when they were the same
+export async function renameInSheet(emp: string, was: { name: string; title: string }, now: { name: string; title: string }): Promise<void> {
+  if (now.name !== was.name) await q(`UPDATE ${PEOPLE} SET name = $3 WHERE emp = $1 AND name = $2`, [emp, was.name.slice(0, 80), now.name.slice(0, 80)]);
+  if (now.title !== was.title && now.title) await q(`UPDATE ${PEOPLE} SET title = $3 WHERE emp = $1 AND title = $2`, [emp, was.title.slice(0, 40), now.title.slice(0, 40)]);
+}
+export const reopenInSheet = (emp: string) => q(`UPDATE ${PEOPLE} SET to_day = NULL WHERE id = (SELECT id FROM ${PEOPLE} WHERE emp = $1 ORDER BY to_day DESC NULLS FIRST, id DESC LIMIT 1)`, [emp]);
+
 // ===== القراية - reading =====
 const today = () => cairoToday();
 const alive = `(from_day IS NULL OR from_day <= $1) AND (to_day IS NULL OR to_day > $1)`;
 export async function hrDay(day: string, canEdit: boolean): Promise<HrDayPayload> {
+  // مشكلة في المزامنة متوقفش الورق - a sync problem never stops the papers
+  if (day === today()) await dayRows(day).then((r) => followErp(Array.from(r.employees.values()), "erpnext")).catch((e) => console.error("[hr-daily] follow:", e instanceof Error ? e.message : e));
   const [rows, people, dayRow, marks, ignored, names] = await Promise.all([
     dayRows(day),
     q(`SELECT id, section, name, title, emp, rate FROM ${PEOPLE} WHERE ${alive} ORDER BY pos, id`, [day]),
@@ -214,8 +266,19 @@ const placeInput = (section: unknown) => {
   return s;
 };
 
+// القسم بيتكتب على الموظف في ERPNext (بصلاحية الموظفين بس) - the section is written on the ERPNext employee (employees permission only)
+async function sectionToErp(emp: string, section: string, day: string, allowed: boolean): Promise<void> {
+  const marked = markedSection((await dayRows(day)).employees.get(emp)?.bio);
+  if (marked === section) return;
+  if (!allowed) {
+    if (marked) throw new HrInputError("القسم متسجل على الموظف في ERPNext — نقله محتاج صلاحية «الموظفين»", 403);
+    return;
+  }
+  await setEmployeeSection(emp, section);
+  cache.clear();
+}
 // بيرجع سطر السجل - returns the log line
-export async function hrWrite(body: Record<string, unknown>, day: string, by: string): Promise<string> {
+export async function hrWrite(body: Record<string, unknown>, day: string, by: string, moveInErp = false): Promise<string> {
   switch (body.action) {
     // الإضافي واليومية بتتحفظ مع بعض، وrev بيمنع إن اتنين يمسحوا شغل بعض - saved together; rev stops two people overwriting each other
     case "save": {
@@ -279,6 +342,7 @@ export async function hrWrite(body: Record<string, unknown>, day: string, by: st
       if (same) throw new HrInputError(`${same.name} موجود في الشيت قبل كده`, 409);
       if (body.id) {
         const p = await person(body.id);
+        if (p.emp && p.section !== s.id) await sectionToErp(String(p.emp), s.id, day, moveInErp);
         await q(`UPDATE ${PEOPLE} SET pos = CASE WHEN section = $2 THEN pos ELSE (SELECT coalesce(max(pos), 0) + 1 FROM ${PEOPLE} WHERE section = $2) END, section = $2, name = $3, title = $4 WHERE id = $1`, [Number(p.id), s.id, name, title]);
         return `👥 تعديل ${p.name}: ${name} — ${title} — ${s.title}`;
       }
@@ -286,6 +350,7 @@ export async function hrWrite(body: Record<string, unknown>, day: string, by: st
       if (emp) {
         if (!(await dayRows(day)).employees.has(emp)) throw new HrInputError("مش موجود في البصمة", 404);
         await freeEmp(emp, day);
+        await sectionToErp(emp, s.id, day, moveInErp);
       }
       const at = Math.max(1, Math.floor(Number(body.pos)) || 9999);
       const order = (await q(`SELECT id FROM ${PEOPLE} WHERE section = $1 AND ${alive.replace(/\$1/g, "$2")} ORDER BY pos, id`, [s.id, day])).map((r) => Number(r.id));
@@ -317,6 +382,7 @@ export async function hrWrite(body: Record<string, unknown>, day: string, by: st
         const e = (await dayRows(day)).employees.get(emp);
         if (!e) throw new HrInputError("مش موجود في البصمة", 404);
         await freeEmp(emp, day, Number(p.id));
+        await sectionToErp(emp, String(p.section), day, moveInErp);
         await q(`UPDATE ${PEOPLE} SET emp = $2 WHERE id = $1`, [Number(p.id), emp]);
         return `🔗 ${p.name} = ${cleanName(e.employee_name) || emp} في البصمة`;
       }

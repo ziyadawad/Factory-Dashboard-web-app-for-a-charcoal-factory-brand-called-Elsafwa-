@@ -27,7 +27,7 @@ interface FloorWorkersSectionProps {
   offline?: boolean; // ERPNext فشل ودي آخر قيمة نجحت - ERPNext failed, these are the last good values
   // الضغط على قسم يفتح تفاصيله (المفتاح من attendance.sections) - clicking a section opens its details
   onOpenSection?: (section: string) => void;
-  onHrInput?: () => void; // ✏️ بيانات الـ HR لليوم - the day's HR data
+  onPerson?: (id: string) => void; // الضغط على اسم يفتح ملفه - clicking a name opens the profile
   onOpenReports?: () => void; // الضغط على العنوان يفتح لوحة التقارير - clicking the title opens the reports panel
 }
 
@@ -58,7 +58,7 @@ const CONTENT_ROWS_2 = "minmax(0,auto) minmax(0,auto)";
 const shownPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status !== "absent");
 const absentPeople = (group: AttendanceGroup) => group.people.filter((p) => p.status === "absent");
 
-export default function FloorWorkersSection({ data, offline = false, onOpenSection, onOpenReports, onHrInput }: FloorWorkersSectionProps) {
+export default function FloorWorkersSection({ data, offline = false, onOpenSection, onOpenReports, onPerson }: FloorWorkersSectionProps) {
   // مقاسات الكلام من sizes.page1 في الكونفج - text sizes from sizes.page1 in the config
   const text = useWorkerSizes();
 
@@ -75,7 +75,7 @@ export default function FloorWorkersSection({ data, offline = false, onOpenSecti
       window.removeEventListener("resize", remeasure);
     };
   }, []);
-  const boxProps = { text, round };
+  const boxProps = { text, round, onPerson };
   const open = (section: string) => (onOpenSection ? () => onOpenSection(section) : undefined);
 
   const workers = data.workers;
@@ -99,9 +99,6 @@ export default function FloorWorkersSection({ data, offline = false, onOpenSecti
             <h2 className="text-xl font-bold text-white whitespace-nowrap">حضور عمال</h2>
           )}
           {offline && <OfflineBadge />}
-          {onHrInput && (
-            <button type="button" data-hr-open onClick={onHrInput} className="whitespace-nowrap rounded-lg border border-sky-400/70 bg-sky-400/15 px-2.5 py-0.5 text-[14px] font-extrabold text-white hover:bg-sky-400/30 max-[1023px]:min-h-[44px]">✏️ بيانات اليوم</button>
-          )}
         </div>
         <p className="text-gray-400 text-sm whitespace-nowrap">
           الإجمالي: <span className="text-white font-bold tabular-nums">{formatNumber(workers.present)}</span> حاضر من{" "}
@@ -215,7 +212,9 @@ function NameChip({
   fontSize,
   wide = false,
   compact = false,
+  onClick,
 }: {
+  onClick?: () => void;
   id: string;
   name: string;
   className: string;
@@ -227,6 +226,8 @@ function NameChip({
   return (
     <span
       data-chip={id}
+      onClick={onClick ? (e) => (e.stopPropagation(), onClick()) : undefined}
+      role={onClick ? "button" : undefined}
       className={`block w-fit max-w-full min-w-0 justify-self-start text-start rounded-md whitespace-nowrap overflow-hidden text-ellipsis font-bold ${className}`}
       style={{
         gridColumn: wide ? "1 / -1" : undefined,
@@ -268,7 +269,8 @@ function OldChip({ name, text }: { name: string; text: WorkerSizes }) {
 // ليستة أسامي: كل اسم في سطر لوحده (الكبسولة على قد الاسم)، أو عمودين لو مش واخدة مكانها (والاسم اللي مش واخد مكانه في نص
 // السطر بياخد السطر كله، والقصيرين بيملوا الفراغات) - a names list: one name per row, or two columns
 // when they don't fit; each chip only as wide as its name (a name too long for half a row takes the whole row; short ones fill the gaps)
-function NameList({ prefix, people, cols, wide, chipClass, text, fontSize, wrap = false }: {
+function NameList({ prefix, people, cols, wide, chipClass, text, fontSize, wrap = false, onPerson }: {
+  onPerson?: (id: string) => void;
   prefix: string;
   wrap?: boolean; // جنب بعض لو فيه مكان (الغايبين) - side by side when there is room (the absent names)
   people: AttendanceGroup["people"];
@@ -288,6 +290,7 @@ function NameList({ prefix, people, cols, wide, chipClass, text, fontSize, wrap 
           key={index}
           id={`${prefix}${index}`}
           name={person.name}
+          onClick={onPerson && person.id ? () => onPerson(person.id!) : undefined}
           className={chipClass(person)}
           text={text}
           fontSize={fontSize}
@@ -310,7 +313,9 @@ function GroupBox({
   round,
   nested,
   onOpen,
+  onPerson,
 }: {
+  onPerson?: (id: string) => void;
   group: AttendanceGroup;
   icon: LucideIcon;
   text: WorkerSizes;
@@ -339,8 +344,11 @@ function GroupBox({
   // أحسن ترتيب مفيهوش طول زيادة (أقل أسامي متقصوصة) - the best layout that is not too tall (fewest cut names)
   const bestNotTall = useRef<{ index: number; cut: number; wide: string[] } | null>(null);
   const namesKey = group.people.map((p) => `${p.status}:${p.name}`).join("|");
+  // React بيوقف الصفحة بعد 50 تجربة ورا بعض: بعد 35 بناخد أحسن ترتيب وصلناله - React crashes the page after 50 tries in a row: after 35 the best so far wins
+  const tries = useRef(0);
   useIsomorphicLayoutEffect(() => {
     bestNotTall.current = null;
+    tries.current = 0;
     setStep({ index: 0, done: false, wide: [] });
   }, [base, namesKey, round]);
   useIsomorphicLayoutEffect(() => {
@@ -355,13 +363,14 @@ function GroupBox({
     if (!tooTall && (!bestNotTall.current || cut < bestNotTall.current.cut)) bestNotTall.current = { index: step.index, cut, wide: step.wide };
     // عمودين ومفيش طول زيادة: أطول اسم متقصوص ياخد السطر كله (واحد واحد)، ونقيس تاني
     // Two columns and not too tall: the most-cut name takes the whole row (one at a time), then measure again
-    if (candidates[step.index].cols > 1 && !tooTall) {
+    const last = ++tries.current > 35;
+    if (!last && candidates[step.index].cols > 1 && !tooTall) {
       const next = cutChips
         .filter((chip) => chip.dataset.chip?.startsWith("p") && !step.wide.includes(chip.dataset.chip))
         .sort((a, b) => b.scrollWidth - b.clientWidth - (a.scrollWidth - a.clientWidth))[0];
       if (next) return setStep({ ...step, wide: [...step.wide, next.dataset.chip!] });
     }
-    if (step.index + 1 < candidates.length) return setStep({ index: step.index + 1, done: false, wide: [] });
+    if (!last && step.index + 1 < candidates.length) return setStep({ index: step.index + 1, done: false, wide: [] });
     // مفيش ترتيب كامل: اللي فيه أقل أسامي متقصوصة ("…")، وإلا الأصغر - no perfect layout: the one with the fewest cut names, else the smallest
     const best = bestNotTall.current;
     setStep(best ? { index: best.index, done: true, wide: best.wide } : { index: candidates.length - 1, done: true, wide: step.wide });
@@ -418,6 +427,7 @@ function GroupBox({
           {shown.length > 0 ? (
             <NameList
               prefix="p"
+              onPerson={onPerson}
               people={shown}
               cols={cols}
               wide={step.wide}
@@ -440,7 +450,7 @@ function GroupBox({
                 <X className="w-4 h-4" strokeWidth={3} />
                 غائب
               </p>
-              <NameList prefix="a" wrap people={absent} cols={cols} wide={step.wide} chipClass={() => "bg-statusRed/15 text-statusRed"} text={text} fontSize={fontSize} />
+              <NameList prefix="a" onPerson={onPerson} wrap people={absent} cols={cols} wide={step.wide} chipClass={() => "bg-statusRed/15 text-statusRed"} text={text} fontSize={fontSize} />
             </>
           )}
         </div>

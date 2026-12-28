@@ -12,7 +12,7 @@ import { arabicDate, cairoToday, DayPick } from "../DatePick";
 import { saveBlob } from "../ExportPreview";
 import { pdfOf, pngOf, printShots, shootPapers } from "./export";
 import { hrExcel } from "./hr-excel";
-import HrInput from "./HrInput";
+import HrInput, { type Tab } from "./HrInput";
 import { HrPaper, hrSize } from "./hr-papers";
 import { call } from "./ReadyViewer";
 
@@ -85,10 +85,10 @@ export default function HrReports({ day, onDay, active, onOverlayChange }: { day
 }
 
 // ✏️ نفس شاشة الكتابة لوحدها: للي بيكتب ومش بيشوف إدارة المصنع (من صفحة الحضور) - the typing screen on its own: for those who type but don't see the control page (from the attendance page)
-export function HrInputPanel({ onClose }: { onClose: () => void }) {
+export function HrInputPanel({ onClose, first }: { onClose: () => void; first?: Tab }) {
   const [day, setDay] = useState(cairoToday);
   const { data, error, setData } = useHrDay(day, true);
-  return <HrInput day={day} onDay={setDay} data={data} error={error} onData={setData} onClose={onClose} />;
+  return <HrInput day={day} onDay={setDay} data={data} error={error} onData={setData} onClose={onClose} first={first} />;
 }
 
 type Kind = "pdf" | "png" | "xlsx" | "print" | "all";

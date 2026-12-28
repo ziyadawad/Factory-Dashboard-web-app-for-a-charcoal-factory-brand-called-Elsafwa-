@@ -1,0 +1,102 @@
+// 👤 ملفات الموظفين: شكل الداتا + قواعد الرقم القومي وأسماء الملفات القانونية. من غير أي import من السيرفر
+// Employee profiles: the data's shape + the national-ID rules and the legal files' names. No server imports
+export const EMPLOYEES_API = "/api/employees";
+export const EMPLOYEE_FILES_API = "/api/employees/files";
+export const EMPLOYEE_PHOTO_API = "/api/employees/photo";
+
+export interface RosterPerson {
+  id: string;
+  name: string;
+  title: string;
+  section: string | null; // قسم الورق - the papers' section
+  pinned: boolean; // متسجل على الموظف في ERPNext - recorded on the ERPNext employee
+  inSheet: boolean;
+  code: string | null;
+  active: boolean;
+  photo: string | null; // نسخة الصورة - the photo's version
+  today: string | null; // أول بصمة - the first punch
+  missing?: DocType[]; // ملفات ناقصة (admin + enas) - missing legal files
+}
+export interface RosterPayload {
+  canEdit: boolean;
+  canFiles: boolean;
+  people: RosterPerson[];
+  titles: string[];
+}
+export interface EmployeeProfile {
+  id: string;
+  name: string;
+  title: string;
+  section: string | null;
+  pinned: boolean;
+  active: boolean;
+  leftOn: string | null;
+  code: string | null;
+  joined: string | null;
+  photo: string | null;
+  punches: string[]; // HH:mm النهارده - today's
+  month: { month: string; present: number; absent: number; leave: number; absentDates: string[] } | null;
+  // null = مش مسموح يشوفها - null = not allowed to see
+  salary: { kind: "monthly" | "daily" | "none"; amount: number; fromStructure: boolean } | null;
+  private: { phone: string | null; nationalId: string | null; birth: string | null; gender: string | null } | null;
+  canEdit: boolean;
+  canFiles: boolean;
+}
+export interface EmployeeForm {
+  name: string;
+  title: string;
+  section: string;
+  joined: string;
+  pay: "monthly" | "daily";
+  amount: string;
+  phone: string;
+  nationalId: string;
+  birth: string;
+  gender: "Male" | "Female" | "";
+  code: string;
+}
+
+// ===== الرقم القومي - the national ID =====
+// 14 رقم: القرن + YYMMDD + المحافظة + المسلسل (الرقم 13: فردي = ذكر) - century + YYMMDD + governorate + serial (digit 13: odd = male)
+export function readNationalId(raw: string): { birth: string; gender: "Male" | "Female" } | null {
+  if (!/^[23]\d{13}$/.test(raw)) return null;
+  const birth = `${raw[0] === "2" ? "19" : "20"}${raw.slice(1, 3)}-${raw.slice(3, 5)}-${raw.slice(5, 7)}`;
+  const at = new Date(`${birth}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== birth || at.getTime() > Date.now()) return null;
+  return { birth, gender: Number(raw[12]) % 2 ? "Male" : "Female" };
+}
+
+// ===== 📁 الملفات القانونية - the legal files =====
+export type DocType = "birth" | "army" | "id" | "criminal" | "contract" | "degree" | "other";
+export const DOC_TYPES: { id: DocType; title: string; required: boolean }[] = [
+  { id: "id", title: "بطاقة", required: true },
+  { id: "birth", title: "شهادة ميلاد", required: true },
+  { id: "army", title: "شهادة الجيش", required: true }, // للرجالة بس - men only
+  { id: "criminal", title: "فيش", required: true },
+  { id: "contract", title: "عقد", required: true },
+  { id: "degree", title: "مؤهل", required: true },
+  { id: "other", title: "ملف تاني", required: false },
+];
+export const docTitle = (id: DocType) => DOC_TYPES.find((d) => d.id === id)!.title;
+export interface EmployeeFile {
+  id: string;
+  type: DocType;
+  note: string;
+  expires: string | null;
+  at: string;
+  image: boolean;
+  size: number;
+}
+export const MAX_FILE = 4_000_000; // حد Vercel للطلب 4.5MB - Vercel's request limit is 4.5 MB
+// النوع والانتهاء والملاحظة في اسم الملف نفسه في ERPNext: «بطاقة ~ 2027-01-31 ~ ملاحظة ~ k3x9.pdf»
+// The type, expiry and note live in the ERPNext file name itself
+const clean = (s: string) => s.replace(/[\\/:*?"<>|~#%&\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim();
+export const fileNameOf = (type: DocType, expires: string | null, note: string, key: string, ext: string) => `${docTitle(type)} ~ ${expires ?? "بدون انتهاء"} ~ ${clean(note).slice(0, 60) || "-"} ~ ${key}.${ext}`;
+export function readFileName(name: string): { type: DocType; expires: string | null; note: string } {
+  const [title, expires, note] = name.split("~").map((p) => p.trim());
+  const type = DOC_TYPES.find((d) => d.title === title)?.id;
+  if (!type || note === undefined) return { type: "other", expires: null, note: name }; // مرفوع من ERPNext - uploaded in ERPNext
+  return { type, expires: /^\d{4}-\d{2}-\d{2}$/.test(expires) ? expires : null, note: note === "-" ? "" : note };
+}
+export const missingDocs = (have: DocType[], gender: string | null | undefined): DocType[] =>
+  DOC_TYPES.filter((d) => d.required && !have.includes(d.id) && !(d.id === "army" && gender === "Female")).map((d) => d.id);

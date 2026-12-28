@@ -30,6 +30,7 @@ import { walletsSection } from "./wallets";
 import { itemShortName } from "./item-identity";
 import { packetsOf, retailItemName, retailKind, shortUnit } from "./retail-names";
 import { CharityRaw, charityDuplicates, loadCharityRaw, unfundedCharity } from "./charity-auto";
+import { markedSection, PAGE_SECTION } from "./hr-sections";
 
 // كل رقم بييجي من الكونفج، إلا اللي source بتاعه "erp" في dashboardConfig.erp
 // Every number comes from the config, except those set to source "erp" in dashboardConfig.erp
@@ -158,7 +159,10 @@ export function bioText(bio: string | null | undefined): string {
 }
 
 // القسم من البايو (attendance.bioSections + اسم القسم): الأطول يكسب - section from the bio; the longest match wins
+// سطر «قسم الحضور: …» (من صفحة الموظفين) بيكسب أي كلمة - the "قسم الحضور: …" line (from the employees page) beats any word
 export function bioSection(bio: string | null | undefined): AttendanceSectionKey | undefined {
+  const marked = markedSection(bio);
+  if (marked) return PAGE_SECTION[marked];
   const text = bioText(bio);
   if (!text) return undefined;
   const { sections, bioSections } = dashboardConfig.attendance;
@@ -297,7 +301,7 @@ function toGroup(label: string, people: SectionPerson[]): AttendanceGroup {
     total: people.length,
     present: people.filter((p) => p.status === "present").length,
     leave: people.filter((p) => p.status === "leave").length,
-    people: sorted.map(({ name, status }) => ({ name, status })),
+    people: sorted.map(({ id, name, status }) => ({ id, name, status })),
   };
 }
 

@@ -172,6 +172,8 @@ function guardWrite(path: string, init: RequestInit) {
   if (method === "GET") return;
   const plain = decodeURIComponent(path.split("?")[0]);
   if (READ_METHODS.test(plain) || costAsked(plain, init)) return;
+  // 📁 رفع ملف على موظف: من erpUploadEmployeeFile بس - a file on an employee: through erpUploadEmployeeFile only
+  if (method === "POST" && plain === "/api/method/upload_file" && init.body instanceof FormData && uploadChecked.has(init.body)) return;
   let body: Record<string, unknown> = {};
   try {
     body = typeof init.body === "string" ? JSON.parse(init.body) : {};
@@ -222,6 +224,8 @@ function guardWrite(path: string, init: RequestInit) {
     const fields = typeof body.fieldname === "string" ? [body.fieldname] : Object.keys((body.fieldname as Record<string, unknown>) ?? {});
     if (SET_VALUE_DOCTYPES.has(doctype) && fields.length && fields.every((f) => !FORBIDDEN_FIELDS.has(f)) && (doctype === "Customer" || !fields.includes("disabled")))
       return;
+    // 👤 موظف: خاناته المسموحة بس، ومن erpUpdateEmployee بس - an employee: the allowed fields only, through erpUpdateEmployee only
+    if (doctype === "Employee" && employeeChecked.has(String(body.name)) && fields.length && fields.every((f) => EMPLOYEE_FIELDS.has(f))) return;
     // حالة الفرن (لوحة الإنتاج): Workstation.status بس - a kiln's status (production page): Workstation.status only
     if (doctype === "Workstation" && fields.length === 1 && fields[0] === "status") return;
     // تعديل طرحة (شاشة الأوبريتر): Kiln Exit مسودة بس، ومن erpEditKilnExit بس - a batch edit: a draft Kiln Exit, through erpEditKilnExit only
@@ -343,6 +347,54 @@ export async function erpMaterialsCost(doc: Record<string, unknown>, translate: 
 export async function erpCreateItem(doc: Record<string, unknown>): Promise<{ name: string }> {
   if (doc.name || doc.doctype !== "Item" || !doc.item_code || doc.item_code !== doc.item_name || !doc.item_group || !doc.stock_uom || Number(doc.is_stock_item) !== 1) throw new ErpWriteBlocked("🔒 بيانات الصنف ناقصة");
   return insertChecked("Item", doc);
+}
+
+// ===== 👤 ملفات الموظفين (صفحة الحضور) - employee profiles (the attendance page) =====
+// الخانات دي بس، وعمره ما بيمسح موظف: الإيقاف = status Left - these fields only, and an employee is never deleted: deactivating = status Left
+const EMPLOYEE_FIELDS = new Set(["first_name", "middle_name", "last_name", "designation", "branch", "attendance_device_id", "date_of_joining", "date_of_birth", "gender", "cell_number", "passport_number", "ctc", dashboardConfig.salaries.dailyRateField, "bio", "image", "status", "relieving_date"]);
+const employeeChecked = new Set<string>();
+const uploadChecked = new WeakSet<object>();
+export async function erpCreateEmployee(values: Record<string, unknown>): Promise<{ name: string }> {
+  const bad = Object.keys(values).find((f) => !EMPLOYEE_FIELDS.has(f));
+  if (bad || !values.first_name || values.status !== "Active") throw new ErpWriteBlocked(`🔒 بيانات الموظف مش مسموحة (${bad ?? "ناقصة"})`);
+  return insertChecked("Employee", { ...values, naming_series: "HR-EMP-", company: dashboardConfig.sales.repApp.company });
+}
+export async function erpUpdateEmployee(name: string, values: Record<string, unknown>): Promise<void> {
+  const fields = Object.keys(values);
+  if (!name || !fields.length || fields.some((f) => !EMPLOYEE_FIELDS.has(f)) || ("status" in values && !["Active", "Left"].includes(String(values.status)))) throw new ErpWriteBlocked("🔒 تعديل الموظف ده مش مسموح");
+  employeeChecked.add(name);
+  try {
+    await erpPost("/api/method/frappe.client.set_value", { doctype: "Employee", name, fieldname: values });
+  } finally {
+    employeeChecked.delete(name);
+  }
+}
+// 📁 ملف خاص (is_private) على الموظف - a PRIVATE file attached to the employee. محاولة واحدة - one attempt
+export async function erpUploadEmployeeFile(employee: string, file: { name: string; type: string; bytes: ArrayBuffer }, field?: "image"): Promise<{ name: string; file_url: string; file_name: string }> {
+  const form = new FormData();
+  form.set("file", new Blob([file.bytes], { type: file.type }), file.name);
+  form.set("is_private", "1");
+  form.set("doctype", "Employee");
+  form.set("docname", employee);
+  if (field) form.set("fieldname", field);
+  const { baseUrl } = erpSettings();
+  const path = "/api/method/upload_file";
+  uploadChecked.add(form);
+  try {
+    const { message } = await erpAttempt<{ message: { name: string; file_url: string; file_name: string; is_private: number } }>(path, new URL(baseUrl + path), { method: "POST", body: form }, undefined, true);
+    if (!message?.file_url?.startsWith("/private/files/")) throw new ErpError("الملف اترفع مش خاص — راجعه في ERPNext");
+    return message;
+  } catch (error) {
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
+  }
+}
+// محتوى ملف من ERPNext بمفتاح السيرفر (عمر اللينك ما بيوصل للمتصفح) - a file's bytes through the server's key (its URL never reaches the browser)
+export async function erpFileContent(fileUrl: string): Promise<{ bytes: ArrayBuffer; type: string }> {
+  if (!/^\/(private\/)?files\/[^?#]+$/.test(fileUrl) || fileUrl.includes("..")) throw new ErpError("لينك الملف غلط");
+  const { baseUrl, auth } = erpSettings();
+  const res = await fetch(baseUrl + fileUrl.split("/").map((p) => encodeURIComponent(p)).join("/"), { headers: { Authorization: auth }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new ErpError(`الملف مش بيفتح من ERPNext (HTTP ${res.status})`);
+  return { bytes: await res.arrayBuffer(), type: res.headers.get("content-type") ?? "application/octet-stream" };
 }
 
 // ===== 🚚 تحميل / تفريغ العربيات (Stock Entry جديد بس) - van loading (new Stock Entries only) =====
