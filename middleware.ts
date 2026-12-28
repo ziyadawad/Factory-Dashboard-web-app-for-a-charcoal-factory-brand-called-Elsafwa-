@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { NextFetchEvent, NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import {
   LEGACY_SHARE_COOKIE,
   LEGACY_SHARE_PATH,
@@ -13,7 +13,7 @@ import {
 import { CONTROL_HEADER, CONTROL_KEY_HEADER, controlKeyText, DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
 import { isWrite, type UserControl } from "./lib/perms";
 import { apiAllowed, firstScreenHref, ownAuthApi, pageAllowed, routeAllowed, sectionOn, seesAll, treasuryAllowed, viewAllowed, viewerFromToken, withControl, type Viewer } from "./lib/access";
-import { mayViewAs, parseViewAs, VIEW_AS_API, VIEW_AS_BLOCKED, VIEW_AS_COOKIE, VIEW_AS_PAGE, VIEW_AS_REP_URL, viewAsRep, viewAsState, viewAsText, viewAsUser, type ViewAs } from "./lib/view-as";
+import { mayHoldPreview, parseViewAs, VIEW_AS_API, VIEW_AS_BLOCKED, VIEW_AS_COOKIE, VIEW_AS_PAGE, VIEW_AS_REP_URL, viewAsRep, viewAsState, viewAsText, viewAsUser, type ViewAs } from "./lib/view-as";
 
 // أول قيمة من هيدر ممكن يبقى فيه كذا قيمة ورا بعض (proxy ورا proxy) - the first value of a possibly comma-separated header
 function firstHeader(request: NextRequest, name: string): string {
@@ -63,9 +63,9 @@ function headersFor(request: NextRequest, viewer?: Viewer | null): Headers {
   return headers;
 }
 
-// ===== ⚙️ صلاحيات صفحة «إدارة المصنع»: من Node (الكاش المشترك)، ونسخة في الذاكرة 10 ثواني =====
-// The control page's permissions: from Node (the shared cache), kept in memory for 10 s. A copy up to 20 s old is used
-// while a new one loads. No answer at all = config's permissions (the server checks every write again)
+// ===== ⚙️ صلاحيات صفحة «إدارة المصنع»: من Node (الكاش المشترك)، ونسخة في الذاكرة ثانية واحدة =====
+// The control page's permissions: from Node (the shared cache), kept in memory for 1 s (one read per burst of requests), so a
+// change applies to the user's next request. No answer at all = the last good copy, else config's permissions
 type Users = Record<string, UserControl>;
 let control: { at: number; users: Users } | null = null;
 let controlLoading: Promise<Users | null> | null = null;
@@ -87,15 +87,9 @@ function loadControl(request: NextRequest): Promise<Users | null> {
     .finally(() => (controlLoading = null));
   return controlLoading;
 }
-async function controlUsers(request: NextRequest, event: NextFetchEvent): Promise<Users> {
-  const age = control ? Date.now() - control.at : Infinity;
-  if (control && age < 10_000) return control.users;
-  const load = loadControl(request);
-  if (control && age < 20_000) {
-    event.waitUntil(load);
-    return control.users;
-  }
-  return (await load) ?? {};
+async function controlUsers(request: NextRequest): Promise<Users> {
+  if (control && Date.now() - control.at < 1_000) return control.users;
+  return (await loadControl(request)) ?? {};
 }
 
 function pass(request: NextRequest, viewer?: Viewer | null): NextResponse {
@@ -165,15 +159,15 @@ function shareRequest(request: NextRequest): NextResponse {
 // اتغير في Vercel = التوقيع مبقاش صح = خرج. null = مش داخل
 // The user from the signed cookie (never the password itself), with Web Crypto because the middleware runs on the
 // Edge. A user's password changed in Vercel = the signature no longer matches = signed out. null = not signed in
-async function viewerOf(request: NextRequest, event: NextFetchEvent, va: ViewAs | null): Promise<Viewer | null> {
+async function viewerOf(request: NextRequest, va: ViewAs | null): Promise<Viewer | null> {
   // 👁️ معاينة: صلاحيات المستخدم اللي بنشوف بعينه - a preview: the permissions of the user being previewed
   if (va) {
     const seen = viewAsUser(va);
-    return seen && withControl(seen, (await controlUsers(request, event))[seen.name]);
+    return seen && withControl(seen, (await controlUsers(request))[seen.name]);
   }
   const viewer = await viewerFromToken(request.cookies.get(DASHBOARD_COOKIE)?.value, signSessionEdge);
   if (!viewer || viewer.admin || viewer.legacy) return viewer;
-  return withControl(viewer, (await controlUsers(request, event))[viewer.name]);
+  return withControl(viewer, (await controlUsers(request))[viewer.name]);
 }
 
 // الـ APIs اللي الأوبريتر (شاشته بكوكي لوحده) بيقراها كمان: الـ route بيفحص الكوكي ده - APIs the operator screen reads too (the route checks its cookie)
@@ -184,9 +178,11 @@ async function viewAsOf(request: NextRequest): Promise<ViewAs | null> {
   const value = request.cookies.get(VIEW_AS_COOKIE)?.value;
   if (!value) return null;
   const real = await viewerFromToken(request.cookies.get(DASHBOARD_COOKIE)?.value, signSessionEdge);
-  if (!mayViewAs(real)) return null;
+  if (!mayHoldPreview(real)) return null;
   const token = parseViewAs(value);
-  return viewAsState(real, token, token && (await signSessionEdge(viewAsText(real.name, token.target, token.start))));
+  const va = viewAsState(real, token, token && (await signSessionEdge(viewAsText(real.name, token.target, token.start))));
+  // اتشال منه الأدمن وهو بيعاين: المعاينة بتخلص - no longer an admin while previewing: the preview ends
+  return real.admin || withControl(real, (await controlUsers(request))[real.name])?.admin ? va : { ...va, ended: true };
 }
 // قبل أي حاجة تانية: كل كتابة من المتصفح ده مرفوضة (أي مسار)، وكل صفحة بتتفتح جوه إطار المعاينة. null = كمّل عادي
 // Before anything else: every write from this browser is refused (any path), and every page opens inside the preview
@@ -208,16 +204,16 @@ function viewAsGate(request: NextRequest, va: ViewAs): NextResponse | null {
   return null;
 }
 
-async function apiRequest(request: NextRequest, event: NextFetchEvent, pathname: string, va: ViewAs | null): Promise<NextResponse> {
+async function apiRequest(request: NextRequest, pathname: string, va: ViewAs | null): Promise<NextResponse> {
   const path = pathname.replace(/\/+$/, "") || "/";
   // ليها دخول لوحدها (تطبيق المناديب، الأوبريتر، الموقع، الأجهزة، الدخول نفسه) - their own auth (rep app, operator, website, devices, the login itself)
   if (ownAuthApi(path, request.method)) {
     // 🚫 مندوب متوقف: كل تطبيقه (ما عدا الدخول نفسه، بيتفحص هناك) - a disabled rep: the whole app (the login itself checks on its own)
     const rep = path.startsWith("/api/rep/") && path !== "/api/rep/login" && path !== "/api/rep/version" ? (va ? viewAsRep(va) : request.cookies.get("rep-session")?.value.split(".")[0]) : null;
-    if (rep && (await controlUsers(request, event))[`rep:${rep}`]?.off) return jsonError(401, "الحساب ده متوقف — كلم الإدارة");
+    if (rep && (await controlUsers(request))[`rep:${rep}`]?.off) return jsonError(401, "الحساب ده متوقف — كلم الإدارة");
     return pass(request);
   }
-  const viewer = await viewerOf(request, event, va);
+  const viewer = await viewerOf(request, va);
   if (!viewer) {
     if (OPERATOR_READ_APIS.has(path) && request.cookies.has("operator-session")) return pass(request);
     // من غير أي دخول متظبط (تجربة محلية) viewerFromToken بيرجع مستخدم تجربة؛ هنا = الدخول متظبط ومفيش كوكي سليم
@@ -241,7 +237,7 @@ async function apiRequest(request: NextRequest, event: NextFetchEvent, pathname:
   return pass(request, viewer);
 }
 
-export async function middleware(request: NextRequest, event: NextFetchEvent) {
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const va = await viewAsOf(request);
   const preview = va && viewAsGate(request, va);
@@ -250,14 +246,14 @@ export async function middleware(request: NextRequest, event: NextFetchEvent) {
   // اللينكات القديمة (/v/…) خلاص: "اللينك ده مش شغال" - the old links (/v/…) are gone: "اللينك ده مش شغال"
   if (pathname === LEGACY_SHARE_PATH.slice(0, -1) || pathname.startsWith(LEGACY_SHARE_PATH)) return invalidLink(request);
 
-  if (pathname.startsWith("/api/")) return apiRequest(request, event, pathname, va);
+  if (pathname.startsWith("/api/")) return apiRequest(request, pathname, va);
   // ملفات public الثابتة (اللوجو، الأيقونات، الأصوات): صفحات لينكات المشاركة وصفحة الدخول محتاجينها من غير دخول
   // Static public files (logo, icons, sounds): share-link pages and the login page need them without a login
   if (pathname === "/share-invalid" || /\.[a-z0-9]+$/i.test(pathname)) return pass(request);
   // اللي كان برّه الـ matcher القديم بيفضل زي ما هو - whatever the old matcher skipped stays as it was
   if (!PROTECTED_PAGE.test(pathname)) return pass(request);
 
-  const viewer = await viewerOf(request, event, va);
+  const viewer = await viewerOf(request, va);
   // مش داخل: صفحة الدخول (على الـ host اللي المتصفح فتحه، مش الداخلي) - not signed in: the login page (on the host the browser used)
   if (!viewer) return redirectTo(request, "/login");
 

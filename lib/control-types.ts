@@ -10,7 +10,8 @@ export interface ControlUser {
   photo: string | null;
   color: string | null;
   login: boolean; // له باسورد / رقم سري في Vercel (من غير ما نعرضه) - has a password / PIN in Vercel (never shown)
-  manager: boolean;
+  manager: boolean; // بيشوف إدارة المصنع في config - sees the control page in config
+  primary: boolean; // الأدمن الأساسي: محدش بيغير صلاحياته - the primary admin: nobody changes these permissions
   lastLogin: string | null; // ISO
   seen: string | null; // ISO
   online: boolean;

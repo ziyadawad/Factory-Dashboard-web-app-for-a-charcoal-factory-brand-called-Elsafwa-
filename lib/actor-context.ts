@@ -4,6 +4,7 @@
 // with it — its remark starts with «[username]» (and the app_user field once it exists in ERPNext). No secrets here
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { currentName } from "./user-names";
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device" | "script";
 // neonQueued: كتابة Neon اتحطت في الطابور خلال الطلب ده (Neon واقف) - a Neon write was queued during this request (Neon down)
@@ -14,7 +15,7 @@ export const currentActor = (): Actor | null => store.getStore() ?? null;
 
 // «[aya] …» في أول الملاحظة (وفي الـ GL بتبقى «Note: [aya] …») - at the start of a remark (in the GL: «Note: [aya] …»)
 const PREFIX = /^(Note:\s*)?\[([^\]\n]{1,40})\]\s*/i;
-export const actorInRemark = (remarks: string | null | undefined): string | null => PREFIX.exec(String(remarks ?? "").trimStart())?.[2]?.trim() || null;
+export const actorInRemark = (remarks: string | null | undefined): string | null => currentName(PREFIX.exec(String(remarks ?? "").trimStart())?.[2]?.trim() ?? "") || null;
 // الملاحظة من غير «[اليوزر]» (للي بيقرا أول الملاحظة) - the remark without the stamp (for readers that match its start)
 export const stripActor = (remarks: string | null | undefined): string => String(remarks ?? "").replace(PREFIX, "$1");
 

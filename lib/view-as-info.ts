@@ -51,11 +51,11 @@ export async function viewAsInfo(va: ViewAs, viewer: Viewer | null): Promise<Vie
     return { title: SCREENS[s].title, on, sections: on ? sections(s) : [] };
   });
   const control = seesControl(viewer);
-  pages.push({ title: "⚙️ إدارة المصنع (مشاهدة)", on: control, sections: control ? sections("control") : [] });
+  pages.push({ title: viewer.admin ? "⚙️ إدارة المصنع (تحكم كامل)" : "⚙️ إدارة المصنع (مشاهدة)", on: control, sections: control ? sections("control") : [] });
   return {
     // نفس صفحة البداية بعد الدخول - the same first page as after a login
     ...base, kind: "user", name: viewer.name, photo: photo ? photoUrl(viewer.name, photo) : null, color: null, url: !scope || scope.tiles.length > 1 ? "/?page=home" : firstScreenHref(viewer),
-    scope: viewer.all ? "صلاحيات كاملة في config + اختياراتك" : "صفحات محددة بس",
+    scope: viewer.admin ? "أدمن — تحكم كامل" : viewer.all ? "صلاحيات كاملة في config + اختياراتك" : "صفحات محددة بس",
     pages, actions: ACTIONS.map((a) => ({ title: a.title, on: works(viewer, a) })),
   };
 }

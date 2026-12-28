@@ -13,7 +13,7 @@ import { failResponse } from "@/lib/api-error";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// ⬆️ توريد للخزنة الرئيسية (مستخدمين "ALL": ziyad / hamada / moaz / youssef / ashraf — مش لينك، ولا تطبيق المناديب، ولا شغل
+// ⬆️ توريد للخزنة الرئيسية (مستخدمين "ALL": ziyad / hamada / moaaz / youssef / ashraf — مش لينك، ولا تطبيق المناديب، ولا شغل
 // أوتوماتيك): { action: "direct", rep, amount, key, note? } = Payment Entry واحد Internal Transfer من خزنة المندوب للخزينة الرئيسية
 // A deposit into the main treasury ("ALL" users — no link, no rep app, no automatic job) = ONE Internal Transfer from the
 // rep's box to the main treasury. Logged

@@ -2,7 +2,7 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { apiAllowed, can, LEGACY_VIEWER, sectionOn, seesControl, viewerScope, withControl, type Viewer } from "./access";
+import { apiAllowed, can, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, viewerScope, withControl, type Viewer } from "./access";
 import { ACTIONS, type ActionId, type UserControl } from "./perms";
 import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
@@ -86,7 +86,7 @@ export async function pageViewerInfo(): Promise<ViewerInfo | null> {
   const viewer = await pageViewer();
   if (!viewer) return null;
   const [snap, settings] = [await controlSnapshot(), await controlSettings()];
-  const profile = viewer.admin ? dashboardConfig.users.adminProfile : null;
+  const profile = viewer.admin && (viewer.legacy || viewer.name === normalizeUser(dashboardConfig.users.admin)) ? dashboardConfig.users.adminProfile : null;
   const version = snap.users[viewer.name]?.photo;
   const photo = version ? photoUrl(viewer.name, version) : (profile?.photo ?? null);
   return {

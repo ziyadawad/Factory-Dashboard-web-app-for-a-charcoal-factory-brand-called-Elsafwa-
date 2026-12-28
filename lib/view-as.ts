@@ -39,7 +39,9 @@ export function viewAsState(real: Viewer | null, token: ViewAsToken | null, mac:
   const start = valid ? token!.start : 0;
   return { by: real?.name ?? "", target: valid ? token!.target : "", start, end: start + VIEW_AS_MS, ended: !valid || Date.now() >= start + VIEW_AS_MS, valid };
 }
-// مين يقدر يعاين: دخول الأدمن الحقيقي بس - who may preview: the admin's real login only
-export const mayViewAs = (real: Viewer | null): real is Viewer => !!real && real.admin && !real.legacy;
+// الكوكي ليه معنى مع أي دخول حقيقي (موقّع باسمه). إنه لسه أدمن بيتفحص في الـ middleware مع كل طلب وعند البداية: مبقاش أدمن = ended
+// The cookie means something with any real login (it is signed for that name). Still being an admin is checked by the middleware on
+// every request and at the start: no longer an admin = ended
+export const mayHoldPreview = (real: Viewer | null): real is Viewer => !!real && !real.legacy;
 export const viewAsRep = (va: ViewAs | null): string | null => (va && !va.ended && va.target.startsWith("rep:") ? va.target.slice(4) : null);
 export const viewAsUser = (va: ViewAs): Viewer | null => (va.ended || va.target.startsWith("rep:") ? null : viewerFor(va.target));

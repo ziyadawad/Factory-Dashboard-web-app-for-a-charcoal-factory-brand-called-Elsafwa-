@@ -9,6 +9,7 @@ import { getCache } from "@vercel/functions";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { fullNames } from "./account-details";
 import { actorInRemark, stripActor } from "./actor-context";
+import { currentName } from "./user-names";
 import { cairoBounds, cairoDateOf, cairoMidnightUtc, cairoTimeOf, addDays } from "./cairo-day";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGet, erpPost } from "./erp";
@@ -516,7 +517,7 @@ export async function buildTimeline(from: string, to: string): Promise<Timeline>
   for (const d of touched) {
     if (!inRange(d.creation) || !/^(dashboard|sales)@/i.test(d.owner) || known.has(base(d.name))) continue;
     const note = s(d.h.remarks) || s(d.h.user_remark);
-    const stamp = actorInRemark(note) ?? / - \[([A-Za-z][\w.]{1,30})\]/.exec(note)?.[1] ?? null;
+    const stamp = actorInRemark(note) || currentName(/ - \[([A-Za-z][\w.]{1,30})\]/.exec(note)?.[1] ?? "") || null;
     const doc = tlDoc(d.name, d.doctype);
     const status: TlStatus = d.docstatus === 0 ? "draft" : d.docstatus === 1 ? "ok" : doc.replacedBy ? "replaced" : "cancelled";
     const row: TlRow = {
@@ -656,7 +657,7 @@ async function halfDone(start: string, end: string): Promise<TlCheck[]> {
     q(`SELECT 'تعديل ' || invoice || ': ' || summary AS title, amount, created_at AS at, created_by AS who, error FROM invoice_edits WHERE status = 'posting' AND created_at >= $1::timestamptz AND created_at < $2::timestamptz`),
     q(`SELECT 'تحويل آجل ' || invoice || ' — 👤 ' || customer AS title, expected AS amount, created_at AS at, rep_name AS who, '' AS error FROM rep_transfers WHERE status = 'approving' AND created_at >= $1::timestamptz AND created_at < $2::timestamptz`),
   ]);
-  return lists.flat().map((r) => ({ kind: "half" as const, level: "red" as const, at: new Date(r.at as string).toISOString(), who: s(r.who) || "التطبيق", title: s(r.title), detail: s(r.error) || "بدأت وما خلصتش", amount: r.amount === null ? null : Number(r.amount), docs: [], row: null }));
+  return lists.flat().map((r) => ({ kind: "half" as const, level: "red" as const, at: new Date(r.at as string).toISOString(), who: currentName(s(r.who)) || "التطبيق", title: s(r.title), detail: s(r.error) || "بدأت وما خلصتش", amount: r.amount === null ? null : Number(r.amount), docs: [], row: null }));
 }
 
 // ⏱️ كاش قصير في الذاكرة (الصفحة بتسأل كل دقيقة) + طلب واحد في نفس الوقت - a short memory cache (the page asks every minute) + one build at a time

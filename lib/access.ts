@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
 import { ACTIONS, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
 import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
+import { currentName } from "./user-names";
 
 // ===== الشاشات - the screens =====
 export type ScreenId = "main" | "treasury" | "wallets" | "debtors" | "charity" | "suppliers" | "production" | "stock" | "sales" | "customers" | "month" | "whatsapp";
@@ -153,13 +154,24 @@ export type Viewer = { name: string; legacy: boolean; all: boolean; admin: boole
 // بيشوف كل الشاشات؟ (ALL ومفيش شاشة مستخبية عنه) - sees every screen? ("ALL" with nothing hidden)
 export const seesAll = (viewer: Pick<Viewer, "all" | "screens">) => viewer.all && viewer.screens.length === SCREEN_IDS.length;
 
-// ⚙️ الفرق المتخزن فوق صلاحيات config. الأدمن عمره ما بيتأثر، ومتوقف = null (مش داخل)
-// The stored difference on top of config. The admin is never affected; disabled = null (not signed in)
+// ⚙️ الفرق المتخزن فوق صلاحيات config. الأدمن الأساسي عمره ما بيتأثر، ومتوقف = null (مش داخل). أدمن تاني = role متخزن
+// (withDefaultRoles بيحط اللي في config)، ومن غير المخزن مفيش أدمن تاني: عمرها ما بتزود صلاحية لما المخزن يقع
+// The stored difference on top of config. The primary admin is never affected; disabled = null (not signed in). A second admin =
+// the stored role (withDefaultRoles fills config's), so with no store nobody is one: an outage never adds rights
 export function withControl(viewer: Viewer | null, control: UserControl | null | undefined): Viewer | null {
   if (!viewer || viewer.legacy || viewer.admin || !control) return viewer;
   if (control.off) return null;
+  if (control.role === "admin") return { ...viewer, all: true, admin: true, screens: [...SCREEN_IDS], control: { role: "admin" } };
   const on = control.screens ?? {};
   return { ...viewer, screens: SCREEN_IDS.filter((s) => on[s] ?? viewer.screens.includes(s)), control };
+}
+export const isDefaultAdmin = (name: string) => dashboardConfig.users.admins.includes(name);
+// اللي متخزن بالاسم القديم ← الجديد (لو الجديد مش متخزن)، والأدمن التاني بتاع config - rows under an old name → the new one (unless stored), and config's second admins
+export function withDefaultRoles(stored: Record<string, UserControl>): Record<string, UserControl> {
+  const out: Record<string, UserControl> = {};
+  for (const [id, c] of Object.entries(stored)) if (currentName(id) === id || !stored[currentName(id)]) out[currentName(id)] = c;
+  for (const name of dashboardConfig.users.admins) out[name] = { ...out[name], role: out[name]?.role ?? "admin" };
+  return out;
 }
 export const sectionOn = (viewer: Viewer, id: SectionId) => !viewer.control?.hide?.includes(id);
 // العملية مسموحة؟ اللي الأدمن اختاره، وإلا الافتراضي بتاع config - is the action allowed? the admin's choice, else config's default
@@ -206,12 +218,13 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
 }
 export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
 
-// ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers (مشاهدة بس) - page 9: the admin (full control) + users.managers (view only)
+// ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
+// Page 9: the admins (full control) + users.managers and whoever an admin opened it for (view only)
 export const isManager = (name: string) => dashboardConfig.users.managers.map(normalizeUser).includes(normalizeUser(name));
 export const seesControl = (viewer: Pick<Viewer, "name" | "admin" | "legacy" | "control">) =>
-  viewer.admin || (!viewer.legacy && isManager(viewer.name) && viewer.control?.screens?.control !== false);
+  viewer.admin || (!viewer.legacy && (viewer.control?.screens?.control ?? isManager(viewer.name)));
 
-export const normalizeUser = (raw: unknown) => (typeof raw === "string" ? raw.trim().toLowerCase() : "");
+export const normalizeUser = (raw: unknown) => (typeof raw === "string" ? currentName(raw.trim().toLowerCase()) : "");
 const USER_SHAPE = /^[a-z0-9_.-]{1,32}$/;
 
 // DASHBOARD_USERS → اسم المستخدم (صغير) ← الباسورد - username (lowercase) → password
@@ -222,7 +235,7 @@ export function dashboardUsers(raw = process.env.DASHBOARD_USERS): Map<string, s
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [name, password] of Object.entries(parsed)) {
       const user = normalizeUser(name);
-      if (USER_SHAPE.test(user) && typeof password === "string" && password.length >= 4) out.set(user, password);
+      if (USER_SHAPE.test(user) && typeof password === "string" && password.length >= 4 && (!out.has(user) || name.trim().toLowerCase() === user)) out.set(user, password); // الاسم الجديد بيكسب القديم - the new name wins over the old
     }
   } catch {
     console.error("[access] DASHBOARD_USERS is not valid JSON");
@@ -273,7 +286,7 @@ function tokenCheck(value: string | undefined): TokenCheck {
     const [, user, expText, mac] = m;
     const exp = Number(expText);
     if (!(exp > Date.now())) return null;
-    const password = dashboardUsers().get(user);
+    const password = dashboardUsers().get(normalizeUser(user)); // كوكي بالاسم القديم لسه شغال - a cookie under the old name still works
     const viewer = viewerFor(user);
     return password && viewer ? { text: userTokenText(user, exp, password), mac, viewer } : null;
   }
@@ -356,7 +369,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 💬 رسايله وصورته: أي مستخدم داخل - its own messages and photos: any signed-in user
   if (path === "/api/control/messages" || path === "/api/control/photo") return !viewer.legacy || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;
-  if (path === "/api/customers/new") return seesNewCustomers(viewer); // 🆕 العملاء الجدد (القرار للأدمن: في الـ route) - new customers (deciding: checked in the route)
+  if (path === "/api/customers/new") return can(viewer, "new_customers"); // 🆕 العملاء الجدد (القرار للأدمن: في الـ route) - new customers (deciding: checked in the route)
   if (path === WALLET_CONFIRM_API && method.toUpperCase() === "POST") return canConfirmWallets(viewer);
   if (seesAll(viewer)) return true;
   if (COMMON_APIS.some((api) => matches(api, path))) return true;

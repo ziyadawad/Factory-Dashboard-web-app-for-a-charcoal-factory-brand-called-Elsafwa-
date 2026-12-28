@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const g = gate(request);
   if ("error" in g) return g.error;
-  if (!g.admin) return json({ error: "🔒 التأكيد لزياد بس" }, 403);
+  if (!g.admin) return json({ error: "🔒 التأكيد للأدمن بس" }, 403);
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = Number(body.id);
   const to = body.action === "approve" ? "approved" : body.action === "reject" ? "rejected" : null;

@@ -5,11 +5,13 @@
 // price versions, one per small photo) and control_messages. The snapshot every request needs is read from the Vercel
 // Runtime Cache, so Neon still sleeps; every save refreshes it
 import { getCache } from "@vercel/functions";
+import { withDefaultRoles } from "./access";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
-import { neon, type NeonQueryFunction } from "./neon-db";
+import { neon, sharedCache, type NeonQueryFunction } from "./neon-db";
 import { settingsWith, type ControlSettings, type UserControl } from "./perms";
 import { setExtraVersions, type PriceVersion } from "./price-book";
+import { oldNamesOf } from "./user-names";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
 const PREFIX = /^[a-z_]{3,30}$/.test(process.env.CONTROL_PREFIX ?? "") ? process.env.CONTROL_PREFIX! : "control";
@@ -44,7 +46,7 @@ export interface ControlSnapshot {
 }
 const EMPTY: ControlSnapshot = { users: {}, settings: {}, versions: [] };
 const CACHE_KEY = `${PREFIX}:snapshot:v1`;
-const MEM_MS = 5_000;
+const MEM_MS = 1_000; // تغيير صلاحية بيوصل من أول طلب جاي - a permission change reaches the very next request
 let mem: { at: number; value: ControlSnapshot } | null = null;
 let loading: Promise<ControlSnapshot> | null = null;
 
@@ -64,7 +66,8 @@ const share = async (value: ControlSnapshot): Promise<ControlSnapshot> => {
   await getCache().set(CACHE_KEY, JSON.stringify({ at: Date.now(), value }), { ttl: 30 * 24 * 3600, name: "" }).catch(() => getCache().delete(CACHE_KEY).catch(() => undefined));
   return remember(value);
 };
-const remember = (value: ControlSnapshot) => {
+const remember = (raw: ControlSnapshot) => {
+  const value = { ...raw, users: withDefaultRoles(raw.users) };
   mem = { at: Date.now(), value };
   setExtraVersions(value.versions);
   return value;
@@ -78,7 +81,8 @@ export async function controlSnapshotOrNull(): Promise<ControlSnapshot | null> {
     const kept = typeof raw === "string" ? (JSON.parse(raw) as { at: number; value: ControlSnapshot }) : null;
     // النسخة بتفضل 30 يوم (Neon واقف = الأسعار والصلاحيات شغالة)، وبتتراجع على Neon كل 6 ساعات - kept 30 days (prices and
     // permissions survive a Neon outage), re-checked against Neon every 6 hours
-    if (kept && Date.now() - kept.at < RECHECK_MS) return remember(kept.value);
+    // من غير كاش مشترك النسخة بتاعة السيرفر ده لوحده: Neon هو المرجع - without a shared cache this copy is this instance's own: Neon decides
+    if (kept && sharedCache() && Date.now() - kept.at < RECHECK_MS) return remember(kept.value);
     try {
       return await share(await fromNeon());
     } catch (e) {
@@ -107,6 +111,10 @@ export async function saveControl(key: string, value: unknown | null, by: string
       `INSERT INTO ${KV} (key, value, updated_by) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
       [key, JSON.stringify(value), by]
     );
+  // الصف اللي بالاسم القديم اتبدل بالجديد - the row under the old name is replaced by the new one
+  const at = key.indexOf(":") + 1;
+  const old = at ? oldNamesOf(key.slice(at)).map((name) => key.slice(0, at) + name) : [];
+  if (old.length) await sql.query(`DELETE FROM ${KV} WHERE key = ANY($1::text[])`, [old]);
   if (key.startsWith("photo:")) return;
   await share(await fromNeon());
 }
@@ -125,6 +133,7 @@ export async function markSeen(who: string): Promise<void> {
   await getCache().set(seenKey(who), Date.now(), { ttl: 30 * 24 * 3600, name: "" }).catch(() => undefined);
 }
 export async function lastSeen(who: string[]): Promise<Record<string, number | null>> {
-  const at = await Promise.all(who.map((w) => getCache().get(seenKey(w)).catch(() => null)));
+  const get = (w: string) => getCache().get(seenKey(w)).catch(() => null);
+  const at = await Promise.all(who.map(async (w) => (await get(w)) ?? (oldNamesOf(w)[0] ? get(oldNamesOf(w)[0]) : null)));
   return Object.fromEntries(who.map((w, i) => [w, typeof at[i] === "number" ? (at[i] as number) : null]));
 }

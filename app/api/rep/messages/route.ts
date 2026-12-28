@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     const [settings, snap] = await Promise.all([controlSettings(), controlSnapshot()]);
     const photo = snap.users[`rep:${rep.id}`]?.photo ?? null;
     const extra = { on: settings.repMessages, popup: settings.popup, everySeconds: settings.bellSeconds, photo };
-    return repJson(settings.repMessages ? { ...(await messagesFor(`rep:${rep.id}`)), ...extra } : { me: `rep:${rep.id}`, names: {}, messages: [], ...extra });
+    return repJson(settings.repMessages ? { ...(await messagesFor(`rep:${rep.id}`, false)), ...extra } : { me: `rep:${rep.id}`, names: {}, messages: [], ...extra });
   } catch (e) {
     return failed(e);
   }

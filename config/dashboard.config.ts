@@ -44,20 +44,25 @@ export const dashboardConfig = {
   //   wallets = انستا والمحافظ، debtors = المدينون المتنوعون، charity = الصدقات، suppliers = الموردين،
   //   production = الإنتاج والأفران، stock = أرصدة المخازن، sales = مبيعات المناديب، customers = العملاء،
   //   month = ملخص الشهر، whatsapp = واتساب
-  // - admin = الأدمن (واحد بس): كل حاجة + الصفحة 9 «🛡️ سجل العمليات» (والإلغاء في ERPNext من هناك بس)
+  // - admins = أدمن تاني: نفس تحكم الأدمن في كل حاجة ما عدا صلاحيات الأدمن الأساسي (وبيتغير من المستخدمين والصلاحيات)
+  // - admin = الأدمن الأساسي (واحد بس): كل حاجة + الصفحة 9 «🛡️ سجل العمليات» (والإلغاء في ERPNext من هناك بس)
   // Dashboard logins: a username + password each (passwords only in the DASHBOARD_USERS env var on Vercel, JSON
   // {"username":"password"}, never here). Only the permissions live here (not secret): "ALL" = every screen and button;
-  // a list = those screens only, with their normal actions but no money actions. admin = the one administrator: all +
+  // a list = those screens only, with their normal actions but no money actions. admins = second admins: the same control
+  // except over the primary admin's own permissions (changeable on the users tab). admin = the primary administrator: all +
   // page 9 «🛡️ سجل العمليات» (the only place that may cancel in ERPNext)
   // ============================================================
   users: {
     admin: "ziyad",
+    admins: ["moaaz"] as string[],
+    // ✏️ القديم ← الجديد: الاسمين بيدخلوا على نفس الحساب، واللي متسجل بالقديم بيظهر بالجديد - old → new: both sign in to one account
+    renamed: { moaz: "moaaz" } as Record<string, string>,
     // صورة + لقب الأدمن في الهيدر (لو الصورة مش موجودة: أفاتار عادي) - the admin's photo + title in the header
     adminProfile: { photo: "/admin/ziyad.jpg", title: "Administrator", name: "ENG: Ziyad Awad" },
     access: {
       ziyad: "ALL",
       hamada: "ALL",
-      moaz: "ALL",
+      moaaz: "ALL",
       youssef: "ALL",
       ashraf: "ALL",
       enas: ["main"], // الحضور
@@ -73,7 +78,7 @@ export const dashboardConfig = {
     treasurers: ["ziyad", "hamada"],
     // ⚙️ صفحة «إدارة المصنع»: الأدمن بيتحكم، ودول بيشوفوا بس (السيرفر بيرفض أي كتابة منهم)
     // The "إدارة المصنع" page: the admin controls it; these only view it (the server refuses their writes)
-    managers: ["ashraf", "hamada", "moaz"],
+    managers: ["ashraf", "hamada", "moaaz"],
   },
 
   // ============================================================

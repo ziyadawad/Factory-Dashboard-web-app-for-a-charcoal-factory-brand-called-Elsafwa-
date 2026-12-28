@@ -10,6 +10,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { actorInRemark } from "./actor-context";
 import { fullNames } from "./account-details";
 import { erpPost } from "./erp";
+import { currentName } from "./user-names";
 
 export type DocRow = { name: string; owner: string; remarks?: string | null; rep?: string | null };
 type Who = { user: string; kind: string };
@@ -69,7 +70,7 @@ const labelOf = (who: Who | null, repFallback: string | null): string => {
   if (who.kind === "operator") return who.user && who.user !== "الأوبريتر" ? `Operator · ${who.user}` : "Operator";
   if (who.kind === "script") return "Dashboard · script";
   if (who.kind === "share") return `Dashboard · لينك ${who.user.replace(/^share:/, "")}`;
-  return `Dashboard · ${who.user || repFallback || "؟"}`;
+  return `Dashboard · ${currentName(who.user) || repFallback || "؟"}`;
 };
 
 // 🗂️ كاش: اللي سجّل مستند عمره ما بيتغير — المعروف بيفضل، و«؟» بيتعاد بعد 10 دقايق (Neon مايتسألش كل مرة)

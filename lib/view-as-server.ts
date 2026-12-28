@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { viewerFromTokenSync, type Viewer } from "./access";
 import { signSession } from "./session";
 import { DASHBOARD_COOKIE } from "./session-token";
-import { mayViewAs, parseViewAs, VIEW_AS_COOKIE, viewAsState, viewAsText, type ViewAs } from "./view-as";
+import { mayHoldPreview, parseViewAs, VIEW_AS_COOKIE, viewAsState, viewAsText, type ViewAs } from "./view-as";
 
 type Jar = { get(name: string): { value: string } | undefined };
 // الداخل فعلا (من غير المعاينة) - who is really signed in (ignoring the preview)
@@ -12,7 +12,7 @@ export function viewAsOf(jar: Jar): ViewAs | null {
   const value = jar.get(VIEW_AS_COOKIE)?.value;
   if (!value) return null;
   const real = realViewer(jar);
-  if (!mayViewAs(real)) return null; // الكوكي ملوش معنى من غير دخول الأدمن - meaningless without the admin's login
+  if (!mayHoldPreview(real)) return null; // الكوكي ملوش معنى من غير دخول - meaningless without a login
   const token = parseViewAs(value);
   return viewAsState(real, token, token && signSession(viewAsText(real.name, token.target, token.start)));
 }

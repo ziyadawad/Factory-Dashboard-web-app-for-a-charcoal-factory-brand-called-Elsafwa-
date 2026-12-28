@@ -12,6 +12,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpCreateVanTransfer, erpDocUrl, erpOutcomeUnknown, erpPost, ErpWriteBlocked } from "./erp";
 import { isFactory, repById, type RepConfig } from "./rep-auth";
+import { currentName } from "./user-names";
 import { catalog, catalogSections, erpReasonAr, forgetRepOptions, RepError } from "./rep-sales";
 
 const cfg = dashboardConfig.sales.vanLoading;
@@ -130,8 +131,8 @@ const toLoad = (r: Record<string, unknown>): VanLoad => ({
   toWarehouse: String(r.to_wh ?? ""),
   stockEntry: r.stock_entry ? String(r.stock_entry) : null,
   stockEntryUrl: docUrl(r.stock_entry ? String(r.stock_entry) : null),
-  createdBy: String(r.created_by ?? ""),
-  decidedBy: r.decided_by ? String(r.decided_by) : null,
+  createdBy: currentName(String(r.created_by ?? "")),
+  decidedBy: r.decided_by ? currentName(String(r.decided_by)) : null,
   createdAt: iso(r.created_at) ?? new Date().toISOString(),
   decidedAt: iso(r.decided_at),
   updatedAt: iso(r.updated_at) ?? new Date().toISOString(),
@@ -278,7 +279,7 @@ async function getLoad(id: number): Promise<VanLoad | null> {
 export async function loadHistory(id: number) {
   const sql = await db();
   const rows = (await sql.query(`SELECT * FROM van_load_log WHERE request_id = $1 ORDER BY at ASC`, [id])) as Record<string, unknown>[];
-  return rows.map((r) => ({ at: iso(r.at), actor: String(r.actor ?? ""), action: String(r.action), old: r.old_items as VanLoadItem[] | null, new: r.new_items as VanLoadItem[] | null, stockEntry: r.stock_entry ? String(r.stock_entry) : null, note: r.note ? String(r.note) : null }));
+  return rows.map((r) => ({ at: iso(r.at), actor: currentName(String(r.actor ?? "")), action: String(r.action), old: r.old_items as VanLoadItem[] | null, new: r.new_items as VanLoadItem[] | null, stockEntry: r.stock_entry ? String(r.stock_entry) : null, note: r.note ? String(r.note) : null }));
 }
 
 // ===== المندوب: طلب جديد / تعديل / إلغاء (وهو مستني بس) - the rep: new / edit / cancel (while pending only) =====

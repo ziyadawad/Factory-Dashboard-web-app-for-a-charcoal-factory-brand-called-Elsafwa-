@@ -86,6 +86,7 @@ export const ACTION_IDS = ACTIONS.map((a) => a.id);
 
 // اللي متخزن لكل مستخدم: الفرق بس - what is stored per user: the difference only
 export interface UserControl {
+  role?: "admin" | "user"; // 🛡️ أدمن تاني، أو أدمن تاني في config اتشال منه - a second admin, or one from config taken down
   off?: true; // متوقف: مش بيعرف يدخل - disabled: cannot sign in
   screens?: Partial<Record<ScreenId | "control", boolean>>;
   hide?: SectionId[];

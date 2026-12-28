@@ -1,6 +1,6 @@
 "use client";
 
-// 👥 المستخدمين والصلاحيات: كارت لكل واحد، والضغط بيفتح صلاحياته (الأدمن بيعدّل، والباقي مشاهدة بس). بيتخزن الفرق عن
+// 👥 المستخدمين والصلاحيات: كارت لكل واحد بدوره، والضغط بيفتح دوره وصلاحياته (الأدمن والأدمن التاني بيعدّلوا، والباقي مشاهدة بس). بيتخزن الفرق عن
 // الافتراضي بس، والسيرفر هو اللي بيمنع. الباسوردات والأرقام السرية مش هنا خالص (في Vercel بس)
 // Users and permissions: a card each; a tap opens their permissions (the admin edits, the others only view). Only the
 // difference from the default is stored, and the server enforces it. Passwords and PINs are never here (Vercel only)
@@ -8,43 +8,9 @@ import { useRef, useState } from "react";
 import { SCREENS, SCREEN_IDS, type ScreenId } from "@/lib/access";
 import type { ControlPayload, ControlUser } from "@/lib/control-types";
 import { isReadyAction } from "@/lib/ready-departments";
-import { ACTIONS, SECTIONS, type ActionId, type SectionId, type UserControl } from "@/lib/perms";
+import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
+import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, Modal, postJson, Toggle, when } from "./ui";
-
-type Draft = { off: boolean; screens: Record<ScreenId, boolean>; control: boolean; hide: Set<SectionId>; actions: Record<ActionId, boolean> };
-const draftOf = (u: ControlUser, c: UserControl): Draft => ({
-  off: !!c.off,
-  screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, c.screens?.[s] ?? u.screens.includes(s)])) as Record<ScreenId, boolean>,
-  control: c.screens?.control ?? u.manager,
-  hide: new Set(c.hide ?? []),
-  actions: Object.fromEntries(ACTIONS.map((a) => [a.id, c.actions?.[a.id] ?? u.actions[a.id] ?? false])) as Record<ActionId, boolean>,
-});
-// قايمة كاملة: السيرفر بيحتفظ بالفرق بس - the full list: the server keeps only the difference
-const toControl = (d: Draft) => ({ off: d.off, screens: { ...d.screens, control: d.control }, hide: Array.from(d.hide), actions: d.actions });
-
-const ACCOUNTANT_PAGES: ScreenId[] = ["main", "treasury", "wallets", "debtors", "charity", "suppliers", "sales", "customers", "month"];
-const ACCOUNTANT_ACTIONS: ActionId[] = ["date_move", "deposit", "tasweya", "wallet_confirm", "invoice_edit", "collection_edit", "transfers", "debts", "ready_reports", "customer_export"];
-// 📑 صلاحيات التقارير لأصحاب صفحة الإدارة بس: عند غيرهم بتفضل زي ما هي - the reports' permissions are for the control page's viewers only: others keep theirs
-const pickActions = (u: ControlUser, d: Draft, on: (id: ActionId) => boolean) => Object.fromEntries(ACTIONS.map((a) => [a.id, !u.manager && isReadyAction(a.id) ? d.actions[a.id] : on(a.id)])) as Record<ActionId, boolean>;
-const PRESETS: { id: string; title: string; hint: string; make: (u: ControlUser, d: Draft) => Draft }[] = [
-  { id: "default", title: "↩️ الافتراضي", hint: "زي ما كان قبل أي تعديل", make: (u, d) => ({ ...draftOf(u, {}), off: d.off }) },
-  { id: "view", title: "👁️ مشاهدة فقط", hint: "نفس صفحاته، وكل العمليات ممنوعة", make: (_u, d) => ({ ...d, actions: Object.fromEntries(ACTIONS.map((a) => [a.id, a.read ? d.actions[a.id] : false])) as Record<ActionId, boolean> }) },
-  {
-    id: "accountant", title: "🧮 محاسب", hint: "صفحات الفلوس والمبيعات والعملاء وعملياتهم — من غير إلغاء فواتير ولا مسح عملاء",
-    make: (u, d) => ({
-      ...d, hide: new Set(Array.from(d.hide).filter((s) => s.startsWith("control."))),
-      screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, ACCOUNTANT_PAGES.includes(s)])) as Record<ScreenId, boolean>,
-      actions: pickActions(u, d, (id) => ACCOUNTANT_ACTIONS.includes(id)),
-    }),
-  },
-  {
-    id: "manager", title: "👔 مدير", hint: "كل الصفحات وكل العمليات",
-    make: (u, d) => ({
-      ...d, hide: new Set(), screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, true])) as Record<ScreenId, boolean>,
-      actions: pickActions(u, d, () => true),
-    }),
-  },
-];
 
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
 const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length;
@@ -68,8 +34,7 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
                 <span className="min-w-0 flex-1 leading-snug">
                   <span className="flex items-center gap-1.5">
                     <b className="truncate text-[18px] text-white">{u.name}</b>
-                    {u.kind === "admin" && <span className="rounded-full bg-amber-400/15 px-2 text-[12px] font-bold text-amber-300">أدمن</span>}
-                    {u.manager && <span className="rounded-full bg-sky-400/15 px-2 text-[12px] font-bold text-sky-300">مشاهد</span>}
+                    <RoleBadge u={u} />
                     {changesOf(u) > 0 && <span className="rounded-full bg-brandOrange/15 px-2 font-numbers text-[12px] font-bold text-brandOrange" title="فروق عن الافتراضي">⚙️ {changesOf(u)}</span>}
                   </span>
                   <span className="block truncate text-[13px] text-gray-400" title={u.role}>{u.role}</span>
@@ -82,9 +47,17 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
           </div>
         </section>
       ))}
-      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
+      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
     </div>
   );
+}
+
+function RoleBadge({ u }: { u: ControlUser }) {
+  if (u.kind === "rep") return null;
+  if (u.primary) return <span className="shrink-0 rounded-full bg-amber-400/15 px-2 text-[12px] font-bold text-amber-300">👑 الأدمن الأساسي</span>;
+  const role = roleOf(u, draftOf(u, u.control));
+  if (role === "default") return null;
+  return <span data-role={role} className={`shrink-0 rounded-full px-2 text-[12px] font-bold ${role === "admin" ? "bg-amber-400/15 text-amber-300" : "bg-sky-400/15 text-sky-300"}`}>{roleTitle(role)}</span>;
 }
 
 // 🖼️ الصورة بتتصغّر على الجهاز: مربع 160×160 - the photo is shrunk on the device: a 160×160 square
@@ -108,7 +81,7 @@ async function shrink(file: File): Promise<string> {
   }
 }
 
-function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
+function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; me: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
   const start = draftOf(u, u.control);
   const base = draftOf(u, {});
   const [d, setD] = useState<Draft>(start);
@@ -117,8 +90,14 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
   const file = useRef<HTMLInputElement>(null);
   const readOnly = !admin;
   const perms = u.kind === "user";
-  const plain = (x: Draft) => JSON.stringify({ ...toControl(x), hide: SECTIONS.filter((s) => x.hide.has(s.id)).map((s) => s.id) });
-  const dirty = plain(d) !== plain(start);
+  const dirty = !sameDraft(d, start);
+  // «مخصص» = بيختار بإيده: الاختيار بيفضل ظاهر حتى لو لسه مغيرش حاجة - "custom" stays lit even before anything is changed
+  const [custom, setCustom] = useState(false);
+  const role: RoleId = custom && !d.admin ? "custom" : roleOf(u, d);
+  const pick = (id: RoleId) => {
+    setCustom(id === "custom");
+    setD((x) => applyRole(id, u, x));
+  };
   const run = async (body: Record<string, unknown>, ok: string) => {
     setBusy(true);
     setNote(null);
@@ -131,6 +110,12 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
     } finally {
       setBusy(false);
     }
+  };
+  const savePerms = () => {
+    if (d.admin && !start.admin && !window.confirm(`تخلي ${u.name} أدمن تاني؟ هيبقى ليه نفس تحكمك في كل حاجة: الفلوس والأسعار والمخزن وصلاحيات باقي المستخدمين`)) return;
+    if (!d.admin && start.admin && !window.confirm(me ? "تشيل الأدمن من نفسك؟ مش هترجعه لنفسك — لازم أدمن غيرك يرجعهولك" : `تشيل الأدمن من ${u.name}؟`)) return;
+    setCustom(false);
+    void run({ action: "user", control: toControl(d) }, `✅ اتحفظ — ${roleTitle(roleOf(u, d))}. شغال من أول طلب جاي عنده`);
   };
   const close = () => (!dirty || window.confirm("فيه تعديلات متحفظتش — تقفل؟") ? onClose() : undefined);
   const upload = async (f: File | undefined) => {
@@ -170,31 +155,32 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
               <button type="button" disabled={busy} onClick={() => file.current?.click()} className={btnPlain}>🖼️ غيّر الصورة</button>
               {u.control.photo && <button type="button" disabled={busy} onClick={() => run({ action: "photo", image: null }, "الصورة اتشالت")} className={btnPlain}>شيل الصورة</button>}
               {onMessage && <button type="button" onClick={onMessage} className={btnPlain}>💬 ابعت رسالة</button>}
-              {u.kind !== "admin" && <button type="button" disabled={busy || dirty} title={dirty ? "احفظ التعديلات الأول" : undefined} onClick={() => setOff(!u.control.off)} className={u.control.off ? btnGreen : btnRed}>{u.control.off ? "✅ شغّل الحساب" : "⛔ وقّف الحساب"}</button>}
+              {!u.primary && !me && <button type="button" disabled={busy || dirty} title={dirty ? "احفظ التعديلات الأول" : undefined} onClick={() => setOff(!u.control.off)} className={u.control.off ? btnGreen : btnRed}>{u.control.off ? "✅ شغّل الحساب" : "⛔ وقّف الحساب"}</button>}
             </div>
           )}
         </div>
         {note && <p role="status" className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${note.ok ? "border-statusGreen/50 text-statusGreen" : "border-statusRed/50 text-statusRed"}`}>{note.text}</p>}
-        {u.kind === "admin" && <p className="text-[15px] text-gray-400">الأدمن بيشوف وبيعمل كل حاجة — صلاحياته مش بتتقفل من هنا.</p>}
+        {u.primary && <p className="text-[15px] text-gray-400">🔒 الأدمن الأساسي بيشوف وبيعمل كل حاجة — محدش بيقدر يغير دوره أو صلاحياته، ولا حتى الأدمن التاني.</p>}
         {u.kind === "rep" && <p className="text-[15px] text-gray-400">تطبيق المناديب: كل مندوب بيشوف بياناته بس. من هنا: صورته، رسايله، وإيقاف دخوله. الرقم السري في Vercel بس.</p>}
         {perms && (
           <>
-            {admin && (
-              <div className="flex flex-col gap-2">
-                <h3 className="text-[17px] font-extrabold text-white">صلاحيات جاهزة</h3>
-                <div className="flex flex-wrap gap-2">
-                  {PRESETS.map((p) => {
-                    const on = plain(p.make(u, d)) === plain(d);
-                    return (
-                      <button key={p.id} type="button" title={p.hint} aria-pressed={on} onClick={() => setD((x) => p.make(u, x))} className={on ? `${btnPlain} !border-brandOrange !bg-brandOrange/15 !text-white` : btnPlain}>
-                        {p.title}
-                      </button>
-                    );
-                  })}
-                  <span className="self-center text-[14px] text-gray-400">أو عدّل بنفسك تحت (مخصص)</span>
-                </div>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[17px] font-extrabold text-white">🎭 الدور</h3>
+              <div role="radiogroup" aria-label="الدور" className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                {ROLES.map((r) => (
+                  <button
+                    key={r.id} type="button" role="radio" data-role-pick={r.id} aria-checked={role === r.id} disabled={readOnly || busy} onClick={() => pick(r.id)}
+                    className={`flex min-h-[56px] flex-col items-start rounded-xl border px-3 py-2 text-start transition-colors disabled:cursor-default ${role === r.id ? "border-brandOrange bg-brandOrange/15" : "border-cardBorder bg-background/40 enabled:hover:border-brandOrange/60"}`}
+                  >
+                    <b className="text-[16px] text-white">{r.title}</b>
+                    <span className="text-[13px] leading-snug text-gray-400">{r.hint}</span>
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
+            {d.admin && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[15px] font-bold text-amber-200">🛡️ أدمن تاني: كل الصفحات وكل العمليات وإدارة المصنع بتحكم كامل. الحاجة الوحيدة الممنوعة: صلاحيات الأدمن الأساسي.</p>}
+            {!d.admin && (
+              <>
             <div className="flex flex-col gap-2">
               <h3 className="text-[17px] font-extrabold text-white">📄 الصفحات والأجزاء اللي جواها</h3>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -207,12 +193,10 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
                     </div>
                   );
                 })}
-                {u.manager && (
                   <div className="flex flex-col gap-1.5 rounded-2xl border border-cardBorder bg-background/30 p-2">
-                    <Toggle on={d.control} label={<b className="text-[17px]">⚙️ إدارة المصنع (مشاهدة)</b>} readOnly={readOnly} changed={!d.control} onChange={(control) => setD((x) => ({ ...x, control }))} />
+                    <Toggle on={d.control} label={<b className="text-[17px]">⚙️ إدارة المصنع (مشاهدة)</b>} readOnly={readOnly} changed={d.control !== base.control} onChange={(control) => setD((x) => ({ ...x, control }))} />
                     {d.control && <div className="flex flex-col gap-1.5 ps-4">{sections("control")}{ACTIONS.filter((a) => isReadyAction(a.id)).map(actionToggle)}</div>}
                   </div>
-                )}
               </div>
             </div>
             <div className="flex flex-col gap-2">
@@ -222,12 +206,14 @@ function UserPanel({ u, admin, onClose, onChanged, onMessage }: { u: ControlUser
                 {ACTIONS.filter((a) => !isReadyAction(a.id)).map(actionToggle)}
               </div>
             </div>
+              </>
+            )}
             {admin && (
               <div className="sticky -bottom-4 -mx-4 -mb-4 flex items-center gap-2 border-t border-cardBorder bg-card px-4 py-3">
-                <button type="button" disabled={busy || !dirty} onClick={() => run({ action: "user", control: toControl(d) }, "✅ اتحفظ — بيشتغل عنده خلال نص دقيقة")} className={`${btnMain} flex-1`}>
+                <button type="button" disabled={busy || !dirty} data-save-perms onClick={savePerms} className={`${btnMain} flex-1`}>
                   {busy ? "بيتحفظ…" : dirty ? "💾 احفظ الصلاحيات" : "مفيش تعديل"}
                 </button>
-                {dirty && <button type="button" onClick={() => setD(start)} className={btnPlain}>تراجع</button>}
+                {dirty && <button type="button" onClick={() => (setCustom(false), setD(start))} className={btnPlain}>تراجع</button>}
               </div>
             )}
           </>

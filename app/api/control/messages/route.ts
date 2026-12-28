@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   if (!viewer) return json({ error: "login required" }, 401);
   if (!viewAsNow()) await markSeen(viewer.name); // 👁️ المعاينة متغيرش «آخر ظهور» - a preview never changes "last seen"
   try {
-    return json(await messagesFor(viewer.name));
+    return json(await messagesFor(viewer.name, viewer.admin));
   } catch (e) {
     return failed(e);
   }

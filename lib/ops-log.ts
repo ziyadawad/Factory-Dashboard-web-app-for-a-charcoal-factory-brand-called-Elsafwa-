@@ -17,6 +17,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { OP_LABELS } from "./ops-labels";
 import { cairoBounds } from "./cairo-day";
 import { runAsActor, type Actor } from "./actor-context";
+import { currentName, currentNames } from "./user-names";
 import { NEON_DOWN_NOTICE, queueWrite, softWrite } from "./neon-db";
 export { OP_LABELS };
 
@@ -442,7 +443,7 @@ const realAction = (r: Record<string, unknown>): string => {
 const toRow = (r: Record<string, unknown>): OpRow => ({
   id: Number(r.id),
   at: new Date(String(r.at)).toISOString(),
-  actor: String(r.actor),
+  actor: r.actor_kind === "user" ? currentName(String(r.actor)) : String(r.actor),
   actorKind: String(r.actor_kind) as ActorKind,
   source: String(r.source) as OpSource,
   action: realAction(r),
@@ -450,7 +451,7 @@ const toRow = (r: Record<string, unknown>): OpRow => ({
   http: r.http === null ? null : Number(r.http),
   method: String(r.method ?? ""),
   path: String(r.path ?? ""),
-  summary: String(r.summary ?? ""),
+  summary: currentNames(String(r.summary ?? "")),
   amount: r.amount === null ? null : Number(r.amount),
   qty: r.qty === null ? null : Number(r.qty),
   invoice: (r.invoice as string | null) ?? null,

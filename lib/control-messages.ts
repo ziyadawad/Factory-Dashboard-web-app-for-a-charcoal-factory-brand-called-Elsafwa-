@@ -1,10 +1,10 @@
 // 💬 رسايل الإدارة: الأدمن بيبعت، والمستخدم بيقرا (بالوقت) ويرد. كل واحد بيشوف اللي بعته أو اللي جاله بس
 // The management messages: the admin sends, users read (timed) and reply. Everyone sees only what they sent or received
 import { dashboardConfig } from "@/config/dashboard.config";
-import { normalizeUser } from "./access";
 import { controlDb, MESSAGES } from "./control-store";
 import type { ControlMessage, MessageLink, MessagesPayload } from "./control-types";
 import { knownUser, userNames } from "./control-users";
+import { currentName, oldNamesOf } from "./user-names";
 
 export class MessageError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -12,20 +12,22 @@ export class MessageError extends Error {
   }
 }
 type Row = { id: string | number; thread: string | number | null; sender: string; recipients: string[]; body: string; link: MessageLink | null; reads: Record<string, string>; at: Date | string };
-const ADMIN = normalizeUser(dashboardConfig.users.admin);
+// الرسايل القديمة متخزنة بالاسم القديم لو اليوزر اتغير اسمه - older messages keep a renamed user's old name
+const allNames = (me: string) => [me, ...oldNamesOf(me)];
+const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients: r.recipients.map(currentName), reads: Object.fromEntries(Object.entries(r.reads).map(([k, v]) => [currentName(k), v])) });
 
-export async function messagesFor(me: string): Promise<MessagesPayload> {
+export async function messagesFor(me: string, admin: boolean): Promise<MessagesPayload> {
   const sql = await controlDb();
-  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE sender = $1 OR $1 = ANY(recipients) ORDER BY id DESC LIMIT 300`, [me])) as Row[];
+  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE sender = ANY($1::text[]) OR recipients && $1::text[] ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
   const names = userNames();
-  const messages = rows.reverse().map((r): ControlMessage => ({
+  const messages = rows.reverse().map(now).map((r): ControlMessage => ({
     id: Number(r.id), thread: Number(r.thread ?? r.id), sender: r.sender, senderName: names[r.sender] ?? r.sender,
     // المستلمين والقراءات للي بعت بس (غير كده اللي يخصه هو) - recipients and receipts for the sender only (else just one's own)
     recipients: r.sender === me ? r.recipients : [me], body: r.body, link: r.link,
     reads: r.sender === me ? r.reads : r.reads[me] ? { [me]: r.reads[me] } : {}, at: new Date(r.at).toISOString(),
   }));
   const used = new Set(messages.flatMap((m) => [m.sender, ...m.recipients]));
-  return { me, names: me === ADMIN ? names : Object.fromEntries(Object.entries(names).filter(([id]) => used.has(id))), messages };
+  return { me, names: admin ? names : Object.fromEntries(Object.entries(names).filter(([id]) => used.has(id))), messages };
 }
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\r/g, "").trim().slice(0, max) : "");
@@ -55,7 +57,8 @@ export async function replyMessage(from: string, thread: unknown, to: unknown, b
   const message = text(body, 2000);
   if (!message) throw new MessageError("اكتب الرد");
   const sql = await controlDb();
-  const root = ((await sql.query(`SELECT id, sender, recipients FROM ${MESSAGES} WHERE id = $1 AND thread IS NULL`, [Number(thread) || 0])) as Row[])[0];
+  const found = ((await sql.query(`SELECT id, sender, recipients FROM ${MESSAGES} WHERE id = $1 AND thread IS NULL`, [Number(thread) || 0])) as Row[])[0];
+  const root = found && now(found);
   if (!root || !(root.sender === from || root.recipients.includes(from))) throw new MessageError("الرسالة دي مش موجودة", 404);
   const target = root.sender === from ? (typeof to === "string" && root.recipients.includes(to) ? to : root.recipients.length === 1 ? root.recipients[0] : null) : root.sender;
   if (!target) throw new MessageError("اختار هترد على مين");
@@ -67,5 +70,5 @@ export async function readMessages(me: string, ids: unknown): Promise<void> {
   const list = (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300);
   if (!list.length) return;
   const sql = await controlDb();
-  await sql.query(`UPDATE ${MESSAGES} SET reads = reads || jsonb_build_object($1::text, $2::text) WHERE id = ANY($3::bigint[]) AND $1 = ANY(recipients) AND NOT jsonb_exists(reads, $1)`, [me, new Date().toISOString(), list]);
+  await sql.query(`UPDATE ${MESSAGES} SET reads = reads || jsonb_build_object($1::text, $2::text) WHERE id = ANY($3::bigint[]) AND recipients && $4::text[] AND NOT jsonb_exists_any(reads, $4::text[])`, [me, new Date().toISOString(), list, allNames(me)]);
 }

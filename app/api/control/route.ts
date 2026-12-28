@@ -91,12 +91,17 @@ export async function POST(request: NextRequest) {
       return json({ ok: true });
     }
     if (body.action === "user") {
-      if (isAdminUser(id)) return json({ error: "صلاحيات الأدمن مش بتتعدل" }, 400);
-      const next = cleanControl(id, body.control, old.photo);
+      // 🔒 الأدمن الأساسي: محدش يغير دوره ولا يوقفه، حتى الأدمن التاني - the primary admin: nobody changes the role or stops it, second admins included
+      if (isAdminUser(id)) {
+        await log({ action: "control_user", status: "failed", http: 403, summary: `محاولة تعديل صلاحيات الأدمن الأساسي ${name} — اترفضت` });
+        return json({ error: "🔒 صلاحيات الأدمن الأساسي مش بتتغير" }, 403);
+      }
+      const next = cleanControl(id, body.control, old);
+      if (id === viewer.name && next.off) return json({ error: "مينفعش توقف حسابك انت" }, 400);
       const diff = controlDiff(id, old, next);
       if (!Object.keys(diff.after).length) return json({ ok: true });
       await store(next);
-      await log({ action: "control_user", status: "ok", summary: `المستخدم ${name} — ${Object.keys(diff.after).length} تغيير`, ...diff });
+      await log({ action: "control_user", status: "ok", summary: diff.after["الدور"] ? `المستخدم ${name} — الدور: ${diff.before["الدور"]} ← ${diff.after["الدور"]}` : `المستخدم ${name} — ${Object.keys(diff.after).length} تغيير`, ...diff });
       return json({ ok: true });
     }
     return json({ error: "طلب غلط" }, 400);
