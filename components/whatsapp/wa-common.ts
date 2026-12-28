@@ -58,6 +58,12 @@ export function minutesSince(iso: string | null, now = Date.now()): number | nul
   return iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000)) : null;
 }
 
+// ⚠️ مزامنة كمبيوتر الـ IT متأخرة؟ (صفحة الواتساب وكارت الرئيسية) - is the IT PC's sync late? (the WhatsApp page and the home tile)
+export function syncIsLate(lastSyncAt: string | null, now = Date.now()): boolean {
+  const minutes = minutesSince(lastSyncAt, now);
+  return minutes === null || minutes >= dashboardConfig.whatsapp.staleSyncMinutes;
+}
+
 // ===== الألوان - colors =====
 function hash(text: string): number {
   let h = 0;

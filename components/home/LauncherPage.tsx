@@ -25,6 +25,7 @@ import { isUnread } from "@/components/control/Threads";
 import { useAccess, useShareHref, useShareScope, useViewer } from "@/lib/share-context";
 import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
 import type { DebtorsData } from "@/lib/debtors";
+import { shortWhen, syncIsLate } from "@/components/whatsapp/wa-common";
 
 const home = dashboardConfig.home;
 const TILES = home.tiles;
@@ -59,19 +60,31 @@ function cairoMidnightIso(): string {
   return new Date(Date.UTC(get("year"), get("month") - 1, get("day")) - offset).toISOString();
 }
 
-// رسايل النهارده: الجروبات مرة، وبعدين نفس الـ API بـ seen = نص الليل لكل جروب (unread = رسايل النهارده)
-// Today's messages: the groups once, then the same API with seen = midnight for every group (unread = today's messages)
-async function waTodayFetcher(): Promise<number> {
-  const first = await fetcher<WaGroupsResponse>("/api/wa/groups");
-  const since = cairoMidnightIso();
-  const seen = first.groups.map((g) => `${g.id}~${since}`).join(",");
-  if (!seen) return 0;
-  const counted = await fetcher<WaGroupsResponse>(`/api/wa/groups?seen=${encodeURIComponent(seen)}`);
-  return counted.groups.reduce((n, g) => n + (g.unread ?? 0), 0);
+// رسايل النهارده: الجروبات مرة، وبعدين نفس الـ API بـ seen = نص الليل لكل جروب (unread = رسايل النهارده). بعد أول مرة طلب واحد بس
+// Today's messages: the groups once, then the same API with seen = midnight for every group (unread = today's messages).
+// After the first time it is a single request
+type WaToday = { messages: number; lastSyncAt: string | null };
+let waGroupIds: string[] = [];
+async function waTodayFetcher(): Promise<WaToday> {
+  const load = (ids: string[]) => {
+    const since = cairoMidnightIso();
+    const seen = ids.map((id) => `${id}~${since}`).join(",");
+    return fetcher<WaGroupsResponse>(`/api/wa/groups${seen ? `?seen=${encodeURIComponent(seen)}` : ""}`);
+  };
+  // اللي اتبعت في الطلب ده بالذات (طلب تاني ممكن يغيّر waGroupIds في نفس الوقت) - what this very request sent (another one may change waGroupIds meanwhile)
+  const sent = waGroupIds;
+  let data = await load(sent);
+  // جروب جديد لسه مش معدود - a new group that was not counted yet
+  if (data.groups.some((g) => !sent.includes(g.id))) {
+    waGroupIds = data.groups.map((g) => g.id);
+    data = await load(waGroupIds);
+  }
+  return { messages: data.groups.reduce((n, g) => n + (g.unread ?? 0), 0), lastSyncAt: data.lastSyncAt };
 }
 
 // ===== الرقم الحي - the live number =====
-type Metric = { value: string; unit?: string; negative?: boolean; sub?: string };
+// syncAt = سطر «آخر مزامنة» بدل sub (الواتساب بس) - the "last sync" line instead of sub (WhatsApp only)
+type Metric = { value: string; unit?: string; negative?: boolean; sub?: string; syncAt?: string | null };
 // undefined = لسه بيحمّل، null = فشل (بيكتب "—") - undefined = loading, null = failed (shows "—")
 type MetricState = Metric | null | undefined;
 
@@ -89,7 +102,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
   const prod = usePolling<ProductionData>(needProduction ? "/api/production" : null, fetcher, REFRESH_MS, active, opts);
   const sup = usePolling<SuppliersData>(needs.has("suppliers") ? "/api/suppliers" : null, suppliersFetcher, REFRESH_MS, active, opts);
   const cust = usePolling<CustomersData>(needs.has("customers") ? "/api/customers" : null, fetcher, CUSTOMERS_REFRESH_MS, active, opts);
-  const wa = usePolling<number>(needs.has("whatsapp") ? "home:wa-today" : null, waTodayFetcher, REFRESH_MS, active, opts);
+  const wa = usePolling<WaToday>(needs.has("whatsapp") ? "home:wa-summary" : null, waTodayFetcher, REFRESH_MS, active, opts);
   // نفس مفتاح شاشة المدينين فبتفتح جاهزة - the debtors view's own key, so it opens ready
   const debt = usePolling<DebtorsData>(needs.has("debtors") ? DEBTORS_KEY : null, debtorsFetcher, REFRESH_MS, active, opts);
   // ⚙️ إدارة المصنع: كام أونلاين + الرسايل الجديدة (من الجرس نفسه: null = قراية من الكاش من غير طلب) - the control tile: who is
@@ -167,7 +180,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
       return { value: money(owe), unit: "ج.م", sub: "لهم عندنا" };
     });
     out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
-    out.whatsapp = state(wa, (n) => ({ value: formatNumber(n), unit: "رسالة", sub: "النهارده" }));
+    out.whatsapp = state(wa, (d) => ({ value: formatNumber(d.messages), unit: "رسالة جديدة\nالنهارده", syncAt: d.lastSyncAt }));
     out.debtors = state(debt, (d) => ({ value: money(d.total), unit: "ج.م", negative: d.total < 0, sub: "الرصيد لحد النهارده" }));
     out.control = state(ctl, (d) => {
       const fresh = inbox ? inbox.messages.filter((m) => isUnread(m, inbox.me)).length : null;
@@ -266,6 +279,17 @@ export function PressCard({
   );
 }
 
+// 💬 «آخر مزامنة 2:05 م»: برتقالي لو كمبيوتر الـ IT متأخر (نفس قاعدة صفحة الواتساب)، وبيتفحص كل نص دقيقة حتى لو مفيش داتا جديدة
+// "آخر مزامنة 2:05 م": orange when the IT PC is late (the WhatsApp page's own rule), re-checked every 30s even with no new data
+function SyncLine({ at }: { at: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span className={`lt-sub${syncIsLate(at, Math.max(now, Date.now())) ? " lt-late" : ""}`}>{at ? `آخر مزامنة ${shortWhen(at)}` : "لسه مفيش مزامنة"}</span>;
+}
+
 // ===== الكارت - a tile =====
 function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; onOpen: (tile: HomeTileConfig) => void }) {
   const shareHref = useShareHref();
@@ -281,9 +305,10 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
           <b dir="ltr" className={`font-numbers${metric?.negative ? " lt-neg" : ""}`}>
             {metric?.value ?? "—"}
           </b>
-          {metric?.unit && <span className="lt-unit">{metric.unit}</span>}
+          {metric?.unit && <span className={`lt-unit${metric.unit.includes("\n") ? " lt-unit-2" : ""}`}>{metric.unit}</span>}
         </span>
         {metric?.sub && <span className="lt-sub">{metric.sub}</span>}
+        {metric?.syncAt !== undefined && <SyncLine at={metric.syncAt} />}
       </>
     );
   }
@@ -301,7 +326,7 @@ function Tile({ tile, index, metric, onOpen }: { tile: HomeTileConfig; index: nu
 
 // كام كارت في كل صف: home.rows لو مجموعها = عدد الكروت، وإلا تلقائي - tiles per row: home.rows when it sums to the count, else automatic
 function rowsOf(n: number): number[] {
-  const set = home.rows ?? [];
+  const set = home.extraRows[n] ?? home.rows ?? [];
   if (set.length > 0 && set.every((x) => x > 0) && set.reduce((a, b) => a + b, 0) === n) return set;
   const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : n <= 10 ? 5 : n <= 12 ? 4 : 5; // 10 كروت = 5 × 2
   return Array.from({ length: Math.max(1, Math.ceil(n / cols)) }, (_, r) => Math.min(cols, n - r * cols));
@@ -315,28 +340,28 @@ export default function LauncherPage({ active, onOpen }: { active: boolean; onOp
   const { control } = useViewer();
   const share = useShareScope();
   const withControl = control && !share;
+  // 💬 «واتساب» لأصحاب صفحة 8 بس - the WhatsApp tile: page 8's viewers only
+  const withWhatsApp = !share && (!access || access.pages.includes("whatsapp"));
   const { tiles, rows } = useMemo(() => {
-    const plain = rowsOf(base.length);
-    if (!withControl) return { tiles: base, rows: plain };
-    const at = base.findIndex((t) => t.id === home.controlTileAfter) + 1 || base.length;
-    const tiles = [...base.slice(0, at), home.controlTile, ...base.slice(at)];
-    if (plain !== home.rows) return { tiles, rows: rowsOf(tiles.length) };
-    // الصف اللي فيه الكارت اللي قبله بيزيد واحد (5 + 6 ← 6 + 6) - the row holding the tile before it grows by one (5 + 6 → 6 + 6)
-    let end = 0;
-    const row = plain.findIndex((n) => (end += n) >= at);
-    return { tiles, rows: plain.map((n, i) => (i === row ? n + 1 : n)) };
-  }, [base, withControl]);
+    const extra = [...(withWhatsApp ? [home.whatsappTile] : []), ...(withControl ? [home.controlTile] : [])];
+    const at = base.findIndex((t) => t.id === home.extraTilesAfter) + 1 || base.length;
+    const tiles = [...base.slice(0, at), ...extra, ...base.slice(at)];
+    return { tiles, rows: rowsOf(tiles.length) };
+  }, [base, withControl, withWhatsApp]);
+  const widest = Math.max(...rows);
+  const fit = widest >= 7 ? " lt-seven" : (withControl || withWhatsApp) && widest >= 6 ? " lt-six" : "";
   const metrics = useSavedMetrics(useHomeMetrics(active, tiles, !!access && !access.tiles.includes("month")));
-  // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته) - each row on its own (tile width = row width ÷ its tiles)
+  // كل صف لوحده (عرض الكارت = عرض الصف ÷ عدد كروته)، إلا 7 + 6: كله بعرض السُبع والصف الناقص بيتوسّط
+  // Each row on its own (tile width = row width ÷ its tiles), except 7 + 6: all a seventh wide, the short row centered
   let start = 0;
   return (
-    <div className={`lt-grid${withControl && Math.max(...rows) >= 6 ? " lt-six" : ""}`} style={{ "--rows": rows.length } as CSSProperties}>
+    <div className={`lt-grid${fit}`} style={{ "--rows": rows.length } as CSSProperties}>
       {rows.map((count, r) => {
         const row = tiles.slice(start, start + count);
         const first = start;
         start += count;
         return (
-          <div key={r} className="lt-row" style={{ "--cols": count } as CSSProperties}>
+          <div key={r} className="lt-row" style={{ "--cols": widest >= 7 ? widest : count } as CSSProperties}>
             {row.map((tile, j) => (
               <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} onOpen={onOpen} />
             ))}

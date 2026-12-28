@@ -31,6 +31,7 @@ import {
   mediaUrl,
   minutesSince,
   shortWhen,
+  syncIsLate,
   typePreview,
   waFetch,
   WaFetchError,
@@ -55,7 +56,7 @@ export function SyncStatus({ lastSyncAt }: { lastSyncAt: string | null }) {
     return () => clearInterval(timer);
   }, []);
   const minutes = minutesSince(lastSyncAt, now);
-  const stale = minutes === null || minutes >= cfg.staleSyncMinutes;
+  const stale = syncIsLate(lastSyncAt, now);
   return (
     <span className={`inline-flex items-center gap-1.5 text-[14px] whitespace-nowrap max-[1023px]:whitespace-normal max-[1023px]:ms-0 ${stale ? "text-statusAmber font-bold" : "text-gray-400"}`}>
       {stale ? <AlertTriangle size={16} /> : <RefreshCw size={14} />}

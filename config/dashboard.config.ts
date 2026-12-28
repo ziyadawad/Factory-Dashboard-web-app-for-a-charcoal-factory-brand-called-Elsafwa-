@@ -1158,10 +1158,14 @@ export const dashboardConfig = {
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
       { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
-    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (صفه بيزيد كارت لوحده)
-    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); not counted in `rows` (its row grows by one)
+    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (الصفوف ساعتها من extraRows)
+    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); not counted in `rows` (the rows then come from extraRows)
     controlTile: { id: "audit", title: "إدارة المصنع", href: "/?page=audit", art: "control", color: "#F97316", metric: "control" } as HomeTileConfig,
-    controlTileAfter: "charity",
+    // 💬 كارت «واتساب» قبل «إدارة المصنع» على طول: لأصحاب صفحة 8 بس - the WhatsApp tile, right before the control tile: page 8's viewers only
+    whatsappTile: { id: "whatsapp", title: "واتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" } as HomeTileConfig,
+    extraTilesAfter: "charity", // الكارتين دول بيتحطوا بعده - these two tiles go after this one
+    // تقسيم الصفوف لما الكارتين (أو واحد منهم) يظهروا - the rows once these tiles (or one of them) show
+    extraRows: { 12: [6, 6], 13: [7, 6] } as Record<number, number[]>,
 
     // ===== 💳 المدينون المتنوعون (كارت + شاشة دواير، مش في التقليب) - sundry debtors (a tile + a circles view, not rotated) =====
     // الرصيد الختامي لحد النهارده من GL Entry (المدين − الدائن، من غير الملغي) - نفس طريقة الخزنة والصدقات. قراية بس.

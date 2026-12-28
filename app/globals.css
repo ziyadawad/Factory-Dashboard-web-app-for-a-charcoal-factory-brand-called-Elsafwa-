@@ -1572,6 +1572,30 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .lt-six .lt-value {
   font-size: min(clamp(24px, 4.8vh, 58px), calc(3vw - 5.8px));
 }
+/* 7 + 6 كروت (الواتساب + إدارة المصنع): نفس الفكرة على عرض أضيق، وكل الكروت بعرض السُبع
+   7 + 6 tiles (WhatsApp + the control tile): the same idea on a narrower width; every tile is a seventh wide */
+.lt-seven .lt-tile {
+  padding-inline: 8px;
+}
+.lt-seven .lt-title {
+  font-size: min(clamp(16px, 3vh, 34px), calc(1.5vw - 3.2px));
+}
+.lt-seven .lt-value {
+  font-size: min(clamp(24px, 4.8vh, 58px), calc(2.6vw - 5px));
+}
+/* وحدة طويلة على سطرين جنب الرقم (الواتساب)، والرقم ما بيتقصش - a long unit on two lines beside the number (WhatsApp); the number is never cut */
+.lt-unit-2 {
+  align-self: center;
+  white-space: pre;
+  text-align: start;
+  line-height: 1.15;
+  font-size: 0.38em;
+}
+/* المزامنة متأخرة - the sync is late */
+.lt-sub.lt-late {
+  color: #f59e0b;
+  font-weight: 700;
+}
 /* هيكل التحميل - loading skeleton */
 .lt-skel {
   display: block;
