@@ -121,7 +121,7 @@ function AdvanceSummaryBar({ moves, today }: { moves: AccountMove[]; today: stri
         <span className="text-[0.8em]">{open ? "▲" : "▼"}</span>
       </button>
       {open && people.length > 0 && (
-        <div className="max-h-[24vh] overflow-auto rounded-xl border border-amber-400/30 bg-background/60 px-3 py-1.5 grid grid-cols-2 min-[1400px]:grid-cols-3 gap-x-6">
+        <div className="max-h-[calc(24*var(--vh,1vh))] overflow-auto rounded-xl border border-amber-400/30 bg-background/60 px-3 py-1.5 grid grid-cols-2 min-[1400px]:grid-cols-3 gap-x-6">
           {people.map((p) => (
             <p key={p.name} className="flex items-center justify-between gap-3 border-b border-cardBorder/50 leading-[2]">
               <span className="text-gray-100 truncate" title={p.name}>
@@ -167,12 +167,12 @@ const LINK_LABEL: Record<NonNullable<MoveOut["link"]>, string> = {
 // لمين وليه (للمنصرف)، أو الطرف (للوارد) - who and why (outgoing), or the party (incoming)
 function PartyCell({ move }: { move: AccountMove }) {
   const out = move.out;
-  if (!out) return <span className="block truncate max-w-[16vw]" title={move.party}>{move.party || "—"}</span>;
+  if (!out) return <span className="block truncate max-w-[calc(16*var(--vw,1vw))]" title={move.party}>{move.party || "—"}</span>;
   // المصروفات من غير اسم: الحسابات مكان الاسم - an expense with no name shows its accounts instead
   const named = out.name || (out.category === "expense" ? "" : move.party);
   const name = named || out.account;
   return (
-    <span className="flex flex-col leading-[1.5] py-0.5 max-w-[20vw]">
+    <span className="flex flex-col leading-[1.5] py-0.5 max-w-[calc(20*var(--vw,1vw))]">
       <span className="flex items-center gap-1.5 min-w-0">
         <span className={`shrink-0 rounded-full px-2 text-[0.8em] font-bold ${KIND_STYLE[out.kind] ?? "bg-gray-500/20 text-gray-300"}`}>{out.kind}</span>
         <span className="truncate text-gray-100 font-semibold" title={name}>{name || <span className="text-gray-500">—</span>}</span>
@@ -286,8 +286,8 @@ function MoveRow({
           <PartyCell move={move} />
         </td>
         {/* البيان بياخد اللي فاضل من العرض بس (max-w-0) - remarks only take the leftover width */}
-        <td className={`${td} text-gray-300 w-full max-w-0`}>
-          <span className="block truncate">{remarks || <span className="text-gray-600">—</span>}</span>
+        <td className={`${td} text-gray-300 w-full max-w-0 min-[1024px]:max-[1599px]:max-w-none min-[1024px]:max-[1599px]:min-w-[170px]`}>
+          <span className="block truncate min-[1024px]:max-[1599px]:whitespace-normal min-[1024px]:max-[1599px]:break-words">{remarks || <span className="text-gray-600">—</span>}</span>
         </td>
         <td className={`${td} whitespace-nowrap leading-tight py-1`}>
           <span className="block text-gray-500 text-[0.8em]">{move.voucherType}</span>
@@ -467,7 +467,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
     }`;
 
   return (
-    <div {...(onClose ? { className: "fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4", onClick: onClose, role: "dialog", "aria-modal": true } : { className: "h-full min-h-0 min-w-0 max-[1023px]:h-[80vh]" })}>
+    <div {...(onClose ? { className: "fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/75 p-4", onClick: onClose, role: "dialog", "aria-modal": true } : { className: "h-full min-h-0 min-w-0 max-[1023px]:h-[calc(80*var(--vh,1vh))]" })}>
       <div
         className="w-full h-full max-w-[1880px] bg-card border border-cardBorder rounded-2xl flex flex-col overflow-hidden shadow-2xl text-[15px] min-[1600px]:text-[17px]"
         onClick={(e) => e.stopPropagation()}
@@ -520,7 +520,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
         {extra && <div className="shrink-0 px-5 pt-3 max-[1023px]:px-3">{extra}</div>}
         {/* آخر تسجيل وأزرار المدى (أو تابات الشهور) - the last entry and the range buttons (or month tabs) */}
         {data && (
-          <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder max-[1023px]:flex-wrap max-[1023px]:px-3">
+          <div className="shrink-0 flex items-center gap-4 px-5 py-2.5 border-b border-cardBorder max-[1599px]:flex-wrap max-[1599px]:gap-y-2 max-[1023px]:gap-4 max-[1023px]:px-3">
             <div
               className={`shrink-0 max-[1023px]:shrink max-[1023px]:min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap rounded-xl border px-4 py-1.5 ${
                 noEntryToday ? "border-brandOrange/60 bg-brandOrange/10" : "border-cardBorder bg-background/60"

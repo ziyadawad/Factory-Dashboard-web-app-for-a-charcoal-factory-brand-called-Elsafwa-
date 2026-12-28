@@ -1156,8 +1156,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   animation-direction: alternate-reverse;
 }
 .home-blob-3 {
-  top: 18vh;
-  left: 30vw;
+  top: calc(18 * var(--vh, 1vh));
+  left: calc(30 * var(--vw, 1vw));
   width: 48vmax;
   height: 48vmax;
   opacity: 0.16;
@@ -1334,7 +1334,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 
 /* الشبكة: flex عشان الصف الأخير الناقص يتوسّط، وكل الكروت نفس المقاس - flex so a short last row centers; equal tiles */
 .lt-grid {
-  --gap: clamp(10px, 1.6vh, 22px);
+  --gap: clamp(10px, calc(1.6 * var(--vh, 1vh)), 22px);
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1365,8 +1365,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding: clamp(6px, 1.2vh, 16px) 12px clamp(6px, 1.1vh, 14px);
-  border-radius: clamp(18px, 2.6vh, 30px);
+  padding: clamp(6px, calc(1.2 * var(--vh, 1vh)), 16px) 12px clamp(6px, calc(1.1 * var(--vh, 1vh)), 14px);
+  border-radius: clamp(18px, calc(2.6 * var(--vh, 1vh)), 30px);
   text-align: center;
   color: #fff;
   text-decoration: none;
@@ -1513,9 +1513,9 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .lt-title {
   position: relative;
-  margin-top: clamp(2px, 0.9vh, 12px);
+  margin-top: clamp(2px, calc(0.9 * var(--vh, 1vh)), 12px);
   font-weight: 800;
-  font-size: clamp(16px, 3vh, 34px);
+  font-size: clamp(16px, calc(3 * var(--vh, 1vh)), 34px);
   line-height: 1.2;
   max-width: 100%;
   white-space: nowrap;
@@ -1539,7 +1539,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   gap: 6px;
   max-width: 100%;
   white-space: nowrap;
-  font-size: clamp(24px, 4.8vh, 58px);
+  font-size: clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px);
   color: color-mix(in srgb, var(--accent) 80%, #fff);
   text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent);
 }
@@ -1558,7 +1558,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .lt-sub {
   color: #9ca3af;
-  font-size: clamp(11px, 1.5vh, 17px);
+  font-size: clamp(11px, calc(1.5 * var(--vh, 1vh)), 17px);
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -1567,10 +1567,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 /* 6 + 6 كروت (لما كارت «إدارة المصنع» ظاهر): الصف الأول أضيق، فالخط ليه حد على عرض الكارت عشان مفيش اسم ولا رقم يتقص
    6 + 6 tiles (when the control tile shows): the top row is narrower, so the type is capped by the tile's width - no title or number is cut */
 .lt-six .lt-title {
-  font-size: min(clamp(16px, 3vh, 34px), calc(1.7vw - 3.4px));
+  font-size: min(clamp(16px, calc(3 * var(--vh, 1vh)), 34px), calc(calc(1.7 * var(--vw, 1vw)) - 3.4px));
 }
 .lt-six .lt-value {
-  font-size: min(clamp(24px, 4.8vh, 58px), calc(3vw - 5.8px));
+  font-size: min(clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px), calc(calc(3 * var(--vw, 1vw)) - 5.8px));
 }
 /* 7 + 6 كروت (الواتساب + إدارة المصنع): نفس الفكرة على عرض أضيق، وكل الكروت بعرض السُبع
    7 + 6 tiles (WhatsApp + the control tile): the same idea on a narrower width; every tile is a seventh wide */
@@ -1578,10 +1578,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   padding-inline: 8px;
 }
 .lt-seven .lt-title {
-  font-size: min(clamp(16px, 3vh, 34px), calc(1.5vw - 3.2px));
+  font-size: min(clamp(16px, calc(3 * var(--vh, 1vh)), 34px), calc(calc(1.5 * var(--vw, 1vw)) - 3.2px));
 }
 .lt-seven .lt-value {
-  font-size: min(clamp(24px, 4.8vh, 58px), calc(2.6vw - 5px));
+  font-size: min(clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px), calc(calc(2.6 * var(--vw, 1vw)) - 5px));
 }
 /* وحدة طويلة على سطرين جنب الرقم (الواتساب)، والرقم ما بيتقصش - a long unit on two lines beside the number (WhatsApp); the number is never cut */
 .lt-unit-2 {
@@ -1599,8 +1599,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 /* هيكل التحميل - loading skeleton */
 .lt-skel {
   display: block;
-  width: clamp(80px, 9vw, 160px);
-  height: clamp(14px, 2.6vh, 28px);
+  width: clamp(80px, calc(9 * var(--vw, 1vw)), 160px);
+  height: clamp(14px, calc(2.6 * var(--vh, 1vh)), 28px);
   border-radius: 999px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 25%, rgba(255, 255, 255, 0.16) 50%, rgba(255, 255, 255, 0.06) 75%);
   background-size: 200% 100%;
@@ -1629,12 +1629,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .dv-total-label {
   font-weight: 800;
-  font-size: clamp(16px, 2.2vh, 24px);
+  font-size: clamp(16px, calc(2.2 * var(--vh, 1vh)), 24px);
   color: #fde68a;
 }
 .dv-total b {
   font-weight: 800;
-  font-size: clamp(30px, 5vh, 54px);
+  font-size: clamp(30px, calc(5 * var(--vh, 1vh)), 54px);
   line-height: 1.15;
   color: #fde047;
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
@@ -1644,7 +1644,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .dv-total-unit {
   font-weight: 700;
-  font-size: clamp(14px, 2vh, 22px);
+  font-size: clamp(14px, calc(2 * var(--vh, 1vh)), 22px);
   color: #fde68a;
 }
 .dv-grid {
@@ -1710,7 +1710,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .dv-empty {
   color: #9ca3af;
-  font-size: clamp(18px, 2.6vh, 28px);
+  font-size: clamp(18px, calc(2.6 * var(--vh, 1vh)), 28px);
 }
 
 /* ===== شاشة ملخص الشهر - the month summary view ===== */
@@ -1718,7 +1718,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: clamp(8px, 1.4vh, 16px);
+  gap: clamp(8px, calc(1.4 * var(--vh, 1vh)), 16px);
 }
 .ms-bar {
   display: flex;
@@ -1728,12 +1728,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .ms-bar-title {
   font-weight: 800;
-  font-size: clamp(18px, 2.6vh, 28px);
+  font-size: clamp(18px, calc(2.6 * var(--vh, 1vh)), 28px);
   color: #fff;
 }
 .ms-bar-updated {
   color: #9ca3af;
-  font-size: clamp(11px, 1.4vh, 15px);
+  font-size: clamp(11px, calc(1.4 * var(--vh, 1vh)), 15px);
   white-space: nowrap;
 }
 /* الدواير: 7 أعمدة × صفين، كل الدواير نفس المقاس (على قد الخانة)، وكارت الخشب واخد 3 أعمدة
@@ -1744,21 +1744,21 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: clamp(6px, 1.2vh, 16px) clamp(4px, 0.5vw, 10px);
+  gap: clamp(6px, calc(1.2 * var(--vh, 1vh)), 16px) clamp(4px, calc(0.5 * var(--vw, 1vw)), 10px);
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
 }
 .mc-cell {
   --accent: #ff7a00;
-  --label-h: clamp(50px, 7vh, 80px);
+  --label-h: clamp(50px, calc(7 * var(--vh, 1vh)), 80px);
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: clamp(2px, 0.5vh, 6px);
+  gap: clamp(2px, calc(0.5 * var(--vh, 1vh)), 6px);
   container-type: size;
   animation: lt-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(var(--i, 0) * 55ms);
@@ -1853,7 +1853,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .mc-title {
   font-weight: 900;
-  font-size: clamp(15.6px, 2.4vh, 27.6px);
+  font-size: clamp(15.6px, calc(2.4 * var(--vh, 1vh)), 27.6px);
   line-height: 1.25;
   color: #fff;
   white-space: nowrap;
@@ -1870,7 +1870,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   padding: 1px 10px;
   border-radius: 999px;
   font-weight: 800;
-  font-size: clamp(11px, 1.6vh, 17px);
+  font-size: clamp(11px, calc(1.6 * var(--vh, 1vh)), 17px);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -1894,9 +1894,9 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: clamp(4px, 0.8vh, 10px);
-  padding: clamp(8px, 1.3vh, 16px) clamp(4px, 0.5vw, 10px);
-  border-radius: clamp(18px, 2.6vh, 30px);
+  gap: clamp(4px, calc(0.8 * var(--vh, 1vh)), 10px);
+  padding: clamp(8px, calc(1.3 * var(--vh, 1vh)), 16px) clamp(4px, calc(0.5 * var(--vw, 1vw)), 10px);
+  border-radius: clamp(18px, calc(2.6 * var(--vh, 1vh)), 30px);
   background: linear-gradient(180deg, rgba(28, 35, 56, 0.75), rgba(14, 19, 32, 0.8));
   border: 1px solid rgba(200, 135, 58, 0.45);
   box-shadow: 0 0 30px -14px rgba(200, 135, 58, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -1905,7 +1905,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .mc-wood-title {
   font-weight: 800;
-  font-size: clamp(13px, 2.05vh, 23px);
+  font-size: clamp(13px, calc(2.05 * var(--vh, 1vh)), 23px);
   color: #fff;
   text-align: center;
 }
@@ -1927,7 +1927,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(4px, 0.8vh, 10px);
+  gap: clamp(4px, calc(0.8 * var(--vh, 1vh)), 10px);
   padding: 0 2px;
 }
 .mc-mini-box {
@@ -1947,7 +1947,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .mc-mini-title {
   font-weight: 900;
-  font-size: clamp(14.4px, 2.16vh, 24px);
+  font-size: clamp(14.4px, calc(2.16 * var(--vh, 1vh)), 24px);
   line-height: 1.2;
   color: #e2e8f0;
   white-space: nowrap;
@@ -2290,8 +2290,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   animation: sh-fade 0.25s ease-out;
 }
 .sh-card {
-  width: min(620px, 88vw);
-  padding: clamp(22px, 4vh, 44px) clamp(22px, 3vw, 44px);
+  width: min(620px, calc(88 * var(--vw, 1vw)));
+  padding: clamp(22px, calc(4 * var(--vh, 1vh)), 44px) clamp(22px, calc(3 * var(--vw, 1vw)), 44px);
   border-radius: 32px;
   text-align: center;
   background: linear-gradient(180deg, rgba(36, 44, 68, 0.72), rgba(16, 21, 36, 0.82));
@@ -2300,12 +2300,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   animation: sh-pop 0.35s cubic-bezier(0.22, 1.3, 0.36, 1);
 }
 .sh-emoji {
-  font-size: clamp(36px, 6vh, 60px);
+  font-size: clamp(36px, calc(6 * var(--vh, 1vh)), 60px);
   line-height: 1;
 }
 .sh-title {
   margin-top: 6px;
-  font-size: clamp(38px, 7vh, 72px);
+  font-size: clamp(38px, calc(7 * var(--vh, 1vh)), 72px);
   font-weight: 900;
   color: #fff;
   line-height: 1.15;
@@ -2313,19 +2313,19 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .sh-sub {
   margin-top: 4px;
   color: #9ca3af;
-  font-size: clamp(14px, 2vh, 20px);
+  font-size: clamp(14px, calc(2 * var(--vh, 1vh)), 20px);
 }
 .sh-actions {
-  margin-top: clamp(18px, 3.4vh, 34px);
+  margin-top: clamp(18px, calc(3.4 * var(--vh, 1vh)), 34px);
   display: flex;
   gap: 16px;
 }
 .sh-btn {
   position: relative;
   flex: 1 1 0;
-  min-height: clamp(64px, 10vh, 96px);
+  min-height: clamp(64px, calc(10 * var(--vh, 1vh)), 96px);
   border-radius: 22px;
-  font-size: clamp(20px, 3vh, 30px);
+  font-size: clamp(20px, calc(3 * var(--vh, 1vh)), 30px);
   font-weight: 800;
   display: flex;
   align-items: center;
@@ -2384,8 +2384,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   to { transform: scale(0.94, 1.06); }
 }
 
-/* شاشة قصيرة: السطر الصغير بيستخبى - short screens: the small line hides */
-@media (max-height: 620px) {
+/* شاشة قصيرة (موبايل بالعرض): السطر الصغير بيستخبى - short screens (a phone on its side): the small line hides */
+@media (max-height: 620px) and (max-width: 1023px) {
   .lt-sub {
     display: none;
   }
@@ -2681,6 +2681,28 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .hdr-actions[data-fit="min"] { gap: 6px; }
 .hdr-actions[data-fit="min"] .hdr-offline { padding-inline: 7px; }
 .hdr-actions[data-fit="min"] .hdr-offline span { display: none; }
+
+/* 💻 هيدر اللابتوب الصغير (1024 ← 1399): كل حاجة أصغر سنّة عشان الساعة والأزرار والعنوان والمستخدم يكفّوا على سطر واحد
+   Small-laptop header (1024 to 1399): everything a touch smaller so the clock, buttons, title and user fit on one line */
+@media (min-width: 1024px) and (max-width: 1399px) {
+  .hdr { --dot-slot: 14px; padding-inline: 16px; }
+  .hdr h1 { font-size: 20px !important; white-space: nowrap; }
+  .hdr-right { gap: 14px; }
+  .hdr-left { gap: 8px; }
+  .hdr .hdr-clock { width: 128px; margin-left: 4px; }
+  .hdr .hdr-clock p:first-child { font-size: 21px !important; }
+  .hdr .hdr-clock p:last-child { font-size: 12px; }
+  .hdr-pill { gap: 8px; padding-inline: 14px; }
+  /* الصفحتين دول أزرارهم كتير على الشمال: الحبة بتتزحزح سنّة لليمين - these two have many buttons on the left: the pill moves a little right */
+  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 53%; }
+}
+/* 1400 ← 1699: صفحتين المناديب والإنتاج بس (أزرارهم كانت بتستخبى تحت الحبة) - 1400 to 1699: the sales and production pages only (their buttons hid under the pill) */
+@media (min-width: 1400px) and (max-width: 1699px) {
+  .hdr[data-page="sales"], .hdr[data-page="production"] { --dot-slot: 15px; }
+  .hdr[data-page="sales"] .hdr-left, .hdr[data-page="production"] .hdr-left { gap: 8px; }
+  .hdr[data-page="sales"] .hdr-clock, .hdr[data-page="production"] .hdr-clock { margin-left: 4px; }
+  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 52%; padding-inline: 16px; }
+}
 
 /* صف "انت" في ترتيب المناديب (بروفايلي) بيدخل بحركة خفيفة - the "انت" row of the reps leaderboard slides in gently */
 @keyframes rank-in {

@@ -156,7 +156,7 @@ export default function ReceiptQrModal({ onClose }: { onClose: () => void }) {
           <img src={LOGO_SRC} alt="الصفوة" className="w-14 h-14 rounded-full" />
           <h2 className="text-[26px] font-extrabold text-white">{COMPANY}</h2>
         </div>
-        <canvas ref={qrRef} className="bg-white rounded-xl w-[min(52vh,420px)] h-[min(52vh,420px)]" aria-label={`QR: ${URL_}`} />
+        <canvas ref={qrRef} className="bg-white rounded-xl w-[min(calc(52*var(--vh,1vh)),420px)] h-[min(calc(52*var(--vh,1vh)),420px)]" aria-label={`QR: ${URL_}`} />
         <p className="text-[24px] font-extrabold text-brandOrange">{TEXT}</p>
         <a href={URL_} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-[16px] text-gray-400 hover:underline">
           {URL_.replace(/^https?:\/\//, "")}

@@ -47,7 +47,7 @@ function Voice({ m }: { m: WaMessage }) {
 // الصور كبيرة (لحد ~60% من طول الكارت)، والضغط بيفتحها بحجمها - large images (up to ~60% of the card), click = full size
 type ImageHandlers = { onArrive: () => void; onZoom: (src: string) => void };
 function Images({ list, h }: { list: WaMessage[]; h: ImageHandlers }) {
-  const height = list.length === 1 ? "50vh" : list.length === 2 ? "40vh" : "28vh";
+  const height = list.length === 1 ? "calc(50*var(--vh,1vh))" : list.length === 2 ? "calc(40*var(--vh,1vh))" : "calc(28*var(--vh,1vh))";
   return (
     <div className="flex flex-wrap gap-3">
       {list.map((m) =>
@@ -226,7 +226,7 @@ export default function WaSpotlight({
           onOpen(card.group);
         }}
         title="اضغط لفتح الشات"
-        className={`relative w-[min(1100px,94vw)] max-h-full cursor-pointer rounded-3xl border-2 bg-card flex flex-col overflow-hidden ${leaving ? "wa-spot-out" : "wa-spot-in"}`}
+        className={`relative w-[min(1100px,calc(94*var(--vw,1vw)))] max-h-full cursor-pointer rounded-3xl border-2 bg-card flex flex-col overflow-hidden ${leaving ? "wa-spot-out" : "wa-spot-in"}`}
         style={{ "--c": color, borderColor: color } as CSSProperties}
       >
         {/* الهيدر - header */}

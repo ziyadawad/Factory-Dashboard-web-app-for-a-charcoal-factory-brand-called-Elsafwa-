@@ -63,14 +63,15 @@ interface HeaderProps {
 }
 
 // عرض خانة كل نقطة (مساحة الضغط) - each dot's slot width (click area)
-const DOT_SLOT = 18;
+const DOT_SLOT = "var(--dot-slot, 18px)";
 // نفس ارتفاع الحبة في كل الصفحات (الرئيسية من غير نقط) - the same pill height on every page (the launcher has no dots)
 const PILL_MIN_HEIGHT = 65;
+// الشارة بتكبر تاني لما يبقى فيه مكان زيادة بالقدر ده - the badge grows back only with this much room to spare
+const GROW_ROOM = 20;
 
 // نقط الصفحات: نقطة لكل صفحة، والحالية حبة برتقاني بتتزحلق لمكانها - page dots; the current one is an orange pill that slides
 function PageDots({ current, count, titles, onPick }: { current: number; count: number; titles?: string[]; onPick?: (index: number) => void }) {
   const { pageDotSize, pageDotActiveWidth } = dashboardConfig.sizes.header;
-  const inset = (DOT_SLOT - pageDotActiveWidth) / 2;
   return (
     <span className="relative flex items-center" style={{ height: DOT_SLOT }}>
       {/* الحبة البرتقاني (بتتحرك بـ transform) - the orange pill (moves by transform) */}
@@ -78,11 +79,11 @@ function PageDots({ current, count, titles, onPick }: { current: number; count: 
         aria-hidden
         className="page-dot-active absolute top-1/2 rounded-full bg-brandOrange shadow-[0_0_8px_rgba(255,122,0,0.75),0_0_16px_rgba(255,122,0,0.35)]"
         style={{
-          right: inset,
+          right: `calc((${DOT_SLOT} - ${pageDotActiveWidth}px) / 2)`,
           width: pageDotActiveWidth,
           height: pageDotSize,
           marginTop: -pageDotSize / 2,
-          transform: `translateX(${-current * DOT_SLOT}px)`,
+          transform: `translateX(calc(${-current} * ${DOT_SLOT}))`,
         }}
       />
       {Array.from({ length: count }, (_, i) => (
@@ -154,7 +155,13 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     const el = headerRef.current;
     if (!el) return;
     const root = document.documentElement;
-    const set = () => root.style.setProperty("--hdr-h", `${el.offsetHeight}px`);
+    // على اللوحة المتصغّرة: اللي جواها بمقاسها هي، واللي برّاها (على الـ body) بمقاس الشاشة
+    // On the scaled canvas: what is inside uses the canvas size, what sits on the body uses the screen size
+    const canvas = el.closest<HTMLElement>("[data-canvas]");
+    const set = () => {
+      root.style.setProperty("--hdr-h", `${el.getBoundingClientRect().height}px`);
+      canvas?.style.setProperty("--hdr-h", `${el.offsetHeight}px`);
+    };
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);
@@ -207,8 +214,10 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     const order: UserFit[] = ["full", "compact", "photo"];
     const i = order.indexOf(userFit);
     if (box.width > room && i < order.length - 1) return setUserFit(order[i + 1]);
-    // أكبر مقاس اتقاس قبل كده وبيكفي - the biggest size measured before that fits
-    const up = order.slice(0, i).find((f) => (userWidths.current[f] ?? Infinity) <= room);
+    // أكبر مقاس اتقاس قبل كده وبيكفي. بزيادة GROW_ROOM: المكان نفسه بيفرق 12px بين المقاسات، ومن غيرها الشارة كانت بتكبر وتصغر
+    // بلا نهاية عند عروض معينة والصفحة تقع - the biggest size measured before that fits, with GROW_ROOM to spare: the room itself
+    // differs by 12px between sizes, and without it the badge grew and shrank forever at some widths and the page crashed
+    const up = order.slice(0, i).find((f) => (userWidths.current[f] ?? Infinity) + GROW_ROOM <= room);
     if (up) setUserFit(up);
   }, [userFit, userTick, page?.id, page?.title]);
   useEffect(() => {
@@ -337,14 +346,14 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       />
     );
   return (
-    <header ref={headerRef} className="relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
+    <header ref={headerRef} data-page={page?.id} className="hdr relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
-        <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 max-[1399px]:px-4 max-[1399px]:gap-2 py-1 pointer-events-none">
+        <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="hdr-pill absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 max-[1399px]:px-4 max-[1399px]:gap-2 py-1 pointer-events-none">
           {PageIcon && <PageIcon className="text-brandOrange shrink-0" size={sizes.pageTitleIconSize} />}
           <div className="flex flex-col items-center">
             <span
-              className="font-extrabold whitespace-nowrap leading-tight max-[1399px]:!text-[24px] bg-gradient-to-l from-brandYellow to-brandOrange bg-clip-text text-transparent"
+              className="font-extrabold whitespace-nowrap leading-tight max-[1399px]:!text-[22px] bg-gradient-to-l from-brandYellow to-brandOrange bg-clip-text text-transparent"
               style={{ fontSize: `${sizes.pageTitleFontSize}px` }}
             >
               {page.title}
@@ -382,7 +391,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       )}
 
       {/* أضيق درجة للشارة: المسافة بينها وبين العنوان أصغر - the badge's tightest step: a smaller gap to the title */}
-      <div className={`flex items-center ${userFit === "photo" ? "gap-6 [&>.hdr-user]:-ms-3" : "gap-6"}`}>
+      <div className={`hdr-right flex items-center ${userFit === "photo" ? "gap-6 [&>.hdr-user]:-ms-3" : "gap-6"}`}>
         {/* اللوجو بيلف حوالين محوره الرأسي (3D) في كل الصفحات: وشين (قدام وورا) فالخلفية بتبان اللوجو نفسه مش مقلوب،
             أكبر 15% من غير ما يزود ارتفاع الهيدر
             The logo turns around its vertical axis (3D) on every page: two faces (front and back) so the back shows the
@@ -429,7 +438,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
 
       {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص
           Left (from the edge): ▲▼📌, fullscreen, 🏠, a gap, the clock (fixed on every page), then the page's buttons */}
-      <div className="flex items-center gap-5 max-[1599px]:gap-3">
+      <div className="hdr-left flex items-center gap-5 max-[1599px]:gap-3">
         {/* أزرار الصفحة + "غير متصل": بين الساعة وحبة الصفحة - the page buttons + "offline": between the clock and the pill */}
         <div ref={actionsRef} data-fit={fit} className="hdr-actions flex items-center gap-3 max-[1599px]:gap-2">
           {!isConnected && (

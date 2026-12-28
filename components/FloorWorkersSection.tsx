@@ -340,7 +340,7 @@ function GroupBox({
     return list;
   }, [base, minFontSize]);
   // wide = الأسامي اللي واخدة السطر كله في العمودين - wide = names spanning both columns (two-column layouts)
-  const [step, setStep] = useState<{ index: number; done: boolean; wide: string[] }>({ index: 0, done: false, wide: [] });
+  const [step, setStep] = useState<{ index: number; done: boolean; wide: string[]; tall?: boolean }>({ index: 0, done: false, wide: [] });
   // أحسن ترتيب مفيهوش طول زيادة (أقل أسامي متقصوصة) - the best layout that is not too tall (fewest cut names)
   const bestNotTall = useRef<{ index: number; cut: number; wide: string[] } | null>(null);
   const namesKey = group.people.map((p) => `${p.status}:${p.name}`).join("|");
@@ -373,7 +373,7 @@ function GroupBox({
     if (!last && step.index + 1 < candidates.length) return setStep({ index: step.index + 1, done: false, wide: [] });
     // مفيش ترتيب كامل: اللي فيه أقل أسامي متقصوصة ("…")، وإلا الأصغر - no perfect layout: the one with the fewest cut names, else the smallest
     const best = bestNotTall.current;
-    setStep(best ? { index: best.index, done: true, wide: best.wide } : { index: candidates.length - 1, done: true, wide: step.wide });
+    setStep(best ? { index: best.index, done: true, wide: best.wide } : { index: candidates.length - 1, done: true, wide: step.wide, tall: true });
   });
   const { cols, fontSize } = candidates[Math.min(step.index, candidates.length - 1)];
   const textStyle = { fontSize: `${fontSize}px` };
@@ -423,7 +423,7 @@ function GroupBox({
               </>
             )}
           </div>
-        <div ref={chipsRef} data-names data-cols={cols} className="absolute inset-0 min-w-0 overflow-hidden">
+        <div ref={chipsRef} data-names data-cols={cols} className={`absolute inset-0 min-w-0 overflow-hidden ${step.tall ? "min-[1024px]:max-[1599px]:overflow-y-auto" : ""}`}>
           {shown.length > 0 ? (
             <NameList
               prefix="p"

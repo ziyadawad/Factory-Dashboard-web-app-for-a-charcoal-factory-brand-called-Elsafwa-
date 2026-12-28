@@ -63,7 +63,7 @@ function OperatorQrPopup({ onClose, app }: { onClose: () => void; app: QrApp }) 
         {/* الـ QR على خلفية بيضا عشان يتقري بسهولة - the QR on white so it scans easily */}
         <div
           className="bg-white rounded-xl p-2 [&>svg]:w-full [&>svg]:h-full"
-          style={{ width: "min(50vh, 80vw, 460px)", height: "min(50vh, 80vw, 460px)" }}
+          style={{ width: "min(calc(50*var(--vh,1vh)), calc(80*var(--vw,1vw)), 460px)", height: "min(calc(50*var(--vh,1vh)), calc(80*var(--vw,1vw)), 460px)" }}
           dangerouslySetInnerHTML={svg ? { __html: svg } : undefined}
         />
         <a href={app.url} target="_blank" rel="noreferrer" dir="ltr" className="font-numbers text-[22px] font-bold text-brandOrange hover:underline break-all text-center">

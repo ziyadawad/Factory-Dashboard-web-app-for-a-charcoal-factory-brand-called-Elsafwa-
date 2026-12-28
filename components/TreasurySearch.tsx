@@ -128,7 +128,7 @@ export function TreasurySearchBox({ onPick }: { onPick: (pick: SearchPick) => vo
         )}
       </div>
       {open && q.trim() && (
-        <div className="absolute z-30 mt-1 w-[min(560px,90vw)] max-h-[60vh] overflow-auto rounded-xl border border-cardBorder bg-card shadow-2xl py-1">
+        <div className="absolute z-30 mt-1 w-[min(560px,calc(90*var(--vw,1vw)))] max-h-[calc(60*var(--vh,1vh))] overflow-auto rounded-xl border border-cardBorder bg-card shadow-2xl py-1">
           {!data || (isLoading && debounced !== data.q) ? (
             <p className="px-4 py-3 text-gray-400">جاري البحث… (أول مرة بتاخد ثواني)</p>
           ) : data.groups.length === 0 ? (
@@ -296,7 +296,7 @@ export function TreasurySearchAnalysis({ accountNumber, pick, onBack }: { accoun
           ← رجوع
         </button>
         <span className="rounded-full bg-brandOrange/15 px-2.5 text-[0.85em] font-bold text-brandOrange">{KIND_LABEL[pick.kind]}</span>
-        <h3 className="min-w-0 max-w-[40vw] truncate font-extrabold text-white text-[1.35em]" title={pick.label}>
+        <h3 className="min-w-0 max-w-[calc(40*var(--vw,1vw))] truncate font-extrabold text-white text-[1.35em]" title={pick.label}>
           {pick.label}
         </h3>
         <div className="ms-auto flex flex-wrap items-center gap-2">
@@ -450,7 +450,7 @@ export function TreasurySearchAnalysis({ accountNumber, pick, onBack }: { accoun
                       )}
                       <span className="block text-gray-500 text-[0.75em]">{e.voucherType}</span>
                     </td>
-                    <td className={`${td} max-w-[30vw]`}>
+                    <td className={`${td} max-w-[calc(30*var(--vw,1vw))]`}>
                       <span className="block truncate text-gray-100" title={e.desc}>
                         {e.desc || <span className="text-gray-600">—</span>}
                       </span>
@@ -460,13 +460,13 @@ export function TreasurySearchAnalysis({ accountNumber, pick, onBack }: { accoun
                         </span>
                       )}
                     </td>
-                    <td className={`${td} max-w-[14vw]`}>
+                    <td className={`${td} max-w-[calc(14*var(--vw,1vw))]`}>
                       <span className="block truncate text-gray-200" title={e.type || e.account}>
                         {e.type || e.account || "—"}
                       </span>
                       {e.type && e.account && <span className="block truncate text-[0.8em] leading-[1.5] text-gray-500">{e.account}</span>}
                     </td>
-                    <td className={`${td} max-w-[14vw]`}>
+                    <td className={`${td} max-w-[calc(14*var(--vw,1vw))]`}>
                       <span className="block truncate text-gray-200" title={e.party}>
                         {e.party || <span className="text-gray-600">—</span>}
                       </span>

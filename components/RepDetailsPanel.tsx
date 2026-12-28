@@ -626,7 +626,7 @@ export default function RepDetailsPanel({ rep, onClose, restore, initialTab, rep
                 </button>
               )}
               {suggestOpen && suggestions.length > 0 && (
-                <ul className="absolute z-30 top-full mt-1 inset-x-0 rounded-lg border border-cardBorder bg-card shadow-2xl py-1 max-h-[50vh] overflow-auto">
+                <ul className="absolute z-30 top-full mt-1 inset-x-0 rounded-lg border border-cardBorder bg-card shadow-2xl py-1 max-h-[calc(50*var(--vh,1vh))] overflow-auto">
                   {suggestions.map((name, i) => (
                     <li key={name}>
                       <button
@@ -1085,7 +1085,7 @@ function EnteredCell({ invoice }: { invoice: RepInvoice }) {
 function OwnerCell({ names }: { names: string[] }) {
   const text = names.join("، ") || "—";
   return (
-    <td className="px-2 text-gray-300 text-[14px] max-w-[11vw]">
+    <td className="px-2 text-gray-300 text-[14px] max-w-[calc(11*var(--vw,1vw))]">
       <span className="block truncate" title={text}>
         {text}
       </span>
@@ -1127,7 +1127,7 @@ function DayEntered({ entries, date }: { entries: { at: string; by: string }[]; 
           </>
         )}
       </span>
-      <span className="w-0 min-w-[95px] flex-1 truncate" title={text}>
+      <span className="w-0 min-w-[95px] flex-1 truncate min-[1024px]:max-[1599px]:whitespace-normal" title={text}>
         سجّلها: <span className="text-gray-300">{who || "—"}</span>
       </span>
     </>

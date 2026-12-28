@@ -243,7 +243,7 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
     <div className="fixed inset-0 below-hdr z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label={row.name}>
       {statement && <CustomerStatement who={{ id: row.id }} name={row.name} onClose={() => setStatement(false)} />}
       <div
-        className="relative w-[min(1200px,97vw)] h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl overflow-hidden"
+        className="relative w-[min(1200px,calc(97*var(--vw,1vw)))] h-full flex flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* الاسم والمندوب والحالة - name, rep and status */}

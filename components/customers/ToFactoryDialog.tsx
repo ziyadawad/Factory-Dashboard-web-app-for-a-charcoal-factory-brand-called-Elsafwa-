@@ -17,7 +17,7 @@ export default function ToFactoryDialog({ rows, admin, onDone }: { rows: Custome
   const ready = !!reason && (reason !== "other" || note.trim().length >= 2);
   return (
     <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3" onClick={() => onDone(null)} role="dialog" aria-modal="true" aria-label="نقل لعملاء المصنع">
-      <form className="flex max-h-full w-[min(520px,96vw)] flex-col gap-3 overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()} onSubmit={(e) => (e.preventDefault(), ready && onDone({ reason: reason!, note: note.trim() }))}>
+      <form className="flex max-h-full w-[min(520px,calc(96*var(--vw,1vw)))] flex-col gap-3 overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()} onSubmit={(e) => (e.preventDefault(), ready && onDone({ reason: reason!, note: note.trim() }))}>
         <h2 className="text-[20px] font-extrabold text-white">🏭 {rows.length === 1 ? `تنقل «${rows[0].name}»` : `تنقل ${formatNumber(rows.length)} عميل`} لعملاء المصنع؟</h2>
         <p className="text-[15px] text-gray-300">{rows.length === 1 ? "هيخرج من خط المندوب على طول، وفواتيره القديمة زي ما هي." : "هيخرجوا من خط المندوب على طول، وفواتيرهم القديمة زي ما هي."}</p>
         {owing.length > 0 && (

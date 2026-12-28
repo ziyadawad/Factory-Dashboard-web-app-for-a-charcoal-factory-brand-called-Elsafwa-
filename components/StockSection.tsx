@@ -8,6 +8,7 @@ import { useCountUp } from "@/lib/useCountUp";
 import { useFitFontSize } from "@/lib/useFitFontSize";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { useFitLevel } from "./SalesCommon";
 
 // useLayoutEffect بيطلع تحذير على السيرفر - useLayoutEffect warns during SSR
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -577,6 +578,8 @@ function panelTarget(
   };
 }
 
+const LAPTOP_ZOOM = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
+
 export default function StockSection({ data, className, onOpenItem }: StockSectionProps) {
   const sizes = dashboardConfig.sizes.stockPage;
   const totalSizes = dashboardConfig.sizes.page2;
@@ -588,13 +591,18 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
   const woodTotal = wood.types.reduce((sum, type) => sum + sumQuantities(woodVariants(type)), 0);
   const { count: woodTotalCount } = useCountUp(woodTotal, 500);
   const sackCount = data.sacks.length;
+  // 💻 لابتوب (أقل من 1600): لو الصفحة أطول من الشاشة بتصغر سنّة سنّة لحد ما آخر صف يبان، وبعد آخر درجة بتتزحلق
+  // Laptops (under 1600): when the page is taller than the screen it shrinks step by step until the last row shows; past the last step it scrolls
+  const { ref: fitRef, level } = useFitLevel(LAPTOP_ZOOM.length, `${data.packaged.length}|${sackCount}|${wood.types.length}|${packaging.length}`, (el) => !window.matchMedia("(min-width: 1024px) and (max-width: 1599px)").matches || el.scrollHeight <= el.clientHeight + 1);
 
   return (
     // الصفوف عمرها ما تصغر عن محتواها (min-content) والمساحة الزيادة بتتوزع بالنسب
     // Rows never shrink below their content (min-content); extra space is shared by the ratios
+    <div ref={fitRef} className={`${className ?? ""} min-[1024px]:max-[1599px]:overflow-y-auto`}>
     <div
-      className={`grid gap-3 ${className ?? ""}`}
+      className="grid gap-3 h-full min-h-0"
       style={{
+        zoom: level > 0 ? LAPTOP_ZOOM[level] : undefined,
         gridTemplateRows: `minmax(min-content,${rows.finished}fr) minmax(min-content,${rows.rawMaterials}fr)`,
         lineHeight: 1.6,
       }}
@@ -739,6 +747,7 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
           })}
         </SubGroup>
       </SectionCard>
+    </div>
     </div>
   );
 }

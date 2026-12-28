@@ -2361,7 +2361,7 @@ function MergeDialog({ rows, reps, routeName, linkedOf, defaultKeep, onClose, on
     [!keep.mobile && d.mobile ? "الموبايل" : "", !keep.areaKey && d.area ? "المنطقة" : "", !(keep.addr?.line1 || keep.address) && (d.addr?.line1 || d.address) ? "العنوان" : ""].filter(Boolean);
   return createPortal(
     <div className="fixed inset-0 below-hdr z-[96] flex items-center justify-center bg-black/70 p-4" dir="rtl" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="w-[min(760px,96vw)] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-4 shadow-2xl">
+      <div className="w-[min(760px,calc(96*var(--vw,1vw)))] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-4 shadow-2xl">
         <h3 className="text-[19px] font-extrabold text-white">🔀 دول نفس العميل — ادمجهم</h3>
         <p className="text-[13px] text-gray-400 mt-1">اختار الأساسي ⭐ (اللي هيفضل). الدمج بيحصل في ERPNext بـ Rename + Merge: الفواتير والدفعات بتتنقل للأساسي زي ما هي، من غير ما حاجة تتلغي.</p>
         <div className="mt-3 flex flex-col gap-1.5">

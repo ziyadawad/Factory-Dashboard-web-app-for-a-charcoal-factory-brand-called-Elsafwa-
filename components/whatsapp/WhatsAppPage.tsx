@@ -108,7 +108,7 @@ function GroupRow({ group, color, pulse, onOpen }: { group: WaGroup; color: stri
       <GroupAvatar group={group} size={44} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 min-w-0">
-          <p className="flex-1 min-w-0 text-[16px] min-[1600px]:text-[17px] font-extrabold text-white truncate">{group.name}</p>
+          <p className="flex-1 min-w-0 text-[16px] min-[1600px]:text-[17px] font-extrabold text-white truncate min-[1024px]:max-[1599px]:whitespace-normal min-[1024px]:max-[1599px]:leading-snug">{group.name}</p>
           <span className={`shrink-0 font-numbers text-[12px] ${group.unread > 0 ? "font-bold" : "text-gray-500"}`} style={group.unread > 0 ? { color } : undefined}>
             {shortWhen(group.lastAt)}
           </span>

@@ -67,7 +67,7 @@ export function Modal({ title, onClose, children, wide = false }: { title: React
     <div className="fixed inset-0 below-hdr z-[100] flex items-center justify-center bg-black/70 p-4 max-[639px]:p-0" onClick={onClose} role="dialog" aria-modal="true" dir="rtl">
       <div className={`flex max-h-full w-full flex-col rounded-2xl border border-cardBorder bg-card shadow-2xl max-[639px]:h-full max-[639px]:rounded-none ${wide ? "max-w-[1100px]" : "max-w-[620px]"}`} onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center gap-3 border-b border-cardBorder px-4 py-3">
-          <div className="min-w-0 flex-1 truncate text-[20px] font-extrabold text-white max-[639px]:text-[18px]">{title}</div>
+          <div className="min-w-0 flex-1 break-words text-[20px] font-extrabold text-white max-[639px]:text-[18px]">{title}</div>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder bg-background/70 text-gray-300 hover:text-white">
             <X className="h-5 w-5" />
           </button>

@@ -161,7 +161,7 @@ export function SendLogButton({ onOpenChange }: { onOpenChange?: (open: boolean)
       {open && (
         <>
           <div className="fixed inset-0 below-hdr z-40" onClick={() => setOpen(false)} aria-hidden />
-          <div className="absolute top-full mt-2 start-0 z-50 w-[min(560px,90vw)] max-h-[60vh] overflow-auto rounded-2xl border border-cardBorder bg-card shadow-2xl p-3 flex flex-col gap-1.5">
+          <div className="absolute top-full mt-2 start-0 z-50 w-[min(560px,calc(90*var(--vw,1vw)))] max-h-[calc(60*var(--vh,1vh))] overflow-auto rounded-2xl border border-cardBorder bg-card shadow-2xl p-3 flex flex-col gap-1.5">
             <p className="text-[15px] font-extrabold text-white px-1">سجل الإرسال <span className="text-gray-500 font-semibold text-[13px]">(آخر 50)</span></p>
             {error && <p className="text-[14px] text-statusRed px-1">⚠ {error}</p>}
             {!entries && !error && <p className="text-[14px] text-gray-500 px-1">جاري التحميل…</p>}
@@ -400,7 +400,7 @@ export default function WaSendBox({
                 ↩ رد على {reply.sender}: {(reply.text ?? "📎").slice(0, 120)}
               </p>
             )}
-            <p className="max-h-[40vh] overflow-auto rounded-xl bg-[#005C4B] px-4 py-3 text-[16px] text-white whitespace-pre-wrap break-words" dir="auto">
+            <p className="max-h-[calc(40*var(--vh,1vh))] overflow-auto rounded-xl bg-[#005C4B] px-4 py-3 text-[16px] text-white whitespace-pre-wrap break-words" dir="auto">
               {text.trim()}
             </p>
             <p className="text-[18px] font-extrabold text-white">— متأكد؟</p>

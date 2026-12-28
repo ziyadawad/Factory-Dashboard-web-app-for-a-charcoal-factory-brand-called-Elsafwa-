@@ -456,7 +456,7 @@ export default function AuditLogPage({ active }: { active: boolean }) {
         )}
       </div>
       {openChecks && data && data.checks.length > 0 && (
-        <div className="shrink-0 max-h-[34vh] overflow-auto rounded-2xl border border-statusRed/50 bg-card p-2 flex flex-col gap-1">
+        <div className="shrink-0 max-h-[calc(34*var(--vh,1vh))] overflow-auto rounded-2xl border border-statusRed/50 bg-card p-2 flex flex-col gap-1">
           {data.checks.map((c, i) => (
             <div key={i} className={`flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-xl px-3 py-1.5 text-[14px] ${c.level === "red" ? "bg-statusRed/10" : "bg-background/40"}`}>
               <b className={c.level === "red" ? "text-statusRed" : "text-statusAmber"}>{CHECK_LABEL[c.kind]}</b>

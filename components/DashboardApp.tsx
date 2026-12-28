@@ -35,7 +35,7 @@ import OperatorQrButton, { REP_APP } from "@/components/OperatorQrButton";
 import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
 import { ALERTS_ENABLED, sameExit, useChime, useKilnExitAlerts } from "@/lib/kiln-alert";
 import { useWhatsAppAlerts, WaSpotGroup } from "@/lib/wa-alert";
-import { useViewportFit, CANVAS_WIDTH, CANVAS_HEIGHT } from "@/lib/useViewportFit";
+import { canvasStyle, shortLaptopZoom, useViewportFit } from "@/lib/useViewportFit";
 import MobileTabBar, { type MobileNavItem } from "./MobileTabBar";
 import { useMobileBack } from "@/lib/useMobileBack";
 import { DashboardData, KilnStatus, ProductionData, SalesReps } from "@/lib/types";
@@ -950,7 +950,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         return (
           <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto max-[1023px]:gap-3">
             {!share && <HrTools active={pageId === "main"} person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onOverlayChange={setHrToolsOpen} />}
-            <div data-m-stack className="grid min-h-0 flex-1 gap-4" style={{ gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
+            <div data-m-stack className="grid min-h-0 flex-1 gap-4" style={{ zoom: shortLaptopZoom(fit), gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور الإدارة" />
@@ -1044,27 +1044,17 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     }
   };
 
-  // شاشة صغيرة بالعرض (≥ 1024): الصفحة على لوحة 1920×1080 متصغرة بـ scale. 📱 موبايل / تابلت (واقف أو بالعرض): تصميم
-  // الموبايل (الصفحة بتتزحلق لتحت + شريط تحت). الشاشات الكبيرة مفيش أي تغيير
-  // A small landscape screen (≥ 1024): the page on a 1920x1080 canvas scaled down. Phone / tablet (portrait or
-  // landscape): the mobile layout (the page scrolls down + a bottom bar). Large screens: unchanged
+  // 💻 لابتوب صغير: تصميم الـ 1366 متصغّر سنّة (canvasStyle). 📱 موبايل / تابلت: تصميم الموبايل (الصفحة بتتزحلق لتحت +
+  // شريط تحت). الشاشات الكبيرة مفيش أي تغيير
+  // Small laptops: the 1366 layout scaled down a little (canvasStyle). Phone / tablet: the mobile layout (the page scrolls
+  // down + a bottom bar). Large screens: unchanged
   const mobile = fit.mobile;
 
   const dashboard = (
     <div
       className={mobile ? "m-root relative min-h-[100dvh] flex flex-col bg-background" : `${fit.scale ? "" : "relative h-screen "}flex flex-col overflow-hidden bg-background`}
-      style={
-        fit.scale
-          ? {
-              position: "absolute",
-              left: "50%",
-              top: "50%",
-              width: CANVAS_WIDTH,
-              height: CANVAS_HEIGHT,
-              transform: `translate(-50%, -50%) scale(${fit.scale})`,
-            }
-          : undefined
-      }
+      data-canvas
+      style={canvasStyle(fit)}
     >
       {/* إضاءة خفيفة ورا الكروت (CSS بس) - soft ambient glow behind the cards (CSS only) */}
       {/* صفحة البداية: 3 بقع نور ملونة بتتحرك ببطء (برتقالي / تيل / بنفسجي) + ضلمة خفيفة على الأطراف
@@ -1305,5 +1295,5 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     </div>
   );
 
-  return <ShareScopeProvider share={shareInfo} viewer={viewer}>{fit.scale ? <div className="fixed inset-0 overflow-hidden bg-background">{dashboard}</div> : dashboard}</ShareScopeProvider>;
+  return <ShareScopeProvider share={shareInfo} viewer={viewer}>{dashboard}</ShareScopeProvider>;
 }

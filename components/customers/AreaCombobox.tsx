@@ -191,7 +191,7 @@ export default function AreaCombobox({
           id={listId}
           role="listbox"
           dir="rtl"
-          className={`absolute z-[70] start-0 end-0 mt-1 overflow-y-auto overscroll-contain rounded-xl border border-cardBorder bg-card shadow-2xl ${big ? "max-h-[45vh]" : "max-h-64"}`}
+          className={`absolute z-[70] start-0 end-0 mt-1 overflow-y-auto overscroll-contain rounded-xl border border-cardBorder bg-card shadow-2xl ${big ? "max-h-[calc(45*var(--vh,1vh))]" : "max-h-64"}`}
         >
           {options.length === 0 ? (
             <div className={`${row} text-gray-400`}>{typed ? "مفيش نتايج" : "اكتب اسم المنطقة"}</div>

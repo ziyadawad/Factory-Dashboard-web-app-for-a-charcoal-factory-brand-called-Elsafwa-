@@ -90,7 +90,7 @@ export function ThreadCard({ t, me, names, startOpen, onReply, onRead, onOpen }:
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[52px] w-full items-center gap-2 px-3 py-2 text-start">
         {t.unread.length > 0 && <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-statusRed px-1.5 font-numbers text-[13px] font-extrabold text-white">{t.unread.length}</span>}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-bold text-gray-300">{mine ? `إلى ${t.root.recipients.map((r) => names[r] ?? r).join("، ")}` : `من ${t.root.senderName}`}</span>
+          <span className="block break-words text-[14px] font-bold text-gray-300">{mine ? `إلى ${t.root.recipients.map((r) => names[r] ?? r).join("، ")}` : `من ${t.root.senderName}`}</span>
           <span className="block truncate text-[16px] text-white">{t.root.body}</span>
         </span>
         <span className="shrink-0 text-end text-[12px] leading-relaxed text-gray-400">

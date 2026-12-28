@@ -2176,7 +2176,7 @@ export const dashboardConfig = {
       compactMaxWidth: 1599,
       compact: {
         // أصغر حجم لأسامي العمال على الشاشة الضيقة - smallest worker name size on narrow screens (px)
-        minWorkerChipFontSize: 14,
+        minWorkerChipFontSize: 12,
         workerChipFontSize: 17,
         workerChipPaddingX: 4,
         workerChipPaddingY: 0,

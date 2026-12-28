@@ -113,18 +113,18 @@ function Kpi({ label, children, sub, accent = false }: { label: string; children
 function KpiStack({ s, sizes, charcoal }: { s: ProductionSummary; sizes: Sizes; charcoal: ProductionData["charcoal"] }) {
   const unweighed = s.today.count - s.today.weighed;
   const small = (label: string, value: ReactNode, sub: ReactNode) => (
-    <div className="min-w-0 rounded-2xl border border-cardBorder bg-card px-2 py-2 flex flex-col items-center justify-center text-center gap-0.5">
+    <div className="min-w-0 rounded-2xl border border-cardBorder bg-card px-2 py-2 max-[1399px]:px-1 flex flex-col items-center justify-center text-center gap-0.5">
       <p className="text-gray-400 font-semibold leading-tight text-[13px] min-[1600px]:text-[16px]">{label}</p>
       <div className="leading-[1.1] whitespace-nowrap">{value}</div>
       <p className="text-gray-500 leading-tight truncate max-w-full text-[11px] min-[1600px]:text-[13px]">{sub}</p>
     </div>
   );
   const big = (text: string) => (
-    <span className="font-extrabold text-white" style={{ fontSize: sizes.kpiFontSize }}>
+    <span className="font-extrabold text-white min-[1024px]:max-[1399px]:!text-[19px]" style={{ fontSize: sizes.kpiFontSize }}>
       {num(text)}
     </span>
   );
-  const unit = <span className="text-gray-400 font-bold text-[13px] min-[1600px]:text-[17px]"> طن</span>;
+  const unit = <span className="text-gray-400 font-bold text-[13px] min-[1024px]:max-[1399px]:text-[11px] min-[1600px]:text-[17px]"> طن</span>;
   return (
     <>
       <div className="flex-1 min-h-0 grid">
@@ -164,13 +164,13 @@ function KpiStack({ s, sizes, charcoal }: { s: ProductionSummary; sizes: Sizes; 
       {/* فحم طالع من الأفران: الشهر ده + آخر يوم اتسجل (الفحم بيتسجل في ERPNext بعد الفرز، فالنهارده غالبا لسه)
           Charcoal out of the kilns: this month + the last recorded day (recorded in ERPNext after sorting, so today is usually not in yet) */}
       <div
-        className="shrink-0 min-w-0 rounded-2xl border border-cardBorder bg-card px-3 flex items-center gap-2 whitespace-nowrap"
+        className="shrink-0 min-w-0 rounded-2xl border border-cardBorder bg-card px-3 max-[1399px]:px-2 max-[1399px]:gap-1 flex items-center gap-2 whitespace-nowrap"
         style={{ height: Math.round(sizes.kpiSmallHeight * 0.62) }}
         title="من أذون التصنيع في ERPNext (الخشب ← شكاير فحم)، بالوزن"
       >
         <div className="min-w-0 flex-1 flex flex-col leading-tight">
           <span className="truncate text-gray-300 font-bold text-[13px] min-[1600px]:text-[16px]">فحم طالع من الأفران</span>
-          <span className="truncate text-gray-500 text-[11px] min-[1600px]:text-[13px]">
+          <span className="truncate text-gray-500 text-[11px] min-[1600px]:text-[13px] min-[1024px]:max-[1599px]:whitespace-normal">
             {charcoal?.last ? (
               <>
                 الشهر ده · آخر تسجيل {num(shortDate(charcoal.last.date))}: {num(formatTons(charcoal.last.kg))} طن

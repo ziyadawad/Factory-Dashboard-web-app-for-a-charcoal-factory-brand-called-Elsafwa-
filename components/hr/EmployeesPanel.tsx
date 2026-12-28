@@ -65,8 +65,8 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
     >
       <Avatar src={photoSrc(p.id, p.photo)} name={p.name} size={34} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-bold text-white" title={p.name}>{p.name}</span>
-        <span className="block truncate text-[12px] text-gray-400">
+        <span className="block truncate min-[1024px]:max-[1599px]:whitespace-normal text-[15px] font-bold text-white" title={p.name}>{p.name}</span>
+        <span className="block truncate min-[1024px]:max-[1599px]:whitespace-normal text-[12px] text-gray-400">
           {p.title || "—"}{p.code ? ` · كود ${p.code}` : " · من غير كود"}{p.today ? ` · ${clock(p.today)}` : ""}
         </span>
         {view === "missing" && <span className="block text-[12px] font-bold text-statusRed">ناقص: {p.missing!.map(docTitle).join("، ")}</span>}

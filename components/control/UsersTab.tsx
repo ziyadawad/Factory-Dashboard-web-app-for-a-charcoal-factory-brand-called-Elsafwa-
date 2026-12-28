@@ -18,12 +18,19 @@ const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).lengt
 
 export default function UsersTab({ data, first, onChanged, onMessage }: { first: string | null; data: ControlPayload; onChanged: () => Promise<unknown>; onMessage: ((id: string) => void) | null }) {
   const [openId, setOpenId] = useState<string | null>(first);
+  const [sorting, setSorting] = useState(false);
   const opened = data.users.find((u) => u.id === openId) ?? null;
   return (
     <div className="flex flex-col gap-4">
-      {data.primary && <p className="text-[14px] text-gray-400">↕️ رتّبهم زي ما تحب: اسحب الكارت (على الموبايل: ضغطة مطوّلة وبعدين اسحب) أو ⬆️⬇️. نفس الترتيب بيظهر في كل قوايم المستخدمين.</p>}
-      <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary} onOpen={setOpenId} onChanged={onChanged} />
-      <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary} onOpen={setOpenId} onChanged={onChanged} />
+      {/* 🔀 ⬆️⬇️ والسحب في وضع الترتيب بس، عشان الاسم ياخد الكارت كله - ⬆️⬇️ and dragging only in the sort mode, so the name gets the whole card */}
+      {data.primary && (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" aria-pressed={sorting} onClick={() => setSorting((v) => !v)} className={sorting ? btnGreen : btnPlain}>{sorting ? "✅ خلصت الترتيب" : "🔀 ترتيب"}</button>
+          {sorting && <p className="min-w-0 flex-1 basis-[260px] text-[14px] text-gray-400">اسحب الكارت (على الموبايل: ضغطة مطوّلة وبعدين اسحب) أو ⬆️⬇️. نفس الترتيب بيظهر في كل قوايم المستخدمين.</p>}
+        </div>
+      )}
+      <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
+      <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
       {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
     </div>
   );
@@ -95,15 +102,16 @@ function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" |
               onDragStart={(e) => e.preventDefault()}
               className={`${card} flex items-stretch transition-colors hover:border-brandOrange/60 ${canOrder ? "select-none [-webkit-touch-callout:none]" : ""} ${drag.dragging === u.id ? "!border-brandOrange shadow-2xl ring-2 ring-brandOrange/60" : ""} ${u.control.off ? "opacity-60" : ""}`}
             >
-              <button type="button" onClick={() => !drag.wasDrag() && onOpen(u.id)} className={`flex min-w-0 flex-1 items-center gap-3 p-3 text-start ${canOrder ? "pe-1" : ""}`}>
+              <button type="button" onClick={() => !(canOrder && drag.wasDrag()) && onOpen(u.id)} className={`flex min-w-0 flex-1 items-center gap-3 p-3 text-start ${canOrder ? "pe-1" : ""}`}>
                 <Avatar src={u.photo} name={u.name} color={u.color} size={56} online={u.online} />
                 <span className="min-w-0 flex-1 leading-snug">
-                  <span className="flex items-center gap-1.5">
-                    <b className="truncate text-[18px] text-white">{u.name}</b>
+                  {/* الاسم كامل دايما (سطرين لو طويل)، والشارات على سطر لوحدها تحته - the full name always (two lines if long); the badges on their own line under it */}
+                  <b data-user-name className="block break-words text-[18px] text-white">{u.name}</b>
+                  <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
                     <RoleBadge u={u} />
-                    {changesOf(u) > 0 && <span className="rounded-full bg-brandOrange/15 px-2 font-numbers text-[12px] font-bold text-brandOrange" title="فروق عن الافتراضي">⚙️ {changesOf(u)}</span>}
+                    {changesOf(u) > 0 && <span className="whitespace-nowrap rounded-full bg-brandOrange/15 px-2 font-numbers text-[12px] font-bold text-brandOrange" title="فروق عن الافتراضي">⚙️ {changesOf(u)}</span>}
                   </span>
-                  <span className="block truncate text-[13px] text-gray-400" title={u.role}>{u.role}</span>
+                  <span className="block break-words text-[13px] text-gray-400">{u.role}</span>
                   <span className={`block text-[13px] font-bold ${u.control.off ? "text-statusRed" : u.online ? "text-statusGreen" : "text-gray-400"}`}>{status(u)}</span>
                   <span className="block text-[13px] text-gray-400">{u.lastLogin ? <>آخر دخول <span className="font-numbers">{when(u.lastLogin)}</span></> : "مفيش دخول متسجل"}</span>
                   {!u.login && <span className="block text-[13px] font-bold text-statusAmber">⚠️ {u.kind === "rep" ? "ملوش رقم سري في Vercel" : "ملوش باسورد في Vercel"}</span>}

@@ -25,7 +25,7 @@ import {
 } from "@/lib/customer-insights";
 import Header from "../Header";
 import MobileTabBar, { useRouteNav } from "../MobileTabBar";
-import { useViewportFit } from "@/lib/useViewportFit";
+import { canvasStyle, useViewportFit } from "@/lib/useViewportFit";
 import { useMobileBack } from "@/lib/useMobileBack";
 import { MOVE_DIST, MOVE_FACTORY, MOVE_MULTI, type BasketData, type CustomerNote, type CustomerRow, type CustomersData, type MonthSales, type CustomersRep, type DraftEntry, type DraftFields, type ReviewEntry, type Segment, type SyncSummary } from "@/lib/customer-types";
 import { fetcher, fmtDate, Money, N, NO_REP, recency, RepChip } from "./common";
@@ -1208,7 +1208,8 @@ function CustomersSkeleton() {
 
 export default function CustomersPage() {
   // 📱 موبايل / تابلت: الشريط اللي تحت + زرار الرجوع بيقفل الشيت - phone / tablet: the bottom bar + Back closes the sheet
-  const mobile = useViewportFit().mobile;
+  const fit = useViewportFit();
+  const mobile = fit.mobile;
   const mobileNav = useRouteNav();
   useMobileBack(mobile);
   const access = useAccess();
@@ -2920,7 +2921,7 @@ export default function CustomersPage() {
   }
 
   return (
-    <div className={mobile ? "m-root relative min-h-[100dvh] flex flex-col bg-background" : "relative h-screen flex flex-col overflow-hidden bg-background"}>
+    <div data-canvas style={canvasStyle(fit)} className={mobile ? "m-root relative min-h-[100dvh] flex flex-col bg-background" : `${fit.scale ? "" : "relative h-screen "}flex flex-col overflow-hidden bg-background`}>
       {mobile && <MobileTabBar items={mobileNav} active="customers" />}
       {/* نفس خلفية وإضاءة الداشبورد - the dashboard's background and ambient light */}
       {ambient.enabled && (
@@ -2984,7 +2985,7 @@ export default function CustomersPage() {
       {syncToast && (
         <div
           role="status"
-          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] max-w-[92vw] rounded-2xl border bg-card px-4 py-1.5 text-[14px] font-extrabold shadow-2xl ${
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] max-w-[calc(92*var(--vw,1vw))] rounded-2xl border bg-card px-4 py-1.5 text-[14px] font-extrabold shadow-2xl ${
             syncToast.tone === "err" ? "border-statusRed/60 text-statusRed" : syncToast.tone === "warn" ? "border-statusAmber/60 text-statusAmber pointer-events-none" : "border-statusGreen/50 text-statusGreen pointer-events-none"
           }`}
         >
@@ -3078,7 +3079,7 @@ export default function CustomersPage() {
       {/* ➕ عميل جديد - a new customer */}
       {newFor !== null && data && (
         <div className="fixed inset-0 below-hdr z-[60] flex items-center justify-center bg-black/70 p-3" onClick={() => !creating && setNewFor(null)} role="dialog" aria-modal="true" aria-label="عميل جديد">
-          <div className="w-[min(760px,96vw)] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="w-[min(760px,calc(96*var(--vw,1vw)))] max-h-full overflow-y-auto rounded-2xl border border-cardBorder bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="mb-4 text-[22px] font-extrabold text-white">
               ➕ عميل جديد — <span className="text-brandOrange">{moveApi.label(newFor)}</span>
             </h2>

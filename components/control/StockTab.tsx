@@ -95,7 +95,7 @@ function Balances({ data }: { data: StockPayload }) {
           {data.groups.map((g) => <option key={g}>{g}</option>)}
         </select>
       </div>
-      <div className="max-h-[56vh] overflow-auto rounded-xl border border-cardBorder max-[1023px]:hidden">
+      <div className="max-h-[calc(56*var(--vh,1vh))] overflow-auto rounded-xl border border-cardBorder max-[1023px]:hidden">
         <table className="w-full border-separate border-spacing-0 text-[15px]">
           <thead className="sticky top-0 z-[2] bg-card text-[13px] text-gray-300">
             <tr>

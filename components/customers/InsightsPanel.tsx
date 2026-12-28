@@ -101,7 +101,7 @@ export default function InsightsPanel({ insights, scope, repId, reps, inactiveDa
       aria-label="تحليل واقتراحات"
     >
       <div
-        className={`relative flex flex-col rounded-2xl border border-cardBorder bg-card overflow-hidden ${inline ? "w-full h-full bg-card/90" : "w-[min(1400px,97vw)] h-full shadow-2xl"}`}
+        className={`relative flex flex-col rounded-2xl border border-cardBorder bg-card overflow-hidden ${inline ? "w-full h-full bg-card/90" : "w-[min(1400px,calc(97*var(--vw,1vw)))] h-full shadow-2xl"}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 flex flex-wrap items-center gap-3 px-5 py-3 border-b border-cardBorder">
