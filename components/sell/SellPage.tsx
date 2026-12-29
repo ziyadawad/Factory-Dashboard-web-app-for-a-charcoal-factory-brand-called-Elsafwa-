@@ -1,8 +1,7 @@
 "use client";
 
-// 🧾 «أبلكيشن البيع»: المناديب الأربعة + المصنع، وكل واحد معاه فواتير النهارده وقيمتها. المصنع بضغطة لصاحب «بيع المصنع»، والباقي بالرقم السري
-// The sales app chooser: the 4 reps + the factory, each with today's invoices and value. The factory opens in one tap for
-// "factory sales" holders; everyone else signs in with the PIN
+// 🧾 «أبلكيشن البيع»: المناديب الأربعة + المصنع، وكل واحد معاه فواتير النهارده وقيمتها. الدخول بضغطة من غير رقم
+// The sales app chooser: the 4 reps + the factory, each with today's invoices and value. One tap opens the app, no PIN
 import { useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { openApp } from "@/lib/factory-open";
@@ -26,7 +25,7 @@ const load = async (url: string): Promise<SellToday> => {
   return res.json();
 };
 
-export default function SellPage({ active, oneTap, onProblem }: { active: boolean; oneTap: boolean; onProblem: (text: string) => void }) {
+export default function SellPage({ active, onProblem }: { active: boolean; onProblem: (text: string) => void }) {
   const { data, error } = usePolling<SellToday>(SELL_URL, load, 60_000, active);
   const [busy, setBusy] = useState<string | null>(null);
   const { repPhotos, repNames } = useViewer();
@@ -35,7 +34,7 @@ export default function SellPage({ active, oneTap, onProblem }: { active: boolea
   const open = async (u: (typeof USERS)[number]) => {
     if (busy) return;
     setBusy(u.id);
-    const problem = await openApp(u, oneTap);
+    const problem = await openApp(u);
     if (problem) onProblem(problem);
     setBusy(null);
   };
@@ -78,7 +77,7 @@ export default function SellPage({ active, oneTap, onProblem }: { active: boolea
                 <span className="whitespace-nowrap text-[15px] font-bold text-gray-300"><b className="font-numbers text-[22px] text-statusGreen max-[639px]:text-[19px]">{show(day?.total)}</b> ج.م</span>
               </span>
               <span className="rounded-xl px-4 py-2 text-[16px] font-extrabold text-white max-[639px]:w-full max-[639px]:text-center" style={{ background: `${color}40` }}>
-                {busy === u.id ? "بيفتح…" : oneTap ? "🔑 ادخل على طول" : "🔒 ادخل بالرقم السري"}
+                {busy === u.id ? "بيفتح…" : "🔑 ادخل على طول"}
               </span>
             </button>
           );

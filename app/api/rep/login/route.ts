@@ -27,7 +27,7 @@ async function postHandler(request: NextRequest) {
   const rep = repById(id);
   // 🏭 المصنع: الرقم لوحده مش كفاية، لازم واحد من الأربعة داخل الداشبورد على نفس الجهاز - the factory: the PIN alone isn't enough, one of the four must be signed in to the dashboard on this device
   const viewer = isFactory(rep) ? viewerOf(request) : null;
-  if (isFactory(rep) && !(viewer && !viewer.legacy && appOpenerOk(viewer.name, (await controlSnapshot()).users, id)))
+  if (isFactory(rep) && !(viewer && !viewer.legacy && appOpenerOk(viewer.name, (await controlSnapshot()).users)))
     return repJson({ error: "🔒 أبلكيشن المصنع للمسموحلهم بس — ادخل الداشبورد باسمك على الجهاز ده الأول" }, 403);
   const attempt = await startAttempt("rep", clientIp(request), rep?.id ?? "unknown");
   if (attempt.locked) return repJson({ error: LOCKED_MESSAGE }, 429);

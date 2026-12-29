@@ -215,7 +215,7 @@ async function apiRequest(request: NextRequest, pathname: string, va: ViewAs | n
     // 🔑 مفتوح من الداشبورد: صلاحية اللي فتحه اتشالت = بيقفل - opened from the dashboard: ends once the opener loses the permission
     const opener = rep && !va ? openerInCookie(request.cookies.get("rep-session")?.value) : null;
     // 🏭 المصنع: لازم واحد من الأربعة دايما - the factory always needs one of the four
-    if (rep && !va && (opener || rep === dashboardConfig.sales.factory.id) && !(opener && appOpenerOk(opener, await controlUsers(request), rep))) return jsonError(401, "صلاحية الدخول اتشالت — ادخل تاني");
+    if (rep && !va && (opener || rep === dashboardConfig.sales.factory.id) && !(opener && appOpenerOk(opener, await controlUsers(request)))) return jsonError(401, "صلاحية الدخول اتشالت — ادخل تاني");
     return pass(request);
   }
   const viewer = await viewerOf(request, va);

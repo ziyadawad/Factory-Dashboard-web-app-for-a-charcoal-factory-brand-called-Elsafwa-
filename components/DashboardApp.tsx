@@ -156,7 +156,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const vanOn = (!access || access.pages.includes("sales")) && shown("sales.vans");
   const ordersOn = (!access || access.pages.includes("sales")) && shown("sales.orders"); // 🛎️ طلبات العملاء - customer orders
   // 🧾 «البيع»: معاه «بيع المصنع» = يدخل على طول، وصاحب صفحة المناديب = بالرقم - the sell tile: with "factory sales" straight in; a reps' page holder uses the PIN
-  const sellOneTap = !share && !!viewer?.can.app_open;
   const waAllowed = !access || access.pages.includes("whatsapp");
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin, sell), [access, admin, sell]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
@@ -1005,7 +1004,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       case "month":
         return monthView ? <MonthSummaryView onDetailChange={setMonthDetail} /> : null;
       case "sell":
-        return <SellPage active={pageId === "sell"} oneTap={sellOneTap} onProblem={(sub) => addToast({ icon: "🧾", title: "البيع مفتحش", sub, color: "#ef4444", onGo: () => {} })} />;
+        return <SellPage active={pageId === "sell"} onProblem={(sub) => addToast({ icon: "🧾", title: "البيع مفتحش", sub, color: "#ef4444", onGo: () => {} })} />;
       case "website":
         // 🌐 اللينك والـ QR والزيارات والطلبات (كانت زراير في هيدر مبيعات المناديب) - the link, QR, visits and orders (once buttons on the reps' sales header)
         return <WebsitePage active={pageId === "website"} ordersOn={ordersOn} summary={orders.data} canCancel={!share} onChanged={ordersChanged} focus={ordersFocus} />;

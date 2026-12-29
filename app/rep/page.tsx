@@ -38,12 +38,12 @@ export default async function RepPage({ searchParams }: { searchParams: { login?
   const start = viewAsOf(cookieStore)?.start ?? null;
   // 🔑 مفتوح من الداشبورد: لو صلاحية اللي فتحه اتشالت بيرجع لشاشة الرقم - opened from the dashboard: back to the PIN screen once the opener loses the permission
   const opener = start === null ? repOpenedBy(cookieStore.get(REP_COOKIE)?.value) : null;
-  const ended = !!opener && !appOpenerOk(opener, (await controlSnapshot()).users, rep?.id);
+  const ended = !!opener && !appOpenerOk(opener, (await controlSnapshot()).users);
   const openerName = opener && ((await controlSnapshot()).users[opener]?.name ?? opener);
   const back = start === null && (!!opener || searchParams.from === "dashboard"); // ↩️ اتفتح من «أبلكيشن البيع» - opened from the dashboard's sell page
   // الداشبورد طلب يوزر تاني غير اللي داخل على الجهاز ده: شاشة رقمه - the dashboard asked for another user than the one signed in here: that user's PIN
   const wanted = start === null ? [...dashboardConfig.sales.reps, dashboardConfig.sales.factory].find((r) => r.id === searchParams.login)?.id : undefined;
-  if (rep && !ended && (!wanted || wanted === rep.id)) return <ViewAsGuard start={start}><RepApp factoryUser={isFactory(rep)} fromDashboard={back} opener={openerName} userName={rep.name} /></ViewAsGuard>;
+  if (rep && !ended && (!wanted || wanted === rep.id)) return <ViewAsGuard start={start}><RepApp factoryUser={isFactory(rep)} fromDashboard={back} opener={openerName} /></ViewAsGuard>;
   const pins = repPins();
   const reps = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, ready: !!pins[r.id] }));
   // 🏭 الكارت الخامس: المصنع (بيع مباشر) - the 5th card: the factory (direct sales)
@@ -51,6 +51,6 @@ export default async function RepPage({ searchParams }: { searchParams: { login?
   const factory = { id: f.id, name: f.name, van: f.subtitle, ready: !!pins[f.id], factory: true };
   // 🔒 بيظهر بس لما يكون واحد من الأربعة داخل الداشبورد على الجهاز ده - shown only while one of the four is signed in to the dashboard on this device
   const viewer = await pageViewer();
-  const sells = !!viewer && !viewer.legacy && appOpenerOk(viewer.name, (await controlSnapshot()).users, f.id);
+  const sells = !!viewer && !viewer.legacy && appOpenerOk(viewer.name, (await controlSnapshot()).users);
   return <ViewAsGuard start={start}><RepLogin configured={repsConfigured()} reps={sells ? [...reps, factory] : reps} first={wanted} fromDashboard={back} /></ViewAsGuard>;
 }

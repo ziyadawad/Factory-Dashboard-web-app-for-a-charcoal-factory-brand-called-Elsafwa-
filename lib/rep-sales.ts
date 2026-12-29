@@ -404,6 +404,8 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
       } catch {}
     }
   }
+  // 🏪 «القطاعي لسه متعملش»: متتقالش من نسخة محفوظة، ERPNext بيتسأل كل مرة - "retail isn't set up yet" never comes from a saved copy: ERPNext is asked each time
+  if (hit?.value.retail?.problem) return loadOptions(rep).catch(() => hit!.value);
   if (hit && !noCache() && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
   if (hit) {
     inBackground(loadOptions(rep));

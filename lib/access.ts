@@ -161,7 +161,7 @@ export const seesAll = (viewer: Pick<Viewer, "all" | "screens">) => viewer.all &
 export function withControl(viewer: Viewer | null, control: UserControl | null | undefined): Viewer | null {
   if (!viewer || viewer.legacy || viewer.admin || !control) return viewer;
   if (control.off) return null;
-  if (control.role === "admin") return { ...viewer, all: true, admin: true, screens: [...SCREEN_IDS], control: { role: "admin", ...(control.actions?.app_open ? { actions: { app_open: true } } : {}) } };
+  if (control.role === "admin") return { ...viewer, all: true, admin: true, screens: [...SCREEN_IDS], control: { role: "admin" } };
   const on = control.screens ?? {};
   return { ...viewer, screens: SCREEN_IDS.filter((s) => on[s] ?? viewer.screens.includes(s)), control };
 }
@@ -177,10 +177,8 @@ export const sectionOn = (viewer: Viewer, id: SectionId) => !viewer.control?.hid
 // العملية مسموحة؟ اللي الأدمن اختاره، وإلا الافتراضي بتاع config - is the action allowed? the admin's choice, else config's default
 export const actionChoice = (viewer: Viewer, id: ActionId): boolean | undefined => viewer.control?.actions?.[id];
 const treasurers = () => ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map(normalizeUser);
-const isPrimary = (viewer: Viewer) => viewer.admin && !viewer.legacy && viewer.name === normalizeUser(dashboardConfig.users.admin);
 export function actionDefault(viewer: Viewer, id: ActionId): boolean {
   const has = (s: ScreenId) => viewer.screens.includes(s);
-  if (id === "app_open") return isPrimary(viewer);
   if (viewer.admin) return true;
   if (id === "retail_fill") return false; // الأدمن بس، إلا لو اتدّت لحد - the admins only, unless granted
   switch (id) {
@@ -226,19 +224,17 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
 export const openerInCookie = (value: string | undefined): string | null => (value ?? "").split(".").slice(3).join(".") || null;
 // 🔒 أبلكيشن البيع: sales.factory.sellUsers بس (مفيش زرار صلاحية بيزود حد) - the sales app: sellUsers only (no permission toggle adds anyone)
 export const isSellUser = (viewer: Pick<Viewer, "name" | "legacy">) => !viewer.legacy && dashboardConfig.sales.factory.sellUsers.map(normalizeUser).includes(viewer.name);
-// repId = المفتوح: المصنع محتاج واحد من الأربعة بس (دخل بالرقم أو بضغطة)، والمندوب محتاج صلاحية الضغطة - the app opened: the factory needs one
-// of the four (by PIN or one tap); a rep needs the one-tap permission
-export function appOpenerOk(user: string, users: Record<string, UserControl>, repId: string | undefined): boolean {
+// اللي فاتح تطبيق البيع لسه من الأربعة وحسابه شغال؟ - is whoever opened the sales app still one of the four, with a live account?
+export function appOpenerOk(user: string, users: Record<string, UserControl>): boolean {
   const viewer = viewerFor(user);
   if (!viewer || !dashboardUsers().has(viewer.name)) return false;
   const now = withControl(viewer, users[viewer.name]);
-  return !!now && isSellUser(now) && (repId === dashboardConfig.sales.factory.id || can(now, "app_open"));
+  return !!now && isSellUser(now);
 }
 export const FACTORY_SELL_API = "/api/factory-sell";
-// كارت «البيع» وصفحته: الأربعة بس (بضغطة لصاحب app_open، والباقي بالرقم) - the sell tile and page: the four only (one tap with app_open, else the PIN)
+// كارت «البيع» وصفحته والدخول بضغطة من غير رقم: الأربعة بالتساوي (sellUsers في config) - the sell tile, its page and one-tap entry with no PIN: the four equally (config sellUsers)
 export const seesFactorySell = isSellUser;
-export const canOpenApp = (viewer: Viewer) => isSellUser(viewer) && can(viewer, "app_open");
-export const can = (viewer: Viewer, id: ActionId): boolean => (viewer.admin && id !== "app_open") || isPrimary(viewer) || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
+export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
 
 // ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
 // Page 9: the admins (full control) + users.managers and whoever an admin opened it for (view only)
@@ -382,7 +378,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
-  if (path === FACTORY_SELL_API) return isWrite(method) ? canOpenApp(viewer) : seesFactorySell(viewer);
+  if (path === FACTORY_SELL_API) return seesFactorySell(viewer);
   // 🏪 القطاعي: التعبئة لصاحب الصلاحية بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling needs the permission; the stock and history also show to the control page's viewers
   if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change

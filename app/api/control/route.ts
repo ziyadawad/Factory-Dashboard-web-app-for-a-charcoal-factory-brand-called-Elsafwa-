@@ -107,8 +107,6 @@ export async function POST(request: NextRequest) {
         return json({ error: "🔒 صلاحيات الأدمن الأساسي مش بتتغير" }, 403);
       }
       const next = cleanControl(id, body.control, old);
-      // 🔑 الدخول من غير باسورد: ziyad بس اللي بيديها أو يشيلها - entry with no PIN: only the primary admin grants or removes it
-      if (!!next.actions?.app_open !== !!old.actions?.app_open && !isAdminUser(viewer.name)) return json({ error: "🔒 «دخول أبلكيشن البيع بدون باسورد» بيديها الأدمن الأساسي بس" }, 403);
       if (id === viewer.name && next.off) return json({ error: "مينفعش توقف حسابك انت" }, 400);
       const diff = controlDiff(id, old, next);
       if (!Object.keys(diff.after).length) return json({ ok: true });

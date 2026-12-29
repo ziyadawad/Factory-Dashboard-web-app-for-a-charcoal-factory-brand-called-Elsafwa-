@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { canOpenApp, seesFactorySell } from "@/lib/access";
+import { seesFactorySell } from "@/lib/access";
 import { controlSnapshot } from "@/lib/control-store";
 import { erpToday } from "@/lib/erp";
 import { noCache } from "@/lib/no-cache";
@@ -17,9 +17,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // 🧾 «أبلكيشن البيع»: GET = فواتير النهارده (العدد والقيمة) للمناديب الأربعة والمصنع، POST { id } = يفتح تطبيق البيع باسم المصنع أو مندوب من غير رقم (صلاحية
-// app_open): السيرفر بيحط كوكي httpOnly موقّع، والرقم السري عمره ما بيتبعت. كل فتحة بتتسجل
+// الأربعة بس): السيرفر بيحط كوكي httpOnly موقّع، والرقم السري عمره ما بيتبعت. كل فتحة بتتسجل
 // The sell page: GET = today's invoices (count and value) for the 4 reps and the factory; POST { id } = opens the sales app as the factory or a rep with no
-// PIN (the app_open permission): the server sets a signed httpOnly cookie and the PIN is never sent. Every opening is logged
+// PIN (the four only): the server sets a signed httpOnly cookie and the PIN is never sent. Every opening is logged
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
 const KEEP_MS = 45_000;
 let kept: { day: string; at: number; value: SellToday } | null = null;
@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
 async function postHandler(request: NextRequest) {
   const { viewer, error } = viewerOr(request);
   if (!viewer) return error!;
-  if (!canOpenApp(viewer)) return json({ error: "🔒 الدخول من غير باسورد مش من صلاحياتك — ادخل بالرقم السري" }, 403);
+  if (!seesFactorySell(viewer)) return json({ error: "🔒 مش من صلاحياتك" }, 403);
   const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
   const rep = repById(typeof body?.id === "string" ? body.id : "");
   if (!rep) return json({ error: "اليوزر ده مش موجود" }, 404);

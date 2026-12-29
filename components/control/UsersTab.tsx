@@ -33,7 +33,7 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
       )}
       <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
       <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
-      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} primary={data.primary} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
+      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
     </div>
   );
 }
@@ -140,7 +140,7 @@ function RoleBadge({ u }: { u: ControlUser }) {
   return role === "default" ? null : <RolePill role={{ id: role, all: false }} />;
 }
 
-function UserPanel({ u, admin, primary, me, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; primary: boolean; me: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
+function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; me: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
   const start = draftOf(u, u.control);
   const base = draftOf(u, {});
   const [d, setD] = useState<Draft>(start);
@@ -193,7 +193,7 @@ function UserPanel({ u, admin, primary, me, onClose, onChanged, onMessage }: { u
   });
   const sections = (screen: ScreenId | "control") =>
     SECTIONS.filter((s) => s.screen === screen).map((s) => <Toggle key={s.id} on={!d.hide.has(s.id)} label={s.title} readOnly={readOnly} changed={d.hide.has(s.id)} onChange={(on) => setSection(s.id, on)} />);
-  const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly || (a.id === "app_open" && !primary)} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
+  const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
   return (
     <Modal title={`${u.kind === "rep" ? "📱" : "👤"} ${u.name}`} onClose={close} wide={perms}>
       <div className="flex flex-col gap-4">
@@ -236,8 +236,6 @@ function UserPanel({ u, admin, primary, me, onClose, onChanged, onMessage }: { u
               </div>
             </div>
             {d.admin && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[15px] font-bold text-amber-200">🛡️ أدمن تاني: كل الصفحات وكل العمليات وإدارة المصنع بتحكم كامل. الحاجة الوحيدة الممنوعة: صلاحيات الأدمن الأساسي.</p>}
-            {/* 🔑 حتى الأدمن التاني محتاجها صريحة من الأدمن الأساسي - even a second admin needs it granted by the primary one */}
-            {d.admin && !u.primary && ACTIONS.filter((a) => a.id === "app_open").map(actionToggle)}
             {!d.admin && (
               <>
             <div className="flex flex-col gap-2">

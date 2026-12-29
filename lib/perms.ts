@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "app_open" | "retail_fill" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
+  | "debtors_edit" | "retail_fill" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -70,7 +70,6 @@ export const ACTIONS: ActionDef[] = [
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   // 👑 الافتراضي للأدمن الأساسي بس، وهو بس اللي بيديها (حتى الأدمن التاني) - the primary admin only by default, and only that admin grants it (to second admins too)
-  { id: "app_open", title: "🔑 دخول أبلكيشن البيع بدون باسورد (للي مسموحلهم بالأبلكيشن بس)", apis: ["/api/factory-sell"], money: true },
   // 🏪 تعبئة مخزن القطاعي (تحويل من الرئيسي + رصيد افتتاحي): الأدمن، واللي الأدمن يديهاله - filling the retail warehouse: the admins, and whoever an admin grants it to
   { id: "retail_fill", title: "🔁 تعبئة القطاعي (من إدارة المصنع → المخزن والإنتاج)", apis: ["/api/control/retail", "/api/control/retail/preview"], money: false },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },

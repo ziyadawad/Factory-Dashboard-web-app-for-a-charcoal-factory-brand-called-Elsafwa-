@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
 import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import BackToDashboard from "./BackToDashboard";
-import OpenerBanner from "./OpenerBanner";
 import ProfileSheet from "../profile/ProfileSheet";
 import RepShell from "./RepShell";
 import { useWide } from "./useWide";
@@ -86,7 +85,7 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
 }
 
 // factoryUser = 🏭 داخل بالمصنع (من السيرفر)، fromDashboard = اتفتح من «أبلكيشن البيع» - signed in as the factory (from the server); opened from the dashboard's sell tile with no PIN
-export default function RepApp({ factoryUser = false, fromDashboard = false, opener = null, userName = "" }: { factoryUser?: boolean; fromDashboard?: boolean; opener?: string | null; userName?: string }) {
+export default function RepApp({ factoryUser = false, fromDashboard = false, opener = null }: { factoryUser?: boolean; fromDashboard?: boolean; opener?: string | null }) {
   const [sheet, setSheet] = useState(false); // 👤 بروفايلي (الصورة والاسم والرقم) - my profile (photo, name, phone)
   const wide = useWide(factoryUser);
   const [tab, setTab] = useState<Tab>("new");
@@ -667,7 +666,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   const openFigures = () => (setSheet(false), setCustomerQuery(null), setTile(null), setTab("profile"));
   // 💻 المصنع على لابتوب: التابات جوه الهيدر - the factory on a laptop: the tabs sit in the header
   const nav = (
-    <nav className={wide ? "min-w-0 flex-1" : `fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky ${opener ? "md:top-12" : "md:top-0"} md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0`}>
+    <nav className={wide ? "min-w-0 flex-1" : `fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0`}>
       <div className={wide ? "mx-auto grid h-[62px] max-w-[860px] grid-cols-5 gap-1.5" : "mx-auto grid h-[68px] max-w-[560px] px-1 grid-cols-5"}>
         {shownTabs.map(([id, icon, label]) => (
           <button
@@ -693,7 +692,6 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     <CardContext.Provider value={openCard}>
     <RepShell wide={wide}>
       {sheet && <ProfileSheet api="/api/rep/my-profile" onClose={() => setSheet(false)} onSaved={() => void messages.mutate()}><button type="button" onClick={openFigures} className="min-h-[44px] text-[16px] font-extrabold text-brandOrange">📊 مبيعاتي والتارجت ←</button></ProfileSheet>}
-      {opener && <OpenerBanner opener={opener} user={shownName ?? userName} wide={wide} onLeave={() => void logout()} />}
       {fromDashboard && !opener && !wide && <BackToDashboard className="mb-3 w-full" />}
       <header className={wide ? "flex shrink-0 items-center gap-2 pb-3" : "flex items-center gap-1.5 pb-4 min-[440px]:gap-2"}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -760,9 +758,14 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         <button type="button" onClick={refreshEverything} disabled={refreshing} className={iconBtn} aria-label="تحديث" title={refreshedAt ? `اتحدّث ✓ ${refreshedAt}` : "تحديث"}>
           <RefreshCw size={20} className={refreshing ? "animate-spin" : ""} />
         </button>
-        <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
-          <LogOut size={20} />
-        </button>
+        {/* اتفتح من الداشبورد: الرجوع = الخروج (نفس الزرار) - opened from the dashboard: going back = signing out (one button) */}
+        {opener ? (
+          <BackToDashboard compact={!wide} onLeave={() => void logout()} className={wide ? "max-[1279px]:px-2.5 max-[1279px]:text-[12px]" : ""} />
+        ) : (
+          <button type="button" onClick={logout} className={iconBtn} aria-label="خروج" title="خروج">
+            <LogOut size={20} />
+          </button>
+        )}
       </header>
       {updateReady && busyWithInvoice && (
         <p className="mb-3 rounded-full border border-sky-400/40 bg-sky-400/10 px-3 py-1.5 text-center text-[13px] font-bold text-sky-300">
