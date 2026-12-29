@@ -5,16 +5,17 @@
 // "فاتورة جديدة": customer (search, the rep's recent first, new customer), big item cards (+/− and quick quantities,
 // never above the van stock), payment (cash / credit / part), a discount when allowed, and the summary. All taps; typing
 // only in the search
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind } from "@/lib/rep-types";
-import { priceInvoice } from "@/lib/price-book";
+import { priceInvoice, priceRetailCart } from "@/lib/price-book";
 import { sackColor, sackTotals } from "@/lib/sack-text";
 import { bagKey, isBagKey, NO_PRICE, NO_STOCK, plainKey, RETAIL, stockText, wholeBags, type SaleSource } from "@/lib/retail";
 import FactoryShare from "./FactoryShare";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
+import SackArt from "../prices/SackArt";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 import PrinterBar from "./PrinterBar";
@@ -64,7 +65,7 @@ export const typedRate = (d: Draft, code: string): number | null => {
   return v > 0 ? Math.round(v * 100) / 100 : null;
 };
 export function formOptions(options: RepOptions, d: Draft): RepOptions {
-  // 🏪 القطاعي: أصنافه ورصيده وأسعاره هو (من غير شرايح ولا سعر مكتوب) - retail: its own items, stock and prices (no tiers, no typed price)
+  // 🏪 القطاعي: أصنافه ورصيده هو، بنفس أسعار المصنع (من غير سعر مكتوب) - retail: its own items and stock at the factory's prices (no typed price)
   if (d.source === "retail") return { ...options, products: (d.kind === "sacks" ? options.retail?.sacks : options.retail?.products) ?? [], ...(d.kind === "sacks" ? { sections: [], sectionNotes: [] } : {}) };
   if (d.kind !== "sacks" || !options.sacks) return options;
   const wh = d.warehouse ?? options.sacks.warehouses[0]?.id;
@@ -121,13 +122,17 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
   const cart = Object.entries(draft.cart).filter(([, q]) => q > 0);
   const retail = draft.source === "retail";
   const priceOf = (key: string) => (isBagKey(key) ? byCode.get(plainKey(key))?.bag?.rate : byCode.get(key)?.rate) ?? null;
-  // الشكاير والقطاعي: كل سطر × سعره - sacks and retail: each line × its price
-  const sacks = retail ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: priceOf(code) }))) : draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: typedRate(draft, code) ?? byCode.get(code)?.rate ?? null }))) : null;
-  const priced = priceInvoice(sacks ? [] : cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
-  const lines = sacks
-    ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(plainKey(l.code))?.name ?? plainKey(l.code), ...(retail ? { unit: isBagKey(l.code) ? RETAIL.bagUom : draft.kind === "sacks" ? "شيكارة" : "باكت" } : {}), qty: l.qty, rate: l.rate, base: retail ? l.rate : byCode.get(l.code)?.rate ?? l.rate, amount: l.amount }))
-    : priced.lines.map((l): { code: string; name: string; unit?: string; qty: number; rate: number; base: number; amount: number } => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
-  const subtotal = sacks ? sacks.total : priced.total;
+  // 🏪 القطاعي: الباكت بشرايحه، والكيس والشيكارة بسعرهم - retail: packets at their tiers, bags and sacks at their price
+  const shop = retail ? priceRetailCart(cart.map(([key, qty]) => ({ key, name: byCode.get(plainKey(key))?.name ?? plainKey(key), qty, rate: priceOf(key) })), draft.kind === "sacks", priceDate) : null;
+  // الشكاير: كل سطر × سعره - sacks: each line × its price
+  const sacks = !retail && draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: typedRate(draft, code) ?? byCode.get(code)?.rate ?? null }))) : null;
+  const priced = priceInvoice(sacks || shop ? [] : cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
+  const lines: { code: string; name: string; unit?: string; qty: number; rate: number; base: number; amount: number }[] = shop
+    ? shop.lines.map((l) => ({ ...l, unit: isBagKey(l.code) ? RETAIL.bagUom : draft.kind === "sacks" ? "شيكارة" : "باكت" }))
+    : sacks
+      ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(l.code)?.name ?? l.code, qty: l.qty, rate: l.rate, base: byCode.get(l.code)?.rate ?? l.rate, amount: l.amount }))
+      : priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
+  const subtotal = shop?.total ?? sacks?.total ?? priced.total;
   // النسبة بتتحسب من الإجمالي قبل الخصم - a percent is taken from the total before the discount
   const value = Math.max(0, Number(draft.discount) || 0);
   const discount = Math.min(subtotal, Math.round((draft.discountMode === "percent" ? (subtotal * value) / 100 : value) * 100) / 100);
@@ -154,7 +159,7 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
   const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
   const remaining = r2(total - paid);
   // credit = الآجل العادي (من غير التحويل) - plain credit (without the transfer)
-  return { lines, states: priced.states, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining, transfer, credit: r2(remaining - transfer) };
+  return { lines, states: shop?.states ?? priced.states, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining, transfer, credit: r2(remaining - transfer) };
 }
 
 function CustomerPicker({
@@ -355,26 +360,28 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
 
 const SoldOut = () => <span data-sold-out className="ms-2 inline-block rounded-full bg-statusRed px-2 text-[13px] font-extrabold leading-[1.7] text-white">{NO_STOCK}</span>;
 
-// 🏪 صنف القطاعي: سطر للباكت وسطر للكيس (كل واحد بسعره)، والاتنين من نفس الرصيد - a retail item: a packet row and a bag row (each at its own price), both
-// drawing on the same stock
-function RetailCard({ p, cart, onQty, sacks }: { p: RepProduct; cart: Cart; onQty: (key: string, q: number) => void; sacks: boolean }) {
+// 🏪 صنف القطاعي: سطر للباكت (بشريحته) وسطر للكيس لو ليه سعر، والاتنين من نفس الرصيد - a retail item: a packet row (at its tier) and a bag row when it has a
+// price, both drawing on the same stock
+function RetailCard({ p, price, base, cart, onQty, sacks }: { p: RepProduct; price: number | null; base: number | null; cart: Cart; onQty: (key: string, q: number) => void; sacks: boolean }) {
   const per = p.bag?.per ?? 1;
   const total = wholeBags(p.stock, per);
   const packs = cart[p.code] ?? 0;
   const bags = cart[bagKey(p.code)] ?? 0;
   const left = Math.max(0, total - packs * per - bags);
   const empty = total <= 0;
+  const art = useId().replace(/:/g, "");
   const [broken, setBroken] = useState(false);
   const rows = [
-    { key: p.code, label: sacks ? "شيكارة" : "باكت", rate: p.rate, qty: packs, max: packs + Math.floor(left / per), problem: p.registered === false ? "مش متسجل في السيستم" : p.rate ? null : NO_PRICE, quick: RETAIL.quickPackets },
-    ...(p.bag ? [{ key: bagKey(p.code), label: "كيس", rate: p.bag.rate, qty: bags, max: bags + left, problem: p.bag.problem, quick: RETAIL.quickBags }] : []),
+    { key: p.code, label: sacks ? "شيكارة" : "باكت", rate: price, base, qty: packs, max: packs + Math.floor(left / per), problem: p.registered === false ? "مش متسجل في السيستم" : price ? null : NO_PRICE, quick: RETAIL.quickPackets },
+    ...(p.bag && (!p.bag.problem || bags > 0) ? [{ key: bagKey(p.code), label: "كيس", rate: p.bag.rate, base: p.bag.rate, qty: bags, max: bags + left, problem: p.bag.problem, quick: RETAIL.quickBags }] : []),
   ];
   return (
     <div data-retail-item={plainKey(p.code)} className={`flex flex-col gap-2 rounded-2xl border p-3 ${packs + bags > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${empty ? "opacity-50" : ""}`}>
       <div className="flex items-center gap-3">
-        <div className="flex h-[64px] w-[64px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1" style={sacks ? { background: `${sackColor(p.name)}33`, boxShadow: `inset 0 -5px 0 ${sackColor(p.name)}` } : undefined}>
+        <div className="flex h-[64px] w-[64px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1" style={sacks ? { background: `${sackColor(p.name)}22` } : undefined}>
+          {/* نفس صور صفحة الأسعار - the same pictures as the prices page */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {p.image && !broken ? <img src={p.image} alt="" className="h-full w-full object-contain" onError={() => setBroken(true)} /> : <span className="text-[32px]">{p.icon ?? (sacks ? "🛍️" : "📦")}</span>}
+          {sacks ? <SackArt accent={sackColor(p.name)} id={art} /> : p.image && !broken ? <img src={p.image} alt="" className="h-full w-full object-contain" onError={() => setBroken(true)} /> : <span className="text-[32px]">{p.icon ?? "📦"}</span>}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold leading-tight text-white">{p.name}{empty && <SoldOut />}</p>
@@ -391,7 +398,7 @@ function RetailCard({ p, cart, onQty, sacks }: { p: RepProduct; cart: Cart; onQt
           <div key={r.key} data-unit={r.label} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-background/40 px-2 py-1.5">
             <span className="min-w-[88px] flex-1">
               <b className="block text-[16px] leading-tight text-white">{r.label}</b>
-              {r.problem ? <span className="text-[13px] font-bold text-statusAmber">{r.problem}</span> : <span className="text-[14px] text-gray-300"><b className="font-numbers text-brandOrange">{money(r.rate!)}</b> ج.م</span>}
+              {r.problem ? <span className="text-[13px] font-bold text-statusAmber">{r.problem}</span> : <span className="text-[14px] text-gray-300"><b className="font-numbers text-brandOrange">{money(r.rate!)}</b> ج.م{r.base && r.base > r.rate! ? <> <s className="font-numbers text-[13px] text-gray-500">{money(r.base)}</s></> : null}</span>}
             </span>
             <button type="button" disabled={off || r.qty <= 0} onClick={() => set(r.qty - 1)} aria-label={`ناقص ${r.label}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-background/60 text-white disabled:opacity-40"><Minus size={20} /></button>
             <span data-qty className="w-10 text-center font-numbers text-[22px] font-extrabold text-white">{r.qty}</span>
@@ -462,7 +469,7 @@ export default function InvoiceForm({
   const t = totalsOf(draft, options.products, options, priceDate);
   // سعر كل كارت دلوقتي: شريحة مجموعته من اللي في الفاتورة (قبل يوم السريان = سعر ERPNext) - every card's price now: its group's
   // tier from what's in the invoice (before the effective date = the ERPNext price)
-  const shelf = priceInvoice((sacks || retail ? [] : options.products).map((p) => ({ key: p.code, name: p.name, qty: draft.cart[p.code] ?? 0, rate: p.rate })), priceDate);
+  const shelf = priceInvoice((draft.kind === "sacks" ? [] : options.products).map((p) => ({ key: p.code, name: p.name, qty: draft.cart[p.code] ?? 0, rate: p.rate })), priceDate);
   const cards = new Map(shelf.lines.map((l) => [l.id, l]));
   // الأصناف في أقسام بعناوين (نفس /prices): صغير · وسط · كبير · جامبو، وبعدين ربع · نص · كيلو · 2 كيلو · 3 كيلو
   // The items in titled sections (same as /prices)
@@ -601,7 +608,7 @@ export default function InvoiceForm({
                 </div>
               ))}
             {sec.items.map((p) => retail ? (
-              <RetailCard key={p.code} p={p} cart={draft.cart} sacks={draft.kind === "sacks"} onQty={(k, q) => setDraft({ ...draft, cart: { ...draft.cart, [k]: q } })} />
+              <RetailCard key={p.code} p={p} price={cards.get(p.code)?.price || (cards.has(p.code) ? null : p.rate)} base={cards.get(p.code)?.base ?? null} cart={draft.cart} sacks={draft.kind === "sacks"} onQty={(k, q) => setDraft({ ...draft, cart: { ...draft.cart, [k]: q } })} />
             ) : (
               <ProductCard soldOut={factory} key={p.code} p={p} price={sacks ? typedRate(draft, p.code) ?? p.rate : cards.get(p.code)?.price || null} base={sacks ? p.rate : cards.get(p.code)?.base || null} rate={sacks ? { value: draft.rates?.[p.code] ?? "", onChange: (v) => setDraft({ ...draft, rates: { ...draft.rates, [p.code]: v } }) } : undefined} qty={draft.cart[p.code] ?? 0} quick={options.quickQty} where={options.rep.factory ? "في المصنع" : "في العربية"} onQty={(q) => setDraft({ ...draft, cart: { ...draft.cart, [p.code]: q } })} />
             ))}

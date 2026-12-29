@@ -1,9 +1,8 @@
-// 🏪 تجهيز «قطاعي» في ERPNext مرة واحدة: المخزن + قايمة الأسعار + سطر «كيس» على الأصناف الناقصة. واحد واحد وبينهم وقفة، واللي موجود بيتساب
-// من غير --apply: قايمة بس من غير أي كتابة. محتاج أدوار Item Manager (المخزن والأصناف) و Sales Master Manager (قايمة الأسعار)
-// The one-time retail setup: the warehouse + the price list + the missing bag rows, one by one with a pause; existing ones are left alone.
-// Without --apply it only lists. Needs the Item Manager and Sales Master Manager roles
-// --no-bags = المخزن وقايمة الأسعار بس - the warehouse and the price list only
-// node --env-file=.env.local scripts/run-ts.cjs scripts/setup-retail.ts [--apply] [--no-bags]
+// 🏪 تجهيز «قطاعي» في ERPNext مرة واحدة: المخزن + سطر «كيس» على الأصناف الناقصة (من غيره ERPNext بيرفض سعر الكيس). واحد واحد وبينهم وقفة،
+// واللي موجود بيتساب. من غير --apply: قايمة بس من غير أي كتابة. محتاج تعديل (Write) على Item
+// The one-time retail setup: the warehouse + the missing «كيس» rows (ERPNext refuses a bag price without one), one by one with a pause; existing
+// ones are left alone. Without --apply it only lists. Needs Write on Item
+// node --env-file=.env.local scripts/run-ts.cjs scripts/setup-retail.ts [--apply]
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpGetRaw, erpPost, erpRetailSetup } from "@/lib/erp";
 
@@ -17,11 +16,10 @@ export async function main() {
   const has = async (doctype: string, name: string) => (await list({ doctype, fields: ["name"], filters: [["name", "=", name]] })).length > 0;
   const steps: { label: string; done: boolean; run: () => Promise<string>; ok: () => Promise<boolean> }[] = [
     { label: `مخزن «${cfg.warehouse}» تحت «${cfg.parent}»`, done: await has("Warehouse", cfg.warehouse), run: () => erpRetailSetup({ kind: "warehouse" }), ok: () => has("Warehouse", cfg.warehouse) },
-    { label: `قايمة أسعار «${cfg.priceList}»`, done: await has("Price List", cfg.priceList), run: () => erpRetailSetup({ kind: "priceList" }), ok: () => has("Price List", cfg.priceList) },
   ];
   // الاسم في العمود اسم مستعار عشان ييجي زي ما ERPNext كاتبه - aliased, so it comes exactly as ERPNext stores it
   const items = await list<{ code: string; title: string }>({ doctype: "Item", fields: ["name as code", "item_name as title"] });
-  for (const [code, per] of process.argv.includes("--no-bags") ? [] : Object.entries(cfg.bags)) {
+  for (const [code, per] of Object.entries(cfg.bags)) {
     const item = items.find((i) => i.code === code || i.title === code);
     if (!item) {
       console.log(`⛔ ${code}: مش موجود في ERPNext`);

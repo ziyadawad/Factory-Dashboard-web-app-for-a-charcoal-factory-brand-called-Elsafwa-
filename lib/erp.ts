@@ -240,7 +240,7 @@ function guardWrite(path: string, init: RequestInit) {
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
   // 🌲 تصحيح «جازوارينا» في كود صنف: من erpRenameCasuarinaItem بس - the «جازوارينا» fix of an item code: through erpRenameCasuarinaItem only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Item" && !body.merge && itemRenameChecked.has(`${body.old_name}→${body.new_name}`)) return;
-  // 🏪 تجهيز القطاعي (مخزن، قايمة أسعار، سطر «كيس»): المستند بالظبط من erpRetailSetup بس - the retail setup: that exact document, through erpRetailSetup only
+  // 🏪 تجهيز القطاعي (مخزن، سطر «كيس»): المستند بالظبط من erpRetailSetup بس - the retail setup: that exact document, through erpRetailSetup only
   if (plain === "/api/method/frappe.client.insert" && retailSetupChecked.has(JSON.stringify(body.doc))) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
@@ -262,13 +262,12 @@ const itemRenameChecked = new Set<string>();
 // 🏪 تجهيز مخزن القطاعي مرة واحدة (scripts/setup-retail.ts): إضافة بس، بالأسماء والتحويلات اللي في الكونفج، ومفيش تعديل ولا مسح
 // The one-time retail setup: additions only, with the config's own names and conversions; never an edit or a delete
 const retailSetupChecked = new Set<string>();
-export async function erpRetailSetup(step: { kind: "warehouse" } | { kind: "priceList" } | { kind: "bag"; code: string; item: string }): Promise<string> {
+export async function erpRetailSetup(step: { kind: "warehouse" } | { kind: "bag"; code: string; item: string }): Promise<string> {
   const r = dashboardConfig.sales.factory.retail;
   const per = step.kind === "bag" ? (r.bags as Record<string, number>)[step.code] : 1;
   if (!per) throw new ErpWriteBlocked("🔒 الصنف ده مش بيتباع بالكيس");
   const doc =
     step.kind === "warehouse" ? { doctype: "Warehouse", warehouse_name: r.warehouse.replace(/ - AC$/, ""), parent_warehouse: r.parent, company: dashboardConfig.sales.repApp.company, warehouse_type: "Finished Product", is_group: 0 }
-    : step.kind === "priceList" ? { doctype: "Price List", price_list_name: r.priceList, currency: "EGP", selling: 1, buying: 0, enabled: 1 }
     : { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: r.bagUom, conversion_factor: 1 / per };
   const key = JSON.stringify(doc);
   retailSetupChecked.add(key);
@@ -286,14 +285,13 @@ const priceChecked = new Set<string>();
 const priceKeyOf = (b: Record<string, unknown>) => `${b.price_list}|${b.uom}|${b.item_code}|${b.valid_from}|${b.price_list_rate}`;
 function sellingPriceProblem(b: Record<string, unknown>): string | null {
   if (b.name || b.docstatus || b.customer || b.supplier) return "صف جديد عام بس";
-  // قايمتين بس: البيع و«قطاعي» - two lists only: the selling one and the retail one
-  if (![dashboardConfig.sales.priceList, dashboardConfig.sales.factory.retail.priceList].includes(String(b.price_list)) || Number(b.selling) !== 1 || b.buying) return "قايمة البيع بس";
+  if (b.price_list !== dashboardConfig.sales.priceList || Number(b.selling) !== 1 || b.buying) return "قايمة البيع بس";
   const rate = Number(b.price_list_rate);
   if (!(rate > 0) || rate > 100_000) return "السعر غلط";
   return b.item_code && b.uom && /^\d{4}-\d{2}-\d{2}$/.test(String(b.valid_from ?? "")) ? null : "بيانات ناقصة";
 }
-export async function erpAddSellingPrice(p: { itemCode: string; uom: string; rate: number; from: string; list?: string }): Promise<{ name: string }> {
-  const doc = { item_code: p.itemCode, uom: p.uom, price_list: p.list ?? dashboardConfig.sales.priceList, selling: 1, price_list_rate: p.rate, valid_from: p.from };
+export async function erpAddSellingPrice(p: { itemCode: string; uom: string; rate: number; from: string }): Promise<{ name: string }> {
+  const doc = { item_code: p.itemCode, uom: p.uom, price_list: dashboardConfig.sales.priceList, selling: 1, price_list_rate: p.rate, valid_from: p.from };
   const problem = sellingPriceProblem(doc);
   if (problem) throw new ErpWriteBlocked(`🔒 السعر ده مش مسموح: ${problem}`);
   priceChecked.add(priceKeyOf(doc));

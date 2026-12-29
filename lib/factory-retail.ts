@@ -1,6 +1,9 @@
-// 🏪 مخزن القطاعي (سيرفر): جاهز ولا لأ، أسعاره من قايمة «قطاعي»، ومعامل الكيس على كل صنف. قراية بس
-// The retail warehouse (server): whether it is ready, its prices from the «قطاعي» list and each item's bag factor. Read only
-import { catalog, erpItemUnits, retailPriceRows, vanStock } from "./rep-sales";
+// 🏪 مخزن القطاعي (سيرفر): موجود ولا لأ، أصنافه بأسعار المصنع العادية، وسعر ومعامل الكيس على كل صنف. قراية بس
+// The retail warehouse (server): whether it exists, its items at the factory's normal prices, and each item's bag price and factor. Read only
+import { loadPriceVersions } from "./control-store";
+import { bagPriceRows, catalog, erpItemUnits, prices, vanStock } from "./rep-sales";
+import { priceVersionOn, versionPrice } from "./price-book";
+import { FACTORY } from "./rep-auth";
 import { sackItems } from "./factory-sacks";
 import { erpPost } from "./erp";
 import { noCache } from "./no-cache";
@@ -20,37 +23,29 @@ async function exists(doctype: string, filters: unknown[]): Promise<boolean> {
 let readyAt = 0;
 export async function retailProblem(): Promise<string | null> {
   if (Date.now() - readyAt < 10 * 60_000 && !noCache()) return null;
-  const [warehouse, list] = await Promise.all([
-    exists("Warehouse", [["name", "=", RETAIL.warehouse], ["disabled", "=", 0], ["is_group", "=", 0]]),
-    exists("Price List", [["name", "=", RETAIL.priceList], ["enabled", "=", 1], ["selling", "=", 1]]),
-  ]);
-  if (!warehouse) return `مخزن «${RETAIL.warehouse}» لسه متعملش في ERPNext`;
-  if (!list) return `قايمة أسعار «${RETAIL.priceList}» لسه متعملتش في ERPNext`;
+  if (!(await exists("Warehouse", [["name", "=", RETAIL.warehouse], ["disabled", "=", 0], ["is_group", "=", 0]]))) return `مخزن «${RETAIL.warehouse}» لسه متعملش في ERPNext`;
   readyAt = Date.now();
   return null;
 }
 
-// سعر الوحدة (باكت / شيكارة) وسعر الكيس لكل صنف - each item's unit price (packet / sack) and its bag price
-export type RetailPrice = { unit: number | null; bag: number | null };
-export async function retailPrices(codes: string[], date: string): Promise<Map<string, RetailPrice>> {
-  const [rows, units] = await Promise.all([retailPriceRows(codes), erpItemUnits(codes)]);
-  const out = new Map<string, RetailPrice>(codes.map((c) => [c, { unit: null, bag: null }]));
-  for (const r of rows) {
-    const p = out.get(r.item_code);
-    if (!p || (r.valid_from && r.valid_from > date) || (r.valid_upto && r.valid_upto < date)) continue;
-    const uom = r.uom || units.get(r.item_code)?.stock;
-    if (uom === units.get(r.item_code)?.stock) p.unit = Number(r.price_list_rate) || null;
-    else if (uom === RETAIL.bagUom && bagsPer(r.item_code)) p.bag = Number(r.price_list_rate) || null;
+// سعر الكيس من قايمة البيع العادية (الأحدث اللي بدأ) - the bag's price from the normal selling list (the latest already started)
+export async function bagPrices(codes: string[], date: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const r of await bagPriceRows(codes)) {
+    if ((r.valid_from && r.valid_from > date) || (r.valid_upto && r.valid_upto < date)) continue;
+    if (Number(r.price_list_rate) > 0) out.set(r.item_code, Number(r.price_list_rate));
   }
   return out;
 }
+// الشيكارة بسعر القايمة، إلا اللي سعر قايمته مش سعر الشيكارة (askPrice) - a sack at the list price, except those whose list price isn't per sack (askPrice)
+export const sackRate = (code: string, list: number | null): number | null => (FACTORY.sacks.askPrice.includes(code) ? null : list || null);
 
 // 🛡️ الكيس في ERPNext لازم يبقى 1 ÷ عدد الأكياس بالظبط، غير كده الرصيد هيغلط - the bag's ERPNext factor must be exactly 1 ÷ bags, or the stock would drift
 export function bagProblem(code: string, units: Map<string, { stock: string; factors: Record<string, number> }>): string | null {
   const per = bagsPer(code);
   if (!per) return "الصنف ده بيتباع بالباكت بس";
   const factor = units.get(code)?.factors[RETAIL.bagUom];
-  if (!factor) return "وحدة «كيس» لسه متضافتش للصنف في ERPNext";
+  if (!factor) return `وحدة «كيس» لسه متضافتش للصنف في ERPNext (كيس = ${1 / per})`;
   return Math.abs(factor * per - 1) > 1e-6 ? "معامل «كيس» في ERPNext غلط" : null;
 }
 
@@ -60,22 +55,23 @@ export async function retailOptions(date: string): Promise<NonNullable<RepOption
   const items = catalog();
   const sackList = await sackItems();
   const codes = [...items.map((i) => i.code), ...sackList.map((i) => i.code)];
-  const [prices, stock, units] = await Promise.all([retailPrices(codes, date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes)]);
+  const [list, bags, stock, units] = await Promise.all([prices(codes, true, date), bagPrices(Object.keys(RETAIL.bags), date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes), loadPriceVersions()]);
+  const version = priceVersionOn(date);
   const packets = productOfItem();
   const stockOf = (code: string) => Math.max(0, stock.get(code) ?? 0);
   return {
     problem: null,
     products: items.map((i): RepProduct => {
-      const price = prices.get(i.code)!;
+      const bag = bags.get(i.code) ?? null;
       const per = bagsPer(i.code);
       return {
-        ...i, code: itemKey(i.code), rate: price.unit, uom: units.get(i.code)?.stock ?? "", stock: stockOf(i.code), registered: units.has(i.code),
+        ...i, code: itemKey(i.code), rate: (version && versionPrice(version, i.code)) ?? list.get(i.code)?.rate ?? null, uom: units.get(i.code)?.stock ?? "", stock: stockOf(i.code), registered: units.has(i.code),
         packets: packets.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
-        ...(per ? { bag: { per, rate: price.bag, problem: bagProblem(i.code, units) ?? (price.bag ? null : NO_PRICE) } } : {}),
+        ...(per ? { bag: { per, rate: bag, problem: bagProblem(i.code, units) ?? (bag ? null : NO_PRICE) } } : {}),
       };
     }),
     sacks: sackList
-      .map((i): RepProduct => ({ code: itemKey(i.code), name: i.name, group: "sacks", image: null, rate: prices.get(i.code)?.unit ?? null, uom: i.uom, stock: stockOf(i.code), packets: 0 }))
+      .map((i): RepProduct => ({ code: itemKey(i.code), name: i.name, group: "sacks", image: null, rate: sackRate(i.code, list.get(i.code)?.rate ?? null), uom: i.uom, stock: stockOf(i.code), packets: 0 }))
       .sort((a, b) => b.stock - a.stock || a.name.localeCompare(b.name, "ar")),
   };
 }

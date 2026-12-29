@@ -56,6 +56,7 @@ export interface ActionDef {
   body?: string[];
   notBody?: string[];
   money: boolean;
+  adminOnly?: true; // الأدمن بس، من غير زرار في صلاحيات المستخدمين - the admins only, with no toggle in the users' permissions
 }
 export const ACTIONS: ActionDef[] = [
   { id: "date_move", title: "📅 تغيير تاريخ عملية", apis: ["/api/audit/move"], money: true },
@@ -70,8 +71,8 @@ export const ACTIONS: ActionDef[] = [
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   // 👑 الافتراضي للأدمن الأساسي بس، وهو بس اللي بيديها (حتى الأدمن التاني) - the primary admin only by default, and only that admin grants it (to second admins too)
-  // 🏪 تعبئة مخزن القطاعي (تحويل من الرئيسي + رصيد افتتاحي): الأدمن، واللي الأدمن يديهاله - filling the retail warehouse: the admins, and whoever an admin grants it to
-  { id: "retail_fill", title: "🔁 تعبئة القطاعي (من إدارة المصنع → المخزن والإنتاج)", apis: ["/api/control/retail", "/api/control/retail/preview"], money: false },
+  // 🏪 تعبئة مخزن القطاعي (تحويل من الرئيسي + رصيد افتتاحي): الأدمن بس، ومبتتدّيش لحد - filling the retail warehouse: the admins only, never granted
+  { id: "retail_fill", title: "🔁 تعبئة القطاعي (من إدارة المصنع → المخزن والإنتاج)", apis: ["/api/control/retail", "/api/control/retail/preview"], money: false, adminOnly: true },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
   // صلاحية لكل قسم، وجوه إدارة المصنع بس (canReadyDept) - one per department, inside the control page only (canReadyDept)
   ...READY_DEPTS.map((d): ActionDef => ({ id: d.action, title: `📑 التقارير الجاهزة: ${d.icon} ${d.title}`, apis: ["/api/ready-reports"], read: true, money: false })),
@@ -85,6 +86,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "hr_employees", title: "👤 الموظفين (إضافة / تعديل / نقل لقسم / إيقاف)", apis: ["/api/employees", "/api/employees/photo"], money: false },
 ];
 export const ACTION_IDS = ACTIONS.map((a) => a.id);
+export const ADMIN_ONLY = new Set<ActionId>(ACTIONS.filter((a) => a.adminOnly).map((a) => a.id));
 
 // اللي متخزن لكل مستخدم: الفرق بس - what is stored per user: the difference only
 export interface UserControl {

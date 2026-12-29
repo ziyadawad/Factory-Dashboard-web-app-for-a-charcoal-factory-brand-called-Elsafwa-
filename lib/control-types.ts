@@ -59,14 +59,15 @@ export interface PriceTarget {
   since: string | null; // يبدأ من - effective from
   next: { from: string; tiers: { from: number; price: number }[] }[]; // اللي جاي - upcoming
   history: { from: string; prices: string; source: string }[];
+  blocked?: string | null; // ليه مينفعش يتحطله سعر دلوقتي - why a price can't be set now
 }
 export interface PricesPayload {
   today: string;
   tomorrow: string;
   list: string; // اسم قايمة ERPNext - the ERPNext list's name
   targets: PriceTarget[];
-  retail: PriceTarget[]; // 🏪 قايمة «قطاعي» (السعر 0 = لسه متحطش) - the retail list (a 0 price = not set yet)
-  retailNote: string | null; // ليه مفيش أسعار قطاعي - why there are no retail prices
+  retail: PriceTarget[]; // 🏪 أسعار الكيس، وشكاير المصنع (السعر 0 = لسه متحطش) - the bag prices and the factory's sacks (a 0 price = not set yet)
+  retailNote: string | null; // أسعار الكيس والشكاير متقرتش - the bag and sack prices couldn't be read
 }
 export interface PricePreview {
   title: string;

@@ -260,7 +260,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
               <h3 className="text-[17px] font-extrabold text-white">🔐 العمليات</h3>
               <p className="text-[14px] text-gray-400">العملية بتشتغل جوه الصفحة بتاعتها: لازم الصفحة كمان تبقى ظاهرة.</p>
               <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-                {ACTIONS.filter((a) => !isReadyAction(a.id)).map(actionToggle)}
+                {ACTIONS.filter((a) => !isReadyAction(a.id) && !a.adminOnly).map(actionToggle)}
               </div>
             </div>
               </>

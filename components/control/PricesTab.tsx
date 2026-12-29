@@ -13,10 +13,11 @@ import { btnGreen, btnMain, btnPlain, card, errorText, field, getJson, Modal, po
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const GROUPS: { title: string; hint: string; is: (t: PriceTarget) => boolean }[] = [
-  { title: "🏪 قطاعي", hint: "أبلكيشن المصنع من مخزن القطاعي: سعر الباكت وسعر الكيس. اللي من غير سعر مش بيتباع", is: (t) => t.id.startsWith("retail:") },
+  { title: "🏪 سعر الكيس (قطاعي)", hint: "البيع بالكيس من مخزن القطاعي في أبلكيشن المصنع. اللي من غير سعر بيتباع بالباكت بس، والباكت بنفس شرايح الكمية تحت", is: (t) => t.id.startsWith("retail:bag:") },
+  { title: "🛍️ شكاير المصنع", hint: "أبلكيشن المصنع (القطاعي والرئيسي)، من قايمة ERPNext", is: (t) => t.id.startsWith("retail:unit:") },
   { title: "🎯 شرايح الكمية", hint: "المناديب والمصنع وصفحة الأسعار: السعر حسب عدد الباكتات", is: (t) => t.id.startsWith("group:") },
   { title: "🏷️ أسعار ثابتة", hint: "سعر واحد لأي كمية", is: (t) => t.id.startsWith("item:") },
-  { title: "🧺 الشكاير", hint: "صفحة الأسعار للعملاء", is: (t) => t.id.startsWith("sack:") },
+  { title: "🧺 الشكاير على صفحة العملاء", hint: "اللي بيظهر في صفحة الأسعار بس، ومش بيغيّر أبلكيشن المصنع", is: (t) => t.id.startsWith("sack:") },
   { title: "📦 باقي أصناف قايمة ERPNext", hint: "مش بتتباع من تطبيق المناديب", is: (t) => t.id.startsWith("erp:") },
 ];
 
@@ -34,7 +35,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-72`} />
-        <p className="min-w-0 flex-1 text-[14px] text-gray-400">المناديب والمخزن الرئيسي على قايمة {data.list}، والقطاعي على قايمة «قطاعي». أسعار الجملة = شرايح الكمية تحت.</p>
+        <p className="min-w-0 flex-1 text-[14px] text-gray-400">كل الأسعار على قايمة واحدة: {data.list} (المناديب والمخزن الرئيسي والقطاعي). أسعار الجملة = شرايح الكمية تحت.</p>
       </div>
       {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
       {GROUPS.map((g) => {
@@ -67,8 +68,9 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
                       <p key={n.from} className="font-bold text-sky-300">⏳ من {dayText(n.from)}: {n.tiers.map((x) => fmt(x.price)).join(" / ")}</p>
                     ))}
                   </div>
+                  {t.blocked && <p className="text-[14px] font-bold text-statusAmber">⏳ {t.blocked}</p>}
                   <div className="mt-auto flex gap-2">
-                    {admin && <button type="button" onClick={() => setEdit(t)} className={`${btnPlain} flex-1`}>✏️ غيّر السعر</button>}
+                    {admin && !t.blocked && <button type="button" onClick={() => setEdit(t)} className={`${btnPlain} flex-1`}>✏️ غيّر السعر</button>}
                     <button type="button" onClick={() => setHistory(t)} className={`${btnPlain} flex-1`}>📜 التاريخ</button>
                   </div>
                 </article>
@@ -99,7 +101,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
 
 function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: PricesPayload; onClose: () => void; onSaved: () => void }) {
   const [prices, setPrices] = useState(() => t.tiers.map((x) => (x.price > 0 ? String(x.price) : "")));
-  // 🏪 القطاعي على أبلكيشن المصنع بس: بيبدأ النهارده - retail is the factory app only: it starts today
+  // 🏪 الكيس والشكاير على أبلكيشن المصنع بس: بيبدأ النهارده - bags and sacks are the factory app only: they start today
   const [from, setFrom] = useState(t.id.startsWith("retail:") ? data.today : data.tomorrow);
   const [preview, setPreview] = useState<PricePreview | null>(null);
   const [busy, setBusy] = useState(false);

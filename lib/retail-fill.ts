@@ -12,7 +12,8 @@ import { StockError, stockPayload } from "./stock-admin";
 import type { StockInput, StockPayload } from "./stock-admin-types";
 import { vanMoves } from "./van-moves";
 
-export const MAIN_WAREHOUSES = [FACTORY.warehouse, ...SACK_WAREHOUSES];
+// الباكتات من مخزن التعبئة، والشكاير من مخزن الإنتاج (الأول في الكونفج) - packets from the packing store, sacks from the production store (the first in config)
+export const MAIN_WAREHOUSES = [FACTORY.warehouse, SACK_WAREHOUSES[0]];
 export interface RetailPayload {
   problem: string | null; // لسه متعملش في ERPNext - not created in ERPNext yet
   warehouse: string;
@@ -23,13 +24,12 @@ const sellable = async () => new Set([...catalog().map((i) => i.code), ...(await
 
 export async function retailPayload(): Promise<RetailPayload> {
   const base = { warehouse: RETAIL.warehouse, main: MAIN_WAREHOUSES };
-  // المخزن بس كفاية للتعبئة (قايمة الأسعار للبيع) - filling needs the warehouse only (the price list is for selling)
   const [problem, all, codes] = await Promise.all([retailProblem(), stockPayload(), sellable()]);
   const order = [RETAIL.warehouse, ...MAIN_WAREHOUSES];
   const warehouses = all.warehouses.filter((w) => order.includes(w.name)).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   const exists = warehouses.some((w) => w.name === RETAIL.warehouse);
   return {
-    ...base, problem: exists && problem?.includes(RETAIL.warehouse) ? null : problem,
+    ...base, problem,
     data: exists ? { ...all, warehouses, items: all.items.filter((i) => codes.has(i.code)), bins: all.bins.filter((b) => order.includes(b.warehouse) && codes.has(b.code)) } : null,
   };
 }

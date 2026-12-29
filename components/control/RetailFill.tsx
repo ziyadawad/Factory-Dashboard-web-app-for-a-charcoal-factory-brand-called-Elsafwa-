@@ -1,7 +1,7 @@
 "use client";
 
-// 🏪 مخزن القطاعي (مصدر البيع التاني في أبلكيشن المصنع): الرصيد + «🔁 تعبئة القطاعي» و«رصيد افتتاحي» لصاحب الصلاحية بس + السجل
-// The retail warehouse (the factory app's second source): its stock + filling and the opening balance (permission holders only) + the history
+// 🏪 مخزن القطاعي (مصدر البيع التاني في أبلكيشن المصنع): الرصيد + «🔁 تعبئة القطاعي» و«رصيد افتتاحي» للأدمن بس + السجل
+// The retail warehouse (the factory app's second source): its stock + filling and the opening balance (admins only) + the history
 import { useState } from "react";
 import { useCan } from "@/lib/share-context";
 import { bagsPer, stockText } from "@/lib/retail";
@@ -24,7 +24,7 @@ export default function RetailFill({ active = true, shortcut = false }: { active
   const title = "🏪 مخزن القطاعي";
   const fixed: FixedStock | null =
     !data || !stock || (open !== "fill" && open !== "opening") ? null
-    : open === "fill" ? { title: "🔁 تعبئة القطاعي", path: API, from: data.main, to: data.warehouse, reasons: ["تعبئة القطاعي", "طلب المحل"] }
+    : open === "fill" ? { title: "🔁 تعبئة القطاعي", path: API, from: data.main, to: data.warehouse, kinds: ["📦 باكتات", "🛍️ شكاير"], reasons: ["تعبئة القطاعي", "طلب المحل"] }
     : { title: "📋 رصيد افتتاحي للقطاعي", path: API, from: [data.warehouse], reasons: ["رصيد افتتاحي"], note: "لأول مرة بس: بيسجل اللي موجود فعلا في القطاعي من غير ما يخصم من المخزن الرئيسي. أي تعبئة بعد كده من «🔁 تعبئة القطاعي»" };
   return (
     <section data-retail-fill className={`${card} flex flex-col gap-2 ${shortcut ? "self-start p-4" : "p-3"}`}>

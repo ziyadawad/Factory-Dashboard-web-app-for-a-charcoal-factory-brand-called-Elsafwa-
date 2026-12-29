@@ -6,7 +6,7 @@
 // username + expiry + an HMAC (SESSION_SECRET) over the password too, so changing a password logs that user out
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
-import { ACTIONS, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
+import { ACTIONS, ADMIN_ONLY, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
 import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
 import { currentName } from "./user-names";
 
@@ -180,7 +180,7 @@ const treasurers = () => ((dashboardConfig.users as { treasurers?: string[] }).t
 export function actionDefault(viewer: Viewer, id: ActionId): boolean {
   const has = (s: ScreenId) => viewer.screens.includes(s);
   if (viewer.admin) return true;
-  if (id === "retail_fill") return false; // الأدمن بس، إلا لو اتدّت لحد - the admins only, unless granted
+  if (ADMIN_ONLY.has(id)) return false;
   switch (id) {
     case "date_move":
       return !viewer.legacy && (viewer.all || has("sales"));
@@ -234,7 +234,7 @@ export function appOpenerOk(user: string, users: Record<string, UserControl>): b
 export const FACTORY_SELL_API = "/api/factory-sell";
 // كارت «البيع» وصفحته والدخول بضغطة من غير رقم: الأربعة بالتساوي (sellUsers في config) - the sell tile, its page and one-tap entry with no PIN: the four equally (config sellUsers)
 export const seesFactorySell = isSellUser;
-export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
+export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (!ADMIN_ONLY.has(id) && (actionChoice(viewer, id) ?? actionDefault(viewer, id)));
 
 // ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
 // Page 9: the admins (full control) + users.managers and whoever an admin opened it for (view only)
@@ -379,7 +379,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
   if (path === FACTORY_SELL_API) return seesFactorySell(viewer);
-  // 🏪 القطاعي: التعبئة لصاحب الصلاحية بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling needs the permission; the stock and history also show to the control page's viewers
+  // 🏪 القطاعي: التعبئة للأدمن بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling is for the admins only; the stock and history also show to the control page's viewers
   if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change
   if (path === "/api/employees/files") return canHrFiles(viewer);

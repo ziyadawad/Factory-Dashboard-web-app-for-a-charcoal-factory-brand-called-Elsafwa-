@@ -110,8 +110,9 @@ function Done({ result, onClose, text }: { result: StockResult; onClose: () => v
 }
 
 type Line = { code: string; qty: string; rate: string };
-// fixed = 🏪 تعبئة القطاعي: المخازن متحددة وطريق لوحده - the retail filling: set warehouses and its own path
-export type FixedStock = { title: string; path: string; from: string[]; to?: string; note?: string; reasons: string[] };
+// fixed = 🏪 تعبئة القطاعي: المخازن متحددة وطريق لوحده. kinds = زرار لكل مخزن (باكتات / شكاير) - the retail filling: set warehouses and its own
+// path. kinds = a button per warehouse (packets / sacks)
+export type FixedStock = { title: string; path: string; from: string[]; to?: string; note?: string; reasons: string[]; kinds?: string[] };
 export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; data: StockPayload; onClose: () => void; fixed?: FixedStock }) {
   const path = fixed?.path ?? "/api/control/stock";
   const key = useRef(newKey()); // نفس الشباك = نفس العملية - one dialog = one operation
@@ -210,12 +211,19 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
               </div>
             )}
             {fixed?.note && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">⚠️ {fixed.note}</p>}
+            {fixed?.kinds && (
+              <div className="grid grid-cols-2 gap-2">
+                {fixed.kinds.map((k, i) => (
+                  <button key={k} type="button" aria-pressed={warehouse === fixed.from[i]} onClick={() => warehouse !== fixed.from[i] && (setWarehouse(fixed.from[i]), setLines([]))} className={`min-h-[50px] rounded-xl border text-[17px] font-extrabold ${warehouse === fixed.from[i] ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/50 text-gray-300"}`}>{k}</button>
+                ))}
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-3">
               {fixed ? (
                 <>
                   <Label text={fixed.to ? "من المخزن الرئيسي" : "المخزن"}>
                     {/* تغيير المخزن بيفضّي الأصناف: رصيد كل مخزن غير التاني - another warehouse empties the lines: its stock differs */}
-                    <select value={warehouse} onChange={(e) => (setWarehouse(e.target.value), setLines([]))} disabled={fixed.from.length < 2} className={field}>
+                    <select value={warehouse} onChange={(e) => (setWarehouse(e.target.value), setLines([]))} disabled={fixed.from.length < 2 || !!fixed.kinds} className={field}>
                       {fixed.from.map((w) => <option key={w} value={w}>{data.warehouses.find((x) => x.name === w)?.title ?? w}</option>)}
                     </select>
                   </Label>

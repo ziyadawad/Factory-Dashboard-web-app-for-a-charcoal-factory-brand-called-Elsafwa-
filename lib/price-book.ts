@@ -7,6 +7,8 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { priceCart, type TierGroup } from "./price-tiers";
 import { codeOfKey } from "./rep-item-key";
+import { isBagKey } from "./retail";
+import { sackTotals } from "./sack-text";
 
 const { versions, queuedInvoiceHours } = dashboardConfig.prices;
 // sacks = أسعار الشكاير على /prices (اختياري: مش موجود = config) - the sacks' prices on /prices (optional: missing = config)
@@ -51,6 +53,21 @@ export function priceInvoice(items: { key: string; name: string; qty: number; ra
     }),
     v ? versionGroups(v) : []
   );
+}
+
+// 🏪 فاتورة القطاعي: الباكتات بنفس شرايح المصنع، والأكياس والشكاير كل سطر × سعره (الأكياس مش بتتعد في الشريحة). ترتيب السطور زي ما هو
+// A retail invoice: packets at the factory's own tiers; bags and sacks each line × its price (bags don't count toward a tier). Keeps the line order
+export function priceRetailCart(items: { key: string; name: string; qty: number; rate: number | null }[], sacks: boolean, date: string) {
+  const flat = (key: string) => sacks || isBagKey(key);
+  const tiered = priceInvoice(items.filter((i) => !flat(i.key)), date);
+  const plain = sackTotals(items.filter((i) => flat(i.key)).map((i) => ({ code: i.key, qty: i.qty, rate: i.rate })));
+  const lines = items.map((i) => {
+    const t = tiered.lines.find((l) => l.id === i.key && !flat(i.key));
+    if (t) return { code: i.key, name: i.name, qty: t.qty, rate: t.price, base: t.base, amount: t.total };
+    const l = plain.lines.find((x) => x.code === i.key)!;
+    return { code: i.key, name: i.name, qty: l.qty, rate: l.rate, base: l.rate, amount: l.amount };
+  });
+  return { lines, states: tiered.states, total: Math.round((tiered.total + plain.total) * 100) / 100 };
 }
 
 // يوم تسعير الفاتورة = النهارده. فاتورة اتعملت من غير نت (واتطبعت للعميل) قبل التغيير بتفضل بسعر يومها لو وصلت خلال

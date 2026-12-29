@@ -26,7 +26,7 @@ const failed = (e: unknown) => {
 };
 
 // 🏪 GET = رصيد القطاعي والرئيسي | ?moves=1&from=&to= = السجل (صاحب «تعبئة القطاعي» + اللي بيشوف إدارة المصنع)
-// The retail and main stock | the history (holders of the filling permission + the control page's viewers)
+// The retail and main stock | the history (the admins + the control page's viewers)
 export async function GET(request: NextRequest) {
   await syncWrites();
   const viewer = viewerOf(request);
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { confirm: true, input } — صاحب صلاحية «تعبئة القطاعي» بس - holders of the filling permission only
+// POST { confirm: true, input } — الأدمن بس (زياد ومعاذ) - the admins only
 export async function POST(request: NextRequest) {
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer) return json({ error: "login required" }, 401);

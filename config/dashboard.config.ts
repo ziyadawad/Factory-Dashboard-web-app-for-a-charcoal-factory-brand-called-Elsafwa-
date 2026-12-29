@@ -1593,15 +1593,15 @@ export const dashboardConfig = {
       // 🔒 أبلكيشن البيع (الكارت والصفحة) وتطبيق المصنع نفسه: دول بس، والسيرفر بيرفض أي حد تاني - the sales app (tile and page) and the
       // factory's own app: only these dashboard users; the server refuses anyone else
       sellUsers: ["ziyad", "moaaz", "hamada", "youssef"],
-      // 🏪 قطاعي: مصدر بيع تاني في تطبيق المصنع بمخزنه وقايمة أسعاره. بيشتغل لوحده أول ما المخزن والقايمة يتعملوا في ERPNext
-      // (scripts/setup-retail.ts). bags = كام كيس في الباكت: الرصيد بيفضل بالباكت، والكيس وحدة بيع معاملها 1 ÷ العدد. صنف مش هنا = باكت بس
-      // Retail: a second source in the factory's app with its own warehouse and price list. It turns on by itself once they exist in
-      // ERPNext (scripts/setup-retail.ts). bags = bags per packet: the stock stays in packets, a bag is a selling unit worth 1 ÷ that
-      // number. An item not listed here = packets only
+      // 🏪 قطاعي: مصدر بيع تاني في تطبيق المصنع بمخزنه، وبنفس أسعار المصنع (شرايح الباكت وأسعار الشكاير). الجديد الوحيد = سعر الكيس: Item Price
+      // بوحدة «كيس» على نفس قايمة البيع (إدارة المصنع → الأسعار)، ومن غيره الصنف باكت بس. bags = كام كيس في الباكت: الرصيد بيفضل بالباكت،
+      // والكيس وحدة بيع معاملها 1 ÷ العدد
+      // Retail: a second source in the factory's app with its own warehouse and the factory's own prices (packet tiers, sack prices). The only new
+      // price is the bag's: an Item Price in «كيس» on the same selling list (the control page's prices tab); without one the item is packets only.
+      // bags = bags per packet: the stock stays in packets, a bag is a selling unit worth 1 ÷ that number
       retail: {
         warehouse: "مخزن القطاعي - AC",
         parent: "مخازن مصنع التعبئة - AC",
-        priceList: "قطاعي",
         bagUom: "كيس",
         bags: {
           "باكت صغير": 40, "باكت ربع": 40,
@@ -1618,7 +1618,7 @@ export const dashboardConfig = {
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
       sellUsers: string[];
-      retail: { warehouse: string; parent: string; priceList: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[] };
+      retail: { warehouse: string; parent: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[] };
       subtitle: string;
       van: string;
       warehouse: string;

@@ -38,7 +38,7 @@ import { blobConfigured, blobToken } from "./wa-store";
 import { ADDON_TEXT, addonOriginalOf, recordAddon } from "./invoice-addons";
 import { put } from "@vercel/blob";
 import { exactGovernorate, withGovernorate } from "./governorates";
-import { invoicePriceDate, priceInvoice, priceVersionOn, versionPrice } from "./price-book";
+import { invoicePriceDate, priceInvoice, priceRetailCart, priceVersionOn, versionPrice } from "./price-book";
 import { loadPriceVersions } from "./control-store";
 import { codeOfKey, itemKey } from "./rep-item-key";
 import {
@@ -172,11 +172,11 @@ export async function prices(codes: string[], fresh = false, date = erpToday()):
   return fresh ? load() : pricesCache(codes.join("|"), load);
 }
 
-// 🏪 أسعار قايمة «قطاعي» (كل الوحدات) ووحدات كل صنف - the «قطاعي» list's prices (every unit) and each item's units
-export const retailPriceRows = (codes: string[]) =>
+// 🏪 أسعار الكيس على قايمة البيع العادية، ووحدات كل صنف - the bag prices on the normal selling list, and each item's units
+export const bagPriceRows = (codes: string[]) =>
   listAs<{ item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null; valid_upto: string | null }>({
     doctype: "Item Price",
-    filters: [["price_list", "=", RETAIL.priceList], ["item_code", "in", codes]],
+    filters: [["price_list", "=", sales.priceList], ["uom", "=", RETAIL.bagUom], ["item_code", "in", codes]],
     fields: ["item_code", "price_list_rate", "uom", "valid_from", "valid_upto"],
     order_by: "valid_from asc, creation asc",
   });
@@ -1019,27 +1019,30 @@ function priceSacks(items: { code: string; qty: number }[], raw: RepInvoiceReque
   return { lines: t.lines.map((l) => ({ id: itemKey(l.code), price: l.rate })), total: t.total, changed };
 }
 
-// 🏪 سعر كل سطر قطاعي: قايمة «قطاعي» بس (من غير شرايح ولا سعر مكتوب)، والكيس بسعره - each retail line's price: the «قطاعي» list only (no tiers,
-// no typed price), a bag at its own price
-async function priceRetail(items: CleanItem[], known: Map<string, { name: string }>) {
-  const { bagProblem, retailPrices, retailProblem } = await import("./factory-retail");
+// 🏪 أسعار فاتورة القطاعي = أسعار المصنع (شرايح الباكت، والشيكارة بسعر القايمة من غير سعر مكتوب)، والكيس بسعر «كيس» من نفس القايمة
+// A retail invoice's prices = the factory's (packet tiers; a sack at the list price, never typed), and a bag at the same list's «كيس» price
+async function priceRetail(items: CleanItem[], known: Map<string, { name: string }>, list: Map<string, { rate: number }>, sacks: boolean, date: string) {
+  const { bagProblem, bagPrices, retailProblem, sackRate } = await import("./factory-retail");
   const problem = await retailProblem();
   if (problem) throw new RepError(problem);
-  const codes = Array.from(new Set(items.map((i) => i.code)));
-  const [list, units] = await Promise.all([retailPrices(codes, erpToday()), items.some((i) => i.unit) ? erpItemUnits(codes) : null]);
-  const rated = items.map((it) => {
-    const name = `${known.get(it.code)!.name}${it.unit ? " (كيس)" : ""}`;
-    const bad = it.unit && units ? bagProblem(it.code, units) : null;
-    if (bad) throw new RepError(`${name}: ${bad}`);
-    const rate = list.get(it.code)?.[it.unit ? "bag" : "unit"] ?? null;
-    if (!rate) {
-      forgetOptions(FACTORY); // التطبيق ياخد نسخة جديدة - the app gets a fresh copy
-      throw new RepError(`${name}: ${NO_PRICE}`, 409, { reload: true });
-    }
-    return { code: lineKey(it), qty: it.qty, rate };
-  });
-  const t = sackTotals(rated);
-  return { rates: new Map(t.lines.map((l) => [l.code, l.rate])), total: t.total };
+  const bagCodes = items.filter((i) => i.unit).map((i) => i.code);
+  const [bags, units] = bagCodes.length ? await Promise.all([bagPrices(bagCodes, date), erpItemUnits(bagCodes)]) : [new Map<string, number>(), null];
+  const t = priceRetailCart(
+    items.map((it) => {
+      const name = `${known.get(it.code)!.name}${it.unit ? " (كيس)" : ""}`;
+      const bad = it.unit && units ? bagProblem(it.code, units) : null;
+      if (bad) throw new RepError(`${name}: ${bad}`);
+      const erp = list.get(it.code)?.rate ?? null;
+      return { key: it.unit ? bagKey(itemKey(it.code)) : itemKey(it.code), name, qty: it.qty, rate: it.unit ? bags.get(it.code) ?? null : sacks ? sackRate(it.code, erp) : erp };
+    }),
+    sacks, date
+  );
+  const missing = t.lines.find((l) => !(l.rate > 0));
+  if (missing) {
+    forgetOptions(FACTORY); // التطبيق ياخد نسخة جديدة - the app gets a fresh copy
+    throw new RepError(`${missing.name}: ${NO_PRICE}`, 409, { reload: true });
+  }
+  return { rates: new Map(items.map((it, i) => [lineKey(it), t.lines[i].rate])), total: t.total };
 }
 // 📦 رصيد القطاعي بالباكت، والباكت والكيس بيسحبوا من نفس الرصيد - retail stock is in packets; packets and bags draw on the same stock
 function checkRetailStock(items: CleanItem[], stock: Map<string, number>, known: Map<string, { name: string }>) {
@@ -1127,7 +1130,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     prices(codes, true, priceDate), vanStock(warehouse, codes), customerBalance(customer), addressOf(customer), loadPriceVersions(),
   ]);
   // الشريحة وسعر كل سطر من config على السيرفر؛ أي سعر جاي من الموبايل بيتساب - every line's tier and rate from config, here; a price sent by the phone is ignored
-  const retailSale = retail ? await priceRetail(items, known) : null;
+  const retailSale = retail ? await priceRetail(items, known, priceMap, !!sackCfg, priceDate) : null;
   const sackSale = sackCfg && !retail ? priceSacks(items, body.items, priceMap, known) : null;
   const priced = retailSale ? { lines: [], total: retailSale.total } : sackSale ?? priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
   const rates = new Map(priced.lines.map((l) => [l.id, l.price]));
@@ -1198,7 +1201,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     company: app.company,
     posting_date: erpToday(),
     due_date: erpToday(),
-    selling_price_list: retail ? RETAIL.priceList : sales.priceList,
+    selling_price_list: sales.priceList,
     ignore_pricing_rule: 1,
     update_stock: 1,
     set_warehouse: warehouse,
