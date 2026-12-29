@@ -203,8 +203,8 @@ export async function stockMoves(fromRaw?: string | null, toRaw?: string | null)
 // ===== 🧮 الخطة: قبل ← بعد - the plan: before → after =====
 interface Plan { preview: StockPreview; doctype: StockDoctype | "Item"; doc: Row; warehouses: string[] }
 const KEY = /^[a-z0-9-]{8,40}$/;
-const TITLES: Record<StockInput["kind"], string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
-const TYPES = { receipt: "Material Receipt", issue: "Material Issue", transfer: "Material Transfer", pack: "Manufacture" } as const;
+const TITLES: Record<StockInput["kind"], string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الضرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
+const TYPES = { receipt: "Material Receipt", issue: "Material Issue", transfer: "Material Transfer", pack: "Manufacture", split: "Repack" } as const;
 const cleanReason = (v: unknown) => {
   const t = s(v).replace(/[[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (t.length < 3) throw new StockError("اكتب السبب");
@@ -239,6 +239,13 @@ export async function planStock(input: StockInput): Promise<Plan> {
   if (!TITLES[input?.kind]) throw new StockError("عملية غلط");
   if (!KEY.test(s(input.key))) throw new StockError("طلب غلط");
   if (input.kind === "item") return planItem(input);
+  const teeth = dashboardConfig.sales.factory.sacks.split;
+  if (input.kind === "split") {
+    // المخزن والصنف القديم من هنا، ومن الصفحة الكميات بس - the warehouse and the old item come from here, only the quantities from the page
+    const into = cleanLines(input.items, true).filter((l) => l.qty > 0);
+    if (!into.length || into.some((l) => !teeth.into.includes(l.code))) throw new StockError("اكتب كمية الناعم أو الخشن");
+    input = { ...input, warehouse: teeth.warehouse, items: into };
+  }
   const reason = cleanReason(input.reason);
   const date = cleanDate(input.date);
   const today = erpToday();
@@ -246,7 +253,7 @@ export async function planStock(input: StockInput): Promise<Plan> {
   const lines = cleanLines(input.items, input.kind === "reco");
   const product = pack ? cleanLines([{ code: input.product?.code, qty: input.product?.qty }])[0] : null;
   if (product && lines.some((l) => l.code === product.code)) throw new StockError("المنتج نفسه مينفعش يبقى خامة");
-  const codes = [...lines.map((l) => l.code), ...(product ? [product.code] : [])];
+  const codes = [...lines.map((l) => l.code), ...(product ? [product.code] : []), ...(input.kind === "split" ? [teeth.from] : [])];
   const [whs, its, bs] = await Promise.all([warehouses(), items(), bins(codes)]);
   const byCode = new Map(its.map((i) => [i.name, i]));
   for (const c of codes) if (!byCode.has(c)) throw new StockError(`الصنف ده مش موجود: ${c}`);
@@ -293,6 +300,13 @@ export async function planStock(input: StockInput): Promise<Plan> {
   } else if (input.kind === "transfer") {
     rows = lines.map((l) => ({ item_code: l.code, qty: l.qty, s_warehouse: main.name, t_warehouse: to!.name, ...dims }));
     preview.lines = lines.flatMap((l) => [line(l.code, main.name, -l.qty), line(l.code, to!.name, l.qty)]);
+  } else if (input.kind === "split") {
+    // نفس تكلفة القديم للشيكارة (تكلفته صفر = الجديد صفر) - the old item's own cost per sack (zero stays zero)
+    const total = r3(lines.reduce((t, l) => t + l.qty, 0));
+    const rate = num(bs.find((b) => b.item_code === teeth.from && b.warehouse === main.name)?.valuation_rate);
+    const zero = rate > 0 ? {} : { allow_zero_valuation_rate: 1 };
+    rows = [{ item_code: teeth.from, qty: total, s_warehouse: main.name, ...zero, ...dims }, ...lines.map((l) => ({ item_code: l.code, qty: l.qty, t_warehouse: main.name, is_finished_item: 1, basic_rate: rate, set_basic_rate_manually: 1, ...zero, ...dims }))];
+    preview.lines = [line(teeth.from, main.name, -total, "in"), ...lines.map((l) => line(l.code, main.name, l.qty, "out"))];
   } else {
     rows = [...lines.map((l) => ({ item_code: l.code, qty: l.qty, s_warehouse: main.name, ...dims })), { item_code: product!.code, qty: product!.qty, t_warehouse: to!.name, is_finished_item: 1, ...dims }];
     preview.lines = [...lines.map((l) => line(l.code, main.name, -l.qty, "in")), line(product!.code, to!.name, product!.qty, "out")];
@@ -300,13 +314,13 @@ export async function planStock(input: StockInput): Promise<Plan> {
   preview.facts.unshift({ label: to ? "من ← إلى" : "المخزن", value: to ? `${main.title} ← ${to.title}` : main.title });
   preview.problem ??= shortage(preview.lines);
   const doc: Row = {
-    doctype: "Stock Entry", stock_entry_type: TYPES[input.kind], purpose: TYPES[input.kind], company: app.company, docstatus: 1, posting_date: date,
+    doctype: "Stock Entry", stock_entry_type: TYPES[input.kind as keyof typeof TYPES], purpose: TYPES[input.kind as keyof typeof TYPES], company: app.company, docstatus: 1, posting_date: date,
     ...(input.kind === "receipt" ? {} : { from_warehouse: main.name }), ...(input.kind === "receipt" ? { to_warehouse: main.name } : to ? { to_warehouse: to.name } : {}),
     remarks: `${TITLES[input.kind]} — ${reason} [stock:${input.key}]`, items: rows,
   };
   if (date < today) {
     // ساعة في اليوم ده الرصيد فيها (وبعدها) يكفي - a time that day at which the stock (and every later balance) suffices
-    const needs: StockNeed[] = input.kind === "receipt" ? [] : lines.map((l) => ({ item: l.code, warehouse: main.name, qty: l.qty }));
+    const needs: StockNeed[] = input.kind === "receipt" ? [] : input.kind === "split" ? [{ item: teeth.from, warehouse: main.name, qty: r3(lines.reduce((t, l) => t + l.qty, 0)) }] : lines.map((l) => ({ item: l.code, warehouse: main.name, qty: l.qty }));
     const at = preview.problem ? { time: "12:00:00", problem: null } : await stockTimeOn([`none-${input.key}`], needs, date, "12:00:00", "23:59:00");
     Object.assign(doc, { set_posting_time: 1, posting_time: at.time });
     preview.problem ??= at.problem;

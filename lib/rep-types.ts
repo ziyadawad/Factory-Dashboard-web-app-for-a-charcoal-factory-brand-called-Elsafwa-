@@ -2,6 +2,8 @@
 
 export type RepProductGroup = "packets" | "cartons" | "sacks";
 
+import type { SaleUnit } from "./retail";
+export interface RepSellUnit { unit: SaleUnit | null; label: string; factor: number; rate: number | null; problem: string | null }
 export interface RepProduct {
   code: string; // item_code في ERPNext
   name: string; // "ربع كيلو" / "ربع كيلو كامل" / "شكاير برتقال ناعم"
@@ -22,6 +24,8 @@ export interface RepProduct {
   fixedPrice?: boolean;
   // 🏪 قطاعي: الصنف بيتباع بالكيس كمان (per = كام كيس في الباكت، problem = ليه مينفعش) - retail: also sold by the bag (per = bags in a packet; problem = why it can't be)
   bag?: { per: number; rate: number | null; problem: string | null };
+  // ⚖️ شكاير وخشب القطاعي: وحدات البيع. factor = كام وحدة رصيد في الوحدة دي - retail sacks and wood: the selling units; factor = stock units in one
+  units?: RepSellUnit[];
   icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
@@ -126,7 +130,7 @@ export interface RepOptions {
 export interface RepInvoiceRequest {
   uuid: string; // مفتاح الفاتورة من الموبايل: الإعادة (الطابور) مش بتعمل نسختين - the phone's key: a retry never duplicates
   customer: string;
-  items: { code: string; qty: number; rate?: number; unit?: "bag" }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس، unit = بالكيس (قطاعي) - a price typed by the factory, sacks only; unit = by the bag (retail)
+  items: { code: string; qty: number; rate?: number; unit?: SaleUnit }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس، unit = بالكيس (قطاعي) - a price typed by the factory, sacks only; unit = by the bag (retail)
   source?: "retail" | "main"; // 🏪 مصدر البيع (من غيره = الرئيسي) - the sale's source (none = main)
   kind?: RepSaleKind; // 🏭 المصنع: شكاير / باكتات - the factory: sacks / packets
   warehouse?: string | null; // 🛍️ مخزن الشكاير - the sack warehouse
@@ -271,6 +275,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   sacks?: number; // 🛍️ عدد الشكاير - the sack count
   source?: "retail" | "main"; // 🏪 المصنع بس - the factory only
   bags?: number; // الأكياس (قطاعي) - bags sold (retail)
+  kg?: number; // ⚖️ اللي اتباع بالكيلو والطن، بالكيلو - sold by kilo / ton, in kilos
 }
 export type FactorySide = { invoices: number; total: number; packets: number; bags: number; sacks: number };
 // 🏭 يوم المصنع: الملخص + كل العمليات (فواتير وتحصيلات) - the factory's day: the summary + every operation (invoices and collections)

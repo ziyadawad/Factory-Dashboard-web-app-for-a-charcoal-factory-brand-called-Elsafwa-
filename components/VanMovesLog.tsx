@@ -11,7 +11,7 @@ import { usePolling } from "@/lib/usePolling";
 import type { VanLoad, VanLoadItem, VanNow } from "@/lib/van-loads";
 import type { VanMove, VanMoves, VanMoveSource, VanMoveType } from "@/lib/van-moves";
 
-const n0 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const n0 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const span = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1;
 const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("ar-EG-u-nu-latn", { timeZone: "UTC", day: "numeric", month: "short" });

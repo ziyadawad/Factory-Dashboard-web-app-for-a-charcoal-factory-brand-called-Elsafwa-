@@ -4,8 +4,12 @@ import { dashboardConfig } from "@/config/dashboard.config";
 
 const cfg = dashboardConfig.sales.factory.retail;
 export const RETAIL = cfg;
+export const FACTORY_SPLIT = dashboardConfig.sales.factory.sacks.split;
 export type SaleSource = "retail" | "main";
-export type SaleUnit = "bag";
+// bag = كيس من الباكت، والباقي للشكاير والخشب. من غير unit = وحدة الصنف (باكت / شيكارة) - bag = out of a packet; the rest are for sacks and wood. None = the item's own unit
+export type SaleUnit = "bag" | "kg" | "ton" | "sack";
+export const UNIT_LABEL: Record<SaleUnit, string> = { bag: "كيس", kg: "كيلو", ton: "طن", sack: "شيكارة" };
+export const isWood = (code: string) => cfg.wood.items.includes(code);
 export const SOURCE_TEXT: Record<SaleSource, string> = { retail: "🏪 قطاعي", main: "🏭 المخزن الرئيسي" };
 export const NO_PRICE = "السعر لسه متحطش";
 export const NO_STOCK = "خلصان";
@@ -15,11 +19,20 @@ export const bagsPer = (code: string): number | null => cfg.bags[code] ?? null;
 export const isBagLine = (code: unknown, uom: unknown) => uom === cfg.bagUom && bagsPer(String(code ?? "")) !== null;
 
 // مفتاح السطر: نفس الصنف بالباكت وبالكيس سطرين مختلفين - the line key: one item sold by packet and by bag is two lines
-const BAG = "#bag";
-export const bagKey = (code: string) => code + BAG;
-export const isBagKey = (key: string) => key.endsWith(BAG);
-export const plainKey = (key: string) => (isBagKey(key) ? key.slice(0, -BAG.length) : key);
-export const lineKeyOf = (code: unknown, uom: unknown) => (isBagLine(code, uom) ? bagKey(String(code)) : String(code ?? ""));
+const UNIT = /#(bag|kg|ton|sack)$/;
+export const unitKey = (code: string, unit?: SaleUnit | null) => (unit ? `${code}#${unit}` : code);
+export const unitOfKey = (key: string): SaleUnit | null => (UNIT.exec(key)?.[1] as SaleUnit | undefined) ?? null;
+export const bagKey = (code: string) => unitKey(code, "bag");
+export const isBagKey = (key: string) => unitOfKey(key) === "bag";
+export const plainKey = (key: string) => key.replace(UNIT, "");
+// وحدة ERPNext ← وحدة البيع - an ERPNext unit → the selling unit
+export const unitOfUom = (code: unknown, uom: unknown): SaleUnit | null =>
+  isBagLine(code, uom) ? "bag" : uom === cfg.units.kg ? "kg" : uom === cfg.units.ton ? "ton" : uom === cfg.units.sack ? "sack" : null;
+export const lineKeyOf = (code: unknown, uom: unknown) => unitKey(String(code ?? ""), unitOfUom(code, uom));
+// وزن الشيكارة من وحدتها («شيكارة 14 ك» = 14) - a sack's weight from its unit's name
+export const sackKg = (uom: string): number | null => Number(/^شيكارة\s+(\d+(?:\.\d+)?)\s*ك$/.exec(uom.trim())?.[1]) || null;
+// الكمية: الكيلو والطن بكسور (3 أرقام)، والباقي أعداد صحيحة - quantities: kilos and tons may have 3 decimals, the rest are whole
+export const qtyOk = (qty: number, unit: SaleUnit | null | undefined) => Number.isFinite(qty) && qty > 0 && qty <= 100_000 && (unit === "kg" || unit === "ton" ? Math.abs(qty * 1000 - Math.round(qty * 1000)) < 1e-6 : Number.isInteger(qty));
 
 // أكياس كاملة في رصيد بالباكت (0.075 باكت = 3 أكياس) - whole bags in a stock counted in packets
 export const wholeBags = (packets: number, per: number) => Math.max(0, Math.floor(packets * per + 1e-6));

@@ -59,6 +59,8 @@ export interface PriceTarget {
   since: string | null; // يبدأ من - effective from
   next: { from: string; tiers: { from: number; price: number }[] }[]; // اللي جاي - upcoming
   history: { from: string; prices: string; source: string }[];
+  item?: string; // ⚖️ شكاير وخشب: اسم الصنف ووحدة السعر ده (كارت واحد لكل صنف) - sacks and wood: the item and this price's unit (one card per item)
+  unit?: string;
   blocked?: string | null; // ليه مينفعش يتحطله سعر دلوقتي - why a price can't be set now
 }
 export interface PricesPayload {

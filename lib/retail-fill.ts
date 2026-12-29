@@ -3,8 +3,7 @@
 // Filling the retail warehouse: a transfer from the main one (packets or sacks), or an opening balance the first time. The server sets the
 // warehouses; writing goes the "stock and production" way (a NEW submitted ERPNext document, never below zero)
 import { erpPost } from "./erp";
-import { retailProblem } from "./factory-retail";
-import { sackItems } from "./factory-sacks";
+import { retailProblem, retailSackItems } from "./factory-retail";
 import { FACTORY, SACK_WAREHOUSES } from "./rep-auth";
 import { catalog } from "./rep-sales";
 import { RETAIL } from "./retail";
@@ -12,15 +11,15 @@ import { StockError, stockPayload } from "./stock-admin";
 import type { StockInput, StockPayload } from "./stock-admin-types";
 import { vanMoves } from "./van-moves";
 
-// الباكتات من مخزن التعبئة، والشكاير من مخزن الإنتاج (الأول في الكونفج) - packets from the packing store, sacks from the production store (the first in config)
-export const MAIN_WAREHOUSES = [FACTORY.warehouse, SACK_WAREHOUSES[0]];
+// الباكتات من مخزن التعبئة، والشكاير من مخزن الإنتاج (الأول في الكونفج)، والخشب من خامات الإنتاج - packets from the packing store, sacks from the production store (the first in config), wood from the production raw store
+export const MAIN_WAREHOUSES = [FACTORY.warehouse, SACK_WAREHOUSES[0], RETAIL.wood.from];
 export interface RetailPayload {
   problem: string | null; // لسه متعملش في ERPNext - not created in ERPNext yet
   warehouse: string;
   main: string[];
   data: StockPayload | null;
 }
-const sellable = async () => new Set([...catalog().map((i) => i.code), ...(await sackItems()).map((i) => i.code)]);
+const sellable = async () => new Set([...catalog().map((i) => i.code), ...(await retailSackItems()).map((i) => i.code)]);
 
 export async function retailPayload(): Promise<RetailPayload> {
   const base = { warehouse: RETAIL.warehouse, main: MAIN_WAREHOUSES };
@@ -43,7 +42,7 @@ export async function fillInput(raw: unknown): Promise<StockInput> {
   if (!items.length || items.some((i) => !codes.has(String(i?.code)))) throw new StockError("اختار أصناف من اللي بتتباع");
   const base = { key: r.key, date: r.date, reason: r.reason, items };
   if (r.kind === "transfer") {
-    if (!MAIN_WAREHOUSES.includes(String(r.warehouse))) throw new StockError("التعبئة من المخزن الرئيسي بس");
+    if (!MAIN_WAREHOUSES.includes(String(r.warehouse))) throw new StockError("التعبئة من المخزن الرئيسي أو خامات الإنتاج بس");
     return { ...base, kind: "transfer", warehouse: r.warehouse, to: RETAIL.warehouse };
   }
   // 📋 الافتتاحي مرة واحدة لكل صنف: بعد أي حركة هيمسح اللي اتباع - the opening balance once per item: after any movement it would wipe what was sold
@@ -57,5 +56,5 @@ export async function fillInput(raw: unknown): Promise<StockInput> {
 // 🧾 سجل المخزن: نفس سجل العربية على مخزن القطاعي - the warehouse's history: the van history on the retail warehouse
 export async function retailMoves(from: string | null, to: string | null) {
   const moves = await vanMoves({ ...FACTORY, id: "factory-retail", warehouse: RETAIL.warehouse }, from, to);
-  return { ...moves, names: { ...moves.names, ...Object.fromEntries((await sackItems()).map((i) => [i.code, i.name])) } };
+  return { ...moves, names: { ...moves.names, ...Object.fromEntries((await retailSackItems()).map((i) => [i.code, i.name])) } };
 }

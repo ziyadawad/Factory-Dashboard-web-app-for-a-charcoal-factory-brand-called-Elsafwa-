@@ -1589,6 +1589,9 @@ export const dashboardConfig = {
         quickQty: [5, 10, 50],
         askPrice: ["شيكارة درس"],
         fixedPrice: [],
+        // 🦷 الضرس اتقسم لصنفين: القديم بيختفي من الأبلكيشن لما رصيده يبقى صفر، والتقسيم من «المخزن والإنتاج» (نفس المخزن ونفس الوحدة)
+        // The old ضرس became two items: it leaves the app once its stock is zero; splitting it is done from "stock and production"
+        split: { from: "شيكارة درس", into: ["ضرس ناعم", "ضرس خشن"], warehouse: "مخزن منتج تام - انتاج" },
       },
       // 🔒 أبلكيشن البيع (الكارت والصفحة) وتطبيق المصنع نفسه: دول بس، والسيرفر بيرفض أي حد تاني - the sales app (tile and page) and the
       // factory's own app: only these dashboard users; the server refuses anyone else
@@ -1611,14 +1614,21 @@ export const dashboardConfig = {
         },
         quickPackets: [1, 5, 10],
         quickBags: [1, 5, 10],
+        // 🪵 خشب بيتباع من القطاعي: الرصيد بالطن، وبيتعبى من مخزن خامات الإنتاج - wood sold from retail: stock in طن, filled from the production raw store
+        wood: { items: ["خشب برتقال", "خشب توت", "خشب جازوارينا"], from: "مخزن خامات - انتاج - AC" },
+        // ⚖️ وحدات بيع الشكاير والخشب في القطاعي (أسماءها في ERPNext). السعر لكل وحدة من «الأسعار»، وأي سعر أقدم من pricesFrom مش محسوب (أسعار
+        // الخشب القديمة في ERPNext بالطن مش مظبوطة، زي 15 ج للبرتقال) - the sacks' and wood's selling units in retail (their ERPNext names). Each unit's
+        // price comes from the prices tab; rows older than pricesFrom don't count (ERPNext's old wood prices per طن are wrong, e.g. 15 for برتقال)
+        units: { kg: "كيلو جرام", ton: "طن", sack: "شكارة" },
+        pricesFrom: "2026-12-29",
       },
     } as {
       id: string;
       name: string;
       customerGroup: string;
-      sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
+      sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[]; split: { from: string; into: string[]; warehouse: string } };
       sellUsers: string[];
-      retail: { warehouse: string; parent: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[] };
+      retail: { warehouse: string; parent: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[]; wood: { items: string[]; from: string }; units: { kg: string; ton: string; sack: string }; pricesFrom: string };
       subtitle: string;
       van: string;
       warehouse: string;

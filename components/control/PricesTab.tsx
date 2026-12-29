@@ -14,7 +14,6 @@ const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const GROUPS: { title: string; hint: string; is: (t: PriceTarget) => boolean }[] = [
   { title: "🏪 سعر الكيس (قطاعي)", hint: "البيع بالكيس من مخزن القطاعي في أبلكيشن المصنع. اللي من غير سعر بيتباع بالباكت بس، والباكت بنفس شرايح الكمية تحت", is: (t) => t.id.startsWith("retail:bag:") },
-  { title: "🛍️ شكاير المصنع", hint: "أبلكيشن المصنع (القطاعي والرئيسي)، من قايمة ERPNext", is: (t) => t.id.startsWith("retail:unit:") },
   { title: "🎯 شرايح الكمية", hint: "المناديب والمصنع وصفحة الأسعار: السعر حسب عدد الباكتات", is: (t) => t.id.startsWith("group:") },
   { title: "🏷️ أسعار ثابتة", hint: "سعر واحد لأي كمية", is: (t) => t.id.startsWith("item:") },
   { title: "🧺 الشكاير على صفحة العملاء", hint: "اللي بيظهر في صفحة الأسعار بس، ومش بيغيّر أبلكيشن المصنع", is: (t) => t.id.startsWith("sack:") },
@@ -38,6 +37,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
         <p className="min-w-0 flex-1 text-[14px] text-gray-400">كل الأسعار على قايمة واحدة: {data.list} (المناديب والمخزن الرئيسي والقطاعي). أسعار الجملة = شرايح الكمية تحت.</p>
       </div>
       {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
+      <UnitPrices list={list.filter((t) => t.item)} admin={admin} onEdit={setEdit} onHistory={setHistory} />
       {GROUPS.map((g) => {
         const items = list.filter(g.is);
         if (!items.length) return null;
@@ -98,6 +98,37 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
     </div>
   );
 }
+
+// 🛍️🪵 كارت لكل صنف بسعر الكيلو والشيكارة والطن - one card per item with its kilo, sack and ton prices
+function UnitPrices({ list, admin, onEdit, onHistory }: { list: PriceTarget[]; admin: boolean; onEdit: (t: PriceTarget) => void; onHistory: (t: PriceTarget) => void }) {
+  const names = Array.from(new Set(list.map((t) => t.item!))).sort((a, b) => rank(a) - rank(b));
+  if (!names.length) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-[18px] font-extrabold text-white">🛍️🪵 الشكاير والخشب <span className="text-[14px] font-normal text-gray-400">سعر الشيكارة للقطاعي والمخزن الرئيسي، والكيلو والطن (والخشب كله) للقطاعي بس. وحدة من غير سعر = مش بتتباع</span></h2>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-3">
+        {names.map((name) => (
+          <article key={name} data-unit-prices={name} className={`${card} flex flex-col gap-2 p-3`}>
+            <h3 className="break-words text-[17px] font-extrabold text-white">{name}</h3>
+            {list.filter((t) => t.item === name).map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-cardBorder/60 bg-background/40 px-2.5 py-1.5">
+                <b className="w-[58px] shrink-0 text-[15px] text-gray-200">{t.unit}</b>
+                <span className="min-w-0 flex-1 text-[14px]">
+                  {t.tiers[0].price > 0 ? <><b className="font-numbers text-[19px] text-brandOrange">{fmt(t.tiers[0].price)}</b> <span className="text-[12px] text-gray-400">ج{t.since && <> · من {dayText(t.since)}</>}</span></> : <b className="text-statusAmber">{t.blocked ?? "السعر لسه متحطش"}</b>}
+                  {t.tiers[0].price > 0 && t.blocked && <span className="block text-[13px] font-bold text-statusAmber">⏳ {t.blocked}</span>}
+                  {t.next.map((n) => <span key={n.from} className="block text-[13px] font-bold text-sky-300">⏳ من {dayText(n.from)}: {fmt(n.tiers[0].price)}</span>)}
+                </span>
+                {admin && !t.blocked && <button type="button" aria-label={`غيّر سعر ${t.title}`} onClick={() => onEdit(t)} className={`${btnPlain} min-h-[40px] max-[1023px]:min-h-[44px]`}>✏️ {t.tiers[0].price > 0 ? "غيّر" : "حط سعر"}</button>}
+                {t.history.length > 0 && <button type="button" aria-label={`تاريخ ${t.title}`} onClick={() => onHistory(t)} className={`${btnPlain} min-h-[40px] max-[1023px]:min-h-[44px]`}>📜</button>}
+              </div>
+            ))}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+const rank = (name: string) => (/^ضرس/.test(name) ? 0 : /^خشب/.test(name) ? 1 : 2);
 
 function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: PricesPayload; onClose: () => void; onSaved: () => void }) {
   const [prices, setPrices] = useState(() => t.tiers.map((x) => (x.price > 0 ? String(x.price) : "")));

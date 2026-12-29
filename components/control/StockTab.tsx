@@ -7,13 +7,13 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { usePolling } from "@/lib/usePolling";
 import type { StockKind, StockMoves, StockPayload, WarehouseGroup } from "@/lib/stock-admin-types";
-import { RETAIL } from "@/lib/retail";
+import { FACTORY_SPLIT, RETAIL } from "@/lib/retail";
 import { PressCard } from "../home/LauncherPage";
 import { RetailDialog, RetailLog, type RetailAction } from "./RetailFill";
 import { StockDialog, type FixedStock } from "./StockDialogs";
 import StockLog, { KIND_TEXT, movesUrl } from "./StockLog";
 import StockView from "./StockView";
-import { GROUPS, groupSummary, moneyText, summaryText, warehousesIn } from "./stock-shared";
+import { GROUPS, groupSummary, moneyText, qtyText, summaryText, warehousesIn } from "./stock-shared";
 import { btnPlain, errorText, getJson } from "./ui";
 
 type Box = { key: string; icon: string; title: string; line?: string; color: string; onOpen: () => void };
@@ -89,14 +89,17 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
   };
   const issue = (g: "main" | "retail" | "raw", name: string) => op("issue", "➖", "صرف / شيل", "تالف، عينات، هدايا، استخدام داخلي", "#EF4444", { kind: "issue", fixed: fixedOf(g, `➖ صرف / شيل من ${name}`) });
   const reco = (g: "main" | "retail" | "raw", name: string) => op("reco", "⚖️", "تظبيط الجرد", "اكتب العدد الفعلي والفرق بيتظبط", "#FACC15", { kind: "reco", fixed: fixedOf(g, `⚖️ تظبيط جرد ${name}`) });
+  const oldTeeth = data.bins.find((b) => b.code === FACTORY_SPLIT.from && b.warehouse === FACTORY_SPLIT.warehouse)?.qty ?? 0;
   const OPS: Record<string, () => Box[]> = {
     main: () => [
       op("receipt", "➕", "إضافة رصيد", "باكتات أو شكاير دخلت المخزن", "#22C55E", { kind: "receipt", fixed: fixedOf("main", "➕ إضافة رصيد للمخزن الرئيسي") }),
       op("pack", "🏭", "تعبئة إنتاج", "المنتج يطلع والخامات تتصرف لوحدها", "#FF7A00", { kind: "pack" }),
       reco("main", "المخزن الرئيسي"), issue("main", "المخزن الرئيسي"),
+      // 🦷 طول ما القديم ليه رصيد - while the old item has stock
+      ...(oldTeeth > 0 ? [op("split", "✂️", "تقسيم الضرس", `القديم ${qtyText(oldTeeth)} شيكارة ← ناعم / خشن`, "#94A3B8", { kind: "split", fixed: { title: "✂️ تقسيم الضرس: ناعم / خشن", from: [FACTORY_SPLIT.warehouse], lines: FACTORY_SPLIT.into, reasons: ["تقسيم الضرس ناعم وخشن"], note: `اكتب كام شيكارة ناعم وكام خشن، ومجموعهم بيتخصم من «${FACTORY_SPLIT.from}» (الموجود ${qtyText(oldTeeth)})` } })] : []),
     ],
     retail: () => [
-      op("fill", "🔁", "تعبئة القطاعي", "من الرئيسي: باكتات أو شكاير", "#22C55E", { retail: "fill" }),
+      op("fill", "🔁", "تعبئة القطاعي", "باكتات وشكاير من الرئيسي، وخشب من الخامات", "#22C55E", { retail: "fill" }),
       op("opening", "📋", "رصيد افتتاحي", "لأول مرة بس لكل صنف", "#38BDF8", { retail: "opening" }),
       issue("retail", "القطاعي"), reco("retail", "القطاعي"),
     ],
@@ -153,7 +156,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
           ]} />
         </>
       ) : one === "fill" && OPS[two] ? (
-        <Boxes size="op" cols={OPS[two]().length > 3 ? 4 : 3} mcols={2} boxes={OPS[two]()} />
+        <Boxes size="op" cols={Math.max(3, OPS[two]().length)} mcols={2} boxes={OPS[two]()} />
       ) : one === "view" && !two ? (
         <Boxes size="op" cols={3} mcols={2} boxes={[
           ...viewGroups.map((g) => ({ key: g.id, icon: g.icon, title: g.title, color: g.color, line: `${warehousesIn(data, g.id).length > 1 ? `${warehousesIn(data, g.id).length} مخازن · ` : ""}${summary(g.id)}`, onOpen: () => go(["view", g.id]) })),

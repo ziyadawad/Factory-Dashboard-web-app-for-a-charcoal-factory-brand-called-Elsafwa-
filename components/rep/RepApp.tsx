@@ -19,7 +19,7 @@ import FactoryHome from "./FactoryHome";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
 import { loadPrintSettings, printFactory } from "@/lib/factory-print";
-import { bagKey, bagsPer, isBagKey, plainKey, SOURCE_TEXT, type SaleSource } from "@/lib/retail";
+import { bagKey, bagsPer, plainKey, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
 import { codeOfKey } from "@/lib/rep-item-key";
 import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
@@ -58,13 +58,13 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   const customer =
     options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
   // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
-  const cart = Object.fromEntries(r.items.map((it) => [it.unit === "bag" ? bagKey(appKey(it.code)) : appKey(it.code), it.qty]));
+  const cart = Object.fromEntries(r.items.map((it) => [unitKey(appKey(it.code), it.unit), it.qty]));
   const parts = (r.payments ?? []).filter((p) => p.amount > 0);
   const base = {
     ...emptyDraft(), customer, cart,
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
     ...(r.source ? { source: r.source } : {}),
-    ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [appKey(it.code), String(it.rate)])) } : {}),
+    ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [unitKey(appKey(it.code), it.unit), String(it.rate)])) } : {}),
   };
   const discount = {
     discountMode: r.discountMode ?? "amount",
@@ -381,7 +381,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     draft.source === "retail"
       ? setOptions((o) => {
           if (!o?.retail) return o;
-          const less = (p: RepProduct) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0) - (cart[bagKey(p.code)] ?? 0) / (bagsPer(codeOfKey(p.code)) ?? 1)) });
+          const less = (p: RepProduct) => ({ ...p, stock: p.units ? Math.max(0, p.stock - p.units.reduce((s, u) => s + (cart[unitKey(p.code, u.unit)] ?? 0) * u.factor, 0)) : Math.max(0, p.stock - (cart[p.code] ?? 0) - (cart[bagKey(p.code)] ?? 0) / (bagsPer(codeOfKey(p.code)) ?? 1)) });
           return { ...o, retail: { ...o.retail, products: o.retail.products.map(less), sacks: o.retail.sacks.map(less) } };
         })
       : draft.kind !== "sacks" && setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
@@ -498,7 +498,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     const request = {
       uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
-      items: t.lines.map((l) => ({ code: plainKey(l.code), qty: l.qty, ...(isBagKey(l.code) ? { unit: "bag" as const } : {}), ...(draft.source !== "retail" && draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
+      items: t.lines.map((l) => ({ code: plainKey(l.code), qty: l.qty, ...(unitOfKey(l.code) ? { unit: unitOfKey(l.code)! } : {}), ...(draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
       paid: t.paid,
       payMethod: t.method ?? undefined,
       payTarget: t.method && t.method !== "cash" ? t.parts[0]?.target ?? null : null,

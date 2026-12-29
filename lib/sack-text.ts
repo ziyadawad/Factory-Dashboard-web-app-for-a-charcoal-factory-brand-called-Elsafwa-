@@ -8,7 +8,8 @@ const COLORS: [RegExp, string][] = [
   [/مانج/, "#F5B800"],
   [/جواف/, "#F472B6"],
   [/زا?يتون/, "#A3B83A"],
-  [/درس/, "#94A3B8"],
+  [/درس|ضرس/, "#94A3B8"],
+  [/توت/, "#A855F7"],
 ];
 export const sackColor = (name: string) => COLORS.find(([re]) => re.test(name))?.[1] ?? "#FB923C";
 // كلام «3 شكاير» - "3 sacks" in words

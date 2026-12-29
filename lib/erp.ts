@@ -219,6 +219,8 @@ function guardWrite(path: string, init: RequestInit) {
   // 📦 تاب «المخزن والإنتاج» (الأدمن بس): مستند مخزن / صنف جديد، بنفس الجسم بالظبط اللي erpStockDoc / erpCreateItem فحصوه
   // The "stock and production" tab (admin only): a NEW stock document / item, exactly the body erpStockDoc / erpCreateItem checked
   if (method === "POST" && resource && !resource[2] && typeof init.body === "string" && newDocChecked.has(`${resource[1]}|${init.body}`)) return;
+  // ⚖️ وحدات بيع الشكاير والخشب: الطلب بالظبط من erpSellUnit بس - the sacks' and wood's selling units: that exact request, through erpSellUnit only
+  if (sellUnitChecked.has(`${plain}|${init.body}`)) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
   if (TRANSACTION_DOCTYPES.includes(doctype)) throw new ErpWriteBlocked(`🔒 الداشبورد عمره ما يلمس ${doctype} (${method} ${plain})`);
@@ -278,6 +280,25 @@ export async function erpRetailSetup(step: { kind: "warehouse" } | { kind: "bag"
   }
 }
 
+// ⚖️ وحدة بيع (كيلو / طن / شكارة) على صنف: وحدة جديدة، سطر جديد، أو تصحيح معامل سطر موجود. الوحدات دي بس، وعمره ما بيمسح. item = كود ERPNext نفسه
+// A selling unit (kilo / ton / sack) of an item: a new UOM, a new row, or the factor of an existing row. These units only, never a delete. item = ERPNext's own code
+const sellUnitChecked = new Set<string>();
+export async function erpSellUnit(step: { kind: "uom" } | { kind: "add"; item: string; uom: string; factor: number } | { kind: "set"; item: string; row: string; uom: string; factor: number }): Promise<void> {
+  const units = dashboardConfig.sales.factory.retail.units;
+  if (step.kind !== "uom" && (!Object.values(units).includes(step.uom) || !(step.factor > 0 && step.factor <= 1000) || !step.item)) throw new ErpWriteBlocked("🔒 وحدة البيع دي مش مسموحة");
+  const [path, body] =
+    step.kind === "uom" ? ["/api/method/frappe.client.insert", { doc: { doctype: "UOM", uom_name: units.sack, enabled: 1, must_be_whole_number: 0 } }]
+    : step.kind === "add" ? ["/api/method/frappe.client.insert", { doc: { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: step.uom, conversion_factor: step.factor } }]
+    : ["/api/method/frappe.client.set_value", { doctype: "UOM Conversion Detail", name: step.row, fieldname: { conversion_factor: step.factor } }];
+  const key = `${path}|${JSON.stringify(body)}`;
+  sellUnitChecked.add(key);
+  try {
+    await erpPost(path as string, body as Record<string, unknown>);
+  } finally {
+    sellUnitChecked.delete(key);
+  }
+}
+
 // ===== 💲 سعر بيع جديد (Item Price) - a new selling price =====
 // صف جديد بـ «يبدأ من» (القديم بيفضل = تاريخ السعر). عمره ما بيعدّل ولا يمسح سعر موجود. محاولة واحدة
 // A new row with its start date (the old one stays = the history). It never edits or deletes an existing price. One attempt
@@ -308,7 +329,7 @@ export async function erpAddSellingPrice(p: { itemCode: string; uom: string; rat
 // caller looks the marker up first)
 const newDocChecked = new Set<string>(); // `${doctype}|${الجسم بالظبط - the exact body}`
 export const STOCK_MARKER = /\[stock:[a-z0-9-]{8,40}\]/;
-const STOCK_PURPOSES = ["Material Receipt", "Material Issue", "Material Transfer", "Manufacture"];
+const STOCK_PURPOSES = ["Material Receipt", "Material Issue", "Material Transfer", "Manufacture", "Repack"];
 export function stockDocProblem(doctype: string, body: Record<string, unknown>, warehouses: string[]): string | null {
   if (body.name || body.amended_from || body.work_order || body.additional_costs) return "مستند جديد عادي بس";
   if (Number(body.docstatus) !== 1 || body.doctype !== doctype) return "لازم docstatus 1";

@@ -9,6 +9,7 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { FACTORY } from "@/lib/rep-auth";
 import { forgetRepOptions, RepError } from "@/lib/rep-sales";
+import { setSackWeight, sackWeights } from "@/lib/sack-weights";
 import { fillInput, retailMoves, retailPayload } from "@/lib/retail-fill";
 import { shareScopeOf } from "@/lib/share";
 import { saveStock, StockError } from "@/lib/stock-admin";
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   if (!can(viewer, "retail_fill") && !seesControl(viewer)) return json({ error: "🔒 مش مسموح" }, 403);
   const p = request.nextUrl.searchParams;
   try {
-    return json(await withErpTimeout<unknown>(20_000, () => (p.get("moves") ? retailMoves(p.get("from"), p.get("to")) : retailPayload())));
+    return json(await withErpTimeout<unknown>(20_000, () => (p.get("weights") ? sackWeights() : p.get("moves") ? retailMoves(p.get("from"), p.get("to")) : retailPayload())));
   } catch (e) {
     return failed(e);
   }
@@ -45,9 +46,23 @@ export async function POST(request: NextRequest) {
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer) return json({ error: "login required" }, 401);
   if (!can(viewer, "retail_fill")) return json({ error: "🔒 تعبئة القطاعي مش من صلاحياتك" }, 403);
-  const body = (await request.json().catch(() => null)) as { confirm?: unknown; input?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { confirm?: unknown; input?: unknown; weight?: unknown } | null;
   if (body?.confirm !== true) return json({ error: "لازم تأكيد" }, 400);
   const base = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/control/retail", ip: clientIp(request), action: "retail_fill", request: body.input };
+  // ⚖️ { confirm, weight: { code, kg } } = وزن الشيكارة - a sack's weight
+  if (body.weight !== undefined) {
+    const op = { ...base, action: "sack_weight", request: body.weight };
+    try {
+      const w = await runAsActor({ user: viewer.name, kind: "user" }, () => withErpTimeout(25_000, () => setSackWeight(body.weight)));
+      forgetRepOptions(FACTORY);
+      await logOperation({ ...op, status: "ok", http: 200, docs: [{ doctype: "Item", name: w.code }], before: { "وزن الشيكارة (كيلو)": w.before }, after: { "وزن الشيكارة (كيلو)": w.after }, summary: `⚖️ وزن الشيكارة — ${w.code}: ${w.before ?? "—"} ← ${w.after} كيلو` });
+      return json({ ok: true, ...w });
+    } catch (e) {
+      const response = failed(e);
+      await logOperation({ ...op, status: "failed", http: response.status, summary: `⚖️ وزن الشيكارة ⚠ ${e instanceof Error ? e.message.slice(0, 250) : ""}` });
+      return response;
+    }
+  }
   try {
     const { plan, result, kind } = await runAsActor({ user: viewer.name, kind: "user" }, () =>
       withErpTimeout(25_000, async () => {

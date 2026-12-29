@@ -7,7 +7,7 @@ import { keepFresh } from "@/lib/refresh-bus";
 import type { StockChange, StockDoc, StockInput, StockItem, StockKind, StockMove, StockPayload, StockPreview, StockRecipe, StockResult } from "@/lib/stock-admin-types";
 import { btnGreen, btnMain, btnPlain, btnRed, errorText, field, getJson, Modal, postJson } from "./ui";
 
-const TITLES: Record<StockKind, string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف / شيل من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
+const TITLES: Record<StockKind, string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف / شيل من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الضرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
 const REASONS: Partial<Record<StockKind, string[]>> = {
   receipt: ["رصيد ناقص تسجيله", "مرتجع للمخزن", "شراء من غير فاتورة"],
   issue: ["تالف", "عينات", "هدايا", "استخدام داخلي"],
@@ -113,7 +113,7 @@ type Line = { code: string; qty: string; rate: string };
 // fixed = 🏪 تعبئة القطاعي: المخازن متحددة وطريق لوحده. kinds = زرار لكل مخزن (باكتات / شكاير) - the retail filling: set warehouses and its own
 // path. kinds = a button per warehouse (packets / sacks)
 // groups = المجموعات اللي بتظهر في «ضيف صنف» (واللي ليه رصيد في المخزن) - the item groups offered (plus whatever the warehouse holds)
-export type FixedStock = { title: string; path?: string; from: string[]; to?: string; note?: string; reasons?: string[]; kinds?: string[]; groups?: (group: string) => boolean };
+export type FixedStock = { title: string; path?: string; from: string[]; to?: string; note?: string; reasons?: string[]; kinds?: string[]; groups?: (group: string) => boolean; lines?: string[] }; // lines = أصناف ثابتة - fixed items
 export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; data: StockPayload; onClose: () => void; fixed?: FixedStock }) {
   const path = fixed?.path ?? "/api/control/stock";
   const key = useRef(newKey()); // نفس الشباك = نفس العملية - one dialog = one operation
@@ -121,7 +121,7 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
   const [to, setTo] = useState(fixed?.to ?? "");
   const [date, setDate] = useState(data.today);
   const [reason, setReason] = useState(fixed?.reasons?.[0] ?? "");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<Line[]>(() => (fixed?.lines ?? []).map((code) => ({ code, qty: "", rate: "" })));
   const [product, setProduct] = useState<{ code: string; qty: string } | null>(null);
   const [recipe, setRecipe] = useState<StockRecipe | null>(null);
   const [item, setItem] = useState({ name: "", group: "", uom: "", warehouse: "", price: "" });
@@ -176,7 +176,7 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
     if (recipe) setLines((ls) => ls.map((l) => { const u = recipe.perUnit.find((x) => x.code === l.code); return u ? { ...l, qty: Number(v) > 0 ? round(u.qty * Number(v)) : "" } : l; }));
   };
   const units = (uoms: string[]) => uoms.map((u) => <option key={u}>{u}</option>);
-  const ready = kind === "item" ? item.name.trim() && item.group && item.uom && item.warehouse : warehouse && (kind !== "transfer" && kind !== "pack" ? true : to) && reason.trim().length >= 3 && date && lines.length > 0 && lines.every((l) => l.qty !== "") && (kind !== "pack" || Number(product?.qty) > 0);
+  const ready = kind === "item" ? item.name.trim() && item.group && item.uom && item.warehouse : warehouse && (kind !== "transfer" && kind !== "pack" ? true : to) && reason.trim().length >= 3 && date && lines.length > 0 && (kind === "split" ? lines.some((l) => Number(l.qty) > 0) : lines.every((l) => l.qty !== "")) && (kind !== "pack" || Number(product?.qty) > 0);
 
   return (
     <Modal title={fixed?.title ?? TITLES[kind]} onClose={busy ? () => {} : onClose} wide={kind !== "item"}>
@@ -213,7 +213,7 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
             )}
             {fixed?.note && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">⚠️ {fixed.note}</p>}
             {fixed?.kinds && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className={`grid gap-2 ${fixed.kinds.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
                 {fixed.kinds.map((k, i) => (
                   <button key={k} type="button" aria-pressed={warehouse === fixed.from[i]} onClick={() => warehouse !== fixed.from[i] && (setWarehouse(fixed.from[i]), setLines([]))} className={`min-h-[50px] rounded-xl border text-[17px] font-extrabold ${warehouse === fixed.from[i] ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/50 text-gray-300"}`}>{k}</button>
                 ))}
@@ -222,7 +222,7 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
             <div className="grid gap-3 sm:grid-cols-3">
               {fixed ? (
                 <>
-                  <Label text={fixed.to ? "من المخزن الرئيسي" : "المخزن"}>
+                  <Label text={fixed.to ? "من مخزن" : "المخزن"}>
                     {/* تغيير المخزن بيفضّي الأصناف: رصيد كل مخزن غير التاني - another warehouse empties the lines: its stock differs */}
                     <select value={warehouse} onChange={(e) => (setWarehouse(e.target.value), setLines([]))} disabled={fixed.from.length < 2 || !!fixed.kinds} className={field}>
                       {fixed.from.map((w) => <option key={w} value={w}>{data.warehouses.find((x) => x.name === w)?.title ?? w}</option>)}
@@ -239,18 +239,18 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
               {lines.map((l, i) => {
                 const have = has(l.code);
                 const set = (p: Partial<Line>) => setLines((ls) => ls.map((x, k) => (k === i ? { ...x, ...p } : x)));
-                const over = have !== null && kind !== "receipt" && kind !== "reco" && Number(l.qty) > have && date === data.today;
+                const over = have !== null && kind !== "receipt" && kind !== "reco" && kind !== "split" && Number(l.qty) > have && date === data.today;
                 const diff = kind === "reco" && l.qty !== "" && have !== null ? Math.round((Number(l.qty) - have) * 1000) / 1000 : null;
                 return (
                   <div key={l.code} className="flex flex-wrap items-center gap-2 rounded-xl border border-cardBorder bg-background/40 px-3 py-2">
                     <span className="min-w-0 flex-1 basis-40 text-[15px] font-bold text-white">{info(l.code)?.name ?? l.code} <span className="block text-[12px] font-normal text-gray-400">{info(l.code)?.uom}{have !== null && <> · على السيستم <b className={`font-numbers ${over ? "text-statusRed" : "text-gray-200"}`}>{fmt(have)}</b></>}{diff !== null && date === data.today && <> · الفرق <b dir="ltr" className={`font-numbers ${diff < 0 ? "text-statusRed" : "text-statusGreen"}`}>{diff > 0 ? "+" : ""}{fmt(diff)}</b></>}</span></span>
                     {(kind === "receipt" || kind === "reco") && !anywhere(l.code) && <input value={l.rate} onChange={(e) => set({ rate: digits(e.target.value) })} inputMode="decimal" placeholder="تكلفة الوحدة" aria-label={`تكلفة الوحدة ${l.code}`} className={`${field} w-32 font-numbers`} />}
                     <input value={l.qty} onChange={(e) => set({ qty: digits(e.target.value) })} inputMode="decimal" placeholder={kind === "reco" ? "المعدود" : "الكمية"} aria-label={`الكمية ${l.code}`} className={`${field} w-28 font-numbers !text-[18px] font-bold ${over ? "!border-statusRed" : ""}`} />
-                    <button type="button" onClick={() => setLines((ls) => ls.filter((_, k) => k !== i))} aria-label={`شيل ${l.code}`} className={`${btnPlain} min-h-[44px]`}>✕</button>
+                    <button type="button" onClick={() => setLines((ls) => ls.filter((_, k) => k !== i))} aria-label={`شيل ${l.code}`} className={`${btnPlain} min-h-[44px] ${fixed?.lines ? "hidden" : ""}`}>✕</button>
                   </div>
                 );
               })}
-              <ItemPicker items={data.items.filter((i) => (!fixed?.groups || fixed.groups(i.group) || (has(i.code) ?? 0) !== 0) && !lines.some((l) => l.code === i.code) && i.code !== product?.code && (kind === "receipt" || kind === "reco" || !warehouse || (has(i.code) ?? 0) > 0))} onPick={(i) => setLines((ls) => [...ls, { code: i.code, qty: "", rate: "" }])} stock={(code) => has(code)} placeholder={kind === "pack" ? "➕ ضيف خامة…" : "➕ ضيف صنف…"} />
+              {!fixed?.lines && <ItemPicker items={data.items.filter((i) => (!fixed?.groups || fixed.groups(i.group) || (has(i.code) ?? 0) !== 0) && !lines.some((l) => l.code === i.code) && i.code !== product?.code && (kind === "receipt" || kind === "reco" || !warehouse || (has(i.code) ?? 0) > 0))} onPick={(i) => setLines((ls) => [...ls, { code: i.code, qty: "", rate: "" }])} stock={(code) => has(code)} placeholder={kind === "pack" ? "➕ ضيف خامة…" : "➕ ضيف صنف…"} />}
             </div>
             <Label text="السبب (لازم)">
               <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={field} />

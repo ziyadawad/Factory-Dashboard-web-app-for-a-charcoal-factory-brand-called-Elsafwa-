@@ -17,7 +17,7 @@ export interface StockPayload {
   erpUser: string;
 }
 
-export type StockKind = "receipt" | "issue" | "transfer" | "pack" | "reco" | "item";
+export type StockKind = "receipt" | "issue" | "transfer" | "pack" | "split" | "reco" | "item"; // split = 🦷 شيكارة درس ← ضرس ناعم / خشن - the old ضرس into the two new items
 export interface StockLineInput { code: string; qty: number; rate?: number | null }
 export interface StockInput {
   kind: StockKind;

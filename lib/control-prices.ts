@@ -9,11 +9,10 @@ import type { PricePreview, PricesPayload, PriceTarget } from "./control-types";
 import { erpAddSellingPrice, erpPost, erpToday } from "./erp";
 import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
 import { tierRange, type Tier } from "./price-tiers";
-import { bagProblem } from "./factory-retail";
-import { sackItems } from "./factory-sacks";
+import { bagProblem, retailSackItems, unitFactor, unitsOf } from "./factory-retail";
 import { FACTORY } from "./rep-auth";
 import { erpItemUnits } from "./rep-sales";
-import { bagsPer, RETAIL } from "./retail";
+import { bagsPer, RETAIL, UNIT_LABEL, type SaleUnit } from "./retail";
 
 export class PriceError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -96,7 +95,7 @@ type RetailRow = ErpPrice & { valid_upto?: string | null };
 type RetailTarget = PriceTarget & { code: string; uom: string; rows: RetailRow[] };
 async function retailTargets(today: string): Promise<RetailTarget[]> {
   const get = async <T,>(body: Record<string, unknown>) => (await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body })).message ?? [];
-  const sacks = (await sackItems()).filter((s) => !FACTORY.sacks.askPrice.includes(s.code));
+  const sacks = (await retailSackItems()).filter((s) => !FACTORY.sacks.askPrice.includes(s.code));
   const order = cfg.sections.filter((s) => !s.publicOnly).flatMap((s) => s.itemCodes);
   const packets = Array.from(new Set(order)).filter((code) => NAMES.has(code) && bagsPer(code));
   const codes = [...packets, ...sacks.map((s) => s.code)];
@@ -104,22 +103,23 @@ async function retailTargets(today: string): Promise<RetailTarget[]> {
     get<RetailRow>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["item_code", "in", codes]], fields: ["item_code", "price_list_rate", "uom", "valid_from", "valid_upto", "owner", "creation"], order_by: "valid_from asc, creation asc" }),
     erpItemUnits(codes),
   ]);
-  const build = (code: string, title: string, bag: boolean): RetailTarget | null => {
+  const build = (code: string, title: string, unit: SaleUnit | null, item?: string): RetailTarget | null => {
     const stock = units.get(code)?.stock;
     if (!stock) return null;
-    const uom = bag ? RETAIL.bagUom : stock;
-    const own = rows.filter((r) => r.item_code === code && (r.uom || stock) === uom);
+    const uom = unit === "bag" ? RETAIL.bagUom : unit ? RETAIL.units[unit] : stock;
+    // الكيلو والطن وشيكارة الخشب: من يوم pricesFrom بس (أسعار ERPNext القديمة بالطن غلط) - only from pricesFrom on (ERPNext's old per-طن prices are wrong)
+    const own = rows.filter((r) => r.item_code === code && (r.uom || stock) === uom && (!unit || unit === "bag" || (r.valid_from ?? "") >= RETAIL.pricesFrom));
     const at = erpAt(own, code, today);
     return {
-      id: `retail:${bag ? "bag" : "unit"}:${code}`, kind: "single", title, items: [], code, uom, rows: own, blocked: bag ? bagProblem(code, units) : null,
+      ...(item ? { item, unit: unit ? UNIT_LABEL[unit] : "شيكارة" } : {}), id: `retail:${unit ?? "unit"}:${code}`, kind: "single", title, items: [], code, uom, rows: own, blocked: unit === "bag" ? bagProblem(code, units) : unitFactor(code, unit, units).problem,
       tiers: [{ from: 1, price: at?.price_list_rate ?? 0 }], since: at?.valid_from ?? null,
       next: own.filter((r) => r.valid_from && r.valid_from > today).map((r) => ({ from: r.valid_from!, tiers: [{ from: 1, price: r.price_list_rate }] })),
       history: own.map((r) => ({ from: r.valid_from ?? r.creation.slice(0, 10), prices: fmt(r.price_list_rate), source: "ERPNext" })).reverse(),
     };
   };
   return [
-    ...packets.map((code) => build(code, `${nameOf(code)} — كيس (الباكت ${bagsPer(code)})`, true)),
-    ...sacks.map((s) => build(s.code, s.name, false)),
+    ...packets.map((code) => build(code, `${nameOf(code)} — كيس (الباكت ${bagsPer(code)})`, "bag")),
+    ...sacks.flatMap((s) => unitsOf(s.code).map((unit) => build(s.code, `${s.name} — ${unit ? UNIT_LABEL[unit] : "شيكارة"}`, unit, s.name))),
   ].filter((t): t is RetailTarget => !!t);
 }
 async function planRetail(targetId: string, day: string, today: string, prices: unknown): Promise<Plan> {
@@ -151,7 +151,7 @@ export async function pricesPayload(): Promise<PricesPayload> {
   ]);
   return {
     retailNote: retail === undefined ? "أسعار الكيس وشكاير المصنع مش متاحة دلوقتي — حدّث الصفحة" : null,
-    retail: (retail ?? []).map(({ id, kind, title, items, tiers, since, next, history, blocked }) => ({ id, kind, title, items, tiers, since, next, history, blocked })),
+    retail: (retail ?? []).map(({ id, kind, title, items, tiers, since, next, history, blocked, item, unit }) => ({ id, kind, title, items, tiers, since, next, history, blocked, item, unit })),
     today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, targets: targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom)), new Set((retail ?? []).filter((t) => t.uom !== RETAIL.bagUom).map((t) => t.code))) };
 }
 
