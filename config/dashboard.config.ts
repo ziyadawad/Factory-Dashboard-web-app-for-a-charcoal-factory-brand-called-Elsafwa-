@@ -1112,36 +1112,37 @@ export const dashboardConfig = {
     // ترتيب الصفحات - عشان تفتح صفحة معينة على التلفزيون اكتب في اللينك ?page=2
     // Page order - open a specific page directly with ?page=2 in the URL
     list: [
-      // نفس ترتيب كروت الرئيسية (home.tiles + whatsappTile + controlTile) - the launcher tiles' own order
-      // صفحة البداية (كروت كبيرة للمس، كل كارت بيفتح صفحة لمدة home.returnSeconds)، من غير رقم - the touch launcher, not numbered
-      { id: "home", title: "الرئيسية", durationSeconds: 60 },
-      { id: "main", title: "الحضور", durationSeconds: 60 }, // 1: الحضور والموظفين - attendance and employees
+      // نفس ترتيب كروت الرئيسية بالظبط (home.tiles): كل كارت = صفحة، ورقمها = مكانه. inRotation: false = الأسهم والنقط والسحب بس
+      // Exactly the launcher tiles' order (home.tiles): every tile is a page and its number is its place. inRotation: false =
+      // arrows / dots / swipe only, the TV auto-rotation skips it
+      { id: "home", title: "الرئيسية", durationSeconds: 60 }, // من غير رقم - not numbered
+      { id: "main", title: "الحضور", durationSeconds: 60 }, // 1
       { id: "treasury", title: "الخزنة الرئيسية", durationSeconds: 60 }, // 2
       { id: "wallets", title: "انستا والمحافظ", durationSeconds: 60 }, // 3
-      { id: "charity", title: "الصدقات", durationSeconds: 60 }, // 4 (المدينون المتنوعون شاشة ?view=debtors مش صفحة - debtors is a view, not a page)
-      // 5: واتساب - في الأسهم والنقط بس، والتقليب التلقائي على التلفزيون بيعديها (inRotation: true = تدخل)
-      // WhatsApp - arrows/dots only; the TV auto-rotation skips it (inRotation: true = include it)
-      { id: "whatsapp", title: "واتساب", durationSeconds: 60, enabled: true, inRotation: false },
-      // 6 (الأدمن + users.managers): ⚙️ إدارة المصنع - برّه التقليب التلقائي
-      // The control page (the admins + users.managers) - outside auto-rotation
-      { id: "audit", title: "إدارة المصنع", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true },
-      { id: "suppliers", title: "الموردين", durationSeconds: 60, enabled: true }, // 7
-      { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // 8
-      { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // 9
-      { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // 10
-      // 🌐 صفحة الـ QR (الأسعار والطلبات): اللينك والـ QR والزيارات والطلبات - برّه التقليب التلقائي
-      // The QR website (prices + orders): the link, the QR, visits and orders - outside auto-rotation
-      { id: "website", title: "ويب سايت المصنع", durationSeconds: 60, enabled: true, inRotation: false },
+      { id: "debtors", title: "المدينون المتنوعون", durationSeconds: 60, inRotation: false }, // 4
+      { id: "charity", title: "الصدقات", durationSeconds: 60 }, // 5
+      { id: "suppliers", title: "الموردين", durationSeconds: 60, enabled: true }, // 6
+      { id: "production", title: "الإنتاج والأفران", durationSeconds: 60 }, // 7
+      { id: "stock", title: "أرصدة المخازن", durationSeconds: 60 }, // 8
+      { id: "sales", title: "مبيعات المناديب", durationSeconds: 60 }, // 9
+      { id: "customers", title: "العملاء", durationSeconds: 60, inRotation: false }, // 10: عنوانها /customers - lives at /customers
+      { id: "audit", title: "إدارة المصنع", durationSeconds: 60, enabled: true, inRotation: false, adminOnly: true }, // 11: الأدمن + users.managers - the admins + managers
+      { id: "sell", title: "أبلكيشن البيع", durationSeconds: 60, inRotation: false }, // 12
+      { id: "website", title: "ويب سايت المصنع", durationSeconds: 60, enabled: true, inRotation: false }, // 13
+      { id: "whatsapp", title: "واتساب", durationSeconds: 60, enabled: true, inRotation: false }, // 14
+      { id: "month", title: "ملخص الشهر", durationSeconds: 60, inRotation: false }, // 15
       // متوقفة — غيّرها لـ true لو عايز ترجّعها
       { id: "distributors", title: "الموزعين", durationSeconds: 60, enabled: false }, // الموزعين - distributors (disabled)
     ] as ConfigPage[],
+    // اللينكات القديمة بالرقم (?page=2) كانت بالترتيب ده: بتفضل تفتح نفس الصفحات - old links by number used this order: they keep opening the same pages
+    oldNumbers: ["home", "main", "treasury", "wallets", "charity", "whatsapp", "audit", "suppliers", "production", "stock", "sales", "website"] as string[],
   },
 
   // ============================================================
   // صفحة البداية (الصفحة 1 في pages.list، و/home بيفتحها) - كروت كبيرة للمس، كل كارت بيفتح صفحة
   // The launcher (page 1 in pages.list; /home opens it) - big touch tiles, each opens a page
   // - tiles = الكروت بالترتيب (من اليمين، 4 في الصف). امسح سطر = الكارت يختفي والشبكة تتظبط لوحدها
-  // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury بيفتح لوحة الخزنة، و?view=month-summary = شاشة ملخص الشهر)
+  // - href = الصفحة اللي بتتفتح (?page=<id> من pages.list، و&open=treasury بيفتح لوحة الخزنة، والصفحات القديمة ?view=month-summary / debtors لسه بتفتح)
   // - art = الرسمة (attendance, stock, production, sales, wallets, treasury, charity, suppliers, customers,
   //   whatsapp, month, rep)، color = لون الكارت، newTab = يفتح في تاب جديد
   // - metric = الرقم الحي اللي تحت الاسم (من نفس الـ APIs، كل refreshSeconds): attendance, wood, production,
@@ -1164,28 +1165,23 @@ export const dashboardConfig = {
       { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
       { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
       { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
-      { id: "debtors", title: "المدينون المتنوعون", href: "/?view=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },
+      { id: "debtors", title: "المدينون المتنوعون", href: "/?page=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },
       { id: "charity", title: "الصدقات", href: "/?page=charity", art: "charity", color: "#EC4899", metric: "charity" },
-      // الصف التاني: الموردين، الإنتاج، المخازن، المناديب، العملاء، ملخص الشهر - row 2
+      // الصف التاني: الموردين، الإنتاج، المخازن، المناديب، العملاء - row 2
       { id: "suppliers", title: "الموردين", href: "/?page=suppliers", art: "suppliers", color: "#F59E0B", metric: "suppliers" },
       { id: "production", title: "الإنتاج والأفران", href: "/?page=production", art: "production", color: "#3B82F6", metric: "production" },
       { id: "stock", title: "أرصدة المخازن", href: "/?page=stock", art: "stock", color: "#C8873A", metric: "packaged" },
       { id: "sales", title: "مبيعات المناديب", href: "/?page=sales", art: "sales", color: "#38BDF8", metric: "sales" },
-      { id: "website", title: "ويب سايت المصنع", href: "/?page=website", art: "website", color: "#6366F1", metric: "website" },
       { id: "customers", title: "العملاء", href: "/customers", art: "customers", color: "#14B8A6", metric: "customers" },
-      { id: "month", title: "ملخص الشهر", href: "/?view=month-summary", art: "month", color: "#8B5CF6", metric: "productionMonth" },
+      // الصف التالت: كل كارت بيظهر لأصحاب صفحته بس، والصفوف بتتوزع لوحدها - row 3: each tile shows to its page's holders only; the rows rebalance
+      { id: "audit", title: "إدارة المصنع", href: "/?page=audit", art: "control", color: "#F97316", metric: "control" },
+      { id: "sell", title: "أبلكيشن البيع", href: "/?page=sell", art: "sell", color: "#F43F5E", metric: "sell" },
+      { id: "website", title: "ويب سايت المصنع", href: "/?page=website", art: "website", color: "#6366F1", metric: "website" },
+      { id: "whatsapp", title: "واتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" },
+      { id: "month", title: "ملخص الشهر", href: "/?page=month", art: "month", color: "#8B5CF6", metric: "productionMonth" },
     ] as HomeTileConfig[],
-    // ⚙️ كارت «إدارة المصنع» جنب الصدقات: لأصحاب صفحة 9 بس (الأدمن + users.managers)، ومش محسوب في rows (والصفوف بتتوزع لوحدها)
-    // The control page's tile, next to الصدقات: page 9's viewers only (the admin + users.managers); the rows rebalance by themselves
-    controlTile: { id: "audit", title: "إدارة المصنع", href: "/?page=audit", art: "control", color: "#F97316", metric: "control" } as HomeTileConfig,
-    // 💬 كارت «واتساب» قبل «إدارة المصنع» على طول: لأصحاب صفحة 8 بس - the WhatsApp tile, right before the control tile: page 8's viewers only
-    whatsappTile: { id: "whatsapp", title: "واتساب", href: "/?page=whatsapp", art: "whatsapp", color: "#25D366", metric: "whatsapp" } as HomeTileConfig,
-    extraTilesAfter: "charity", // الكارتين دول بيتحطوا بعده - these two tiles go after this one
-    // 🧾 كارت «البيع» بعد «مبيعات المناديب»: بيفتح تطبيق البيع (/rep) باسم المصنع - لأصحاب «بيع المصنع» أو صفحة المناديب
-    // The sell tile, after the reps' sales: opens the sales app (/rep) as the factory - for "factory sales" or the reps' page holders
-    sellTile: { id: "sell", title: "البيع", href: "/rep?login=factory", art: "sell", color: "#F43F5E", metric: "sell" } as HomeTileConfig,
 
-    // ===== 💳 المدينون المتنوعون (كارت + شاشة دواير، مش في التقليب) - sundry debtors (a tile + a circles view, not rotated) =====
+    // ===== 💳 المدينون المتنوعون (كارت + صفحة دواير، مش في التقليب) - sundry debtors (a tile + a circles page, not rotated) =====
     // الرصيد الختامي لحد النهارده من GL Entry (المدين − الدائن، من غير الملغي) - نفس طريقة الخزنة والصدقات. قراية بس.
     // لو الحساب مجموعة: دايرة لكل حساب تحته (والمجموعة اللي تحته بتتجمع فيه)؛ لو حساب عادي: دايرة لكل طرف (party)
     // رصيده مش صفر، الأكبر الأول. الأسامي مش متكتبة: أي حساب / طرف جديد بيظهر لوحده

@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import Keypad from "../operator/Keypad";
 import OperatorShell from "../operator/OperatorShell";
+import BackToDashboard from "./BackToDashboard";
 
 // factory = 🏭 المصنع (بيع مباشر)، وvan بتاعه = "بيع مباشر من المصنع" - factory = the factory card; its van = the subtitle
 type RepChoice = { id: string; name: string; van: string; ready: boolean; factory?: boolean };
 
 // الدخول: اختار المندوب، وبعدين الرقم السري (4 أرقام) بيتبعت أول ما الرابع يتكتب - pick the rep, then the 4-digit PIN
-// first = من كارت «البيع» في الداشبورد: رقم المصنع على طول - from the dashboard's sell tile: straight to the factory's PIN
-export default function RepLogin({ configured, reps, first }: { configured: boolean; reps: RepChoice[]; first?: string }) {
+// first = من «أبلكيشن البيع» في الداشبورد: رقم اليوزر ده على طول - from the dashboard's sell page: straight to that user's PIN
+export default function RepLogin({ configured, reps, first, fromDashboard = false }: { configured: boolean; reps: RepChoice[]; first?: string; fromDashboard?: boolean }) {
   const [rep, setRep] = useState<RepChoice | null>(() => reps.find((r) => r.id === first && r.ready && configured) ?? null);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,6 +43,7 @@ export default function RepLogin({ configured, reps, first }: { configured: bool
 
   return (
     <OperatorShell>
+      {fromDashboard && <BackToDashboard className="absolute start-4 top-[max(1rem,env(safe-area-inset-top))] z-10" />}
       <div className="flex min-h-[calc(100dvh-3rem)] flex-col items-center justify-center gap-6">
         <div className="flex flex-col items-center gap-3">
           {/* اللوجو بيلف ببطء وبينوّر وهو بيكتب الرقم (ونبضة مع كل رقم) - the logo turns slowly and glows while the PIN is typed (a pulse per digit) */}

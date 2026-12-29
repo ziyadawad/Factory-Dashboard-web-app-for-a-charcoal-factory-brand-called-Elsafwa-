@@ -29,11 +29,12 @@ import { shortWhen, syncIsLate } from "@/components/whatsapp/wa-common";
 
 import { useNewOrders } from "@/lib/order-alerts";
 import type { SiteStats } from "@/lib/order-requests";
+import { SELL_URL, type SellToday } from "@/lib/sell-types";
 import { SITE_STATS_URL } from "@/components/website/WebsitePage";
+import { navTiles } from "@/lib/nav-pages";
 import { usePendingNewCustomers } from "@/components/NewCustomerBell";
 
 const home = dashboardConfig.home;
-const TILES = home.tiles;
 const REFRESH_MS = home.refreshSeconds * 1000;
 // العملاء متكيشين على السيرفر 5 دقايق، فمفيش لازمة نسأل أكتر من كده - customers are cached 5 min on the server anyway
 const SITE_REFRESH_MS = Math.max(REFRESH_MS, 300_000); // زيارات الويب سايت كل 5 دقايق (الطلبات الجديدة أسرع) - website visits every 5 min (new orders are faster)
@@ -114,7 +115,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
   // ⚙️ إدارة المصنع: كام أونلاين + الرسايل الجديدة (من الجرس نفسه: null = قراية من الكاش من غير طلب) - the control tile: who is
   // online + the new messages (the bell's own data: null = read the cache, no request)
   const ctl = usePolling<{ online: number | null }>(needs.has("control") ? "/api/control?summary=1" : null, fetcher, REFRESH_MS, active, opts);
-  const sell = usePolling<{ invoices: number; total: number }>(needs.has("sell") ? "/api/factory-sell" : null, fetcher, REFRESH_MS, active, opts);
+  const sell = usePolling<SellToday>(needs.has("sell") ? SELL_URL : null, fetcher, REFRESH_MS, active, opts);
   const site = usePolling<SiteStats>(needs.has("website") && ordersOn ? SITE_STATS_URL : null, fetcher, SITE_REFRESH_MS, active, opts);
   const { data: inbox } = useSWR<MessagesPayload>(needs.has("control") ? "/api/control/messages" : null, null);
   // ملخص الشهر بيتجهز في الخلفية (نفس مفتاح الشاشة) فبيفتح جاهز - the month summary is prefetched (the view's own key)
@@ -189,7 +190,7 @@ function useHomeMetrics(active: boolean, tiles: HomeTileConfig[], shared: boolea
     });
     out.customers = state(cust, (d) => ({ value: formatNumber(d.customers.length), unit: "عميل", sub: "إجمالي العملاء" }));
     out.whatsapp = state(wa, (d) => ({ value: formatNumber(d.messages), unit: "رسالة جديدة\nالنهارده", syncAt: d.lastSyncAt }));
-    out.sell = state(sell, (d) => ({ value: formatNumber(d.invoices), unit: "فاتورة\nالنهارده", sub: `${money(d.total)} ج.م` }));
+    out.sell = state(sell, (d) => (d.invoices === null || d.total === null ? null : { value: formatNumber(d.invoices), unit: "فاتورة\nالنهارده", sub: `${money(d.total)} ج.م` }));
     out.website = ordersOn ? state(site, (d) => ({ value: formatNumber(d.visits.today), unit: "زيارة\nالنهارده", sub: `${formatNumber(d.orders.today)} طلب النهارده` })) : { value: "🔳", sub: "اللينك والـ QR" };
     out.debtors = state(debt, (d) => ({ value: money(d.total), unit: "ج.م", negative: d.total < 0, sub: "الرصيد لحد النهارده" }));
     out.control = state(ctl, (d) => {
@@ -300,9 +301,33 @@ function SyncLine({ at }: { at: string | null }) {
   return <span className={`lt-sub${syncIsLate(at, Math.max(now, Date.now())) ? " lt-late" : ""}`}>{at ? `آخر مزامنة ${shortWhen(at)}` : "لسه مفيش مزامنة"}</span>;
 }
 
+// عرض الكلام بالنسبة لحجم خطه (--len): الـ CSS بيصغر الخط بس لو الكلام أعرض من الكارت (.lt-title / .lt-value / .lt-sub)
+// The text's width relative to its font size (--len): the CSS shrinks the type only when the text is wider than the tile
+function useFitLen(text: string) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let live = true;
+    const measure = () => {
+      const el = ref.current;
+      const size = el ? parseFloat(getComputedStyle(el).fontSize) : 0;
+      if (live && el && size) el.style.setProperty("--len", ((el.scrollWidth + 1) / size).toFixed(3));
+    };
+    ref.current?.style.removeProperty("--len");
+    measure();
+    void document.fonts?.ready.then(() => (ref.current?.style.removeProperty("--len"), measure()));
+    return () => {
+      live = false;
+    };
+  }, [text]);
+  return ref;
+}
+
 // ===== الكارت - a tile =====
 function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; badge?: { n: number; label: string }; onOpen: (tile: HomeTileConfig) => void }) {
   const shareHref = useShareHref();
+  const title = useFitLen(tile.title);
+  const value = useFitLen(`${metric?.value}${metric?.unit}`);
+  const sub = useFitLen(metric?.sub ?? "");
   let number;
   if (tile.metric === "none") {
     number = <span className="lt-sub">{tile.newTab ? "بيفتح في تاب جديد ↗" : ""}</span>;
@@ -311,13 +336,13 @@ function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; in
   } else {
     number = (
       <>
-        <span className="lt-value">
+        <span className="lt-value" ref={value}>
           <b dir="ltr" className={`font-numbers${metric?.negative ? " lt-neg" : ""}`}>
             {metric?.value ?? "—"}
           </b>
           {metric?.unit && <span className={`lt-unit${metric.unit.includes("\n") ? " lt-unit-2" : ""}`}>{metric.unit}</span>}
         </span>
-        {metric?.sub && <span className="lt-sub">{metric.sub}</span>}
+        {metric?.sub && <span className="lt-sub" ref={sub}>{metric.sub}</span>}
         {metric?.syncAt !== undefined && <SyncLine at={metric.syncAt} />}
       </>
     );
@@ -334,7 +359,7 @@ function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; in
       <span className="lt-art">
         <TileArt art={tile.art} />
       </span>
-      <span className="lt-title">{tile.title}</span>
+      <span className="lt-title" ref={title}>{tile.title}</span>
       <span className="lt-number">{number}</span>
     </PressCard>
   );
@@ -350,24 +375,12 @@ function rowsOf(n: number): number[] {
 }
 
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
-  // لينك المشاركة: كروت نطاقه بس، بترتيب النطاق - a share link: its scope's tiles only, in the scope's own order
+  // كروت الصفحات المسموحة بترتيبها (لينك المشاركة: نطاقه بس) - the allowed pages' tiles in their order (a share link: its scope only)
   const access = useAccess();
-  const base = useMemo(() => (access ? access.tiles.flatMap((id) => TILES.filter((t) => t.id === id)) : TILES), [access]);
-  // ⚙️ «إدارة المصنع» لأصحاب صفحة 9 بس، جنب الصدقات - the control tile: page 9's viewers only, next to الصدقات
-  const { control, can, hide, settings } = useViewer();
+  const { control, hide, settings } = useViewer();
   const share = useShareScope();
-  const withControl = control && !share;
-  // 💬 «واتساب» لأصحاب صفحة 8 بس - the WhatsApp tile: page 8's viewers only
-  const withWhatsApp = !share && (!access || access.pages.includes("whatsapp"));
-  // 🧾 «البيع»: اللي معاه «بيع المصنع»، أو عنده صفحة المناديب (بالرقم) - the sell tile: "factory sales", or the reps' page holders (with the PIN)
-  const withSell = !share && (!!can.factory_sell || !access || access.pages.includes("sales"));
-  const { tiles, rows } = useMemo(() => {
-    const extra = [...(withWhatsApp ? [home.whatsappTile] : []), ...(withControl ? [home.controlTile] : [])];
-    const at = base.findIndex((t) => t.id === home.extraTilesAfter) + 1 || base.length;
-    const tiles = [...base.slice(0, at), ...extra, ...base.slice(at)];
-    if (withSell) tiles.splice(tiles.findIndex((t) => t.id === "sales") + 1 || tiles.length, 0, home.sellTile);
-    return { tiles, rows: rowsOf(tiles.length) };
-  }, [base, withControl, withWhatsApp, withSell]);
+  const tiles = useMemo(() => navTiles(access, control && !share), [access, control, share]);
+  const rows = rowsOf(tiles.length);
   // 3 صفوف: الخط والرسمة أصغر سنة عشان كله يبان - three rows: slightly smaller type and art so everything fits
   const fit = rows.length >= 3 ? " lt-three" : "";
   const ordersOn = tiles.some((t) => t.id === "website") && (!!share || !hide.includes("sales.orders"));

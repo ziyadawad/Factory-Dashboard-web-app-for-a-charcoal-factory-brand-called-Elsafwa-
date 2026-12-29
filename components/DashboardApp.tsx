@@ -16,7 +16,6 @@ import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/Chari
 import SalesRepsSection from "@/components/SalesRepsSection";
 import WebsitePage from "@/components/website/WebsitePage";
 import NewCustomerBell, { BellButton } from "@/components/NewCustomerBell";
-import { openFactoryApp } from "@/lib/factory-open";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
 import HrTools from "./hr/HrTools";
@@ -59,6 +58,9 @@ import { ShareScopeProvider, type AccessView, type ViewerInfo } from "@/lib/shar
 import ControlPage from "./control/ControlPage";
 import { OPEN_PAGE_EVENT } from "./control/MessageBell";
 import type { SectionId } from "@/lib/perms";
+import { CUSTOMERS_PAGE, navPages, navTiles, pageHref, pageIdFromUrl, takeNav } from "@/lib/nav-pages";
+import { usePageSwipe } from "@/lib/usePageSwipe";
+import SellPage from "./sell/SellPage";
 import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
@@ -77,7 +79,7 @@ const fetcher = async (url: string) => {
 };
 
 // صفحات بتجيب بياناتها لوحدها: بتظهر على طول من غير ما تستنى /api/dashboard - pages with their own data: shown at once, without waiting for /api/dashboard
-const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit", "website"]);
+const OWN_DATA_PAGES = new Set(["production", "whatsapp", "suppliers", "audit", "website", "debtors", "month", "sell", "customers"]);
 // الإنتاج والأفران بيتحدث أسرع (كل production.refreshSeconds) - production refreshes faster
 const PRODUCTION_REFRESH_MS = dashboardConfig.production.refreshSeconds * 1000;
 // حالة فرن اتغيرت من هنا بتفضل ظاهرة لحد 3 دقايق لو ERPNext لسه مرجعهاش - a status changed here stays up to 3 min until ERPNext echoes it
@@ -101,15 +103,12 @@ const WA_MUTE_KEY = "elsafwa:wa-muted";
 // الإضاءة الخفيفة ورا الكروت - ambient light settings
 const ambient = dashboardConfig.sizes.ambient;
 
-// الصفحات الشغالة بس (enabled: false = متوقفة) - enabled pages only
-const ALL_PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
-
 // صفحات الشاشة دي: كلها للـ ALL، ولينك المشاركة / المستخدم المحدود صفحاته بس (+ صفحة البداية). صفحة الأدمن (سجل
 // العمليات) للأدمن بس (والسيرفر بيرفضها لأي حد تاني)
 // This screen's pages: all of them for ALL; a share link / a restricted user gets its pages only (+ the launcher).
 // The admin page (the operations log) for the admin only (and the server refuses it for anyone else)
 function pageSet(access: AccessView | null, admin: boolean) {
-  const PAGES = ALL_PAGES.filter((page) => (page.adminOnly ? admin : page.id === HOME_PAGE_ID || !access || access.pages.includes(page.id)));
+  const PAGES = navPages(access, admin);
   // الصفحات المتعدّة (من غير الرئيسية): الحضور 1/8 ... - the numbered pages (launcher excluded): الحضور 1/8 ...
   const NUMBERED = PAGES.map((_, i) => i).filter((i) => PAGES[i].id !== HOME_PAGE_ID);
   const NUMBERED_PAGES = NUMBERED.map((i) => PAGES[i]);
@@ -130,14 +129,10 @@ function pageSet(access: AccessView | null, admin: boolean) {
     }
     return from;
   }
-  // ?page=2 (رقم الصفحة) أو ?page=stock (اسمها) - page from the URL: 1-based number or page id
+  // اللينك ← مكان الصفحة (مش مسموحة / مش موجودة = الأولى) - the URL → the page's index (not allowed / unknown = the first)
   function pageFromUrl(): number {
-    const param = new URLSearchParams(window.location.search).get("page");
-    if (!param) return 0;
-    const byId = PAGES.findIndex((page) => page.id === param);
-    if (byId >= 0) return byId;
-    const byNumber = parseInt(param, 10) - 1;
-    return byNumber >= 0 && byNumber < PAGES.length ? byNumber : 0;
+    const id = pageIdFromUrl(window.location.search);
+    return Math.max(0, PAGES.findIndex((page) => page.id === id));
   }
 
   return { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl };
@@ -161,10 +156,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const ordersOn = (!access || access.pages.includes("sales")) && shown("sales.orders"); // 🛎️ طلبات العملاء - customer orders
   // 🧾 «البيع»: معاه «بيع المصنع» = يدخل على طول، وصاحب صفحة المناديب = بالرقم - the sell tile: with "factory sales" straight in; a reps' page holder uses the PIN
   const sellOneTap = !share && !!viewer?.can.factory_sell;
-  const sellOn = !share && (sellOneTap || !access || access.pages.includes("sales"));
   const waAllowed = !access || access.pages.includes("whatsapp");
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
+  const router = useRouter();
   const [pageIndex, setPageIndex] = useState(0);
   const pageId = PAGES[pageIndex]?.id;
   // تفاصيل الإنتاج مفتوحة - the production details panel target
@@ -315,7 +310,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       const pin = window.localStorage.getItem(PIN_KEY) === "1";
       // راجعين من تفاصيل عميل (مش ريفريش): نفضل على نفس الصفحة، ومن غير تقليب زي ما كانت - back from a customer's details
       // (not a reload): stay on the same page, still without rotation
-      if (mode === "home" && (cameBackRef.current || new URLSearchParams(window.location.search).has("ctl")) && index !== home) setLaunch(Date.now());
+      const nav = takeNav(); // جاي من صفحة العملاء - coming from the customers route
+      if (nav) {
+        if (nav === "open" && index !== home) setLaunch(Date.now());
+      } else if (mode === "home" && (cameBackRef.current || new URLSearchParams(window.location.search).has("ctl")) && index !== home) setLaunch(Date.now());
       else if (home >= 0 && mode === "home" && !pin && index !== home) {
         index = home;
         const url = new URL(window.location.href);
@@ -324,8 +322,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       }
     } catch {}
     forgetReturn();
+    // العملاء عنوانها لوحدها - customers lives at its own route
+    if (PAGES[index]?.id === CUSTOMERS_PAGE) {
+      setLaunchMark();
+      return router.replace(inShare(pageHref(CUSTOMERS_PAGE)));
+    }
     setPageIndex(index);
-  }, [PAGES, pageFromUrl]);
+  }, [PAGES, pageFromUrl, router, inShare]);
   // لوحة تفاصيل مفتوحة = التقليب واقف (والأسهم كمان) - a details panel is open: rotation (and arrow keys) paused
   const [salesDetailsOpen, setSalesDetailsOpen] = useState(false);
   // قسم الحضور المفتوح (من كروت الحضور في الرئيسية) - the open attendance section (from the main page cards)
@@ -421,21 +424,19 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // A page opened from a launcher tile: a cycle number (new on every open), null = no. While open the page holds still
   // like 📌 (without saving a pin) and alerts become small toasts; after home.returnSeconds untouched it goes home
   const [launch, setLaunch] = useState<number | null>(null);
-  // شاشة "ملخص الشهر" مفتوحة (من كارتها في صفحة البداية) - the "ملخص الشهر" view is open (from its launcher tile)
-  const [monthView, setMonthView] = useState(false);
+  const monthView = pageId === "month"; // 📊 صفحة ملخص الشهر: من كارتها بتسأل "خلصت؟" - the month summary page: opened from its tile it asks "خلصت؟"
   // بعد 60 ثانية في ملخص الشهر: سؤال "خلصت؟" - after 60 s on the month summary: the "خلصت؟" question
   const [askDone, setAskDone] = useState(false);
   // بوب أب تفاصيل دايرة مفتوح = عد 🏠 و"خلصت؟" واقفين - a circle breakdown popup is open = 🏠 and "خلصت؟" paused
   const [monthDetail, setMonthDetail] = useState(false);
-  // شاشة "المدينون المتنوعون" مفتوحة (من كارتها، مش في التقليب) - the sundry debtors view is open (from its tile, not rotated)
-  const [debtorsView, setDebtorsView] = useState(false);
-  const viewOpen = monthView || debtorsView;
   // الرئيسية ثابتة لوحدها (من غير 📌): التقليب مش بيبدأ منها. locked = التقليب واقف
   // The launcher holds still by itself (no 📌): rotation never starts from it. locked = rotation held
-  const onLauncher = pageId === HOME_PAGE_ID && !viewOpen;
+  const onLauncher = pageId === HOME_PAGE_ID;
   // 📱 موبايل / تابلت: مفيش تقليب لوحده ولا نط لصفحة حدث (اللي بيستخدم الموبايل بيتنقل بنفسه) - phone / tablet: no auto
   // rotation and no jumping to an event's page (a phone user navigates by hand)
   const fit = useViewportFit();
+  const mobileRef = useRef(false);
+  mobileRef.current = fit.mobile;
   const locked = pinned || launch !== null || pageId === HOME_PAGE_ID || fit.mobile;
   // الأحداث: على الرئيسية (مش مكتومة) بتتصرف زي صفحة مش متثبتة = بتروح لصفحة الحدث وترجع. 📌 / صفحة من كارت = توست
   // Events: on the launcher (unmuted) they act like on an unpinned page = jump to the event's page and come back.
@@ -490,6 +491,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   }, [alert.current, production]);
 
   const changePage = useCallback((index: number, dir: 1 | -1 = 1) => {
+    // العملاء مسار لوحده بنفس الهيدر والترقيم؛ على الشاشات الكبيرة بترجع للرئيسية بعد دقيقتين من غير لمس عشان التلفزيون ميقفش عليها
+    // Customers is its own route with the same header and numbering; on big screens it returns home after 2 min untouched, so the TV never gets stuck there
+    if (PAGES[index]?.id === CUSTOMERS_PAGE) {
+      if (!mobileRef.current) setLaunchMark();
+      router.push(inShare(pageHref(CUSTOMERS_PAGE)));
+      return;
+    }
     setDirection(dir);
     setPageIndex(index);
     setSwitchCount((count) => count + 1);
@@ -497,8 +505,9 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     // اسم الصفحة مش رقمها، عشان لو الترتيب اتغير التلفزيون يفتح نفس الصفحة بعد الريفريش
     // The page id, not its number, so a reload after reordering still opens the same page
     url.searchParams.set("page", PAGES[index]?.id ?? String(index + 1));
+    url.searchParams.delete("view");
     window.history.replaceState(null, "", url);
-  }, [PAGES]);
+  }, [PAGES, router, inShare]);
 
   // كل اللوحات والبوب أب بتتقفل (🏠، أو تنقل بالأسهم / النقط من الهيدر وهو باين فوق اللوحة)
   // Close every panel / popup (🏠, or arrows / dots in the header, which stays visible above an open panel)
@@ -527,8 +536,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     (index: number, dir: 1 | -1 = 1) => {
       fromHomeRef.current = false;
       setLaunch(null);
-      setMonthView(false);
-      setDebtorsView(false);
       setAskDone(false);
       closePanels();
       changePage(index, dir);
@@ -537,7 +544,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   );
 
   // ===== صفحة البداية - the launcher =====
-  const router = useRouter();
   const homeIndex = PAGES.findIndex((p) => p.id === HOME_PAGE_ID);
   // 🛡️ سجل العمليات (للأدمن بس، من زرار الهيدر) - the operations log (the admin only, from the header button)
   const auditIndex = PAGES.findIndex((p) => p.id === "audit");
@@ -546,8 +552,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // رجوع لصفحة البداية: كل اللوحات بتتقفل - back to the launcher: every panel closes
   const goHome = useCallback(() => {
     setLaunch(null);
-    setMonthView(false);
-    setDebtorsView(false);
     setAskDone(false);
     closePanels();
     if (homeIndex >= 0) changePage(homeIndex, -1);
@@ -561,22 +565,6 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       window.setTimeout(() => {
         launchingRef.current = false;
         const url = new URL(tile.href, window.location.origin);
-        if (url.pathname === "/rep") {
-          void openFactoryApp(sellOneTap).then((problem) => problem && addToast({ icon: "🧾", title: "البيع مفتحش", sub: problem, color: "#ef4444", onGo: () => {} }));
-          return;
-        }
-        if (url.pathname === "/" && url.searchParams.get("view") === "month-summary") {
-          setDebtorsView(false);
-          setMonthView(true);
-          setLaunch(Date.now());
-          return;
-        }
-        if (url.pathname === "/" && url.searchParams.get("view") === "debtors") {
-          setMonthView(false);
-          setDebtorsView(true);
-          setLaunch(Date.now());
-          return;
-        }
         if (url.pathname !== "/") {
           // صفحة تانية في الأبلكيشن (العملاء): الهيدر بتاعها بيعرف من العلامة - another route (customers): its header reads the mark
           setLaunchMark();
@@ -592,22 +580,16 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         setLaunch(Date.now());
       }, 170);
     },
-    [changePage, router, PAGES, inShare, sellOneTap, addToast]
+    [changePage, router, PAGES, inShare]
   );
-  // 📱 الشريط اللي تحت + «المزيد»: كروت الرئيسية المسموحة (نفس الصلاحيات) + واتساب + سجل العمليات (الأدمن)
+  // 📱 الشريط اللي تحت + «المزيد»: كروت الرئيسية المسموحة بترتيبها
   // The bottom bar + "More": the allowed launcher tiles (same permissions) + WhatsApp + the operations log (admin)
   const mobileNav = useMemo<MobileNavItem[]>(() => {
-    const tiles = access ? access.tiles.flatMap((id) => dashboardConfig.home.tiles.filter((t) => t.id === id)) : dashboardConfig.home.tiles;
     const items: MobileNavItem[] = homeIndex >= 0 ? [{ id: "home", title: "الرئيسية", onOpen: goHome }] : [];
-    for (const t of tiles) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), openFromLauncher(t)) });
-    if (sellOn) items.push({ id: "sell", title: dashboardConfig.home.sellTile.title, color: dashboardConfig.home.sellTile.color, onOpen: () => openFromLauncher(dashboardConfig.home.sellTile) });
-    for (const id of ["whatsapp", "audit"]) {
-      const i = PAGES.findIndex((p) => p.id === id);
-      if (i >= 0) items.push({ id, title: PAGES[i].title, color: id === "whatsapp" ? "#22C55E" : "#F59E0B", onOpen: () => (closePanels(), setMonthView(false), setDebtorsView(false), navigate(i, 1)) });
-    }
+    for (const t of navTiles(access, admin)) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), openFromLauncher(t)) });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access, PAGES, homeIndex, goHome, openFromLauncher, closePanels, sellOn]);
+  }, [access, admin, homeIndex, goHome, openFromLauncher, closePanels]);
   // 💬 لينك صفحة من رسالة: نفس فتح الكارت من غير تحميل - a page link in a message: opens like its tile, no reload
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -617,31 +599,24 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       if (!tile && i < 0) return;
       e.preventDefault();
       closePanels();
-      setMonthView(false);
-      setDebtorsView(false);
       if (tile) openFromLauncher(tile);
       else navigate(i, 1);
     };
     window.addEventListener(OPEN_PAGE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_PAGE_EVENT, onOpen);
   }, [PAGES, closePanels, openFromLauncher, navigate]);
-  const mobileActive = monthView ? "month" : debtorsView ? "debtors" : pageId ?? null;
+  const mobileActive = pageId ?? null;
   useMobileBack(fit.mobile);
   // الوضع بيتحفظ عشان الريفريش - the mode is saved for a reload
   useEffect(() => {
     try {
-      window.localStorage.setItem(MODE_KEY, pageId === HOME_PAGE_ID || launch !== null || viewOpen ? "home" : "rotate");
+      window.localStorage.setItem(MODE_KEY, pageId === HOME_PAGE_ID || launch !== null ? "home" : "rotate");
     } catch {}
-  }, [pageId, launch, viewOpen]);
+  }, [pageId, launch]);
   // رجعنا لصفحة البداية بأي طريقة (النقط / الأسهم) = خلاص - back on the launcher by any means = launch over
   useEffect(() => {
-    if (pageId === HOME_PAGE_ID && launch !== null && !viewOpen) setLaunch(null);
-  }, [pageId, launch, viewOpen]);
-  // أي تقليب صفحة بيقفل شاشة ملخص الشهر والمدينين - any page switch closes the month summary / debtors views
-  useEffect(() => {
-    setMonthView(false);
-    setDebtorsView(false);
-  }, [pageIndex, switchCount]);
+    if (pageId === HOME_PAGE_ID && launch !== null) setLaunch(null);
+  }, [pageId, launch]);
   useEffect(() => {
     if (!monthView) {
       setAskDone(false);
@@ -866,6 +841,8 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     return () => window.removeEventListener("keydown", onKey);
   }, [pageIndex, paused, navigate, stepNumbered]);
 
+  usePageSwipe(fit.mobile && !paused, (step) => navigate(stepNumbered(pageIndex, step), step)); // 👆 السحب على الموبايل - swipe on phones
+
   // التقليب التلقائي: كل صفحة بمدتها - auto rotate, each page for its own duration
   // (the timer restarts after every switch, manual or automatic)
   useEffect(() => {
@@ -1021,6 +998,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           />;
       case "suppliers":
         return <SuppliersPage active={pageId === "suppliers"} onOpen={setSupplierName} />;
+      // الصفحتين دول بيجيبوا بياناتهم وهما مفتوحين بس - these two load their data only while open
+      case "debtors":
+        return pageId === "debtors" ? <DebtorsView /> : null;
+      case "month":
+        return monthView ? <MonthSummaryView onDetailChange={setMonthDetail} /> : null;
+      case "sell":
+        return <SellPage active={pageId === "sell"} oneTap={sellOneTap} onProblem={(sub) => addToast({ icon: "🧾", title: "البيع مفتحش", sub, color: "#ef4444", onGo: () => {} })} />;
       case "website":
         // 🌐 اللينك والـ QR والزيارات والطلبات (كانت زراير في هيدر مبيعات المناديب) - the link, QR, visits and orders (once buttons on the reps' sales header)
         return <WebsitePage active={pageId === "website"} ordersOn={ordersOn} summary={orders.data} canCancel={!share} onChanged={ordersChanged} focus={ordersFocus} />;
@@ -1086,15 +1070,15 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         launcherMute={onLauncher ? { muted: launcherMuted, onToggle: toggleLauncherMute } : undefined}
         waMuted={waMuted}
         isConnected={isConnected}
-        page={monthView ? { id: "month", title: "ملخص الشهر" } : debtorsView ? { id: "debtors", title: "المدينون المتنوعون" } : PAGES[pageIndex]}
-        pageNumber={viewOpen || NUMBERED.indexOf(pageIndex) < 0 ? undefined : NUMBERED.indexOf(pageIndex) + 1}
+        page={PAGES[pageIndex]}
+        pageNumber={NUMBERED.indexOf(pageIndex) < 0 ? undefined : NUMBERED.indexOf(pageIndex) + 1}
         pageCount={NUMBERED.length}
         pageTitles={NUMBERED_PAGES.map((p) => p.title)}
         onHome={goHome}
         onAudit={auditIndex >= 0 ? () => navigate(auditIndex, 1) : undefined}
         // 🔔 كل جرس في صفحته بس: العملاء الجدد في مبيعات المناديب، والطلبات في الويب سايت - each bell on its own page only
         bell={
-          viewOpen ? undefined : pageId === "sales" ? (
+          pageId === "sales" ? (
             <NewCustomerBell />
           ) : pageId === "website" && ordersOn ? (
             <BellButton n={unopenedOrders} text={unopenedOrders ? `🛎️ ${unopenedOrders} طلب جديد لسه متفتحش` : "🛎️ مفيش طلبات جديدة"} onClick={() => setOrdersFocus((n) => n + 1)} />
@@ -1192,22 +1176,12 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       />
 
       <main className={mobile ? "m-main relative flex-1 px-3 pt-3" : "relative flex-1 min-h-0 p-4 overflow-hidden"}>
-        {monthView && (
-          <div className={mobile ? "m-view" : "absolute inset-0 z-[5] p-4"}>
-            <MonthSummaryView onDetailChange={setMonthDetail} />
-          </div>
-        )}
-        {debtorsView && (
-          <div className={mobile ? "m-view" : "absolute inset-0 z-[5] p-4"}>
-            <DebtorsView />
-          </div>
-        )}
         {monthView && askDone && <StillHerePrompt seconds={dashboardConfig.home.monthSummary.askSeconds} onStay={stayLonger} onHome={goHome} />}
         {data || pageId === HOME_PAGE_ID || OWN_DATA_PAGES.has(pageId ?? "") ? (
           // كل الصفحات فوق بعض والحالية بس اللي ظاهرة - pages are stacked; only the active one is visible
           <div className={mobile ? "m-pages" : "relative h-full"}>
             {PAGES.map((page, index) => {
-              const active = index === pageIndex && !viewOpen;
+              const active = index === pageIndex;
               // 📱 موبايل: الصفحة الحالية بس في مكانها (الباقي مستخبي بس متشال، عشان حالته تفضل) - mobile: only the active page in
               // the flow (the rest hidden but mounted, so their state stays)
               if (mobile)

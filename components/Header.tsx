@@ -2,7 +2,7 @@
 
 import RefreshButton from "./RefreshButton";
 import { useState, useEffect, useLayoutEffect, useRef, ReactNode, RefObject } from "react";
-import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, Globe,
+import { Bell, BellOff, ChartColumn, Factory, HandCoins, HandHeart, Globe, ReceiptText,
   House, UserCheck, LucideIcon, Maximize2, Minimize2, Network, Store, Truck, Users, Wallet, Warehouse, SlidersHorizontal, MessageCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DATE_LOCALE } from "@/lib/format";
@@ -122,6 +122,7 @@ const PAGE_ICONS: Record<string, LucideIcon> = {
   it: Network,
   audit: SlidersHorizontal, // ⚙️ إدارة المصنع - the control page
   whatsapp: MessageCircle,
+  sell: ReceiptText, // 🧾 أبلكيشن البيع - the sales app chooser
   website: Globe, // 🌐 ويب سايت المصنع - the factory website
   customers: Users, // صفحة العملاء (/customers) برّه التقليب - the customers page (outside the rotation)
 };
@@ -212,7 +213,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     const beside = besideRef.current?.getBoundingClientRect();
     const limit = Math.max(pill && pill.width > 0 ? pill.right : actionsRef.current?.getBoundingClientRect().right ?? 0, beside && beside.width > 0 ? beside.right : 0) + 8;
     const room = box.right - limit;
-    const order: UserFit[] = ["full", "compact", "photo"];
+    const order: UserFit[] = ["full", "compact", "mini", "photo"];
     const i = order.indexOf(userFit);
     if (box.width > room && i < order.length - 1) return setUserFit(order[i + 1]);
     // أكبر مقاس اتقاس قبل كده وبيكفي. بزيادة GROW_ROOM: المكان نفسه بيفرق 12px بين المقاسات، ومن غيرها الشارة كانت بتكبر وتصغر
@@ -347,7 +348,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
       />
     );
   return (
-    <header ref={headerRef} data-page={page?.id} className="hdr relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
+    <header ref={headerRef} data-page={page?.id} data-many={(pageCount ?? 0) > 12 || undefined} className="hdr relative z-[110] shrink-0 bg-card border-b border-cardBorder px-6 py-3 flex items-center justify-between">
       {/* اسم الصفحة الحالية في النص (مش بيزود ارتفاع الهيدر) - current page title, centered without adding height */}
       {page && (
         <div ref={pillRef} style={{ minHeight: PILL_MIN_HEIGHT }} className="hdr-pill absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 bg-background border border-brandOrange/50 shadow-[0_0_14px_rgba(255,122,0,0.35),0_0_44px_rgba(255,122,0,0.12)] rounded-full px-6 max-[1399px]:px-4 max-[1399px]:gap-2 py-1 pointer-events-none">

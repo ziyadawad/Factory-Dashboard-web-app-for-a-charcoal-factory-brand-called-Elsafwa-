@@ -9,6 +9,7 @@ import { SCREENS, SCREEN_IDS, type ScreenId } from "@/lib/access";
 import type { ControlPayload, ControlUser } from "@/lib/control-types";
 import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
+import RolePill from "./RolePill";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { moved, useReorder } from "./useReorder";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
@@ -133,10 +134,8 @@ function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" |
 
 function RoleBadge({ u }: { u: ControlUser }) {
   if (u.kind === "rep") return null;
-  if (u.primary) return <span className="shrink-0 rounded-full bg-amber-400/15 px-2 text-[12px] font-bold text-amber-300">👑 الأدمن الأساسي</span>;
-  const role = roleOf(u, draftOf(u, u.control));
-  if (role === "default") return null;
-  return <span data-role={role} className={`shrink-0 rounded-full px-2 text-[12px] font-bold ${role === "admin" ? "bg-amber-400/15 text-amber-300" : "bg-sky-400/15 text-sky-300"}`}>{roleTitle(role)}</span>;
+  const role = u.primary ? "primary" : roleOf(u, draftOf(u, u.control));
+  return role === "default" ? null : <RolePill role={{ id: role, all: false }} />;
 }
 
 // 🖼️ الصورة بتتصغّر على الجهاز: مربع 160×160 - the photo is shrunk on the device: a 160×160 square

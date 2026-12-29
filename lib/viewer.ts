@@ -2,10 +2,12 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { apiAllowed, can, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, viewerScope, withControl, type Viewer } from "./access";
+import { actionDefault, apiAllowed, can, isManager, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, viewerFor, viewerScope, withControl, type Viewer } from "./access";
 import { ACTIONS, type ActionId, type UserControl } from "./perms";
 import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
+import { draftOf, roleOf } from "./roles";
+import type { RoleTag } from "@/components/control/RolePill";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { CONTROL_HEADER } from "./session-token";
 import { shareScopeOf } from "./share";
@@ -93,8 +95,18 @@ export async function pageViewerInfo(): Promise<ViewerInfo | null> {
     name: viewer.name, all: viewer.all, admin: viewer.admin, legacy: viewer.legacy, scope: viewerScope(viewer),
     profile: profile ? { ...profile, photo: photo ?? profile.photo } : null,
     repPhotos: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.photo ? [[id.slice(4), photoUrl(id, c.photo)]] : []))),
+    role: roleTag(viewer, snap.users[viewer.name]),
     photo, control: seesControl(viewer), hide: viewer.control?.hide ?? [], settings,
     can: Object.fromEntries(ACTIONS.map((a) => [a.id, can(viewer, a.id)])) as Record<ActionId, boolean>,
   };
+}
+// 🎭 نفس حساب «المستخدمين والصلاحيات» (الافتراضي من config + الفرق المتخزن) - the same calculation as the users page (config's defaults + the stored difference)
+function roleTag(viewer: Viewer, stored: UserControl | undefined): RoleTag | null {
+  if (viewer.legacy) return null;
+  const base = viewerFor(viewer.name);
+  if (!base) return null;
+  if (base.admin) return { id: "primary", all: true };
+  const user = { screens: base.screens, manager: isManager(base.name), actions: Object.fromEntries(ACTIONS.map((a) => [a.id, actionDefault(base, a.id)])) as Record<ActionId, boolean> };
+  return { id: roleOf(user, draftOf(user, stored ?? {})), all: base.all };
 }
 export const photoUrl = (who: string, version: string) => `/api/control/photo?u=${encodeURIComponent(who)}&v=${version}`;

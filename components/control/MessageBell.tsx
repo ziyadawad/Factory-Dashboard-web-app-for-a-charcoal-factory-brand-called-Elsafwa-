@@ -4,6 +4,7 @@
 // والتاب ظاهر بس (وده كمان اللي بيقول إن المستخدم أونلاين)
 // The message bell beside the username: a red badge + a popup for a new message + the conversations and replies. It polls
 // every settings.bellSeconds while the tab is visible (which also marks the user online)
+import { markNav } from "@/lib/nav-pages";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -60,6 +61,7 @@ export function useOpenLink(): { open: (l: MessageLink) => void; dialog: React.R
       if (l.type === "customer") return router.push(customerHref(l.id, l.label));
       const event = new CustomEvent(OPEN_PAGE_EVENT, { detail: l.id, cancelable: true });
       if (!window.dispatchEvent(event)) return;
+      markNav("open");
       router.push(dashboardConfig.home.tiles.find((t) => t.id === l.id)?.href ?? `/?page=${encodeURIComponent(l.id)}`);
     },
     [router, scope]

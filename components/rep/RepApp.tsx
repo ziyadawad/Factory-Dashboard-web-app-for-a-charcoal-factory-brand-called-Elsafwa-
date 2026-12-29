@@ -6,7 +6,8 @@
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
-import { ArrowRight, HandCoins, LayoutGrid, LogOut, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
+import BackToDashboard from "./BackToDashboard";
 import RepShell from "./RepShell";
 import { useWide } from "./useWide";
 import { RepCustomer, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
@@ -79,7 +80,7 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   };
 }
 
-// factoryUser = 🏭 داخل بالمصنع (من السيرفر)، fromDashboard = اتفتح من كارت «البيع» من غير رقم - signed in as the factory (from the server); opened from the dashboard's sell tile with no PIN
+// factoryUser = 🏭 داخل بالمصنع (من السيرفر)، fromDashboard = اتفتح من «أبلكيشن البيع» - signed in as the factory (from the server); opened from the dashboard's sell tile with no PIN
 export default function RepApp({ factoryUser = false, fromDashboard = false }: { factoryUser?: boolean; fromDashboard?: boolean }) {
   const wide = useWide(factoryUser);
   const [tab, setTab] = useState<Tab>("new");
@@ -668,6 +669,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
   return (
     <CardContext.Provider value={openCard}>
     <RepShell wide={wide}>
+      {fromDashboard && !wide && <BackToDashboard className="mb-3 w-full" />}
       <header className={wide ? "flex shrink-0 items-center gap-2 pb-3" : "flex items-center gap-1.5 pb-4 min-[440px]:gap-2"}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
@@ -706,12 +708,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
             ⏳ {queue.length}
           </button>
         )}
-        {/* 🧾 اتفتح من الداشبورد: رجوع بضغطة - opened from the dashboard: one tap back */}
-        {fromDashboard && (
-          <a href="/?page=home" className={iconBtn} aria-label="ارجع للداشبورد" title="ارجع للداشبورد">
-            <LayoutGrid size={20} />
-          </a>
-        )}
+        {fromDashboard && wide && <BackToDashboard className="max-[1279px]:px-2.5 max-[1279px]:text-[12px]" />}
         <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
         {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
             Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}

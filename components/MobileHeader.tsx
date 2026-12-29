@@ -6,6 +6,7 @@
 // The phone / tablet header: one row = logo + page title (small date under it) + 🔄 + fullscreen (only where supported) +
 // the user's avatar (menu: name, Administrator badge, control page if allowed, sign out). The page's buttons (van loads,
 // QR, month picker…) sit in a thin horizontally-scrolling row under it. The desktop never uses it
+import RolePill from "./control/RolePill";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
@@ -105,7 +106,7 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
       {open && (
         <div role="menu" className="absolute end-0 top-full z-50 mt-2 w-64 rounded-2xl border border-cardBorder bg-card p-2 shadow-2xl">
           <div className="px-2 py-2">
-            {profile && <span className="mb-1 inline-block rounded-full bg-amber-400/15 px-2 py-0.5 text-[12px] font-bold text-amber-300" dir="ltr">{profile.title}</span>}
+            {viewer.role && <p className="mb-1"><RolePill role={viewer.role} /></p>}
             <p className="truncate text-[16px] font-extrabold text-white" dir="ltr" title={profile?.name ?? viewer.name}>
               {profile?.name ?? viewer.name}
             </p>

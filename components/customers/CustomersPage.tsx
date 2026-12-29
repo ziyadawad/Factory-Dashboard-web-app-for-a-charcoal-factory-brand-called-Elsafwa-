@@ -25,6 +25,7 @@ import {
   buildInsights, DISTRIBUTORS, isLost, isMisfit, moveRow, routeKeyOf, SEG_OF, segStat, type CustomerStatus, type InsightLink, type SegKey,
 } from "@/lib/customer-insights";
 import Header from "../Header";
+import { usePagesNav } from "../usePagesNav";
 import MobileTabBar, { useRouteNav } from "../MobileTabBar";
 import { canvasStyle, useViewportFit } from "@/lib/useViewportFit";
 import { useMobileBack } from "@/lib/useMobileBack";
@@ -1232,6 +1233,8 @@ export default function CustomersPage() {
     return () => clearTimeout(t);
   }, [data, selectedMonth]);
   const [nav, setNav] = useState<Nav>(EMPTY_NAV);
+  // 🧭 صفحة 10 في ترتيب الداشبورد - page 10 in the dashboard's order
+  const pagesNav = usePagesNav("customers", !nav.route && !nav.view && !nav.customer && !nav.kpi, mobile);
   const newCustomers = usePendingNewCustomers();
   const { admin: isAdmin } = useViewer();
   const router = useRouter();
@@ -2933,6 +2936,7 @@ export default function CustomersPage() {
       <Header
         isConnected={!error}
         page={{ id: "customers", title: pillTitle }}
+        {...pagesNav}
         besidePill={data ? <MonthPicker variant="header" value={selectedMonth} onChange={setSelectedMonth} loading={monthLoading} /> : undefined}
         actions={
           <>

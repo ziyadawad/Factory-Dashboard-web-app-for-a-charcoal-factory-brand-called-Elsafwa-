@@ -7,6 +7,7 @@
 // every API request under /link/<link>
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { SHARE_SCOPES, shareUrl, type ShareScope, type ShareScopeId } from "./share-scopes";
+import type { RoleTag } from "@/components/control/RolePill";
 import type { ScopeView } from "./access";
 import { settingsWith, type ActionId, type ControlSettings, type SectionId } from "./perms";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -46,6 +47,7 @@ export interface ViewerInfo {
   legacy: boolean;
   scope: ScopeView | null;
   profile: { photo: string; title: string; name: string } | null;
+  role: RoleTag | null; // 🎭 الدور زي «المستخدمين والصلاحيات» - the role as on the users page
   photo: string | null; // صورته جنب اسمه - the photo beside the name
   control: boolean; // ⚙️ بيشوف صفحة «إدارة المصنع» - sees the control page
   hide: SectionId[]; // أجزاء مستخبية عنه - sections hidden from this user
@@ -53,7 +55,7 @@ export interface ViewerInfo {
   settings: ControlSettings;
   repPhotos: Record<string, string>; // id المندوب ← صورة مرفوعة - rep id → an uploaded photo
 }
-const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {} };
+const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {} };
 const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
 
 export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {

@@ -57,7 +57,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     sections: ["wallets"],
     apis: ["/api/account/details?wallet", "/api/wallets/receipts"], // حسابات المحافظ بس + 📥 دخول من المناديب - wallet accounts only + rep receipts
   },
-  debtors: { title: "المدينون المتنوعون", tiles: ["debtors"], pages: [], routes: [], views: ["debtors"], treasury: false, sections: [], apis: ["/api/debtors/*"] },
+  debtors: { title: "المدينون المتنوعون", tiles: ["debtors"], pages: ["debtors"], routes: [], views: ["debtors"], treasury: false, sections: [], apis: ["/api/debtors/*"] },
   charity: { title: "الصدقات", tiles: ["charity"], pages: ["charity"], routes: [], views: [], treasury: false, sections: ["charity"], apis: ["/api/charity/details"] },
   suppliers: { title: "الموردين", tiles: ["suppliers"], pages: ["suppliers"], routes: [], views: [], treasury: false, sections: [], apis: ["/api/suppliers/*"] },
   production: {
@@ -103,7 +103,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
   customers: {
     title: "العملاء",
     tiles: ["customers"],
-    pages: [],
+    pages: ["customers"], // عنوانها /customers - lives at /customers
     routes: ["/customers"],
     views: [],
     treasury: false,
@@ -122,8 +122,8 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       SALES_INVOICE_DETAILS,
     ],
   },
-  month: { title: "ملخص الشهر", tiles: ["month"], pages: [], routes: [], views: ["month-summary"], treasury: false, sections: [], apis: ["/api/month-summary/*"] },
-  whatsapp: { title: "واتساب", tiles: [], pages: ["whatsapp"], routes: [], views: [], treasury: false, sections: [], apis: ["/api/wa/*"] },
+  month: { title: "ملخص الشهر", tiles: ["month"], pages: ["month"], routes: [], views: ["month-summary"], treasury: false, sections: [], apis: ["/api/month-summary/*"] },
+  whatsapp: { title: "واتساب", tiles: ["whatsapp"], pages: ["whatsapp"], routes: [], views: [], treasury: false, sections: [], apis: ["/api/wa/*"] },
 };
 
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
@@ -430,12 +430,12 @@ export function viewerScope(viewer: Viewer): ScopeView | null {
   const defs = viewer.screens.map((s) => SCREENS[s]);
   // ترتيب الكروت زي الرئيسية - tiles in the launcher's order
   const order = dashboardConfig.home.tiles.map((t) => t.id);
-  const tiles = order.filter((id) => defs.some((d) => d.tiles.includes(id)));
+  const tiles = order.filter((id) => pageAllowed(viewer, id));
   return {
     id: "user",
     title: viewer.name,
     tiles,
-    pages: defs.flatMap((d) => d.pages),
+    pages: tiles, // كل كارت = صفحة - every tile is a page
     routes: defs.flatMap((d) => d.routes),
     views: defs.flatMap((d) => d.views),
     treasury: defs.some((d) => d.treasury),
@@ -449,6 +449,7 @@ export function pageAllowed(viewer: Viewer, page: string): boolean {
   if (page === "home") return true;
   const def = dashboardConfig.pages.list.find((p) => p.id === page);
   if (def?.adminOnly) return seesControl(viewer);
+  if (page === "sell") return seesFactorySell(viewer) || seesAll(viewer); // «أبلكيشن البيع»: صلاحية «بيع المصنع» أو صفحة المناديب - the sell page: "factory sales" or the reps' page
   if (seesAll(viewer)) return true;
   return viewer.screens.some((s) => SCREENS[s].pages.includes(page));
 }
@@ -459,10 +460,7 @@ export const treasuryAllowed = (viewer: Viewer) => seesAll(viewer) || viewer.scr
 // أول شاشة مسموحة (للتحويل لما يفتح لينك ممنوع) - the first allowed screen (redirect target for a forbidden URL)
 export function firstScreenHref(viewer: Viewer): string {
   if (seesAll(viewer)) return "/?page=home";
-  const tile = dashboardConfig.home.tiles.find((t) => viewer.screens.some((s) => SCREENS[s].tiles.includes(t.id)));
-  if (tile) return tile.href;
-  const page = viewer.screens.flatMap((s) => SCREENS[s].pages)[0];
-  return page ? `/?page=${page}` : "/?page=home";
+  return dashboardConfig.home.tiles.find((t) => pageAllowed(viewer, t.id))?.href ?? "/?page=home";
 }
 
 // أجزاء /api/dashboard اللي بتفضل للمستخدم - the /api/dashboard sections kept for this viewer

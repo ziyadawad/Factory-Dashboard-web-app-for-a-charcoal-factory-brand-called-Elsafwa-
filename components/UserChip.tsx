@@ -2,7 +2,7 @@
 
 // 👤 المستخدم الداخل في الهيدر + 🚪 خروج. الأدمن: شارته (صورته + "Administrator · ENG: Ziyad Awad") في كل الصفحات مكان
 // الاسم الصغير، وجنبها زرار صغير "⚙️ إدارة المصنع". المقاس (fit) من الهيدر: full = كله، compact = الصورة + الاسم،
-// photo = الصورة بس. باقي المستخدمين: الاسم الصغير + خروج زي الأول
+// وتحتهم mini وphoto. الدور فوق الاسم عند الكل. باقي المستخدمين: الاسم الصغير + خروج
 // The signed-in user in the header + sign out. The admin: his badge (photo + "Administrator · ENG: Ziyad Awad") on every
 // page in place of the small name, with a small "⚙️ إدارة المصنع" button beside it. The size (fit) comes from the header:
 // full = everything, compact = photo + name, photo = the photo only. Every other user: the small name + sign out as before
@@ -11,9 +11,12 @@ import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
 import { LogOut, UserRound } from "lucide-react";
 import { useShareScope, useViewer } from "@/lib/share-context";
+import RolePill from "./control/RolePill";
 import MessageBell from "./control/MessageBell";
 
-export type UserFit = "full" | "compact" | "photo";
+// mini = الصورة + الدور + الاسم والأزرار صغيرين فوق بعض، photo = الدور فوق الصورة والأزرار - mini = photo + role + name with tiny stacked
+// buttons; photo = the role above the photo and the tiny buttons
+export type UserFit = "full" | "compact" | "mini" | "photo";
 
 export default function UserChip({
   fit = "full",
@@ -37,6 +40,7 @@ export default function UserChip({
     if (img && img.complete && img.naturalWidth === 0) setPhotoOk(false);
   }, []);
   const [busy, setBusy] = useState(false);
+  const tight = fit === "photo" || fit === "mini";
   // لينك مشاركة / من غير دخول (تجربة): مفيش - a share link / no login (dev): nothing
   if (share || !viewer.name) return null;
   const logout = async () => {
@@ -78,7 +82,7 @@ export default function UserChip({
         type="button"
         onClick={openAudit}
         aria-current={auditActive ? "page" : undefined}
-        className={`shrink-0 font-extrabold whitespace-nowrap ${fit === "photo" ? "rounded-md px-0.5 text-[12px] leading-none" : `rounded-xl border text-[13px] ${fit === "full" ? "px-2 py-1.5" : "px-1.5 py-1"}`} ${auditActive ? "border-amber-400/80 bg-amber-400/15 text-amber-200" : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"}`}
+        className={`shrink-0 font-extrabold whitespace-nowrap ${tight ? "rounded-md px-0.5 text-[12px] leading-none" : `rounded-xl border text-[13px] ${fit === "full" ? "px-2 py-1.5" : "px-1.5 py-1"}`} ${auditActive ? "border-amber-400/80 bg-amber-400/15 text-amber-200" : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"}`}
         title="إدارة المصنع"
         aria-label="إدارة المصنع"
       >
@@ -87,13 +91,20 @@ export default function UserChip({
     );
     return (
       <div className={`flex shrink-0 items-center ${fit === "full" ? "gap-1.5" : "gap-1"}`} dir="rtl">
-        <div className={`flex items-center shrink-0 rounded-xl border border-cardBorder bg-background/60 py-1 ${fit === "full" ? "gap-1.5 ps-1.5 pe-1" : "gap-1 ps-1.5 pe-0.5"}`} dir="rtl">
-          <span className="flex items-center gap-1 text-[14px] font-bold text-gray-200 whitespace-nowrap" dir="ltr" title={`المستخدم الداخل: ${viewer.name}`}>
+        <div className={`flex items-center shrink-0 rounded-xl border border-cardBorder bg-background/60 py-1 ${fit === "photo" ? "flex-col !items-center" : ""} ${fit === "full" ? "gap-1.5 ps-1.5 pe-1" : "gap-1 ps-1.5 pe-0.5"}`} dir="rtl">
+          {fit === "photo" && viewer.role && <RolePill role={viewer.role} className="!px-1.5 text-[10px] leading-[15px]" />}
+          <span className={fit === "photo" ? "flex items-center gap-1.5" : "contents"}>
+          <span className="flex items-center gap-1.5 text-[14px] font-bold leading-tight text-gray-200 whitespace-nowrap" dir="ltr" title={`المستخدم الداخل: ${viewer.name}`}>
             {face}
-            {fit !== "photo" && viewer.name}
+            {fit !== "photo" && (
+              <span className="flex flex-col items-start gap-0.5">
+                {viewer.role && <RolePill role={viewer.role} className="text-[11px] leading-[17px]" />}
+                {viewer.name}
+              </span>
+            )}
           </span>
-          {fit === "photo" ? (
-            <span className="flex flex-col items-center gap-0.5">
+          {tight ? (
+            <span className={`flex items-center ${fit === "mini" ? "flex-col gap-0.5" : "gap-1"}`}>
               {bell && <MessageBell tiny />}
               <button type="button" onClick={logout} disabled={busy} className="p-0.5 rounded-md hover:bg-cardBorder disabled:opacity-50" title="خروج" aria-label="خروج">
                 <LogOut className="w-3.5 h-3.5 text-gray-300" />
@@ -103,9 +114,10 @@ export default function UserChip({
           ) : (
             logoutButton
           )}
+          </span>
         </div>
-        {bell && fit !== "photo" && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
-        {fit !== "photo" && gear}
+        {bell && !tight && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
+        {!tight && gear}
       </div>
     );
   }
@@ -115,9 +127,11 @@ export default function UserChip({
       dir="rtl"
     >
       <div
-        className={`flex items-center shrink-0 rounded-xl border border-amber-400/40 bg-background/60 ps-1 pe-0.5 py-1 ${fit === "full" ? "gap-1.5" : "gap-1"}`}
+        className={`flex items-center shrink-0 rounded-xl border border-amber-400/40 bg-background/60 ps-1 pe-0.5 py-1 ${fit === "full" ? "gap-1.5" : "gap-1"} ${fit === "photo" ? "flex-col" : ""}`}
         title={`${profile.title} · ${profile.name}`}
       >
+        {fit === "photo" && viewer.role && <RolePill role={viewer.role} className="!px-1.5 text-[10px] leading-[15px]" />}
+        <span className={fit === "photo" ? "flex items-center gap-1.5" : "contents"}>
         {photoOk ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -125,20 +139,16 @@ export default function UserChip({
             src={profile.photo}
             alt={profile.name}
             onError={() => setPhotoOk(false)}
-            className="w-9 h-9 shrink-0 rounded-full object-cover border border-amber-400/70"
+            className={`${fit === "photo" ? "w-7 h-7" : "w-9 h-9"} shrink-0 rounded-full object-cover border border-amber-400/70`}
           />
         ) : (
-          <span className="w-9 h-9 shrink-0 rounded-full grid place-items-center bg-cardBorder border border-amber-400/70">
+          <span className={`${fit === "photo" ? "w-7 h-7" : "w-9 h-9"} shrink-0 rounded-full grid place-items-center bg-cardBorder border border-amber-400/70`}>
             <UserRound className="w-5 h-5 text-gray-300" />
           </span>
         )}
         {fit !== "photo" && (
           <span className="flex flex-col leading-tight text-start" dir="ltr">
-            {fit === "full" && (
-              <span className="text-[11px] font-bold tracking-wide text-amber-300 whitespace-nowrap">
-                {profile.title}
-              </span>
-            )}
+            {viewer.role && <RolePill role={viewer.role} className="self-start text-[11px] leading-[17px]" />}
             <span
               className={`${fit === "full" ? "text-[13px]" : "text-[12px]"} font-extrabold text-white whitespace-nowrap`}
             >
@@ -146,9 +156,9 @@ export default function UserChip({
             </span>
           </span>
         )}
-        {fit === "photo" ? (
+        {tight ? (
           // أضيق درجة: 🚪 و⚙️ صغيرين فوق بعض جنب الصورة - the tightest step: tiny 🚪 and ⚙️ stacked beside the photo
-          <span className="flex flex-col items-center gap-0.5">
+          <span className={`flex items-center ${fit === "mini" ? "flex-col gap-0.5" : "gap-1"}`}>
             {bell && <MessageBell tiny />}
             <button
               type="button"
@@ -174,9 +184,10 @@ export default function UserChip({
         ) : (
           logoutButton
         )}
+        </span>
       </div>
-      {bell && fit !== "photo" && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
-      {fit !== "photo" && (
+      {bell && !tight && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
+      {!tight && (
         <button
           type="button"
           onClick={openAudit}

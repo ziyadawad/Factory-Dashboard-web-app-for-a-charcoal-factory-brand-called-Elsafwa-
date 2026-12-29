@@ -1360,6 +1360,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 /* صف كروت: كل صف ليه عدد كروته (home.rows) - a tile row: each row has its own tile count (home.rows) */
 .lt-row {
+  /* عرض الكلام جوه الكارت: الرقم الطويل بيصغر على قده بس - the text width inside a tile: only a too-long value shrinks to it */
+  --tw: calc((100 * var(--vw, 1vw) - 32px - (var(--cols) - 1) * var(--gap)) / var(--cols) - 26px);
   display: flex;
   justify-content: center;
   gap: var(--gap);
@@ -1528,7 +1530,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   position: relative;
   margin-top: clamp(2px, calc(0.9 * var(--vh, 1vh)), 12px);
   font-weight: 800;
-  font-size: clamp(16px, calc(3 * var(--vh, 1vh)), 34px);
+  font-size: min(calc(clamp(16px, calc(3 * var(--vh, 1vh)), 34px) + 4px), calc(var(--tw) / var(--len, 1)));
   line-height: 1.2;
   max-width: 100%;
   white-space: nowrap;
@@ -1552,14 +1554,14 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   gap: 6px;
   max-width: 100%;
   white-space: nowrap;
-  font-size: clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px);
+  font-size: min(calc(clamp(24px, calc(4.8 * var(--vh, 1vh)), 58px) + 7px), calc(var(--tw) / var(--len, 1)));
   color: color-mix(in srgb, var(--accent) 80%, #fff);
   text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* الرقم عمره ما بيتقص: لو أطول من الكارت الخط كله بيصغر على قده (--len) - a number is never cut: when wider than the tile the type shrinks (--len) */
+.lt-value > * { flex-shrink: 0; }
 .lt-value b {
   font-weight: 800;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .lt-value b.lt-neg {
   color: #ef4444;
@@ -1567,11 +1569,12 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .lt-unit {
   font-size: 0.42em;
   font-weight: 700;
-  color: color-mix(in srgb, var(--accent) 45%, #e2e8f0);
+  color: color-mix(in srgb, var(--accent) 30%, #f1f5f9);
 }
 .lt-sub {
-  color: #9ca3af;
-  font-size: clamp(11px, calc(1.5 * var(--vh, 1vh)), 17px);
+  color: #dbe2ec;
+  font-weight: 600;
+  font-size: min(calc(clamp(11px, calc(1.5 * var(--vh, 1vh)), 17px) + 2px), calc(var(--tw) / var(--len, 1)));
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -1580,13 +1583,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 /* 3 صفوف (15 كارت = 5 × 3): الخط ليه حد على ارتفاع الصف وعرض الكارت عشان مفيش اسم ولا رقم يتقص
    3 rows (15 tiles = 5 × 3): the type is capped by the row height and the tile width - no title or number is cut */
 .lt-three .lt-title {
-  font-size: min(clamp(15px, calc(2.5 * var(--vh, 1vh)), 30px), calc(1.75 * var(--vw, 1vw)));
+  font-size: min(calc(min(clamp(15px, calc(2.5 * var(--vh, 1vh)), 30px), calc(1.75 * var(--vw, 1vw))) + 4px), calc(var(--tw) / var(--len, 1)));
 }
 .lt-three .lt-value {
-  font-size: min(clamp(20px, calc(3.5 * var(--vh, 1vh)), 44px), calc(3 * var(--vw, 1vw)));
+  font-size: min(calc(min(clamp(20px, calc(3.5 * var(--vh, 1vh)), 44px), calc(3 * var(--vw, 1vw))) + 7px), calc(var(--tw) / var(--len, 1)));
 }
 .lt-three .lt-sub {
-  font-size: clamp(11px, calc(1.45 * var(--vh, 1vh)), 16px);
+  font-size: min(calc(clamp(11px, calc(1.45 * var(--vh, 1vh)), 16px) + 2px), calc(var(--tw) / var(--len, 1)));
 }
 .lt-three .lt-art {
   flex-basis: 44%;
@@ -2694,6 +2697,8 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 /* ساعة الهيدر: عرض ثابت (نفس المكان في كل الصفحات) - the header clock: fixed width (same spot on every page) */
 .hdr-clock { width: 180px; }
 @media (max-width: 1599px) { .hdr-clock { width: 160px; } }
+/* 13+ صفحة: النقط أقرب من بعض عشان الحبة متكبرش - 13+ pages: the dots sit closer so the pill stays small */
+.hdr[data-many] { --dot-slot: 13px; }
 /* مكان ▲▼📌 في الصفحات اللي مفيهاش (نفس عرضها) - the ▲▼📌 slot on pages without it (same width) */
 .hdr-nav-slot { flex-shrink: 0; width: 76px; height: 1px; }
 /* أزرار الصفحة بتصغر لو المكان ضيق - the page buttons shrink when space is tight */
@@ -2713,6 +2718,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
    Small-laptop header (1024 to 1399): everything a touch smaller so the clock, buttons, title and user fit on one line */
 @media (min-width: 1024px) and (max-width: 1399px) {
   .hdr { --dot-slot: 14px; padding-inline: 16px; }
+  .hdr[data-many] { --dot-slot: 11px; }
   .hdr h1 { font-size: 20px !important; white-space: nowrap; }
   .hdr-right { gap: 14px; }
   .hdr-left { gap: 8px; }
@@ -2721,14 +2727,18 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   .hdr .hdr-clock p:last-child { font-size: 12px; }
   .hdr-pill { gap: 8px; padding-inline: 14px; }
   /* الصفحتين دول أزرارهم كتير على الشمال: الحبة بتتزحزح سنّة لليمين - these two have many buttons on the left: the pill moves a little right */
-  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 53%; }
+  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 51%; }
 }
 /* 1400 ← 1699: صفحتين المناديب والإنتاج بس (أزرارهم كانت بتستخبى تحت الحبة) - 1400 to 1699: the sales and production pages only (their buttons hid under the pill) */
 @media (min-width: 1400px) and (max-width: 1699px) {
-  .hdr[data-page="sales"], .hdr[data-page="production"] { --dot-slot: 15px; }
+  .hdr[data-page="sales"], .hdr[data-page="production"] { --dot-slot: 13px; }
   .hdr[data-page="sales"] .hdr-left, .hdr[data-page="production"] .hdr-left { gap: 8px; }
   .hdr[data-page="sales"] .hdr-clock, .hdr[data-page="production"] .hdr-clock { margin-left: 4px; }
-  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 52%; padding-inline: 16px; }
+  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="production"] .hdr-pill { left: 51%; padding-inline: 16px; }
+  /* الشهر جنب الحبة هنا: العنوان والنقط أصغر سنّة عشان مربع المستخدم والدور يكفّوا - the month sits beside the pill here: a smaller title and dots leave room for the user box and role */
+  .hdr[data-page="sales"], .hdr[data-page="customers"] { --dot-slot: 11px; }
+  .hdr[data-page="sales"] h1, .hdr[data-page="customers"] h1 { font-size: 20px !important; }
+  .hdr[data-page="sales"] .hdr-pill, .hdr[data-page="customers"] .hdr-pill { left: 50%; padding-inline: 14px; }
 }
 
 /* صف "انت" في ترتيب المناديب (بروفايلي) بيدخل بحركة خفيفة - the "انت" row of the reps leaderboard slides in gently */
@@ -2820,8 +2830,16 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
     gap: 16px;
   }
 }
+/* السحب بالعرض = الصفحة الجاية / اللي فاتت، مش «رجوع» بتاع المتصفح - a sideways swipe changes the page, not the browser's own back */
+html:has(.m-root), html:has(.m-root) body { overscroll-behavior-x: none; }
 .m-page .lt-row {
+  --tw: calc(50vw - 30px);
   display: contents;
+}
+@media (min-width: 640px) {
+  .m-page .lt-row {
+    --tw: calc((100vw - 56px) / 3 - 20px);
+  }
 }
 /* آخر كارت بيكمّل الصف: من غير فراغ - the last tile fills its row: no gap */
 @media (max-width: 639.98px) {
@@ -2842,7 +2860,7 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   height: auto;
   min-height: 0;
   aspect-ratio: auto;
-  padding: 12px 8px 12px;
+  padding: 12px 5px 12px;
   border-radius: 22px;
 }
 .m-page .lt-art {
@@ -2851,18 +2869,18 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 }
 .m-page .lt-title {
   margin-top: 6px;
-  font-size: 17px;
+  font-size: min(21px, calc(var(--tw) / var(--len, 1)));
 }
 .m-page .lt-number {
   flex: 0 0 auto;
   margin-top: 4px;
-  min-height: 52px;
+  min-height: 60px;
 }
 .m-page .lt-value {
-  font-size: 26px;
+  font-size: min(33px, calc(var(--tw) / var(--len, 1)));
 }
 .m-page .lt-sub {
-  font-size: 12px;
+  font-size: min(14px, calc(var(--tw) / var(--len, 1)));
 }
 .m-page .lt-skel {
   width: 70%;
@@ -2872,10 +2890,10 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
     height: 110px;
   }
   .m-page .lt-title {
-    font-size: 20px;
+    font-size: min(24px, calc(var(--tw) / var(--len, 1)));
   }
   .m-page .lt-value {
-    font-size: 32px;
+    font-size: min(39px, calc(var(--tw) / var(--len, 1)));
   }
 }
 /* 📱 كل الشيتات / النوافذ على الموبايل: شيت من تحت بعرض الشاشة (لحد ارتفاع الشاشة كلها)، الهيدر بتاعها فوق والسكرول جواها

@@ -10,7 +10,7 @@ import { useMessages, useOpenLink } from "./MessageBell";
 import Threads from "./Threads";
 import { btnMain, btnPlain, card, errorText, field, getJson, postJson } from "./ui";
 
-const PAGES = [...dashboardConfig.home.tiles.map((t) => ({ id: t.id as string, title: t.title as string })), { id: "whatsapp", title: "الواتساب" }];
+const PAGES = dashboardConfig.home.tiles.map((t) => ({ id: t.id as string, title: t.title as string }));
 
 export default function MessagesTab({ admin, users, to }: { admin: boolean; users: ControlPayload["users"]; to: string | null }) {
   const m = useMessages();
