@@ -28,7 +28,7 @@ async function repOfAccount(account: string): Promise<string> {
 // كل أزواج التصحيح على الحساب ده: voucher_no ← العلامة (كاش 60 ثانية) - every correction pair on this account (60 s cache)
 export function correctionsOf(account: string): Promise<Map<string, CorrectionTag>> {
   const hit = cache.get(account);
-  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 60_000) return hit.value;
   const value = (async () => {
     const fixes = await list<FixRow>({
       doctype: "Payment Entry",

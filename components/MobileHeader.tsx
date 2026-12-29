@@ -7,10 +7,12 @@
 // the user's avatar (menu: name, Administrator badge, control page if allowed, sign out). The page's buttons (van loads,
 // QR, month picker…) sit in a thin horizontally-scrolling row under it. The desktop never uses it
 import RolePill from "./control/RolePill";
+import { Avatar } from "./control/ui";
+import ProfileSheet from "./profile/ProfileSheet";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { inPreview } from "@/lib/view-as-client";
 import { useRouter } from "next/navigation";
-import { LogOut, Maximize2, Minimize2, SlidersHorizontal, UserRound } from "lucide-react";
+import { LogOut, Maximize2, Minimize2, Settings } from "lucide-react";
 import RefreshButton from "./RefreshButton";
 import MessageBell from "./control/MessageBell";
 import { useShareScope, useViewer } from "@/lib/share-context";
@@ -72,7 +74,7 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [photoOk, setPhotoOk] = useState(true);
+  const [sheet, setSheet] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -81,7 +83,6 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
   if (share || !viewer.name) return null;
-  const profile = viewer.admin ? viewer.profile : null;
   const logout = async () => {
     if (busy || !window.confirm("تخرج من الداشبورد؟")) return;
     if (inPreview()) return void fetch("/api/auth/logout", { method: "POST" }); // 👁️ المعاينة مبتخرّجش: الرسالة بس - a preview never signs out: the message only
@@ -95,26 +96,24 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
   const audit = viewer.control ? () => (setOpen(false), onAudit ? onAudit() : router.push("/?page=audit")) : null;
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-label={`المستخدم: ${viewer.name}`} aria-expanded={open} className={`grid h-11 w-11 place-items-center overflow-hidden rounded-full border ${profile ? "border-amber-400/70" : "border-cardBorder"} bg-cardBorder`}>
-        {viewer.photo && photoOk ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={viewer.photo} alt="" onError={() => setPhotoOk(false)} className="h-full w-full object-cover" />
-        ) : (
-          <UserRound className="h-5 w-5 text-gray-300" />
-        )}
+      {/* الصورة وتحتها شارة الدور، والضغط = القايمة - the photo with the role badge under it; a tap opens the menu */}
+      <button type="button" data-user-pill onClick={() => setOpen((o) => !o)} aria-label={`المستخدم: ${viewer.display}`} aria-expanded={open} className="flex min-h-[48px] min-w-[44px] flex-col items-center justify-center gap-0.5">
+        <Avatar src={viewer.photo} name={viewer.display} color={viewer.admin ? "#FBBF24" : "#4B5563"} size={34} />
+        {viewer.role && <RolePill role={viewer.role} short className="!px-1.5 text-[10px] leading-[14px]" />}
       </button>
       {open && (
         <div role="menu" className="absolute end-0 top-full z-50 mt-2 w-64 rounded-2xl border border-cardBorder bg-card p-2 shadow-2xl">
-          <div className="px-2 py-2">
-            {viewer.role && <p className="mb-1"><RolePill role={viewer.role} /></p>}
-            <p className="truncate text-[16px] font-extrabold text-white" dir="ltr" title={profile?.name ?? viewer.name}>
-              {profile?.name ?? viewer.name}
-            </p>
-            {profile && <p className="truncate text-[13px] text-gray-400" dir="ltr">{viewer.name}</p>}
-          </div>
+          <button type="button" role="menuitem" disabled={viewer.legacy} onClick={() => (setOpen(false), setSheet(true))} className="mb-1 flex w-full items-center gap-3 rounded-xl px-2 py-2 text-start hover:bg-cardBorder">
+            <Avatar src={viewer.photo} name={viewer.display} color={viewer.admin ? "#FBBF24" : "#4B5563"} size={48} />
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+              <b dir="auto" className="max-w-full truncate text-[16px] text-white">{viewer.display}</b>
+              {viewer.role && <RolePill role={viewer.role} />}
+              <span className="text-[14px] font-bold text-brandOrange">👤 بروفايلي ←</span>
+            </span>
+          </button>
           {audit && (
             <button type="button" role="menuitem" onClick={audit} className={`flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-[16px] font-bold ${auditActive ? "bg-brandOrange/15 text-brandOrange" : "text-gray-200 hover:bg-cardBorder"}`}>
-              <SlidersHorizontal className="h-5 w-5" /> إدارة المصنع
+              <Settings className="h-5 w-5" /> إدارة المصنع
             </button>
           )}
           {/* الموبايل الضيق: ملء الشاشة هنا عشان اسم الصفحة ميتقصش - narrow phones: fullscreen lives here so the page title fits */}
@@ -128,6 +127,7 @@ function UserMenu({ onAudit, auditActive, full }: { onAudit?: () => void; auditA
           </button>
         </div>
       )}
+      {sheet && <ProfileSheet api="/api/profile" onClose={() => setSheet(false)} onSaved={() => router.refresh()} />}
     </div>
   );
 }

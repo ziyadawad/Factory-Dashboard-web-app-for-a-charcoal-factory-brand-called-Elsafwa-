@@ -32,8 +32,22 @@ export function inOrder(ids: string[], order: string[] = []): string[] {
   return ids.map((id, i) => ({ id, i })).sort((a, b) => rank(a.id) - rank(b.id) || a.i - b.i).map((x) => x.id);
 }
 export async function orderedNames(): Promise<Record<string, string>> {
-  const names = userNames();
-  return Object.fromEntries(inOrder(Object.keys(names), (await controlSnapshot()).order).map((id) => [id, names[id]]));
+  const [names, snap] = [userNames(), await controlSnapshot()];
+  return Object.fromEntries(inOrder(Object.keys(names), snap.order).map((id) => [id, snap.users[id]?.name ?? names[id]]));
+}
+
+// 👥 اسم وصورة كل واحد زي ما هو مختارهم (الرسايل والسجل). fallback = الصورة الأصلية - everyone's chosen name and photo (messages and the log)
+export type Person = { name: string; photo: string | null };
+export async function people(): Promise<Record<string, Person>> {
+  const [names, snap] = [await orderedNames(), await controlSnapshot()];
+  const factory = appUsers().find(isFactory)?.id;
+  const original = (id: string) => (isAdminUser(id) ? dashboardConfig.users.adminProfile.photo : id.startsWith("rep:") && id !== `rep:${factory}` ? `/reps/${id.slice(4)}.jpg` : null);
+  return Object.fromEntries(Object.entries(names).map(([id, name]) => [id, { name, photo: snap.users[id]?.photo ? photoUrl(id, snap.users[id].photo!) : original(id) }]));
+}
+// السجل بيكتب اليوزر، أو اسم المندوب - the log writes the username, or the rep's name
+export async function peopleInLog(): Promise<Record<string, Person>> {
+  const all = await people();
+  return Object.fromEntries(Object.entries(all).map(([id, p]) => [id.startsWith("rep:") ? (userNames()[id] ?? id) : id, p]));
 }
 
 async function lastLogins(): Promise<Map<string, string>> {
@@ -69,7 +83,7 @@ export async function controlUsers(): Promise<ControlUser[]> {
     if (!v) return [];
     const { uploaded, ...base } = common(u);
     return [{
-      ...base, kind: v.admin ? "admin" : "user", primary: v.admin, name: u, role: v.admin ? "الأدمن الأساسي — تحكم كامل" : base.control.role === "admin" ? "أدمن تاني — تحكم كامل" : v.all ? "صلاحيات كاملة" : v.screens.map((s) => SCREENS[s].title).join("، "),
+      ...base, kind: v.admin ? "admin" : "user", primary: v.admin, name: base.control.name ?? u, role: v.admin ? "الأدمن الأساسي — تحكم كامل" : base.control.role === "admin" ? "أدمن تاني — تحكم كامل" : v.all ? "صلاحيات كاملة" : v.screens.map((s) => SCREENS[s].title).join("، "),
       photo: uploaded ?? (v.admin ? dashboardConfig.users.adminProfile.photo : null), color: null, login: passwords.has(u), manager: isManager(u),
       lastLogin: logins.get(`user|${u}`) ?? null, screens: v.screens, actions: Object.fromEntries(ACTION_IDS.map((a) => [a, actionDefault(v, a)])) as Record<ActionId, boolean>,
     }];
@@ -77,7 +91,7 @@ export async function controlUsers(): Promise<ControlUser[]> {
   const reps = appUsers().map((r): ControlUser => {
     const { uploaded, ...base } = common(`rep:${r.id}`);
     return {
-      ...base, kind: "rep", name: r.name, role: isFactory(r) ? "تطبيق الفواتير — المصنع" : `تطبيق المناديب — ${r.van}`, photo: uploaded ?? (isFactory(r) ? null : `/reps/${r.id}.jpg`),
+      ...base, kind: "rep", name: base.control.name ?? r.name, role: isFactory(r) ? "تطبيق الفواتير — المصنع" : `تطبيق المناديب — ${r.van}`, photo: uploaded ?? (isFactory(r) ? null : `/reps/${r.id}.jpg`),
       color: (dashboardConfig.customers.repColors as Record<string, string>)[r.id] ?? "#FF7A00", login: !!pins[r.id], manager: false, primary: false, lastLogin: logins.get(`rep|${r.name}`) ?? null, screens: [],
       actions: {} as Record<ActionId, boolean>,
     };
@@ -109,7 +123,7 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
     for (const a of ACTION_IDS) if (((screens.control ?? isManager(id)) || !isReadyAction(a)) && typeof r.actions?.[a] === "boolean" && (r.actions[a] !== actionDefault(v, a) || r.actions[a] !== actionDefault(now, a))) actions[a] = r.actions[a] as boolean;
     if (Object.keys(actions).length) out.actions = actions;
   }
-  if (old.photo) out.photo = old.photo;
+  for (const k of ["photo", "name", "phone"] as const) if (old[k]) out[k] = old[k]; // 👤 بتوع «بروفايلي» - "my profile"'s own
   return out;
 }
 

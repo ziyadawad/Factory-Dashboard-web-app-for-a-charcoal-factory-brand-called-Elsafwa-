@@ -99,6 +99,17 @@ export async function listDays(): Promise<Omit<ReadyListPayload, "canEdit">> {
     startDay: dashboardConfig.readyReports.startDay,
   };
 }
+// 🔄 عملية غيّرت يوم فات (نقل / إلغاء / تعديل): أي لقطة لليوم ده أو بعده اتعملت قبلها بتتحسب من جديد أول ما تتفتح. مفيش حاجة بتتمسح، وتعديلات
+// الأدمن زي ما هي. { أول يوم اتأثر: وقت العملية }
+// An action changed a past day (a move / cancel / edit): any snapshot of that day or later made before it is recomputed when next
+// opened. Nothing is deleted and the admin's overrides stay. { first affected day: when }
+export async function markChanged(from: string): Promise<void> {
+  await q(`INSERT INTO ${SETTINGS} (name, value) VALUES ('changed', jsonb_build_object($1::text, $2::text)) ON CONFLICT (name) DO UPDATE SET value = ${SETTINGS}.value || EXCLUDED.value, at = now()`, [from, new Date().toISOString()]);
+}
+export async function isStale(s: ReadySnapshot): Promise<boolean> {
+  const rows = await q(`SELECT value FROM ${SETTINGS} WHERE name = $1`, ["changed"]);
+  return Object.entries((rows[0]?.value ?? {}) as Record<string, string>).some(([from, at]) => from <= s.day && at > s.generatedAt);
+}
 export const archived = (day: string) => day >= dashboardConfig.readyReports.startDay && day <= cairoToday();
 
 // طلبين لنفس اليوم في نفس اللحظة = حساب واحد - two requests for the same day at once = one computation

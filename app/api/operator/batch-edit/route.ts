@@ -6,12 +6,14 @@ import { OperatorError } from "@/lib/operator";
 import { batchEditHistory, saveBatchEdit } from "@/lib/batch-edit";
 import { OperatorBatchEditRequest } from "@/lib/types";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // GET ?batchId=…&ids=a,b,c → سجل تعديلات الطرحة - the batch's edit history
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = operatorAuthError(request);
   if (denied) return denied;
   const params = request.nextUrl.searchParams;

@@ -826,6 +826,6 @@ export async function monthBreakdown(monthRaw: string | null, id: BreakdownId, f
   }
   // fresh من نسخة اتبنت من أقل من 20 ثانية = نفس النسخة - fresh within 20 s of a build = that build
   const recent = cache.get(k);
-  if (fresh && recent && !noCache() && Date.now() - recent.at < 20_000 && recent.value[id]) return recent.value[id] ?? null;
+  if (fresh && recent && !noCache(recent.at) && Date.now() - recent.at < 20_000 && recent.value[id]) return recent.value[id] ?? null;
   return (await build(month, group))[id] ?? null;
 }

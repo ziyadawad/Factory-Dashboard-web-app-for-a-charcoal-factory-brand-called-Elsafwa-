@@ -5,6 +5,7 @@ import { createCustomer, customerBalance, editCustomer, RepError, restoreCustome
 import { recordEdit, removeFromRoute, undoRemoval } from "@/lib/customer-moves";
 import { RepNewCustomer } from "@/lib/rep-types";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -15,6 +16,7 @@ const FACTORY_NO_REMOVE = () => repJson({ error: "المصنع ملوش خط ي�
 
 // رصيد عميل: ?id= - a customer's balance
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   const id = request.nextUrl.searchParams.get("id");

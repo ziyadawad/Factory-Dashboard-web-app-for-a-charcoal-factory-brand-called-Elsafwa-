@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { refreshAll } from "@/lib/refresh-bus";
+import { holdRefresh, refreshAll } from "@/lib/refresh-bus";
 import { useCanMoveDates } from "@/lib/share-context";
 import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 import { shortDate } from "./DatePick";
@@ -80,6 +80,7 @@ export default function DateMoveDialog({ target, many, onClose }: { target?: Mov
     setErrors([]);
     setAskCross(false);
     let any = false;
+    const release = holdRefresh();
     try {
       for (let i = 0; i < items.length; i++) {
         if (moved.includes(i)) continue;
@@ -105,6 +106,7 @@ export default function DateMoveDialog({ target, many, onClose }: { target?: Mov
       }
     } finally {
       setBusy(false);
+      release();
       if (any) void refreshAll(); // القوايم والتقارير من غير كاش - lists and reports, skipping the caches
     }
   };

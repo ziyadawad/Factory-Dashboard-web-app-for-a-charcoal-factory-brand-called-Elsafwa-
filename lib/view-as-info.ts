@@ -27,7 +27,7 @@ const works = (v: Viewer, a: (typeof ACTIONS)[number]) =>
   can(v, a.id) && a.apis.some((api) => apiAllowed(v, api.replace(/\/\*$/, ""), a.read ? "GET" : "POST", new URLSearchParams(), a.body?.[0]));
 
 export async function viewAsInfo(va: ViewAs, viewer: Viewer | null): Promise<ViewAsInfo | null> {
-  const photo = (await controlSnapshot()).users[va.target]?.photo;
+  const { photo, name: chosen } = (await controlSnapshot()).users[va.target] ?? {};
   const base = { id: va.target, start: va.start, end: va.end };
   if (va.target.startsWith("rep:")) {
     const rep = appUsers().find((r) => `rep:${r.id}` === va.target);
@@ -37,7 +37,7 @@ export async function viewAsInfo(va: ViewAs, viewer: Viewer | null): Promise<Vie
     const page = (title: string, on = true) => ({ title, on, sections: [] });
     const act = (title: string, on = true) => ({ title, on });
     return {
-      ...base, kind: "rep", name: rep.name, photo: photo ? `/api/rep/photo?v=${photo}` : factory ? null : `/reps/${rep.id}.jpg`, color: (dashboardConfig.customers.repColors as Record<string, string>)[rep.id] ?? "#FF7A00", url: VIEW_AS_REP_URL,
+      ...base, kind: "rep", name: chosen ?? rep.name, photo: photo ? `/api/rep/photo?v=${photo}` : factory ? null : `/reps/${rep.id}.jpg`, color: (dashboardConfig.customers.repColors as Record<string, string>)[rep.id] ?? "#FF7A00", url: VIEW_AS_REP_URL,
       scope: factory ? "تطبيق الفواتير بس — مبيعات المصنع" : `تطبيق المناديب بس — بياناته هو (${rep.van})`,
       pages: [page("👤 بروفايلي"), page("🧾 فاتورة جديدة"), page("📋 فواتيري النهارده"), page("🚚 تحميل", !factory), page("💵 تحصيل"), page("💼 خزنتي", !factory), page("👥 عملائي", !factory), page("💸 التحويلات"), page("💬 الرسايل", messages), page("🖥️ الداشبورد", false)],
       actions: [act("🧾 يعمل فاتورة"), act("🏷️ خصم على الفاتورة", (rep.discount as { enabled?: boolean } | undefined)?.enabled !== false), act("💵 يسجل تحصيل"), act("👥 يضيف / يعدّل عميل"), act("🚚 يطلب تحميل / تفريغ", !factory), act("💸 يبعت تحويل للتأكيد"), act("✏️ يعدّل فاتورته / يطلب إلغاء")],

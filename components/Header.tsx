@@ -181,11 +181,11 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     // ولو الأيقونات مش كفاية: الحاجات الاختيارية (زي "فعّل الصوت") بتستخبى - if icons aren't enough: optional items hide
     if (box.right > pill.left - 8 && fit !== "min") setFit(fit === "long" ? "short" : fit === "short" ? "icon" : "min");
   });
-  // 👤 شارة الأدمن: بتاخد أكبر مقاس يسيب 8px بينها وبين حبة الصفحة (كاملة ← الصورة + الاسم ← الصورة بس). بتتقاس تاني مع
-  // أي تغيير في مقاس الهيدر أو الحبة (النقط بتترسم بعدين)، وبتكبر تاني لو المكان رجع
-  // The admin badge takes the biggest size that leaves 8px to the page pill (full → photo + name → photo only).
-  // Re-measured on any header / pill resize (the dots render later), and grows back when room returns
-  const userRef = useRef<HTMLSpanElement>(null);
+  // 👤 مربع المستخدم: بياخد أكبر مقاس يسيب 8px بين الجنب اليمين كله وحبة الصفحة: كله ← من غير عنوان اللوحة ← الاسم مختصر ← الصورة والشارة.
+  // بتتقاس تاني مع أي تغيير في الهيدر أو الحبة، وبتكبر لو المكان رجع
+  // The user box takes the biggest size that leaves 8px between the whole right side and the page pill: everything → no dashboard
+  // title → a shortened name → the photo and badge. Re-measured on any header / pill resize, and grows back when room returns
+  const rightRef = useRef<HTMLDivElement>(null); // اللوجو + العنوان + المستخدم - logo + title + user
   const besideRef = useRef<HTMLDivElement>(null); // اللي جنب الحبة (الشهر في صفحة المناديب) - beside the pill (the month on the sales page)
   const [userFit, setUserFit] = useState<UserFit>("full");
   const userWidths = useRef<Partial<Record<UserFit, number>>>({});
@@ -195,7 +195,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
   const watched = useRef<Element[]>([]);
   useEffect(() => () => userRo.current?.disconnect(), []);
   useLayoutEffect(() => {
-    const nodes = [headerRef.current, pillRef.current, besideRef.current, actionsRef.current, userRef.current].filter((n): n is NonNullable<typeof n> => !!n);
+    const nodes = [headerRef.current, pillRef.current, besideRef.current, actionsRef.current, rightRef.current].filter((n): n is NonNullable<typeof n> => !!n);
     if (nodes.length !== watched.current.length || nodes.some((n, i) => n !== watched.current[i])) {
       userRo.current?.disconnect();
       userRo.current = new ResizeObserver(() => setUserTick((t) => t + 1));
@@ -204,7 +204,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
     }
   });
   useLayoutEffect(() => {
-    const el = userRef.current;
+    const el = rightRef.current;
     const box = el?.getBoundingClientRect();
     if (!el || !box || box.width === 0) return;
     userWidths.current[userFit] = box.width;
@@ -392,8 +392,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
         </div>
       )}
 
-      {/* أضيق درجة للشارة: المسافة بينها وبين العنوان أصغر - the badge's tightest step: a smaller gap to the title */}
-      <div className={`hdr-right flex items-center ${userFit === "photo" ? "gap-6 [&>.hdr-user]:-ms-3" : "gap-6"}`}>
+      <div ref={rightRef} data-fit={userFit} className="hdr-right flex shrink-0 items-center gap-6">
         {/* اللوجو بيلف حوالين محوره الرأسي (3D) في كل الصفحات: وشين (قدام وورا) فالخلفية بتبان اللوجو نفسه مش مقلوب،
             أكبر 15% من غير ما يزود ارتفاع الهيدر
             The logo turns around its vertical axis (3D) on every page: two faces (front and back) so the back shows the
@@ -420,7 +419,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
             </span>
           </span>
         </span>
-        <div>
+        <div className="hdr-title whitespace-nowrap">
           <h1
             className="font-bold text-white"
             style={{ fontSize: `${sizes.titleFontSize}px` }}
@@ -435,7 +434,7 @@ export default function Header({ isConnected, nav, page, pageNumber, pageCount, 
           </p>
         </div>
         {/* 👤 المستخدم الداخل + خروج - the signed-in user + sign out */}
-        <span ref={userRef} className="hdr-user"><UserChip fit={userFit} onAudit={onAudit} auditActive={page?.id === "audit"} /></span>
+        <span className="hdr-user"><UserChip fit={userFit} onAudit={onAudit} auditActive={page?.id === "audit"} /></span>
       </div>
 
       {/* الشمال (من الطرف): ▲▼📌، ملء الشاشة، 🏠، مسافة، الساعة (ثابتة في كل الصفحات)، وبعدين أزرار الصفحة ناحية النص

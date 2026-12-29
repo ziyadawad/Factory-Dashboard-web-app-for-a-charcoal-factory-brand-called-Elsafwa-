@@ -38,7 +38,7 @@ let cache: { at: number; value: Loaded } | null = null;
 let inFlight: Promise<Loaded> | null = null;
 
 async function loadAll(): Promise<Loaded> {
-  if (cache && !noCache() && Date.now() - cache.at < CACHE_MS) return cache.value;
+  if (cache && !noCache(cache.at) && Date.now() - cache.at < CACHE_MS) return cache.value;
   if (inFlight) return inFlight;
   inFlight = (async () => {
     const { funds } = dashboardConfig.erp.charity;

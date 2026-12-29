@@ -3,6 +3,7 @@ import { dashboardAuthError, NO_STORE, xlsxResponse } from "@/lib/api-auth";
 import { cairoToday, isDay } from "@/lib/cairo-day";
 import { customerOfInvoice, customerStatement } from "@/lib/customer-statement";
 import { statementWorkbook } from "@/lib/statement-excel";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -10,6 +11,7 @@ export const maxDuration = 60;
 // 📄 كشف حساب عميل (قراية بس، لايف من ERPNext). from فاضي = من أول حركة - a customer's statement (read only, live); no from = since the first entry
 // GET /api/customers/statement?id=<customer> | ?invoice=<one of his invoices>  &from=YYYY-MM-DD&to=YYYY-MM-DD[&format=xlsx&items=1]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const q = request.nextUrl.searchParams;

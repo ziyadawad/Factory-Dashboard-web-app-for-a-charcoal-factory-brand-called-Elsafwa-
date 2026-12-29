@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerRows } from "@/lib/customers";
 import { normalizeArabic } from "@/lib/arabic";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -10,6 +11,7 @@ export const maxDuration = 30;
 // Search for customers in ERPNext
 // Returns: { customers: { id, name, mobile, area, address, repId, repName }[] }
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
 

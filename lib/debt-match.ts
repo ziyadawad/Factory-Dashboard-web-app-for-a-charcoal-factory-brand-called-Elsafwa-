@@ -189,7 +189,7 @@ async function openRows(repId?: string): Promise<Row[]> {
 // 🔢 عدد السطور اللي لسه لكل مندوب (كاش 60 ثانية) - the lines still open per rep (60 s cache)
 let countsCache: { at: number; value: Record<string, number> } | null = null;
 export async function debtReviewCounts(): Promise<Record<string, number>> {
-  if (countsCache && !noCache() && Date.now() - countsCache.at < 60_000) return countsCache.value;
+  if (countsCache && !noCache(countsCache.at) && Date.now() - countsCache.at < 60_000) return countsCache.value;
   const rows = await openRows();
   const now = await debtsAt(Array.from(new Set(rows.map((r) => r.customer))));
   const value: Record<string, number> = {};

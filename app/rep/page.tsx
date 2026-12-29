@@ -4,7 +4,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import RepApp from "@/components/rep/RepApp";
 import RepLogin from "@/components/rep/RepLogin";
 import ViewAsGuard from "@/components/view-as/ViewAsGuard";
-import { factorySellerOk } from "@/lib/access";
+import { appOpenerOk } from "@/lib/access";
 import { controlSnapshot } from "@/lib/control-store";
 import { currentRep, isFactory, REP_COOKIE, repOpenedBy, repPins, repsConfigured } from "@/lib/rep-auth";
 import { viewAsOf } from "@/lib/view-as-server";
@@ -35,13 +35,14 @@ export default async function RepPage({ searchParams }: { searchParams: { login?
   const cookieStore = await cookies();
   const rep = currentRep(cookieStore);
   const start = viewAsOf(cookieStore)?.start ?? null;
-  // 🧾 المصنع مفتوح من الداشبورد: لو صلاحية اللي فتحه اتشالت بيرجع لشاشة الرقم - opened from the dashboard: back to the PIN screen once the opener loses the permission
+  // 🔑 مفتوح من الداشبورد: لو صلاحية اللي فتحه اتشالت بيرجع لشاشة الرقم - opened from the dashboard: back to the PIN screen once the opener loses the permission
   const opener = start === null ? repOpenedBy(cookieStore.get(REP_COOKIE)?.value) : null;
-  const ended = !!opener && !factorySellerOk(opener, (await controlSnapshot()).users);
+  const ended = !!opener && !appOpenerOk(opener, (await controlSnapshot()).users);
+  const openerName = opener && ((await controlSnapshot()).users[opener]?.name ?? opener);
   const back = start === null && (!!opener || searchParams.from === "dashboard"); // ↩️ اتفتح من «أبلكيشن البيع» - opened from the dashboard's sell page
   // الداشبورد طلب يوزر تاني غير اللي داخل على الجهاز ده: شاشة رقمه - the dashboard asked for another user than the one signed in here: that user's PIN
   const wanted = start === null ? [...dashboardConfig.sales.reps, dashboardConfig.sales.factory].find((r) => r.id === searchParams.login)?.id : undefined;
-  if (rep && !ended && (!wanted || wanted === rep.id)) return <ViewAsGuard start={start}><RepApp factoryUser={isFactory(rep)} fromDashboard={back} /></ViewAsGuard>;
+  if (rep && !ended && (!wanted || wanted === rep.id)) return <ViewAsGuard start={start}><RepApp factoryUser={isFactory(rep)} fromDashboard={back} opener={openerName} userName={rep.name} /></ViewAsGuard>;
   const pins = repPins();
   const reps = dashboardConfig.sales.reps.map((r) => ({ id: r.id, name: r.name, van: r.van, ready: !!pins[r.id] }));
   // 🏭 الكارت الخامس: المصنع (بيع مباشر) - the 5th card: the factory (direct sales)

@@ -4,12 +4,14 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { pendingPayments, retryPendingPayments } from "@/lib/pending-payments";
 import { RepError } from "@/lib/rep-sales";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // ⏳ دفعاتي المستنية - my pending payments
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {

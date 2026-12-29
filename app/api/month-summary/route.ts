@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { monthSummary, rebuildMonthSummary } from "@/lib/month-summary";
 import { isMonth } from "@/lib/month";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -11,6 +12,7 @@ export const maxDuration = 60;
 // GET /api/month-summary?month=YYYY-MM[&fresh=1]
 // fresh = نسخة جديدة دلوقتي (البوب أب لقى رقم أحدث من الدايرة) - a new copy now (the popup found a newer number)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {

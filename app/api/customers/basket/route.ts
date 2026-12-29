@@ -22,6 +22,7 @@ import { recordEdit, removeFromRoute, routeRepOf } from "@/lib/customer-moves";
 import { saveLocation } from "@/lib/rep-location";
 import { RepError } from "@/lib/rep-sales";
 import { viewAsNow } from "@/lib/view-as-server";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -71,6 +72,7 @@ function sheetView(items: SheetItem[]): { conflicts: SheetConflict[]; missing: S
 const PROBLEMS = new Set(["sheet", "address", "mobile", "area", "inactive", "conflict"]);
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const store = customerStore();

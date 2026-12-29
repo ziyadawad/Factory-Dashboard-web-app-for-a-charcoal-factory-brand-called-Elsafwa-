@@ -2699,6 +2699,9 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 @media (max-width: 1599px) { .hdr-clock { width: 160px; } }
 /* 13+ صفحة: النقط أقرب من بعض عشان الحبة متكبرش - 13+ pages: the dots sit closer so the pill stays small */
 .hdr[data-many] { --dot-slot: 13px; }
+/* المكان ضيق: عنوان اللوحة بيستخبى (اللوجو كفاية) وزراير المستخدم بتفضل كاملة - tight: the dashboard title hides (the logo is enough) and the user's buttons stay whole */
+.hdr-right[data-fit]:not([data-fit="full"]) .hdr-title { display: none; }
+.hdr-right[data-fit="mini"], .hdr-right[data-fit="photo"] { gap: 12px; }
 /* مكان ▲▼📌 في الصفحات اللي مفيهاش (نفس عرضها) - the ▲▼📌 slot on pages without it (same width) */
 .hdr-nav-slot { flex-shrink: 0; width: 76px; height: 1px; }
 /* أزرار الصفحة بتصغر لو المكان ضيق - the page buttons shrink when space is tight */

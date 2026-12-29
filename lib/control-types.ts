@@ -43,6 +43,7 @@ export interface ControlMessage {
 export interface MessagesPayload {
   me: string;
   names: Record<string, string>;
+  photos?: Record<string, string | null>;
   messages: ControlMessage[]; // الأقدم الأول - oldest first
 }
 

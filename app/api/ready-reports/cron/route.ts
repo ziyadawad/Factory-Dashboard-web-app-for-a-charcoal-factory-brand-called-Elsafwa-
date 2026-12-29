@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withErpTimeout } from "@/lib/erp";
 import { controlSettings } from "@/lib/control-store";
 import { nightlyRun } from "@/lib/ready-reports-store";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -11,6 +12,7 @@ export const maxDuration = 60;
 // Generates the ready reports every day. Only reads ERPNext and returns no numbers. CRON_SECRET, when set in Vercel, is
 // required; without it a repeated call does nothing (made less than 20 minutes ago = skipped)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const secret = (process.env.CRON_SECRET ?? "").trim();
   if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   // 🛠️ مقفول من إعدادات «إدارة المصنع» - turned off in the control page's settings

@@ -3,6 +3,7 @@ import { NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
 import { sectionOn, seesControl } from "@/lib/access";
+import { peopleInLog } from "@/lib/control-users";
 import { logOperation, operationById, docsIn } from "@/lib/ops-log";
 import { timeline } from "@/lib/ops-timeline";
 import { withErpTimeout } from "@/lib/erp";
@@ -10,6 +11,7 @@ import { adminCancel, AdminError, cancelPreview, deleteAppRecord, deleteLogRow }
 import { ErpWriteBlocked } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { cairoToday } from "@/lib/cairo-day";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -30,6 +32,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // GET ?from=YYYY-MM-DD&to=YYYY-MM-DD[&fresh=1] - الخط الزمني كله + المراجعة (الفلترة في الصفحة) - the whole timeline + the
 // reconciliation (the page filters)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const refused = viewersOnly(request);
   if (refused) return refused;
   const p = request.nextUrl.searchParams;
@@ -37,7 +40,8 @@ export async function GET(request: NextRequest) {
   const from = DAY.test(p.get("from") ?? "") ? p.get("from")! : today;
   const to = DAY.test(p.get("to") ?? "") ? p.get("to")! : today;
   try {
-    return NextResponse.json(await withErpTimeout(20_000, () => timeline(from, to < from ? from : to, p.get("fresh") === "1")), { headers: NO_STORE });
+    const [data, people] = await Promise.all([withErpTimeout(20_000, () => timeline(from, to < from ? from : to, p.get("fresh") === "1")), peopleInLog().catch(() => undefined)]);
+    return NextResponse.json({ ...data, people }, { headers: NO_STORE });
   } catch (error) {
     console.error("[audit] list failed:", error);
     return NextResponse.json({ error: "مش قادر أقرا السجل دلوقتي" }, { status: 503, headers: NO_STORE });

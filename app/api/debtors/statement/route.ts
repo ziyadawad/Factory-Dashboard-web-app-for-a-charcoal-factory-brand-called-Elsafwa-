@@ -5,12 +5,14 @@ import { debtorStatement } from "@/lib/debtor-ledger";
 import { withErpTimeout } from "@/lib/erp";
 import { shareScopeOf } from "@/lib/share";
 import { statementWorkbook } from "@/lib/statement-excel";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // 📄 كشف حساب مدين (قراية بس) - a debtor's statement (read only). GET ?party=…&from=&to=[&format=xlsx]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   if (shareScopeOf(request)) return NextResponse.json({ error: "من الدخول الرئيسي بس" }, { status: 403, headers: NO_STORE });
   const denied = dashboardAuthError(request);
   if (denied) return denied;

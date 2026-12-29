@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { isBreakdownId, monthBreakdown } from "@/lib/month-breakdown";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -9,6 +10,7 @@ export const maxDuration = 60;
 // A month summary circle's breakdown (the popup) - read-only, cached 5 min, behind the login cookie
 // GET /api/month-summary/breakdown?month=YYYY-MM&id=<circle | wood:<type>>[&fresh=1]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const q = request.nextUrl.searchParams;

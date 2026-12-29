@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { viewerAuthError } from "@/lib/share";
 import { DayReportError, repDayReport } from "@/lib/day-report";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -8,6 +9,7 @@ export const maxDuration = 30;
 // 🖨️ تقرير يوم المندوب (قراية بس): GET /api/sales/day-report?rep=<name | warehouse | van>&date=YYYY-MM-DD
 // A rep's daily report (read only). The dashboard owner or a share link in scope ("sales")
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   const q = request.nextUrl.searchParams;

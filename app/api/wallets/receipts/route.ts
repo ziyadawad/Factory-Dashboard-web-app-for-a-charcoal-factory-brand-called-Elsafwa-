@@ -7,6 +7,7 @@ import { viewerOf } from "@/lib/viewer";
 import { logged } from "@/lib/ops-log";
 import { confirmWalletReceipts, pendingByWallet, repWalletReceipts, walletReceiptDate, walletReceiptsDay } from "@/lib/wallet-receipts";
 import { canConfirmWallets } from "@/lib/access";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,6 +22,7 @@ const fail = (e: unknown) => {
 //    GET ?wallet=1119&date=YYYY-MM-DD → يوم المحفظة (المناديب + الدفعات) - one wallet's day
 //    GET ?rep=karim&from=&to= → دفعات محافظ المندوب - a rep's wallet receipts
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const q = request.nextUrl.searchParams;

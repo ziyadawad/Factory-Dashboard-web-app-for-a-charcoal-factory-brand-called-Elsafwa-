@@ -442,7 +442,7 @@ let rawCache: { at: number; raw: Raw } | null = null;
 let rawLoading: Promise<Raw> | null = null;
 const monthModels = new Map<string, Model>(); // بتتمسح مع كل تحميل خام جديد - cleared with every new raw load
 async function raw(): Promise<Raw> {
-  if (rawCache && !noCache() && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
+  if (rawCache && !noCache(rawCache.at) && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
   rawLoading ??= loadRaw()
     .then((r) => {
       rawCache = { at: Date.now(), raw: r };

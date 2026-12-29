@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
 import { runAsActor } from "@/lib/actor-context";
 import { AdminError } from "@/lib/audit-admin";
-import { purgeCdn } from "@/lib/cdn-cache";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
 import { ErpError, ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
@@ -9,6 +8,7 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { applyChange, recipeOf, saveStock, StockError, stockDoc, stockMoves, stockPayload } from "@/lib/stock-admin";
 import type { StockChange, StockInput, StockPreview } from "@/lib/stock-admin-types";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -24,6 +24,7 @@ const failed = (e: unknown) => {
 // 📦 GET = الأرصدة | ?view=moves = آخر الحركات | ?recipe=<صنف> | ?doctype=&name= (الأدمن + المشاهدين) - balances, movements, a
 // packing recipe, one document (the admin + the viewers)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { viewer, error } = controlViewer(request, "control.stock");
   if (!viewer) return error;
   const p = request.nextUrl.searchParams;
@@ -53,7 +54,6 @@ export async function POST(request: NextRequest) {
       ...base, status: "ok", http: 200, docs, before: side("before"), after: side("after"),
       summary: `${plan.preview.title} — ${input?.kind === "item" ? plan.preview.facts.map((f) => f.value).slice(0, 3).join(" · ") : plan.preview.lines.map((l) => `${l.code} ${l.after - l.before > 0 ? "+" : ""}${Math.round((l.after - l.before) * 1000) / 1000}`).join("، ")}${reason ? ` — ${reason}` : ""}${plan.preview.manualBy ? ` — ⚠️ كان يدوي بواسطة ${plan.preview.manualBy}` : ""}${result.note ? ` ${result.note}` : ""}`,
     });
-    await purgeCdn();
     return json({ ok: true, result, preview: plan.preview });
   } catch (e) {
     const response = failed(e);

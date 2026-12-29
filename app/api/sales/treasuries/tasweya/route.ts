@@ -8,6 +8,7 @@ import { tasweyaAction, tasweyaBalances, tasweyaStatement } from "@/lib/rep-tasw
 import { actorName, viewerOf } from "@/lib/viewer";
 import { can } from "@/lib/access";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -15,6 +16,7 @@ export const maxDuration = 30;
 // 🧾 التسوية (قراية): GET ?rep=karim = كشف التسوية بتاع المندوب، من غير rep = الأرصدة بس (للكروت)
 // The تسوية (read): ?rep=karim = the rep's تسوية statement; without rep = the balances only (for the cards)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   const id = request.nextUrl.searchParams.get("rep");

@@ -3,6 +3,7 @@ import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { stockDetails, UnknownStockItemError } from "@/lib/stock-details";
 import { StockGroup } from "@/lib/types";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -14,6 +15,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // A stock card's details: requested only when the panel opens; 60 s server cache (read-only)
 // GET /api/stock/details?group=packaged&name=ربع كيلو[&variant=عادي][&month=2026-11]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
   const denied = viewerAuthError(request);
   if (denied) return denied;

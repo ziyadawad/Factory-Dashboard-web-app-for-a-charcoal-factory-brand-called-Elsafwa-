@@ -78,8 +78,7 @@ export function useOpenLink(): { open: (l: MessageLink) => void; dialog: React.R
   return { open, dialog };
 }
 
-// tiny = أضيق درجة في الهيدر (جوه شارة المستخدم) - tiny = the header's tightest step (inside the user badge)
-export default function MessageBell({ className = "", tiny = false }: { className?: string; tiny?: boolean }) {
+export default function MessageBell({ className = "" }: { className?: string }) {
   const { on, data, unread, read, reply } = useMessages();
   const { admin, settings } = useViewer();
   const { open: openLink, dialog } = useOpenLink();
@@ -106,10 +105,10 @@ export default function MessageBell({ className = "", tiny = false }: { classNam
         onClick={() => setOpen(true)}
         title={text}
         aria-label={text}
-        className={`relative shrink-0 transition-colors ${tiny ? "rounded-md border border-transparent p-0.5" : "rounded-xl border p-2"} ${unread.length ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : `${tiny ? "" : "border-cardBorder bg-background/60"} text-gray-300 hover:bg-cardBorder`} ${className}`}
+        className={`relative shrink-0 transition-colors rounded-xl border p-2 ${unread.length ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : `border-cardBorder bg-background/60 text-gray-300 hover:bg-cardBorder`} ${className}`}
       >
-        <MessageSquareText className={tiny ? "h-3.5 w-3.5" : "h-5 w-5"} />
-        {unread.length > 0 && <span className={`absolute grid place-items-center rounded-full bg-statusRed px-1 font-numbers font-extrabold leading-none text-white ${tiny ? "-end-2 -top-2 h-4 min-w-[16px] text-[11px]" : "-end-1.5 -top-1.5 h-5 min-w-[20px] text-[12px]"}`}>{unread.length > 99 ? "99+" : unread.length}</span>}
+        <MessageSquareText className="h-5 w-5" />
+        {unread.length > 0 && <span className={`absolute grid place-items-center rounded-full bg-statusRed px-1 font-numbers font-extrabold leading-none text-white -end-1.5 -top-1.5 h-5 min-w-[20px] text-[12px]`}>{unread.length > 99 ? "99+" : unread.length}</span>}
       </button>
       {(open || popup || dialog) && createPortal(
         <>

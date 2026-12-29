@@ -89,12 +89,14 @@ export async function pageViewerInfo(): Promise<ViewerInfo | null> {
   if (!viewer) return null;
   const [snap, settings] = [await controlSnapshot(), await controlSettings()];
   const profile = viewer.admin && (viewer.legacy || viewer.name === normalizeUser(dashboardConfig.users.admin)) ? dashboardConfig.users.adminProfile : null;
-  const version = snap.users[viewer.name]?.photo;
+  const mine = snap.users[viewer.name];
+  const version = mine?.photo;
   const photo = version ? photoUrl(viewer.name, version) : (profile?.photo ?? null);
   return {
-    name: viewer.name, all: viewer.all, admin: viewer.admin, legacy: viewer.legacy, scope: viewerScope(viewer),
-    profile: profile ? { ...profile, photo: photo ?? profile.photo } : null,
+    name: viewer.name, display: mine?.name ?? profile?.name ?? viewer.name, all: viewer.all, admin: viewer.admin, legacy: viewer.legacy, scope: viewerScope(viewer),
+    profile: profile ? { ...profile, photo: photo ?? profile.photo, name: mine?.name ?? profile.name } : null,
     repPhotos: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.photo ? [[id.slice(4), photoUrl(id, c.photo)]] : []))),
+    repNames: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.name ? [[id.slice(4), c.name]] : []))),
     role: roleTag(viewer, snap.users[viewer.name]),
     photo, control: seesControl(viewer), hide: viewer.control?.hide ?? [], settings,
     can: Object.fromEntries(ACTIONS.map((a) => [a.id, can(viewer, a.id)])) as Record<ActionId, boolean>,

@@ -28,7 +28,7 @@ export function repProfile(rep: RepConfig, monthRaw: string | null): Promise<Rep
   const month = isMonth(monthRaw) && monthRaw <= current ? monthRaw : current;
   const key = `${rep.id}|${month}|${today}`;
   const hit = cache.get(key);
-  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 60_000) return hit.value;
   const value = build(rep, month, today, current);
   cache.set(key, { at: Date.now(), value });
   value.catch(() => cache.delete(key));

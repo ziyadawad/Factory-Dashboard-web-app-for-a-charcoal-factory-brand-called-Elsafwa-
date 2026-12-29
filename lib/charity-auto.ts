@@ -179,7 +179,7 @@ let claimCache: { at: number; value: ClaimCharity[] } | null = null;
 let claimInFlight: Promise<ClaimCharity[]> | null = null;
 export async function claimCharity(): Promise<ClaimCharity[]> {
   const { expenseClaimTypes, vouchersSince } = dashboardConfig.erp.charity;
-  if (claimCache && !noCache() && Date.now() - claimCache.at < 60_000) return claimCache.value;
+  if (claimCache && !noCache(claimCache.at) && Date.now() - claimCache.at < 60_000) return claimCache.value;
   if (claimInFlight) return claimInFlight;
   const child = "`tabExpense Claim Detail`";
   claimInFlight = (async () => {
@@ -571,7 +571,7 @@ const voucherCache = new Map<string, { at: number; value: VoucherCharity[] }>();
 const voucherInFlight = new Map<string, Promise<VoucherCharity[]>>();
 export async function voucherCharity(since: string): Promise<VoucherCharity[]> {
   const hit = voucherCache.get(since);
-  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 60_000) return hit.value;
   const running = voucherInFlight.get(since);
   if (running) return running;
   const job = (async () => {
@@ -617,7 +617,7 @@ function voucherRow(v: VoucherCharity): CharityRaw {
 let unfundedCache: { at: number; value: UnfundedCharity[] | null } | null = null;
 let unfundedInFlight: Promise<UnfundedCharity[] | null> | null = null;
 export async function unfundedCharity(): Promise<UnfundedCharity[] | null> {
-  if (unfundedCache && !noCache() && Date.now() - unfundedCache.at < 5 * 60_000) return unfundedCache.value;
+  if (unfundedCache && !noCache(unfundedCache.at) && Date.now() - unfundedCache.at < 5 * 60_000) return unfundedCache.value;
   if (unfundedInFlight) return unfundedInFlight;
   unfundedInFlight = (async () => {
     let value: UnfundedCharity[] | null = null;

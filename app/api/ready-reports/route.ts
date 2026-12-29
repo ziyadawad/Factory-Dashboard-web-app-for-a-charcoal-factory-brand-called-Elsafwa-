@@ -5,13 +5,14 @@ import { canReadyDept } from "@/lib/access";
 import { cairoToday, isDay } from "@/lib/cairo-day";
 import { withErpTimeout } from "@/lib/erp";
 import { logOperation } from "@/lib/ops-log";
-import { archived, generate, hiddenParts, listDays, overridesOf, removeOverride, savedSnapshot, saveSnapshot, setHidden, setOverride } from "@/lib/ready-reports-store";
+import { archived, generate, isStale, hiddenParts, listDays, overridesOf, removeOverride, savedSnapshot, saveSnapshot, setHidden, setOverride } from "@/lib/ready-reports-store";
 import { READY_DEPTS, type ReadyDeptId } from "@/lib/ready-departments";
 import { cellLabel, EDITABLE, REPORTS, snapshotValue, reportModel, type Cell, type ReadyPayload, type ReadySnapshot } from "@/lib/ready-reports-types";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { clientIp } from "@/lib/wa-send";
 import { viewAsNow } from "@/lib/view-as-server";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -51,6 +52,7 @@ function currentValue(s: ReadySnapshot, id: string): number | string | null {
 // GET = الأرشيف | ?day= اللقطة (لو مش محفوظة بتتحسب) | &live=1 حساب جديد من ERPNext من غير حفظ (للمقارنة)
 // GET = the archive | ?day= the snapshot (computed when missing) | &live=1 a fresh computation, not saved (to compare)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const p = request.nextUrl.searchParams;
   const dept = READY_DEPTS.find((d) => d.id === (p.get("dept") ?? "sales"))?.id;
   if (!dept) return bad("القسم غلط");
@@ -65,9 +67,12 @@ export async function GET(request: NextRequest) {
     const live = p.get("live") === "1";
     const [have, overrides, hidden] = await Promise.all([live ? null : savedSnapshot(day), overridesOf(day), hiddenParts()]);
     let snapshot = have;
-    if (!snapshot) {
-      snapshot = await withErpTimeout(50_000, () => generate(day, live ? actorName(request) : "auto"));
-      if (!live && archived(day) && !viewAsNow()) await saveSnapshot(snapshot);
+    const stale = !!have && !viewAsNow() && (await isStale(have).catch(() => false));
+    if (!snapshot || stale) {
+      const fresh = withErpTimeout(50_000, () => generate(day, live ? actorName(request) : "auto"));
+      // ERPNext مردش: المحفوظة أحسن من مفيش - ERPNext didn't answer: the saved one beats nothing
+      snapshot = await (have ? fresh.catch(() => have) : fresh);
+      if (!live && archived(day) && !viewAsNow() && snapshot !== have) await saveSnapshot(snapshot);
     }
     // 👁️ المخفي مبيتبعتش لغير الأدمن أصلا - hidden reports are never sent to anyone but the admin
     if (!g.admin) {

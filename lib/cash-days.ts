@@ -84,7 +84,7 @@ const RETURN_LINK = /^ret:([^@]+)@(\d{4}-\d{2}-\d{2})$/;
 const cache = new Map<string, { at: number; value: Promise<RepCashDays> }>();
 export function repCashDaysCached(rep: RepConfig, maxAgeMs = 20_000): Promise<RepCashDays> {
   const hit = cache.get(rep.id);
-  if (hit && !noCache() && Date.now() - hit.at < maxAgeMs) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < maxAgeMs) return hit.value;
   const value = repCashDays(rep);
   cache.set(rep.id, { at: Date.now(), value });
   value.catch(() => cache.delete(rep.id));

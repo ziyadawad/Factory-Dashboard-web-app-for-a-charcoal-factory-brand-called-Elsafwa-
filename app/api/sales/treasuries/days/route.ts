@@ -6,6 +6,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { isFactory, repById } from "@/lib/rep-auth";
 import { failResponse } from "@/lib/api-error";
 import { repCashDaysCached } from "@/lib/cash-days";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -13,6 +14,7 @@ export const maxDuration = 60;
 // 📅 أيام النقدية (قراية بس): GET ?rep=karim → كل الأيام + المفتوح؛ GET من غير rep → لكل مندوب: عدد الأيام المفتوحة ومجموعها
 // Cash days (read only): ?rep= → every day + the open ones; no rep → per rep: the open days' count and total
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   const id = request.nextUrl.searchParams.get("rep");

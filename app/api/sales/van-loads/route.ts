@@ -6,6 +6,7 @@ import { RepError } from "@/lib/rep-sales";
 import { approveLoad, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad, vanRepOf } from "@/lib/van-loads";
 import { vanMoves } from "@/lib/van-moves";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -22,6 +23,7 @@ function fail(e: unknown, what: string) {
 }
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const q = request.nextUrl.searchParams;

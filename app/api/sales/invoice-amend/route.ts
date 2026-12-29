@@ -8,12 +8,14 @@ import { amendPreview, applyAmend, mergeCandidates, type AmendRequest } from "@/
 import { healMoves } from "@/lib/date-move";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // 🔗 الفواتير اللي عليها مرتجع / إضافة (لزرار الدمج): ?since=YYYY-MM-DD - invoices with a return / add-on (for the merge button)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const since = request.nextUrl.searchParams.get("since") ?? new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);

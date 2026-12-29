@@ -27,6 +27,7 @@ import {
   SalesReps,
 } from "./types";
 import { noCache } from "./no-cache";
+import { lastWrite } from "./last-write";
 
 const sales = dashboardConfig.sales;
 
@@ -520,17 +521,23 @@ function debtSummary(debt: RepDebt | undefined): RepDebtSummary | null {
 // كاش 60 ثانية للمديونية (الكروت واللوحة بيستخدموا نفس النتيجة) - 60 s cache shared by the cards and the panel
 let debtCache: { at: number; today: string; value: Map<string, RepDebt> } | null = null;
 let debtInFlight: Promise<Map<string, RepDebt>> | null = null;
+let debtStarted = 0;
 
 export async function repDebts(today: string): Promise<Map<string, RepDebt>> {
-  if (debtCache && debtCache.today === today && !noCache() && Date.now() - debtCache.at < sales.cacheSeconds * 1000) return debtCache.value;
-  debtInFlight ??= Promise.all([loadDebtRows(), loadUnlinkedPayments()])
+  if (debtCache && debtCache.today === today && !noCache(debtCache.at) && Date.now() - debtCache.at < sales.cacheSeconds * 1000) return debtCache.value;
+  // تحميل بدأ قبل آخر عملية = أرقامه قديمة: منستناهوش - a load that began before the last action has old figures: not joined
+  if (debtInFlight && debtStarted >= lastWrite()) return debtInFlight;
+  const started = (debtStarted = Date.now());
+  const mine: Promise<Map<string, RepDebt>> = Promise.all([loadDebtRows(), loadUnlinkedPayments()])
     .then(([rows, unlinked]) => {
       const value = debtsFrom(rows, unlinked, today);
-      debtCache = { at: Date.now(), today, value };
+      if (debtStarted === started) debtCache = { at: Date.now(), today, value };
       return value;
     })
-    .finally(() => (debtInFlight = null));
-  return debtInFlight;
+    .finally(() => {
+      if (debtInFlight === mine) debtInFlight = null;
+    });
+  return (debtInFlight = mine);
 }
 
 // المديونية لو فشلت متوقعش الصفحة: الكارت بيكتب "—" - a failed debt request never breaks the page: the card shows "—"
@@ -643,16 +650,24 @@ type Cached<T> = { at: number; month: string; value: T };
 function cachedSection<T extends { month: string }>(key: string, load: (today: string) => Promise<T>) {
   let good: Cached<T> | null = null;
   let inFlight: Promise<T> | null = null;
+  let started = 0;
   return async (results: { fromErp: boolean; failed: boolean; error?: string }[]): Promise<(T & { offline: boolean }) | null> => {
     const today = erpToday();
     const month = today.slice(0, 7);
-    if (good && good.month === month && !noCache() && Date.now() - good.at < sales.cacheSeconds * 1000) {
+    if (good && good.month === month && !noCache(good.at) && Date.now() - good.at < sales.cacheSeconds * 1000) {
       return { ...good.value, offline: false };
     }
     try {
-      inFlight ??= load(today).finally(() => (inFlight = null));
+      if (!inFlight || started < lastWrite()) {
+        started = Date.now();
+        const mine: Promise<T> = load(today).finally(() => {
+          if (inFlight === mine) inFlight = null;
+        });
+        inFlight = mine;
+      }
+      const from = started;
       const value = await inFlight;
-      good = { at: Date.now(), month, value };
+      if (from === started) good = { at: Date.now(), month, value };
       results.push({ fromErp: true, failed: false });
       return { ...value, offline: false };
     } catch (error) {
@@ -781,7 +796,7 @@ export async function salesValueBetween(from: string, to: string): Promise<numbe
 // Exactly the current month's math, for the picked month: "last month" is relative to it, debt stays as of today
 // كاش 60 ثانية لكل شهر + آخر نتيجة نجحت لكل شهر (زي cachedSection) - 60 s cache per month + last good per month
 const repsMonthGood = new Map<string, { at: number; today: string; value: Omit<SalesReps, "offline"> }>();
-const repsMonthInFlight = new Map<string, Promise<SalesReps | null>>();
+const repsMonthInFlight = new Map<string, { started: number; work: Promise<SalesReps | null> }>();
 
 export async function salesRepsForMonth(month: string): Promise<SalesReps | null> {
   const today = erpToday();
@@ -789,12 +804,14 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
   const safe = isMonth(month) && month <= current ? month : current;
   const key = `${safe}|${today}`;
   const hit = repsMonthGood.get(safe);
-  if (hit && hit.today === today && !noCache() && Date.now() - hit.at < sales.cacheSeconds * 1000) {
+  if (hit && hit.today === today && !noCache(hit.at) && Date.now() - hit.at < sales.cacheSeconds * 1000) {
     return { ...hit.value, offline: false };
   }
   let pending = repsMonthInFlight.get(key);
-  if (!pending) {
-    pending = (async () => {
+  if (!pending || pending.started < lastWrite()) {
+    const started = Date.now();
+    const current = () => repsMonthInFlight.get(key)?.started === started;
+    const work = (async () => {
       const bounds = monthBoundsOf(safe, today);
       const [rows, debts, discounts, factory] = await Promise.all([
         loadRepRows(bounds.prevMonthStart, bounds.monthEnd),
@@ -807,7 +824,7 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
       ]);
       const result = { ...repsFrom(rows, safe, bounds.prevMonth, debts), factory };
       result.reps.forEach((r, i) => (r.monthDiscount = discounts ? money(discounts.get(sales.reps[i].warehouse) ?? 0) : null));
-      repsMonthGood.set(safe, { at: Date.now(), today, value: result });
+      if (current()) repsMonthGood.set(safe, { at: Date.now(), today, value: result });
       if (factory) void devCheckPackets("reps page", bounds.monthStart, bounds.monthEnd, { reps: result.totalPackets, factory: factory.packets, split: factory.split });
       return { ...result, offline: false };
     })()
@@ -816,10 +833,11 @@ export async function salesRepsForMonth(month: string): Promise<SalesReps | null
         const fallback = repsMonthGood.get(safe);
         return fallback && fallback.today === today ? { ...fallback.value, offline: true } : null;
       })
-      .finally(() => repsMonthInFlight.delete(key));
+      .finally(() => current() && repsMonthInFlight.delete(key));
+    pending = { started, work };
     repsMonthInFlight.set(key, pending);
   }
-  return pending;
+  return pending.work;
 }
 export const distributorsSection = cachedSection("distributors", async (today) =>
   distributorsFrom(await loadDistributorRows(today), today)
@@ -1071,21 +1089,24 @@ const lastDay = (month: string) => {
 // كاش بسيط 60 ثانية + طلب واحد في نفس الوقت لكل مفتاح - a simple 60 s cache + one in-flight request per key
 function cached<T>() {
   const store = new Map<string, { at: number; value: T }>();
-  const inFlight = new Map<string, Promise<T>>();
+  const inFlight = new Map<string, { started: number; work: Promise<T> }>();
   return (key: string, load: () => Promise<T>): Promise<T> => {
     const hit = store.get(key);
-    if (hit && !noCache() && Date.now() - hit.at < sales.cacheSeconds * 1000) return Promise.resolve(hit.value);
+    if (hit && !noCache(hit.at) && Date.now() - hit.at < sales.cacheSeconds * 1000) return Promise.resolve(hit.value);
     let pending = inFlight.get(key);
-    if (!pending) {
-      pending = load()
+    if (!pending || pending.started < lastWrite()) {
+      const started = Date.now();
+      const current = () => inFlight.get(key)?.started === started;
+      const work = load()
         .then((value) => {
-          store.set(key, { at: Date.now(), value });
+          if (current()) store.set(key, { at: Date.now(), value });
           return value;
         })
-        .finally(() => inFlight.delete(key));
+        .finally(() => current() && inFlight.delete(key));
+      pending = { started, work };
       inFlight.set(key, pending);
     }
-    return pending;
+    return pending.work;
   };
 }
 

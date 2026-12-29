@@ -413,7 +413,7 @@ const pending = new Map<string, Promise<ActivityDetails>>();
 export async function activityDetails(doctype: string, name: string): Promise<ActivityDetails> {
   const key = `${doctype}|${name}`;
   const hit = cache.get(key);
-  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < CACHE_MS) return hit.data;
   let job = pending.get(key);
   if (!job) {
     job = load(doctype, name)

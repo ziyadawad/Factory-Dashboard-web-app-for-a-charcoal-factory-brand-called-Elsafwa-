@@ -5,6 +5,7 @@ import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { pendingPayments, retryPendingPayments } from "@/lib/pending-payments";
 import { logged } from "@/lib/ops-log";
 import { viewAsNow } from "@/lib/view-as-server";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -12,6 +13,7 @@ export const maxDuration = 60;
 // ⏳ الدفعات المستنية (فواتير المناديب اللي دفعتها وقعت): بتظهر بالأحمر، وكل نداء بيعيد المستني في الخلفية (مرة في الدقيقة بالكتير)
 // Pending payments (rep invoices whose payment failed): shown in red; every call retries them in the background (at most once a minute)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   try {

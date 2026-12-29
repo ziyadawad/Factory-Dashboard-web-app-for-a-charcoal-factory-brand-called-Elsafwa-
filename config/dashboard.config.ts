@@ -1559,9 +1559,6 @@ export const dashboardConfig = {
     // the invoice is told apart by the factory warehouse (as the reps are by their vans)
     factory: {
       id: "factory",
-      // مين بيفتح تطبيق البيع باسم المصنع من الداشبورد من غير رقم (وبيتغير لكل مستخدم من المستخدمين والصلاحيات)
-      // Who opens the sales app as the factory from the dashboard with no PIN (per user on the control page)
-      sellers: ["ziyad", "moaaz"] as string[],
       name: "المصنع",
       subtitle: "بيع مباشر من المصنع",
       van: "بيع مباشر", // مكان "العربية" في الفاتورة والطلبات - in place of the van on receipts and requests
@@ -1596,7 +1593,6 @@ export const dashboardConfig = {
     } as {
       id: string;
       name: string;
-      sellers: string[];
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
       subtitle: string;

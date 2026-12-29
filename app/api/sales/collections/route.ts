@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { collectionsSummary, dashboardCollection, dashboardCollectionReceipt, dashboardCollections, RepError } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 // أو day (&day=YYYY-MM-DD)؛ ?summary=1 = الشهر + النهارده لكل مندوب؛ ?receipt=<id> = الإيصال (للطباعة / الصورة)؛ ?id=<id> = تحصيل واحد
 // The collections for the dashboard (read only); ?summary=1 = month + today per rep; ?receipt=<id> = the receipt
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {

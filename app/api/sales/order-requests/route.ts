@@ -4,6 +4,7 @@ import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { decideOrder, markOpened, moveOrder, OrderError, orderList, orderSummary, siteStats, type OrderAction } from "@/lib/order-requests";
 import { auditShareWrite, shareSource } from "@/lib/share-audit";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 // Neon بيتكلم بـ fetch: من غيرها Next بيكاش الرد ويرجّع حالة قديمة - Neon talks over fetch: without this Next caches it and returns stale state
@@ -22,6 +23,7 @@ function fail(e: unknown, what: string) {
 }
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = salaryAuthError(request); // بيانات عملاء: مقفول لو الباسورد مش متظبط - customer data: closed when no password is set
   if (denied) return denied;
   const status = request.nextUrl.searchParams.get("status");

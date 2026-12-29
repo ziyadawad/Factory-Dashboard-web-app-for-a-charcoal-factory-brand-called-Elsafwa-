@@ -4,6 +4,7 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repCancelLoad, repCreateLoad, repEditLoad, repLoads, vanLoadNow } from "@/lib/van-loads";
 import { vanMoves } from "@/lib/van-moves";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ const NO_TRUCK = () => repJson({ error: "المصنع ملوش عربية تتح
 // GET = طلباته (المستنية + آخر 14 يوم) + حمولة العربية دلوقتي، POST = طلب جديد، PUT = تعديل (وهو مستني بس)، DELETE = إلغاء (وهو مستني بس)
 // The rep's load requests: Neon only (ERPNext untouched; the van stock changes only once the dashboard approves)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   if (isFactory(rep)) return NO_TRUCK();

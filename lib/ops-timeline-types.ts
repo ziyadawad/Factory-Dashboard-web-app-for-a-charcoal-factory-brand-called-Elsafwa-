@@ -109,6 +109,7 @@ export interface Timeline {
   rows: TlRow[]; // الأحدث الأول - newest first
   checks: TlCheck[];
   checked: { writes: number; docs: number; ok: number }; // اللي اتراجع - what was reconciled
+  people?: Record<string, { name: string; photo: string | null }>; // 👤 اسم اللي بيظهر وصورته لكل «مين» - the shown name and photo of each "who"
   notes: string[]; // حاجة ما اتقرتش (الأرقام ناقصة) - something that couldn't be read
 }
 

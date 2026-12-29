@@ -6,6 +6,7 @@ import { analyze, BadSearchError, suggest, warmSearch } from "@/lib/treasury-sea
 import { searchReport } from "@/lib/treasury-search-report";
 import { reportWorkbook } from "@/lib/hr-reports";
 import type { SearchKind, SearchScope } from "@/lib/treasury-search-types";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -23,6 +24,7 @@ const KINDS = new Set<SearchKind>(["party", "type", "account", "text"]);
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   const params = request.nextUrl.searchParams;

@@ -8,6 +8,7 @@ import { deleteTransfer } from "@/lib/rep-transfers";
 import { shareScopeOf } from "@/lib/share";
 import { clientIp } from "@/lib/login-limit";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 // Later transfers for the dashboard: open + the last 7 days. ✅ = a NEW Payment Entry against the invoice (once per
 // transfer), ❌ = back to the rep with the reason
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {

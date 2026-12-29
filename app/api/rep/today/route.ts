@@ -4,11 +4,13 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repToday } from "@/lib/rep-sales";
 import { viewAsNow } from "@/lib/view-as-server";
 import { waitUntil } from "@vercel/functions";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
 // فواتيري النهارده - my invoices today
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {

@@ -3,6 +3,7 @@ import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repSubmitTransfer, repTransfers } from "@/lib/rep-sales";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 // The rep's pending transfers (GET), and the rep reports what arrived (POST). Nothing is written to ERPNext here —
 // the dashboard confirms
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {

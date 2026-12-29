@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { receiptForDashboard, RepError } from "@/lib/rep-sales";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
 // 🖨️ إعادة طباعة فاتورة مندوب من الداشبورد (نفس فاتورة التطبيق، مكتوب عليها "نسخة"): ?name=
 // Reprint a rep invoice from the dashboard (the app's receipt, marked "نسخة")
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const name = request.nextUrl.searchParams.get("name");

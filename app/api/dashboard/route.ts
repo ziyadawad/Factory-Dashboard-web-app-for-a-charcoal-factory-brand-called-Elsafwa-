@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cdnCache } from "@/lib/cdn-cache";
+import { lastWrite, syncWrites } from "@/lib/last-write";
 import { noCache } from "@/lib/no-cache";
 import { getDashboardData } from "@/lib/data-source";
 import { DashboardData } from "@/lib/types";
@@ -28,9 +29,9 @@ let startedAt = 0;
 function freshData(): Promise<DashboardData> {
   // 🔄 بعد أي عملية / زرار التحديث: من ERPNext على طول، ومش من طلب بدأ قبلها - after an action / the refresh button: straight
   // from ERPNext, never from a request that started before it
-  const force = noCache();
+  const force = noCache(cached?.at);
   if (!force && cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
-  if (!inFlight || (force && Date.now() - startedAt > 1_000)) {
+  if (!inFlight || (force && Date.now() - startedAt > 1_000) || startedAt < lastWrite()) {
     const started = (startedAt = Date.now());
     const mine: Promise<DashboardData> = getDashboardData()
       .then((data) => {
@@ -47,6 +48,7 @@ function freshData(): Promise<DashboardData> {
 }
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   // صاحب الداشبورد، أو لينك مشاركة (بيشوف نطاقه بس، ومن غير كاش CDN) - the owner, or a share link (its scope only, never CDN-cached)
   const denied = viewerAuthError(request);
   if (denied) return denied;

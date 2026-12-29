@@ -332,7 +332,7 @@ const TTL = cfg.cacheSeconds * 1000;
 let overview: { at: number; data: SuppliersData } | null = null;
 let overviewFlight: Promise<SuppliersData> | null = null;
 export function suppliersData(): Promise<SuppliersData> {
-  if (overview && !noCache() && Date.now() - overview.at < TTL) return Promise.resolve(overview.data);
+  if (overview && !noCache(overview.at) && Date.now() - overview.at < TTL) return Promise.resolve(overview.data);
   overviewFlight ??= loadOverview()
     .then((data) => {
       overview = { at: Date.now(), data };
@@ -348,7 +348,7 @@ const details = new Map<string, { at: number; data: SupplierDetails }>();
 const detailFlights = new Map<string, Promise<SupplierDetails>>();
 export function supplierDetails(name: string): Promise<SupplierDetails> {
   const hit = details.get(name);
-  if (hit && !noCache() && Date.now() - hit.at < TTL) return Promise.resolve(hit.data);
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < TTL) return Promise.resolve(hit.data);
   let flight = detailFlights.get(name);
   if (!flight) {
     flight = loadDetails(name)

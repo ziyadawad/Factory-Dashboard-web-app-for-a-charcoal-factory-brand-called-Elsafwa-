@@ -3,7 +3,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { controlDb, MESSAGES } from "./control-store";
 import type { ControlMessage, MessageLink, MessagesPayload } from "./control-types";
-import { knownUser, orderedNames } from "./control-users";
+import { knownUser, people } from "./control-users";
 import { currentName, oldNamesOf } from "./user-names";
 
 export class MessageError extends Error {
@@ -19,7 +19,8 @@ const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients:
 export async function messagesFor(me: string, admin: boolean): Promise<MessagesPayload> {
   const sql = await controlDb();
   const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE sender = ANY($1::text[]) OR recipients && $1::text[] ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
-  const names = await orderedNames();
+  const all = await people();
+  const names = Object.fromEntries(Object.entries(all).map(([id, p]) => [id, p.name]));
   const messages = rows.reverse().map(now).map((r): ControlMessage => ({
     id: Number(r.id), thread: Number(r.thread ?? r.id), sender: r.sender, senderName: names[r.sender] ?? r.sender,
     // المستلمين والقراءات للي بعت بس (غير كده اللي يخصه هو) - recipients and receipts for the sender only (else just one's own)
@@ -27,7 +28,10 @@ export async function messagesFor(me: string, admin: boolean): Promise<MessagesP
     reads: r.sender === me ? r.reads : r.reads[me] ? { [me]: r.reads[me] } : {}, at: new Date(r.at).toISOString(),
   }));
   const used = new Set(messages.flatMap((m) => [m.sender, ...m.recipients]));
-  return { me, names: admin ? names : Object.fromEntries(Object.entries(names).filter(([id]) => used.has(id))), messages };
+  // 🖼️ المندوب بيجيب الصور من مسار تطبيقه - a rep loads the photos from the app's own route
+  const photoFor = (id: string) => (me.startsWith("rep:") ? all[id]?.photo?.replace("/api/control/photo", "/api/rep/photo") : all[id]?.photo) ?? null;
+  const photos = Object.fromEntries((admin ? Object.keys(names) : Array.from(used)).map((id) => [id, photoFor(id)]));
+  return { me, photos, names: admin ? names : Object.fromEntries(Object.entries(names).filter(([id]) => used.has(id))), messages };
 }
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\r/g, "").trim().slice(0, max) : "");

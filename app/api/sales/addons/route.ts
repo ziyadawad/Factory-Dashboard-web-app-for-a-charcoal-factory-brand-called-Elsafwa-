@@ -6,12 +6,14 @@ import { erpDocUrl } from "@/lib/erp";
 import { listAddons, markAddonsSeen } from "@/lib/invoice-addons";
 import { listEdits, markEditsSeen } from "@/lib/invoice-edit-store";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
 // ✏️ التعديلات: الإضافات على فواتير المناديب (فواتير جديدة مربوطة بالأصلية). قراية + «تم الاطلاع» في Neon بس (ERPNext مش بيتلمس)
 // Add-ons to the reps' invoices (new invoices linked to the original). Read + «تم الاطلاع» in Neon only (ERPNext untouched)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {

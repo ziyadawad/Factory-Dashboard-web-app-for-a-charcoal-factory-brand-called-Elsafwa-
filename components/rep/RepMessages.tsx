@@ -12,7 +12,7 @@ import Threads, { isUnread, NewMessagePopup, type ReplyFn } from "../control/Thr
 import { Modal } from "../control/ui";
 import { repFetch } from "./api";
 
-export type RepMessagesData = MessagesPayload & { on: boolean; popup: boolean; everySeconds: number; photo: string | null };
+export type RepMessagesData = MessagesPayload & { on: boolean; popup: boolean; everySeconds: number; photo: string | null; display?: string | null };
 const URL_ = "/api/rep/messages";
 const get = (url: string) => repFetch<RepMessagesData>(url);
 

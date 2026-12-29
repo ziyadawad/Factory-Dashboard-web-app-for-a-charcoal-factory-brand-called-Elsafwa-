@@ -3,12 +3,14 @@ import { repAuth } from "@/lib/rep-auth";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { withErpTimeout } from "@/lib/erp";
 import { repLedger } from "@/lib/rep-ledger";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // 📒 كشف خزنتي (قراية بس): GET ?range=today|yesterday|week|month|settle أو ?from=&to= - my cash ledger (read only)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {

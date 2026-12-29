@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError } from "@/lib/api-auth";
 import { isAttendanceSection } from "@/lib/attendance-details";
 import { sectionSalaries } from "@/lib/salaries";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -12,6 +13,7 @@ export const maxDuration = 30;
 // requires the dashboard login cookie (no PIN). Amounts are never logged
 // GET /api/salaries?section=management|production|...[&month=YYYY-MM]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = salaryAuthError(request);
   if (denied) return denied;
 

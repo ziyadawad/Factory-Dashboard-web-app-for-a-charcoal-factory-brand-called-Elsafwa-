@@ -385,6 +385,6 @@ export function rebuildMonthSummary(month: string): Promise<MonthSummary> {
   if (!isMonth(month) || month > erpToday().slice(0, 7)) return monthSummary(month);
   const hit = cache.get(month);
   // متبنتش من أقل من 20 ثانية بس - not rebuilt within the last 20 s
-  if (hit && !noCache() && Date.now() - hit.at < 20_000) return Promise.resolve(hit.value);
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 20_000) return Promise.resolve(hit.value);
   return refresh(month);
 }

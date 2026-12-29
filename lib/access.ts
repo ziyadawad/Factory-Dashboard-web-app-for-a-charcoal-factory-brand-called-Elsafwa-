@@ -127,7 +127,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 };
 
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
-const COMMON_APIS = ["/api/dashboard", "/api/auth/*"];
+const COMMON_APIS = ["/api/dashboard", "/api/auth/*", "/api/profile"];
 // صفحة الأدمن بس - the admin page only
 const ADMIN_APIS = ["/api/customers/changes", "/api/activity", "/api/audit/*", "/api/control/*", "/api/sales/collection-delete"];
 
@@ -161,7 +161,7 @@ export const seesAll = (viewer: Pick<Viewer, "all" | "screens">) => viewer.all &
 export function withControl(viewer: Viewer | null, control: UserControl | null | undefined): Viewer | null {
   if (!viewer || viewer.legacy || viewer.admin || !control) return viewer;
   if (control.off) return null;
-  if (control.role === "admin") return { ...viewer, all: true, admin: true, screens: [...SCREEN_IDS], control: { role: "admin" } };
+  if (control.role === "admin") return { ...viewer, all: true, admin: true, screens: [...SCREEN_IDS], control: { role: "admin", ...(control.actions?.app_open ? { actions: { app_open: true } } : {}) } };
   const on = control.screens ?? {};
   return { ...viewer, screens: SCREEN_IDS.filter((s) => on[s] ?? viewer.screens.includes(s)), control };
 }
@@ -177,8 +177,10 @@ export const sectionOn = (viewer: Viewer, id: SectionId) => !viewer.control?.hid
 // العملية مسموحة؟ اللي الأدمن اختاره، وإلا الافتراضي بتاع config - is the action allowed? the admin's choice, else config's default
 export const actionChoice = (viewer: Viewer, id: ActionId): boolean | undefined => viewer.control?.actions?.[id];
 const treasurers = () => ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map(normalizeUser);
+const isPrimary = (viewer: Viewer) => viewer.admin && !viewer.legacy && viewer.name === normalizeUser(dashboardConfig.users.admin);
 export function actionDefault(viewer: Viewer, id: ActionId): boolean {
   const has = (s: ScreenId) => viewer.screens.includes(s);
+  if (id === "app_open") return isPrimary(viewer);
   if (viewer.admin) return true;
   switch (id) {
     case "date_move":
@@ -193,8 +195,6 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
     case "ready_hr":
     case "ready_production":
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
-    case "factory_sell":
-      return !viewer.legacy && dashboardConfig.sales.factory.sellers.map(normalizeUser).includes(viewer.name);
     case "hr_input":
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
     case "hr_employees":
@@ -220,19 +220,19 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
       return viewer.all;
   }
 }
-// 🧾 «بيع المصنع» من الداشبورد: كوكي الجلسة فيه اسم اللي فتحها، والصلاحية بتتفحص مع كل طلب (اتشالت = الجلسة بتقفل)
-// "Factory sales" from the dashboard: the session cookie names who opened it, and the permission is checked on every request
+// 🔑 أبلكيشن البيع من الداشبورد بضغطة: كوكي الجلسة فيه اسم اللي فتحها، والصلاحية بتتفحص مع كل طلب (اتشالت = الجلسة بتقفل)
+// The sales app opened from the dashboard in one tap: the session cookie names who opened it, and the permission is checked on every request
 export const openerInCookie = (value: string | undefined): string | null => (value ?? "").split(".").slice(3).join(".") || null;
-export function factorySellerOk(user: string, users: Record<string, UserControl>): boolean {
+export function appOpenerOk(user: string, users: Record<string, UserControl>): boolean {
   const viewer = viewerFor(user);
   if (!viewer || !dashboardUsers().has(viewer.name)) return false;
   const now = withControl(viewer, users[viewer.name]);
-  return !!now && can(now, "factory_sell");
+  return !!now && can(now, "app_open");
 }
 export const FACTORY_SELL_API = "/api/factory-sell";
 // كارت «البيع»: اللي معاه الصلاحية، أو عنده صفحة مبيعات المناديب (بيدخل بالرقم) - the sell tile: the permission, or the reps' sales page (then with the PIN)
-export const seesFactorySell = (viewer: Viewer) => !viewer.legacy && (can(viewer, "factory_sell") || viewer.screens.includes("sales"));
-export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
+export const seesFactorySell = (viewer: Viewer) => !viewer.legacy && (can(viewer, "app_open") || viewer.screens.includes("sales"));
+export const can = (viewer: Viewer, id: ActionId): boolean => (viewer.admin && id !== "app_open") || isPrimary(viewer) || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
 
 // ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
 // Page 9: the admins (full control) + users.managers and whoever an admin opened it for (view only)
@@ -376,7 +376,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
-  if (path === FACTORY_SELL_API) return isWrite(method) ? can(viewer, "factory_sell") : seesFactorySell(viewer);
+  if (path === FACTORY_SELL_API) return isWrite(method) ? can(viewer, "app_open") : seesFactorySell(viewer);
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change
   if (path === "/api/employees/files") return canHrFiles(viewer);
   if (path === "/api/employees" || path === "/api/employees/photo") return isWrite(method) ? canHrEmployees(viewer) : viewer.screens.includes("main");

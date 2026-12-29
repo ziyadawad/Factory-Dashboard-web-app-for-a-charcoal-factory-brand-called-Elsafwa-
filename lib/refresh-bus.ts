@@ -43,19 +43,42 @@ function installFreshFetch() {
 // caches, so pages opened next are fresh too
 export const keepFresh = (ms = 65_000) => void (freshUntil = Math.max(freshUntil, Date.now() + ms));
 
-let running: Promise<{ ok: boolean; failed: number }> | null = null;
+type Result = { ok: boolean; failed: number };
+// تحديث اتطلب والأولاني لسه شغال = واحد جديد بيبدأ بعده بلحظة (عمره ما بيتساب: الأولاني ممكن يكون بدأ قبل آخر عملية). SWR بياخد نتيجة الأحدث
+// A refresh asked for while one is running starts a new one a moment later (never dropped: the first may have begun before the last
+// action). SWR keeps the newest answer
+const GAP_MS = 1_500;
+let lastStart = 0;
+let waiting: Promise<Result> | null = null;
+// 📦 كذا عملية ورا بعض (نقل كذا فاتورة): تحديث واحد في الآخر - several actions in a row (moving several): one refresh, at the end
+let holds = 0;
+export function holdRefresh(): () => void {
+  holds += 1;
+  let done = false;
+  return () => {
+    if (!done) holds -= 1;
+    done = true;
+  };
+}
 // التحديث نفسه (زرار / F5 / R / بعد أي كتابة). بيرجع لما SWR يخلص - the refresh itself (button / F5 / R / after any write)
-export function refreshAll(): Promise<{ ok: boolean; failed: number }> {
-  if (running) return running;
+export function refreshAll(): Promise<Result> {
+  if (waiting) return waiting;
+  const wait = lastStart + GAP_MS - Date.now();
+  if (wait <= 0) return refreshNow();
+  waiting = new Promise<void>((next) => setTimeout(next, wait)).then(() => {
+    waiting = null;
+    return refreshNow();
+  });
+  return waiting;
+}
+async function refreshNow(): Promise<Result> {
+  lastStart = Date.now();
   installFreshFetch();
   freshUntil = Math.max(freshUntil, Date.now() + WINDOW_MS);
   window.dispatchEvent(new Event(REFRESH_EVENT));
-  running = (async () => {
-    // مِتغيّر واحد بس = إعادة طلب من غير ما الداتا تتمسح - one argument only = revalidate without clearing the data
-    const failed = await globalMutate(() => true).then(countErrors, () => 1);
-    return { ok: failed === 0, failed };
-  })().finally(() => (running = null));
-  return running;
+  // مِتغيّر واحد بس = إعادة طلب من غير ما الداتا تتمسح - one argument only = revalidate without clearing the data
+  const failed = await globalMutate(() => true).then(countErrors, () => 1);
+  return { ok: failed === 0, failed };
 }
 // 🧾 كام مفتاح SWR في حالة خطأ بعد التحديث (الزرار بيدّيها كاش SWR) - SWR keys in error after the refresh (given by the button)
 let errorCounter: (() => number) | null = null;
@@ -85,7 +108,7 @@ export function installAutoRefreshAfterWrites(skip: (path: string) => boolean = 
       if (method !== "GET" && method !== "HEAD" && res.ok) {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const u = new URL(url, window.location.href);
-        if (u.origin === window.location.origin && u.pathname.startsWith("/api/") && !skip(u.pathname)) {
+        if (!holds && u.origin === window.location.origin && u.pathname.startsWith("/api/") && !skip(u.pathname)) {
           // كذا كتابة ورا بعض = تحديث واحد - several writes in a row = one refresh
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => void refreshAll(), 400);

@@ -474,7 +474,7 @@ export function invalidateActivity() {
 }
 
 function todayActivity(): Promise<ActivityData> {
-  if (cached && !noCache() && Date.now() - cached.at < config.cacheSeconds * 1000) return Promise.resolve(cached.data);
+  if (cached && !noCache(cached.at) && Date.now() - cached.at < config.cacheSeconds * 1000) return Promise.resolve(cached.data);
   if (!inFlight) {
     inFlight = loadToday()
       .then((data) => {

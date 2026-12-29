@@ -5,6 +5,7 @@ import { withErpTimeout } from "@/lib/erp";
 import { repById } from "@/lib/rep-auth";
 import { RepError } from "@/lib/rep-sales";
 import { repLedger } from "@/lib/rep-ledger";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -16,6 +17,7 @@ const monthEnd = (m: string) => {
 
 // 📒 كشف خزنة مندوب (قراية بس): GET ?rep=karim&range=today|yesterday|week|month|settle - a rep's cash ledger (read only)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   const rep = repById(request.nextUrl.searchParams.get("rep") ?? "");

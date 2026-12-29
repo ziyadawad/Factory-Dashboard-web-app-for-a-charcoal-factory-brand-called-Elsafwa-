@@ -10,6 +10,7 @@ import type { ControlPayload, ControlUser } from "@/lib/control-types";
 import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
 import RolePill from "./RolePill";
+import PhotoPicker from "../profile/PhotoPicker";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { moved, useReorder } from "./useReorder";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
@@ -32,7 +33,7 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
       )}
       <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
       <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
-      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
+      {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} primary={data.primary} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
     </div>
   );
 }
@@ -108,6 +109,7 @@ function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" |
                 <span className="min-w-0 flex-1 leading-snug">
                   {/* الاسم كامل دايما (سطرين لو طويل)، والشارات على سطر لوحدها تحته - the full name always (two lines if long); the badges on their own line under it */}
                   <b data-user-name className="block break-words text-[18px] text-white">{u.name}</b>
+                  {u.control.name && u.kind !== "rep" && <bdi className="block text-[13px] text-gray-400">{u.id}</bdi>}
                   <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
                     <RoleBadge u={u} />
                     {changesOf(u) > 0 && <span className="whitespace-nowrap rounded-full bg-brandOrange/15 px-2 font-numbers text-[12px] font-bold text-brandOrange" title="فروق عن الافتراضي">⚙️ {changesOf(u)}</span>}
@@ -138,41 +140,13 @@ function RoleBadge({ u }: { u: ControlUser }) {
   return role === "default" ? null : <RolePill role={{ id: role, all: false }} />;
 }
 
-// 🖼️ الصورة بتتصغّر على الجهاز: مربع 160×160 - the photo is shrunk on the device: a 160×160 square
-// contain = 🏭 اللوجو كله جوه المربع بخلفية بيضا (من غير قص) - contain = the whole logo inside the square on white (no crop)
-async function shrink(file: File, contain = false): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const side = contain ? Math.max(img.naturalWidth, img.naturalHeight) : Math.min(img.naturalWidth, img.naturalHeight);
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 160;
-    const ctx = canvas.getContext("2d");
-    if (!side || !ctx) throw new Error();
-    if (contain) {
-      const w = (img.naturalWidth * 160) / side;
-      const h = (img.naturalHeight * 160) / side;
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, 160, 160);
-      ctx.drawImage(img, (160 - w) / 2, (160 - h) / 2, w, h);
-    } else ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
-    return canvas.toDataURL("image/jpeg", 0.85);
-  } catch {
-    throw new Error("الملف ده مش صورة مدعومة");
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; me: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
+function UserPanel({ u, admin, primary, me, onClose, onChanged, onMessage }: { u: ControlUser; admin: boolean; primary: boolean; me: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onMessage: (() => void) | null }) {
   const start = draftOf(u, u.control);
   const base = draftOf(u, {});
   const [d, setD] = useState<Draft>(start);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const file = useRef<HTMLInputElement>(null);
+  const [picking, setPicking] = useState(false); // 🖼️ شباك الصورة - the photo window
   const readOnly = !admin;
   const perms = u.kind === "user";
   const dirty = !sameDraft(d, start);
@@ -203,13 +177,9 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
     void run({ action: "user", control: toControl(d) }, `✅ اتحفظ — ${roleTitle(roleOf(u, d))}. شغال من أول طلب جاي عنده`);
   };
   const close = () => (!dirty || window.confirm("فيه تعديلات متحفظتش — تقفل؟") ? onClose() : undefined);
-  const upload = async (f: File | undefined) => {
-    if (!f) return;
-    try {
-      await run({ action: "photo", image: await shrink(f, u.id === LOGO_USER) }, "✅ الصورة اتغيرت");
-    } catch (e) {
-      setNote({ ok: false, text: errorText(e) });
-    }
+  const upload = (image: string) => {
+    setPicking(false);
+    void run({ action: "photo", image }, "✅ الصورة اتغيرت");
   };
   const setOff = (off: boolean) => {
     if (off && !window.confirm(`توقف ${u.name}؟ مش هيعرف يدخل لحد ما تشغّله تاني`)) return;
@@ -223,7 +193,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
   });
   const sections = (screen: ScreenId | "control") =>
     SECTIONS.filter((s) => s.screen === screen).map((s) => <Toggle key={s.id} on={!d.hide.has(s.id)} label={s.title} readOnly={readOnly} changed={d.hide.has(s.id)} onChange={(on) => setSection(s.id, on)} />);
-  const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
+  const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly || (a.id === "app_open" && !primary)} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
   return (
     <Modal title={`${u.kind === "rep" ? "📱" : "👤"} ${u.name}`} onClose={close} wide={perms}>
       <div className="flex flex-col gap-4">
@@ -231,19 +201,21 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
           <Avatar src={u.photo} name={u.name} color={u.color} size={84} online={u.online} contain={u.id === LOGO_USER} />
           <div className="min-w-[180px] flex-1 text-[15px] leading-relaxed text-gray-300">
             <p className="break-words">{u.role}</p>
+            {u.control.name && u.kind !== "rep" && <p>اسم الدخول: <bdi className="font-bold text-gray-100">{u.id}</bdi></p>}
+            {u.control.phone && <p>📞 <a href={`tel:${u.control.phone}`} dir="ltr" className="font-numbers font-bold text-sky-300">{u.control.phone}</a></p>}
             <p className={u.control.off ? "font-bold text-statusRed" : u.online ? "font-bold text-statusGreen" : ""}>{status(u)}</p>
             <p>{u.lastLogin ? <>آخر دخول: <span className="font-numbers">{when(u.lastLogin)}</span></> : "مفيش دخول متسجل"}</p>
           </div>
           {admin && (
             <div className="flex flex-wrap gap-2">
-              <input ref={file} type="file" accept="image/*" hidden onChange={(e) => (void upload(e.target.files?.[0]), (e.target.value = ""))} />
-              <button type="button" disabled={busy} onClick={() => file.current?.click()} className={btnPlain}>🖼️ غيّر الصورة</button>
+              <button type="button" disabled={busy} onClick={() => setPicking(true)} className={btnPlain}>🖼️ غيّر الصورة</button>
               {u.control.photo && <button type="button" disabled={busy} onClick={() => run({ action: "photo", image: null }, "الصورة اتشالت")} className={btnPlain}>شيل الصورة</button>}
               {onMessage && <button type="button" onClick={onMessage} className={btnPlain}>💬 ابعت رسالة</button>}
               {!u.primary && !me && <button type="button" disabled={busy || dirty} title={dirty ? "احفظ التعديلات الأول" : undefined} onClick={() => setOff(!u.control.off)} className={u.control.off ? btnGreen : btnRed}>{u.control.off ? "✅ شغّل الحساب" : "⛔ وقّف الحساب"}</button>}
             </div>
           )}
         </div>
+        {picking && <Modal title={`🖼️ صورة ${u.name}`} onClose={() => setPicking(false)}><PhotoPicker onPick={upload} disabled={busy} /></Modal>}
         {note && <p role="status" className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${note.ok ? "border-statusGreen/50 text-statusGreen" : "border-statusRed/50 text-statusRed"}`}>{note.text}</p>}
         {u.primary && <p className="text-[15px] text-gray-400">🔒 الأدمن الأساسي بيشوف وبيعمل كل حاجة — محدش بيقدر يغير دوره أو صلاحياته، ولا حتى الأدمن التاني.</p>}
         {u.kind === "rep" && <p className="text-[15px] text-gray-400">تطبيق المناديب: كل مندوب بيشوف بياناته بس. من هنا: صورته، رسايله، وإيقاف دخوله. الرقم السري في Vercel بس.</p>}
@@ -264,6 +236,8 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
               </div>
             </div>
             {d.admin && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[15px] font-bold text-amber-200">🛡️ أدمن تاني: كل الصفحات وكل العمليات وإدارة المصنع بتحكم كامل. الحاجة الوحيدة الممنوعة: صلاحيات الأدمن الأساسي.</p>}
+            {/* 🔑 حتى الأدمن التاني محتاجها صريحة من الأدمن الأساسي - even a second admin needs it granted by the primary one */}
+            {d.admin && !u.primary && ACTIONS.filter((a) => a.id === "app_open").map(actionToggle)}
             {!d.admin && (
               <>
             <div className="flex flex-col gap-2">

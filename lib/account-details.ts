@@ -479,7 +479,7 @@ export async function accountDetails(accountNumber: string, month: string | null
   const today = erpToday();
   const key = `${accountNumber}|${month ?? "recent"}|${today}`;
   const hit = cache.get(key);
-  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < CACHE_MS) return hit.data;
   let request = pending.get(key);
   if (!request) {
     request = load(accountNumber, month, today)

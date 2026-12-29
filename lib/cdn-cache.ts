@@ -9,11 +9,15 @@ import { dangerouslyDeleteByTag } from "@vercel/functions";
 
 export const MIN_CDN_SECONDS = 60;
 const TAG = "erp-live";
+// من غير import من last-write (هو اللي بيستورد الملف ده) - no import from last-write (which imports this file)
+const justWritten = () => Date.now() - ((globalThis as { __dashLastWrite?: { at: number } }).__dashLastWrite?.at ?? 0) < 10_000;
 // 📦 بعد عملية مخزن: نسخ الـ CDN القديمة بتتمسح، فأول طلب بعدها بالرقم الجديد - after a stock action the CDN's copies are deleted,
 // so the next request gets the new number
 export const purgeCdn = () => dangerouslyDeleteByTag(TAG).catch((e) => console.error("[cdn] purge failed:", e instanceof Error ? e.message : e));
 
+// لسه حاصلة عملية: الرد ده ممكن يكون بدأ قبلها، فمبيتخزنش - an action just happened: this answer may have started before it, so it isn't stored
 export function cdnCache(seconds: number = MIN_CDN_SECONDS): Record<string, string> {
+  if (justWritten()) return { "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" };
   const fresh = Math.max(1, Math.round(seconds));
   const stale = fresh * 5;
   return {

@@ -7,6 +7,7 @@ import { RepError } from "@/lib/rep-sales";
 import { shareScopeOf } from "@/lib/share";
 import { viewAsNow } from "@/lib/view-as-server";
 import { actorName, viewerOf } from "@/lib/viewer";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,6 +22,7 @@ function denied(request: NextRequest): NextResponse | null {
 
 // ?count=1 = رقم الجرس - the bell's number
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const no = denied(request);
   if (no) return no;
   try {

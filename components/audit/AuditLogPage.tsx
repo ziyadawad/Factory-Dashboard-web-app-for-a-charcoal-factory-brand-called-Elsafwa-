@@ -26,6 +26,7 @@ import type { OpRow } from "@/lib/ops-log";
 import type { CancelPreview } from "@/lib/audit-admin";
 import InvoicePaymentsBox from "../InvoicePayments";
 import AuditReport from "./AuditReport";
+import { Avatar } from "../control/ui";
 
 const fetcher = async (url: string) => {
   const res = await fetch(url, { cache: "no-store" });
@@ -88,6 +89,19 @@ const LABEL_OF = Object.fromEntries([...TL_CATEGORIES, ["failed", "❌ فشل"]]
 const PAGE = 400; // سطور بتترسم في المرة - rows drawn at a time
 
 const ANY_CUSTOMER = { has: () => true };
+// 👤 مين: بالاسم والصورة اللي كل واحد مختارهم في «بروفايلي». «ziyad بالنيابة عن كريم» = اتنين - who, with the name and photo each one chose in
+// "my profile". "ziyad بالنيابة عن كريم" = two people
+function Who({ who, people }: { who: string; people?: Timeline["people"] }) {
+  const parts = who.split(" بالنيابة عن ");
+  const shown = (w: string) => people?.[w]?.name ?? w;
+  return (
+    <span className="flex items-center gap-1.5" title={who}>
+      {people?.[parts[0]] && <Avatar src={people[parts[0]].photo} name={shown(parts[0])} color="#4B5563" size={24} />}
+      <span className="min-w-0 break-words font-bold text-white">{parts.map(shown).join(" بالنيابة عن ")}</span>
+    </span>
+  );
+}
+
 export default function AuditLogPage({ active, changes, onChanges }: { active: boolean; changes: boolean; onChanges: (on: boolean) => void }) {
   const viewer = useViewer();
   const router = useRouter();
@@ -245,7 +259,7 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
       <tr key={row.key} className={`${red ? "bg-statusRed/10" : inner ? "bg-background/50" : "odd:bg-background/30"} border-b border-cardBorder/40`}>
         <td className={`${cell} whitespace-nowrap font-numbers text-gray-300 ${inner ? "ps-6" : ""}`}>{time(row.at)}</td>
         <td className={cell} data-label="مين">
-          <span className="block font-bold text-white break-words">{row.who}</span>
+          <Who who={row.who} people={data?.people} />
           {badge(row.source)}
         </td>
         <td className={cell} data-label="العملية">
@@ -323,7 +337,7 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
             </span>
           </td>
           <td className="px-2 py-1.5 align-top" data-label="مين">
-            <span className="block font-bold text-white break-words">{first.who}</span>
+            <Who who={first.who} people={data?.people} />
             {badge(first.source)}
           </td>
           <td className="px-2 py-1.5 align-top" data-label="العملية">

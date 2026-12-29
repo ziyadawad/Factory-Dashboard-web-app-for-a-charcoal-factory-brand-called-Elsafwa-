@@ -158,7 +158,7 @@ export function invalidateProduction() {
 }
 
 export function productionData(): Promise<ProductionData> {
-  if (cached && !noCache() && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
+  if (cached && !noCache(cached.at) && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
   if (!inFlight) {
     inFlight = loadProduction()
       .then((data) => {

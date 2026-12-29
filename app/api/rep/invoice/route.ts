@@ -5,12 +5,14 @@ import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
 import { RepInvoiceRequest } from "@/lib/rep-types";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // فاتورة للطباعة تاني: ?name= - an invoice to reprint
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   const name = request.nextUrl.searchParams.get("name");

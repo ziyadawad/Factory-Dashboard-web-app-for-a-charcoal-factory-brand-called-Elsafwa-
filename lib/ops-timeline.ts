@@ -17,7 +17,7 @@ import { arabicErpError } from "./erp-amend-safe";
 import { neon } from "./neon-db";
 import { amountOf, categoryOf, changesOf, detailsOf, isSystem } from "./ops-details";
 import { OP_LABELS } from "./ops-labels";
-import { listOperations, OPS_LIMIT, type OpRow } from "./ops-log";
+import { listOperations, ON_BEHALF, OPS_LIMIT, type OpRow } from "./ops-log";
 import type { Timeline, TlCategory, TlChange, TlCheck, TlDoc, TlRow, TlSource, TlStatus } from "./ops-timeline-types";
 
 const DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Stock Entry"] as const;
@@ -265,6 +265,11 @@ const HIDDEN = new Set(["addons_seen"]); // مشاهدة بس، مش كتابة 
 const sourceOf = (r: OpRow): TlSource => (r.source === "dashboard" ? "dashboard" : r.source === "rep" ? "rep" : r.source === "operator" ? "operator" : "other");
 const whoOf = (r: OpRow) => (r.actor === "script" ? "سكريبت (تصليح)" : r.source === "rep" && repName(r.actor.replace(/^مندوب\s+/, "")) ? repName(r.actor.replace(/^مندوب\s+/, ""))! : r.actor.replace(/^مندوب\s+/, "").replace(/^share:/, "لينك ").trim() || "؟");
 
+// 🔑 «ziyad بالنيابة عن كريم»: الأبلكيشن اتفتح من الداشبورد من غير رقم (والسطور القديمة: «من حساب ziyad»)
+// The app was opened from the dashboard with no PIN (older rows say "من حساب ziyad")
+const openerOf = (r: OpRow): string | null => (r.source === "rep" ? / · (\S+) بالنيابة عن [^·]+$/.exec(r.summary)?.[1] ?? / · من حساب (\S+)$/.exec(r.summary)?.[1] ?? null : null);
+const whoLine = (r: OpRow) => (openerOf(r) ? `${openerOf(r)}${ON_BEHALF}${whoOf(r)}` : whoOf(r));
+
 export async function buildTimeline(from: string, to: string): Promise<Timeline> {
   const notes: string[] = [];
   const started = Date.now();
@@ -442,7 +447,7 @@ export async function buildTimeline(from: string, to: string): Promise<Timeline>
     // ⚠️ خطأ ERPNext بالعربي - ERPNext's error in Arabic
     const details = [...(said ? [r.invoice ? `على ${r.invoice}` : ""].filter(Boolean) : detailsOf(r)), ...extra].map((t) => (r.status === "failed" && /⚠️? .*ERPNext/.test(t) ? t.replace(/(⚠️? )([\s\S]*)$/, (_m, a: string, b: string) => a + arabicErpError(new Error(b))) : t));
     rows.push({
-      key: `op:${r.id}`, at: r.at, source: sourceOf(r), who: whoOf(r), action: r.action, label, category: catOf(r),
+      key: `op:${r.id}`, at: r.at, source: sourceOf(r), who: whoLine(r), action: r.action, label, category: catOf(r),
       rep: r.source === "rep" ? whoOf(r) : repName(req.rep) ?? (first && repOfDoc(first, boxes)) ?? repInText(r.summary),
       customer, amount, qty: r.qty,
       details: details.length ? details : [`${label} — ${sourceOf(r) === "rep" ? "أبلكيشن الفواتير" : sourceOf(r) === "operator" ? "شاشة الأوبريتر" : sourceOf(r) === "dashboard" ? "الداشبورد" : r.path || "الموقع"}`], // عمر ما سطر يبقى فاضي - a row is never empty

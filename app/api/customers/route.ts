@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customersData } from "@/lib/customers";
 import { shareScopeOf } from "@/lib/share";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -10,6 +11,7 @@ export const maxDuration = 60;
 // The customers page: every customer with their numbers (server cache, read-only from ERPNext) - behind the login cookie
 // GET /api/customers?month=YYYY-MM
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const month = request.nextUrl.searchParams.get("month") ?? undefined;

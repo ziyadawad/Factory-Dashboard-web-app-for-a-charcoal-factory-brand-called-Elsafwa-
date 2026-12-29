@@ -5,7 +5,7 @@
 // "factory sales" holders; everyone else signs in with the PIN
 import { useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { openFactoryApp, openWithPin } from "@/lib/factory-open";
+import { openApp } from "@/lib/factory-open";
 import { formatNumber } from "@/lib/format";
 import { SELL_URL, type SellToday, type SellUser } from "@/lib/sell-types";
 import { useViewer } from "@/lib/share-context";
@@ -29,12 +29,13 @@ const load = async (url: string): Promise<SellToday> => {
 export default function SellPage({ active, oneTap, onProblem }: { active: boolean; oneTap: boolean; onProblem: (text: string) => void }) {
   const { data, error } = usePolling<SellToday>(SELL_URL, load, 60_000, active);
   const [busy, setBusy] = useState<string | null>(null);
-  const factoryPhoto = useViewer().repPhotos[sales.factory.id];
+  const { repPhotos, repNames } = useViewer();
+  const factoryPhoto = repPhotos[sales.factory.id];
   const show = (v: number | null | undefined) => (typeof v === "number" ? formatNumber(Math.round(v)) : data || error ? "—" : "…");
   const open = async (u: (typeof USERS)[number]) => {
     if (busy) return;
     setBusy(u.id);
-    const problem = await (u.factory ? openFactoryApp(oneTap) : openWithPin(u));
+    const problem = await openApp(u, oneTap);
     if (problem) onProblem(problem);
     setBusy(null);
   };
@@ -69,7 +70,7 @@ export default function SellPage({ active, oneTap, onProblem }: { active: boolea
                 <span className="shrink-0 max-[639px]:[zoom:0.67]"><RepAvatar id={u.id} name={u.name} color={color} size={96} /></span>
               )}
               <span className="flex min-w-0 max-w-full flex-col gap-1 max-[639px]:flex-1">
-                <span className="text-[24px] font-extrabold leading-tight text-white max-[639px]:text-[20px]">{u.name}</span>
+                <span className="text-[24px] font-extrabold leading-tight text-white max-[639px]:text-[20px]">{repNames[u.id] ?? u.name}</span>
                 <span className="text-[16px] font-bold leading-snug text-gray-300">{u.line ? `${u.line} · ${u.van}` : u.van}</span>
               </span>
               <span className="flex flex-col items-center gap-0.5 max-[639px]:items-end">
@@ -77,7 +78,7 @@ export default function SellPage({ active, oneTap, onProblem }: { active: boolea
                 <span className="whitespace-nowrap text-[15px] font-bold text-gray-300"><b className="font-numbers text-[22px] text-statusGreen max-[639px]:text-[19px]">{show(day?.total)}</b> ج.م</span>
               </span>
               <span className="rounded-xl px-4 py-2 text-[16px] font-extrabold text-white max-[639px]:w-full max-[639px]:text-center" style={{ background: `${color}40` }}>
-                {busy === u.id ? "بيفتح…" : u.factory && oneTap ? "🧾 افتح على طول" : "🔒 ادخل بالرقم السري"}
+                {busy === u.id ? "بيفتح…" : oneTap ? "🔑 ادخل على طول" : "🔒 ادخل بالرقم السري"}
               </span>
             </button>
           );

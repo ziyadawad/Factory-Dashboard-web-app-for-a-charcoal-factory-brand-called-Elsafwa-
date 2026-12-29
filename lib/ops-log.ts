@@ -6,6 +6,8 @@
 // action go on). Append-only: rows are never edited or deleted (admin deletes / cancels are themselves new rows)
 import { NextRequest } from "next/server";
 import { neon, NeonQueryFunction } from "./neon-db";
+import { markWrite } from "./last-write";
+import { noteChangedDays } from "./changed-days";
 import { basketDatabaseUrl } from "./customer-store";
 import { clientIp } from "./login-limit";
 import { shareScopeOf } from "./share";
@@ -16,7 +18,7 @@ import { erpDocUrl } from "./erp";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OP_LABELS } from "./ops-labels";
 import { cairoBounds } from "./cairo-day";
-import { runAsActor, type Actor } from "./actor-context";
+import { currentActor, runAsActor, type Actor } from "./actor-context";
 import { currentName, currentNames } from "./user-names";
 import { NEON_DOWN_NOTICE, queueWrite, softWrite } from "./neon-db";
 export { OP_LABELS };
@@ -50,7 +52,11 @@ export interface OpInput {
   target?: OpTarget | null;
   flags?: string[];
   ip?: string;
+  by?: string | null; // 🔑 فتح الأبلكيشن من الداشبورد من غير رقم وعمل ده باسم actor - opened the app from the dashboard (no PIN) and did this for the actor
 }
+// «· ziyad بالنيابة عن كريم» في آخر الملخص (سجل العمليات بيقراها) - ends the summary (the operations log reads it)
+export const ON_BEHALF = " بالنيابة عن ";
+const behalf = (op: OpInput) => (op.by && op.by !== op.actor ? ` · ${op.by}${ON_BEHALF}${op.actor}` : "");
 export interface OpRow extends Required<Pick<OpInput, "actor" | "actorKind" | "source" | "action" | "status">> {
   id: number;
   at: string;
@@ -133,7 +139,21 @@ export function redact(value: unknown, depth = 0): unknown {
 }
 
 // 🛡️ سجّل (عمره ما بيرمي ولا بيستنى أكتر من 2.5 ثانية) - record (never throws, never waits more than 2.5 s)
-export async function logOperation(op: OpInput): Promise<void> {
+// اللي مبيغيّرش أرقام: مبيمسحش أي كاش - these change no figures: no cache is dropped
+const NO_FIGURES = new Set([
+  "login", "login_fail", "logout", "factory_open", "message_send", "message_reply", "control_photo", "control_order", "control_settings", "control_user", "control_profile",
+  "wa_send", "wa_unlock", "addons_seen", "customer_export", "customer_location", "customer_note", "ready_report", "ready_report_edit", "hr_daily", "scale",
+]);
+// 🔄 أي عملية تانية نجحت (أو وقفت في النص: 5xx) = كل كاش الأرقام بيتجدد، من أي صفحة وأي سيرفر - any other action that succeeded (or stopped
+// half-way: 5xx) refreshes every figures cache, whatever page or instance it came from
+const changedFigures = (op: OpInput) => !NO_FIGURES.has(op.action) && !op.action.startsWith("view_as") && (op.status === "ok" || (op.http ?? 0) >= 500);
+
+export async function logOperation(input: OpInput): Promise<void> {
+  const op: OpInput = { ...input, by: input.by ?? (input.actorKind === "rep" ? currentActor()?.by : null) };
+  if (changedFigures(op)) {
+    await markWrite();
+    noteChangedDays(op);
+  }
   try {
     const work = (async () => {
       const text = `INSERT INTO ${OPS_TABLE} (actor, actor_kind, source, action, status, http, method, path, summary, amount, qty, invoice, docs, before, after, request, target, flags, ip)
@@ -148,7 +168,7 @@ export async function logOperation(op: OpInput): Promise<void> {
           clip(op.method, 10),
           clip(op.path, 200),
           // عمر ما سطر يتسجل فاضي - a row is never recorded empty
-          clip(op.summary, 500).trim() || `${OP_LABELS[op.action] ?? op.action}${op.path ? ` — ${op.path}` : ""}`,
+          (clip(op.summary, 500 - behalf(op).length).trim() || `${OP_LABELS[op.action] ?? op.action}${op.path ? ` — ${op.path}` : ""}`) + behalf(op),
           Number.isFinite(op.amount as number) ? op.amount : null,
           Number.isFinite(op.qty as number) ? op.qty : null,
           op.invoice ? clip(op.invoice, 60) : null,
@@ -375,7 +395,7 @@ export function logged<C>(handler: (request: NextRequest, context: C) => Promise
     // 👤 كل مستند ERPNext جديد في الطلب ده بيتختم باللي عمله - every new ERPNext document in this request is stamped with who did it
     const who = whoOf(request, path, body);
     try {
-      const ctx: Actor = { user: who.actor, kind: who.actorKind };
+      const ctx: Actor = { user: who.actor, kind: who.actorKind, by: openedBy(request, who) };
       const refused = who.source === "dashboard" ? await writeRefused(request, path, typeof body?.action === "string" ? body.action : undefined) : null;
       response = refused ?? (await runAsActor(ctx, () => handler(request, context)));
       // 🧯 Neon واقف والعملية اتعملت في ERPNext: الرد بيقول كده - Neon down and the operation was done in ERPNext: the reply says so
@@ -406,6 +426,7 @@ export function logged<C>(handler: (request: NextRequest, context: C) => Promise
   };
 }
 
+const openedBy = (request: NextRequest, who: Who) => (who.source === "rep" ? repOpenedBy(request.cookies.get(REP_COOKIE)?.value) : null);
 async function record(request: NextRequest, path: string, method: string, body: Record<string, unknown> | null, res: Record<string, unknown> | null, http: number) {
   const who = whoOf(request, path, body);
   const action = actionOf(path, method, body);
@@ -423,8 +444,8 @@ async function record(request: NextRequest, path: string, method: string, body: 
     http,
     method,
     path,
-    // 🧾 المصنع مفتوح من الداشبورد: السطر بيقول من حساب مين - the factory opened from the dashboard: the row says from whose account
-    summary: [summaryOf(action, body, res), who.source === "rep" && repOpenedBy(request.cookies.get(REP_COOKIE)?.value)].filter(Boolean).join(" · من حساب "),
+    summary: action === "factory_open" ? `${who.actor} دخل كـ ${typeof res?.name === "string" ? res.name : String(body?.id ?? "")}${typeof res?.error === "string" ? ` ⚠ ${res.error}` : ""}` : summaryOf(action, body, res),
+    by: action === "login" ? null : openedBy(request, who),
     amount,
     qty: qtyOf(body),
     invoice: invoice || null,

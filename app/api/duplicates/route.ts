@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { duplicatesReport } from "@/lib/duplicates";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -12,6 +13,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // Suspected duplicates (read-only, last 60 days): requested only when the tab opens; 1 min server cache
 // GET /api/duplicates?scope=money (الخزنة) | stock (المخازن)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
   const denied = viewerAuthError(request);
   if (denied) return denied;

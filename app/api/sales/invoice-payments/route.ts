@@ -7,6 +7,7 @@ import { RepError } from "@/lib/rep-sales";
 import { changePayment, invoicePayments, planChange } from "@/lib/invoice-payments";
 import { latestDoc } from "@/lib/erp-amend-safe";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -20,6 +21,7 @@ const fail = (e: unknown, what: string) => {
 // 💳 طريقة دفع فاتورة (قراية بس): GET ?name=ACC-SINV-… — صاحب الداشبورد أو لينك مشاركة في نطاقه
 // How an invoice was paid (read-only) — the dashboard owner or a share link in scope
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = viewerAuthError(request);
   if (denied) return denied;
   try {

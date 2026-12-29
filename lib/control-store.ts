@@ -120,6 +120,22 @@ export async function saveControl(key: string, value: unknown | null, by: string
   if (key.startsWith("photo:")) return;
   await share(await fromNeon());
 }
+// تعديل جزء من الصف بس (null = امسح المفتاح): حفظ الاسم أو الصورة عمره ما بيرجّع صلاحيات قديمة لو الأدمن بيعدّلها في نفس اللحظة
+// Change part of a row only (null = drop the key): saving a name or photo never brings back old permissions the admin is editing meanwhile
+export async function patchControl(key: string, patch: Record<string, unknown>, by: string): Promise<void> {
+  const sql = await controlDb();
+  const at = key.indexOf(":") + 1;
+  const old = oldNamesOf(key.slice(at)).map((name) => key.slice(0, at) + name);
+  const drop = Object.keys(patch).filter((k) => patch[k] === null);
+  const set = JSON.stringify(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== null)));
+  await sql.query(
+    `INSERT INTO ${KV} (key, value, updated_by) VALUES ($1, (COALESCE((SELECT value FROM ${KV} WHERE key = ANY($5::text[]) LIMIT 1), '{}'::jsonb) - $4::text[]) || $2::jsonb, $3)
+     ON CONFLICT (key) DO UPDATE SET value = (${KV}.value - $4::text[]) || $2::jsonb, updated_at = now(), updated_by = EXCLUDED.updated_by`,
+    [key, set, by, drop, old]
+  );
+  if (old.length) await sql.query(`DELETE FROM ${KV} WHERE key = ANY($1::text[])`, [old]);
+  await share(await fromNeon());
+}
 export async function readControl<T>(key: string): Promise<T | null> {
   const sql = await controlDb();
   const rows = (await sql.query(`SELECT value FROM ${KV} WHERE key = $1`, [key])) as { value: T }[];

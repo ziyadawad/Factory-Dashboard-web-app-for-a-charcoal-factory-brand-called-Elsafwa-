@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "factory_sell" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
+  | "debtors_edit" | "app_open" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -69,7 +69,8 @@ export const ACTIONS: ActionDef[] = [
   { id: "van_loads", title: "🚚 موافقة / رفض تحميل", apis: ["/api/sales/van-loads"], money: false },
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
-  { id: "factory_sell", title: "🧾 بيع المصنع (فتح شاشة البيع من غير رقم سري)", apis: ["/api/factory-sell"], money: true },
+  // 👑 الافتراضي للأدمن الأساسي بس، وهو بس اللي بيديها (حتى الأدمن التاني) - the primary admin only by default, and only that admin grants it (to second admins too)
+  { id: "app_open", title: "🔑 دخول أبلكيشن البيع بدون باسورد (المصنع وأي مندوب)", apis: ["/api/factory-sell"], money: true },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
   // صلاحية لكل قسم، وجوه إدارة المصنع بس (canReadyDept) - one per department, inside the control page only (canReadyDept)
   ...READY_DEPTS.map((d): ActionDef => ({ id: d.action, title: `📑 التقارير الجاهزة: ${d.icon} ${d.title}`, apis: ["/api/ready-reports"], read: true, money: false })),
@@ -91,6 +92,8 @@ export interface UserControl {
   screens?: Partial<Record<ScreenId | "control", boolean>>;
   hide?: SectionId[];
   actions?: Partial<Record<ActionId, boolean>>;
+  name?: string; // 👤 الاسم اللي بيظهر (من «بروفايلي»)؛ اسم الدخول مبيتغيرش - the display name (from "my profile"); the login name never changes
+  phone?: string;
   photo?: string; // نسخة الصورة (الصورة نفسها صف لوحده) - the photo's version (the photo itself is its own row)
 }
 

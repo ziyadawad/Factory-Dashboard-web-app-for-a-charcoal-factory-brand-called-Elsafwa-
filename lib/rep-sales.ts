@@ -248,7 +248,7 @@ const routeAddress = (r: { addr?: { line1: string; city: string; state: string }
 };
 async function routeBase(rep: RepConfig): Promise<{ ids: Set<string>; list: RepCustomer[] }> {
   const hit = routeMemo.get(rep.id);
-  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 60_000) return hit.value;
   const value = await (async () => {
     const { rows } = await customerRows();
     // 🏭 المصنع: كل العملاء (أي خط / منطقة / مندوب) + الموزعين بعلامة "موزع"، الموزعين الأول
@@ -1459,7 +1459,7 @@ export function forgetRepLists(repId: string) {
 function repInvoiceRows(rep: RepConfig, from: string, to: string): Promise<RepInvoiceRow[]> {
   const key = `${rep.id}|${from}|${to}`;
   const hit = listCache.get(key);
-  if (hit && !noCache() && Date.now() - hit.at < 60_000) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < 60_000) return hit.value;
   const value = loadInvoiceRows(rep, from, to);
   listCache.set(key, { at: Date.now(), value });
   value.catch(() => listCache.delete(key));

@@ -4,7 +4,7 @@
 // The conversations (dashboard and rep app): the message, who read it and when, the replies, and the reply box
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ControlMessage, MessageLink, MessagesPayload } from "@/lib/control-types";
-import { btnMain, btnPlain, errorText, field, when } from "./ui";
+import { Avatar, btnMain, btnPlain, errorText, field, when } from "./ui";
 
 export type Thread = { root: ControlMessage; replies: ControlMessage[]; unread: number[]; last: number };
 export const isUnread = (m: ControlMessage, me: string) => m.sender !== me && m.recipients.includes(me) && !m.reads[me];
@@ -56,7 +56,7 @@ function Bubble({ m, me, names, onOpen }: { m: ControlMessage; me: string; names
   );
 }
 
-export function ThreadCard({ t, me, names, startOpen, onReply, onRead, onOpen }: { t: Thread; me: string; names: Record<string, string>; startOpen: boolean; onReply: ReplyFn; onRead: (ids: number[]) => void; onOpen: (l: MessageLink) => void }) {
+export function ThreadCard({ t, me, names, photos, startOpen, onReply, onRead, onOpen }: { t: Thread; me: string; names: Record<string, string>; photos?: Record<string, string | null>; startOpen: boolean; onReply: ReplyFn; onRead: (ids: number[]) => void; onOpen: (l: MessageLink) => void }) {
   const [open, setOpen] = useState(startOpen);
   const [text, setText] = useState("");
   const mine = t.root.sender === me;
@@ -89,6 +89,7 @@ export function ThreadCard({ t, me, names, startOpen, onReply, onRead, onOpen }:
     <article className={`rounded-2xl border ${t.unread.length ? "border-brandOrange/70" : "border-cardBorder"} bg-card/90`}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[52px] w-full items-center gap-2 px-3 py-2 text-start">
         {t.unread.length > 0 && <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-statusRed px-1.5 font-numbers text-[13px] font-extrabold text-white">{t.unread.length}</span>}
+        <Avatar src={photos?.[mine ? (t.root.recipients.length === 1 ? t.root.recipients[0] : me) : t.root.sender] ?? null} name={t.root.senderName} color="#4B5563" size={38} />
         <span className="min-w-0 flex-1">
           <span className="block break-words text-[14px] font-bold text-gray-300">{mine ? `إلى ${t.root.recipients.map((r) => names[r] ?? r).join("، ")}` : `من ${t.root.senderName}`}</span>
           <span className="block truncate text-[16px] text-white">{t.root.body}</span>
@@ -135,7 +136,7 @@ export default function Threads({ data, openUnread = false, onReply, onRead, onO
   return (
     <div className="flex flex-col gap-2">
       {threads.slice(0, shown).map((t) => (
-        <ThreadCard key={t.root.id} t={t} me={data.me} names={data.names} startOpen={openUnread && t.unread.length > 0} onReply={onReply} onRead={onRead} onOpen={onOpen} />
+        <ThreadCard key={t.root.id} t={t} me={data.me} names={data.names} photos={data.photos} startOpen={openUnread && t.unread.length > 0} onReply={onReply} onRead={onRead} onOpen={onOpen} />
       ))}
       {threads.length > shown && (
         <button type="button" onClick={() => setShown((n) => n + 30)} className={btnPlain}>

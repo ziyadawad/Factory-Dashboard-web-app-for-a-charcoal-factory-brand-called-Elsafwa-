@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { viewerAuthError } from "@/lib/share";
 import { cdnCache } from "@/lib/cdn-cache";
 import { activityDetails, DETAIL_DOCTYPES, UnknownDocError } from "@/lib/activity-details";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -11,6 +12,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // تفاصيل حدث: GET /api/activity/details?doctype=Payment Entry&name=ACC-PAY-… (قراية بس، كاش 30 ثانية على السيرفر)
 // An activity event's details (read-only; 30 s server cache)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   // صاحب الداشبورد أو لينك مشاركة في نطاقه - the dashboard owner or a share link in scope
   const denied = viewerAuthError(request);
   if (denied) return denied;

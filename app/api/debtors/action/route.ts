@@ -9,6 +9,7 @@ import { arabicErpError } from "@/lib/erp-amend-safe";
 import { logged } from "@/lib/ops-log";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -31,6 +32,7 @@ function failed(e: unknown): NextResponse {
 
 // القوايم: الخزن / البنوك وحسابات التسوية - the lists: treasuries / banks and settlement accounts
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const no = refused(request);
   if (no) return no;
   try {

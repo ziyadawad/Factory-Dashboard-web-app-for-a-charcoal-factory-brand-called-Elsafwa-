@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
 import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import BackToDashboard from "./BackToDashboard";
+import OpenerBanner from "./OpenerBanner";
+import ProfileSheet from "../profile/ProfileSheet";
 import RepShell from "./RepShell";
 import { useWide } from "./useWide";
 import { RepCustomer, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
@@ -81,7 +83,8 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
 }
 
 // factoryUser = 🏭 داخل بالمصنع (من السيرفر)، fromDashboard = اتفتح من «أبلكيشن البيع» - signed in as the factory (from the server); opened from the dashboard's sell tile with no PIN
-export default function RepApp({ factoryUser = false, fromDashboard = false }: { factoryUser?: boolean; fromDashboard?: boolean }) {
+export default function RepApp({ factoryUser = false, fromDashboard = false, opener = null, userName = "" }: { factoryUser?: boolean; fromDashboard?: boolean; opener?: string | null; userName?: string }) {
+  const [sheet, setSheet] = useState(false); // 👤 بروفايلي (الصورة والاسم والرقم) - my profile (photo, name, phone)
   const wide = useWide(factoryUser);
   const [tab, setTab] = useState<Tab>("new");
   // 💬 رسايل الإدارة + صورته المرفوعة - the management's messages + his uploaded photo
@@ -590,6 +593,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
   };
 
   const logout = async () => {
+    if (opener && queue.length && !window.confirm(`فيه ${queue.length} فاتورة لسه متبعتتش — لو خرجت هتستنى لحد ما تدخل تاني باسم ${options?.rep.name ?? "نفس اليوزر"}. تخرج؟`)) return;
     if (inPreview()) return void fetch("/api/rep/login", { method: "DELETE" }); // 👁️ الرسالة بس - the message only
     // عملائه متفضلش على الموبايل لمندوب تاني - his customers never stay on the phone for another rep
     try {
@@ -642,9 +646,11 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
     setToast({ text: `${l.label}: الصفحة دي على الداشبورد بس`, tone: "err" });
   };
 
+  const shownName = options ? messages.data?.display ?? options.rep.name : null;
+  const openFigures = () => (setSheet(false), setCustomerQuery(null), setTile(null), setTab("profile"));
   // 💻 المصنع على لابتوب: التابات جوه الهيدر - the factory on a laptop: the tabs sit in the header
   const nav = (
-    <nav className={wide ? "min-w-0 flex-1" : "fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky md:top-0 md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0"}>
+    <nav className={wide ? "min-w-0 flex-1" : `fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:sticky ${opener ? "md:top-12" : "md:top-0"} md:-mx-4 md:mb-4 md:border-t-0 md:border-b md:pb-0`}>
       <div className={wide ? "mx-auto grid h-[62px] max-w-[860px] grid-cols-5 gap-1.5" : "mx-auto grid h-[68px] max-w-[560px] px-1 grid-cols-5"}>
         {shownTabs.map(([id, icon, label]) => (
           <button
@@ -669,12 +675,14 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
   return (
     <CardContext.Provider value={openCard}>
     <RepShell wide={wide}>
-      {fromDashboard && !wide && <BackToDashboard className="mb-3 w-full" />}
+      {sheet && <ProfileSheet api="/api/rep/my-profile" onClose={() => setSheet(false)} onSaved={() => void messages.mutate()}><button type="button" onClick={openFigures} className="min-h-[44px] text-[16px] font-extrabold text-brandOrange">📊 مبيعاتي والتارجت ←</button></ProfileSheet>}
+      {opener && <OpenerBanner opener={opener} user={shownName ?? userName} wide={wide} onLeave={() => void logout()} />}
+      {fromDashboard && !opener && !wide && <BackToDashboard className="mb-3 w-full" />}
       <header className={wide ? "flex shrink-0 items-center gap-2 pb-3" : "flex items-center gap-1.5 pb-4 min-[440px]:gap-2"}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
-        {/* اسمه وصورته بيفتحوا 👤 بروفايلي - his name and photo open My profile */}
-        <button type="button" onClick={() => options && (setCustomerQuery(null), setTile(null), setTab("profile"))} className={`flex min-w-0 items-center gap-2 text-start ${wide ? "w-[190px] shrink-0 min-[1280px]:w-[260px]" : "flex-1"}`} aria-label="بروفايلي">
+        {/* الاسم والصورة بيفتحوا شيت البروفايل، واللي فاتحها من الداشبورد بيروح لصفحة الأرقام - the name and photo open the profile sheet; opened from the dashboard: the figures page */}
+        <button type="button" data-user-pill onClick={() => options && (opener ? openFigures() : setSheet(true))} className={`flex min-w-0 items-center gap-2 text-start ${wide ? "w-[190px] shrink-0 min-[1280px]:w-[260px]" : "flex-1"}`} aria-label="بروفايلي">
           {options &&
             (factory ? (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" data-factory-avatar aria-hidden>
@@ -685,7 +693,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
               <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} photo={repPhoto} />
             ))}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{options?.rep.name ?? "فواتير مصنع الصفوة"}</span>
+            <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{shownName ?? "فواتير مصنع الصفوة"}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-gray-400">
               {options?.rep.route && (
                 <span className={`shrink-0 whitespace-nowrap rounded-md border px-1 text-[11px] font-black leading-[17px] ${messages.data?.messages.length ? "max-[439px]:hidden" : ""}`} style={{ color: options.rep.color, borderColor: `${options.rep.color}99`, background: `${options.rep.color}22` }}>
@@ -708,7 +716,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false }: {
             ⏳ {queue.length}
           </button>
         )}
-        {fromDashboard && wide && <BackToDashboard className="max-[1279px]:px-2.5 max-[1279px]:text-[12px]" />}
+        {fromDashboard && !opener && wide && <BackToDashboard className="max-[1279px]:px-2.5 max-[1279px]:text-[12px]" />}
         <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
         {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
             Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}

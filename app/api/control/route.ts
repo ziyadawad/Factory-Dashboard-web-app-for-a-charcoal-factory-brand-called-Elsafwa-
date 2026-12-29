@@ -2,12 +2,14 @@ import { NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
 import { sectionOn, normalizeUser } from "@/lib/access";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
-import { controlSettings, controlSnapshot, saveControl } from "@/lib/control-store";
+import { controlSettings, controlSnapshot, patchControl, saveControl } from "@/lib/control-store";
 import type { ControlPayload } from "@/lib/control-types";
 import { cleanControl, controlDiff, controlUsers, inOrder, isAdminUser, onlineCount, knownUser, userNames } from "@/lib/control-users";
 import { clientIp } from "@/lib/login-limit";
+import { imageOf } from "@/lib/photo-image";
 import { logOperation, type OpInput } from "@/lib/ops-log";
 import { SECTIONS, SETTINGS, type ControlSettings, type SectionId } from "@/lib/perms";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -15,6 +17,7 @@ export const maxDuration = 30;
 
 // ⚙️ GET = المستخدمين والإعدادات (الأدمن + المشاهدين) - the users and settings (the admin + the viewers)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { viewer, error } = controlViewer(request);
   if (!viewer) return error;
   const tabs = SECTIONS.filter((s) => s.screen === "control" && sectionOn(viewer, s.id)).map((s) => s.id as SectionId);
@@ -27,18 +30,6 @@ export async function GET(request: NextRequest) {
     console.error("[control] read failed:", e instanceof Error ? e.message : e);
     return json({ error: "قاعدة البيانات مش بترد — جرب تاني" }, 503);
   }
-}
-
-// صورة صغيرة بس (الصفحة بتصغّرها 160×160 قبل الرفع) - a small image only (the page shrinks it to 160×160 first)
-const MAX_PHOTO = 40_000;
-function imageOf(raw: unknown): { type: string; data: string } | null {
-  const m = typeof raw === "string" ? /^data:image\/(?:jpeg|webp|png);base64,([A-Za-z0-9+/=]+)$/.exec(raw) : null;
-  if (!m) return null;
-  const bytes = Buffer.from(m[1], "base64");
-  if (bytes.length < 100 || bytes.length > MAX_PHOTO) return null;
-  // النوع من محتوى الملف نفسه - the type from the file's own bytes
-  const type = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" ? "image/webp" : bytes[0] === 0x89 && bytes.toString("latin1", 1, 4) === "PNG" ? "image/png" : null;
-  return type ? { type, data: bytes.toString("base64") } : null;
 }
 
 // POST { action: "user", id, control } | { action: "photo", id, image | null } | { action: "settings", patch }
@@ -103,9 +94,9 @@ export async function POST(request: NextRequest) {
     if (body.action === "photo") {
       const image = body.image === null ? null : imageOf(body.image);
       if (body.image !== null && !image) return json({ error: "الصورة مش مظبوطة أو كبيرة" }, 400);
-      const { photo: had, ...rest } = old;
+      const had = old.photo;
       await saveControl(`photo:${id}`, image, viewer.name);
-      await store(image ? { ...rest, photo: randomBytes(4).toString("hex") } : rest);
+      await patchControl(`user:${id}`, { photo: image ? randomBytes(4).toString("hex") : null }, viewer.name);
       await log({ action: "control_photo", status: "ok", summary: `المستخدم ${name} — ${image ? "صورة جديدة" : "الصورة اتشالت"}`, before: { [name]: had ? "صورة" : "من غير صورة" }, after: { [name]: image ? "صورة جديدة" : "من غير صورة" } });
       return json({ ok: true });
     }
@@ -116,6 +107,8 @@ export async function POST(request: NextRequest) {
         return json({ error: "🔒 صلاحيات الأدمن الأساسي مش بتتغير" }, 403);
       }
       const next = cleanControl(id, body.control, old);
+      // 🔑 الدخول من غير باسورد: ziyad بس اللي بيديها أو يشيلها - entry with no PIN: only the primary admin grants or removes it
+      if (!!next.actions?.app_open !== !!old.actions?.app_open && !isAdminUser(viewer.name)) return json({ error: "🔒 «دخول أبلكيشن البيع بدون باسورد» بيديها الأدمن الأساسي بس" }, 403);
       if (id === viewer.name && next.off) return json({ error: "مينفعش توقف حسابك انت" }, 400);
       const diff = controlDiff(id, old, next);
       if (!Object.keys(diff.after).length) return json({ ok: true });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { customerDetails } from "@/lib/customers";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -8,6 +9,7 @@ export const maxDuration = 60;
 // تفاصيل عميل: الشهور والمنتجات والفواتير والدفعات وأعمار المديونية - a customer's months, products, invoices, payments, aging
 // GET /api/customers/details?id=<ERPNext customer id>
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   const id = request.nextUrl.searchParams.get("id") ?? "";

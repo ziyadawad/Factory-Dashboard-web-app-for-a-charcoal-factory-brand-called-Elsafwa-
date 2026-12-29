@@ -155,7 +155,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const vanOn = (!access || access.pages.includes("sales")) && shown("sales.vans");
   const ordersOn = (!access || access.pages.includes("sales")) && shown("sales.orders"); // 🛎️ طلبات العملاء - customer orders
   // 🧾 «البيع»: معاه «بيع المصنع» = يدخل على طول، وصاحب صفحة المناديب = بالرقم - the sell tile: with "factory sales" straight in; a reps' page holder uses the PIN
-  const sellOneTap = !share && !!viewer?.can.factory_sell;
+  const sellOneTap = !share && !!viewer?.can.app_open;
   const waAllowed = !access || access.pages.includes("whatsapp");
   const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)

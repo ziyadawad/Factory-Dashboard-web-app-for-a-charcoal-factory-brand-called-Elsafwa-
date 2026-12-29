@@ -7,6 +7,7 @@ import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { runAsActor } from "@/lib/actor-context";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -21,6 +22,7 @@ const failed = (e: unknown) => {
 
 // 💲 GET = الأسعار وتاريخها (الأدمن + المشاهدين) - prices and their history (the admin + the viewers)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { viewer, error } = controlViewer(request, "control.prices");
   if (!viewer) return error;
   try {

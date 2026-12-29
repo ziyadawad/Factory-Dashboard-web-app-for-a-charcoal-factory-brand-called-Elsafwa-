@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { IT_SECRET_ENV_NAME, itAgentSecret, secretMatches } from "@/lib/it-store";
 import { applySheetImport, customerStore, type SheetFill, type SheetItem } from "@/lib/customer-store";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -57,6 +58,7 @@ function parseFills(raw: unknown): SheetFill[] | null {
 }
 
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const no = denied(request);
   if (no) return no;
   const store = customerStore();

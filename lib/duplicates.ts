@@ -260,7 +260,7 @@ const inFlight = new Map<string, Promise<DuplicatesReport>>();
 
 export async function duplicatesReport(scope: "money" | "stock"): Promise<DuplicatesReport> {
   const hit = cache.get(scope);
-  if (hit && !noCache() && Date.now() - hit.at < CACHE_MS) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < CACHE_MS) return hit.value;
   const running = inFlight.get(scope);
   if (running) return running;
   const job = (async () => {

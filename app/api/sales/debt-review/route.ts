@@ -7,6 +7,7 @@ import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
 import { applyDebtReview, debtReviewCounts, debtReviewList, previewDebtReview } from "@/lib/debt-match";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
@@ -28,6 +29,7 @@ function failed(e: unknown) {
 
 // GET = { counts } للكروت، ?rep=karim = { lines } - the counts for the cards; ?rep= the rep's lines
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const no = denied(request);
   if (no) return no;
   const rep = request.nextUrl.searchParams.get("rep");

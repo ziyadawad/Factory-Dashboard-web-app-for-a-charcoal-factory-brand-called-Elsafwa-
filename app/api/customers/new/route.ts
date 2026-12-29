@@ -7,6 +7,7 @@ import { STATUS_TEXT, type NewCustomerStatus } from "@/lib/new-customers-types";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { clientIp } from "@/lib/wa-send";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -23,6 +24,7 @@ function gate(request: NextRequest): { error: NextResponse } | { admin: boolean 
 
 // ?count=1 = عدد المستنيين (الجرس)، غير كده = القايمة بأول فاتورة لكل عميل - the pending count (the bell), else the list with first invoices
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const g = gate(request);
   if ("error" in g) return g.error;
   try {

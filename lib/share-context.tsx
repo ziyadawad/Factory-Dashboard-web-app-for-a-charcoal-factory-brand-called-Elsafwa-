@@ -41,7 +41,8 @@ function installShareFetch(base: string) {
 // 👤 المستخدم الداخل (من السيرفر): الاسم، الصلاحيات، والشاشات (scope = null = كل الشاشات)
 // The signed-in user (from the server): name, permissions and screens (scope null = every screen)
 export interface ViewerInfo {
-  name: string;
+  name: string; // اسم الدخول - the login name
+  display: string; // الاسم اللي بيظهر (من «بروفايلي») - the shown name (from "my profile")
   all: boolean;
   admin: boolean;
   legacy: boolean;
@@ -53,9 +54,10 @@ export interface ViewerInfo {
   hide: SectionId[]; // أجزاء مستخبية عنه - sections hidden from this user
   can: Partial<Record<ActionId, boolean>>; // العمليات المسموحة - the allowed actions
   settings: ControlSettings;
+  repNames: Record<string, string>; // id المندوب ← الاسم اللي اختاره - rep id → the chosen display name
   repPhotos: Record<string, string>; // id المندوب ← صورة مرفوعة - rep id → an uploaded photo
 }
-const OPEN_VIEWER: ViewerInfo = { name: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {} };
+const OPEN_VIEWER: ViewerInfo = { name: "", display: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {}, repNames: {} };
 const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
 
 export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {

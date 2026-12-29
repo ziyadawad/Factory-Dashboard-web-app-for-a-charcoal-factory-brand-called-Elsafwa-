@@ -5,6 +5,7 @@ import { decideCancelRequest, getCancelRequest, listCancelRequests } from "@/lib
 import { erpDocUrl } from "@/lib/erp";
 import { logged } from "@/lib/ops-log";
 import { viewAsNow } from "@/lib/view-as-server";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export const dynamic = "force-dynamic";
 // Rep cancel requests for the dashboard. The dashboard never cancels an invoice: "افتح في ERPNext" and accounts cancel
 // it themselves; "✅ اتلغت" first checks docstatus = 2 in ERPNext (a read only). "❌ رفض" = our database only
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = dashboardAuthError(request);
   if (denied) return denied;
   try {

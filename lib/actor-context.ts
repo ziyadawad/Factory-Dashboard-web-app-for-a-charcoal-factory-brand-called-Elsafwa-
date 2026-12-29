@@ -8,7 +8,7 @@ import { currentName } from "./user-names";
 
 export type ActorKind = "user" | "rep" | "operator" | "share" | "customer" | "device" | "script";
 // neonQueued: كتابة Neon اتحطت في الطابور خلال الطلب ده (Neon واقف) - a Neon write was queued during this request (Neon down)
-export type Actor = { user: string; kind: ActorKind; neonQueued?: boolean };
+export type Actor = { user: string; kind: ActorKind; neonQueued?: boolean; by?: string | null }; // by = فتحه من الداشبورد من غير رقم - opened it from the dashboard with no PIN
 const store = new AsyncLocalStorage<Actor>();
 export const runAsActor = <T>(actor: Actor, fn: () => T): T => store.run(actor, fn);
 export const currentActor = (): Actor | null => store.getStore() ?? null;

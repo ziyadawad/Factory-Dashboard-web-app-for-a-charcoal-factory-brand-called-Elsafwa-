@@ -4,12 +4,14 @@ import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { repTreasury } from "@/lib/rep-treasury";
 import { withErpTimeout } from "@/lib/erp";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // 💼 خزنتي (عرض بس): الرصيد لايف + حركات النهارده + آخر تصفير - my box (view only): live balance, today's moves, last settlement
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {

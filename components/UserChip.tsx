@@ -1,29 +1,25 @@
 "use client";
 
-// 👤 المستخدم الداخل في الهيدر + 🚪 خروج. الأدمن: شارته (صورته + "Administrator · ENG: Ziyad Awad") في كل الصفحات مكان
-// الاسم الصغير، وجنبها زرار صغير "⚙️ إدارة المصنع". المقاس (fit) من الهيدر: full = كله، compact = الصورة + الاسم،
-// وتحتهم mini وphoto. الدور فوق الاسم عند الكل. باقي المستخدمين: الاسم الصغير + خروج
-// The signed-in user in the header + sign out. The admin: his badge (photo + "Administrator · ENG: Ziyad Awad") on every
-// page in place of the small name, with a small "⚙️ إدارة المصنع" button beside it. The size (fit) comes from the header:
-// full = everything, compact = photo + name, photo = the photo only. Every other user: the small name + sign out as before
-import { useEffect, useRef, useState } from "react";
-import { inPreview } from "@/lib/view-as-client";
+// 👤 المستخدم الداخل في الهيدر: حبة واحدة (الصورة + الاسم + شارة الدور) بتفتح «بروفايلي»، وجنبها 💬 و⚙️ وخروج زراير مدورة لوحدها بنفس
+// مقاس باقي زراير الهيدر. المقاس (fit) من الهيدر: full وcompact = كله (compact من غير اسم اللوحة جنب اللوجو)، mini = الاسم مختصر، photo = الصورة والشارة بس
+// The signed-in user in the header: one pill (photo + name + role badge) that opens "my profile"; 💬, ⚙️ and sign out are separate
+// round buttons beside it, the size of the other header buttons. The size (fit) comes from the header: full and compact = everything
+// (compact drops the dashboard's title beside the logo), mini = a shortened name, photo = the photo and the badge only
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut, UserRound } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
+import { inPreview } from "@/lib/view-as-client";
 import { useShareScope, useViewer } from "@/lib/share-context";
 import RolePill from "./control/RolePill";
 import MessageBell from "./control/MessageBell";
+import { Avatar } from "./control/ui";
+import ProfileSheet from "./profile/ProfileSheet";
 
-// mini = الصورة + الدور + الاسم والأزرار صغيرين فوق بعض، photo = الدور فوق الصورة والأزرار - mini = photo + role + name with tiny stacked
-// buttons; photo = the role above the photo and the tiny buttons
 export type UserFit = "full" | "compact" | "mini" | "photo";
+const round = "grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-50";
+const plain = "border-cardBorder bg-background text-gray-300 hover:bg-cardBorder";
 
-export default function UserChip({
-  fit = "full",
-  onAudit,
-  auditActive = false,
-  bell = true,
-}: {
+export default function UserChip({ fit = "full", onAudit, auditActive = false, bell = true }: {
   fit?: UserFit;
   onAudit?: () => void;
   auditActive?: boolean;
@@ -32,15 +28,8 @@ export default function UserChip({
   const viewer = useViewer();
   const share = useShareScope();
   const router = useRouter();
-  const [photoOk, setPhotoOk] = useState(true);
-  // الصورة ممكن تفشل قبل ما React يمسك onError: نفحصها بعد التحميل كمان - the photo may fail before React attaches onError
-  const imgRef = useRef<HTMLImageElement>(null);
-  useEffect(() => {
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth === 0) setPhotoOk(false);
-  }, []);
   const [busy, setBusy] = useState(false);
-  const tight = fit === "photo" || fit === "mini";
+  const [profile, setProfile] = useState(false);
   // لينك مشاركة / من غير دخول (تجربة): مفيش - a share link / no login (dev): nothing
   if (share || !viewer.name) return null;
   const logout = async () => {
@@ -53,156 +42,34 @@ export default function UserChip({
       window.location.href = "/login";
     }
   };
-  const profile = viewer.admin ? viewer.profile : null;
-  const logoutButton = (
-    <button
-      type="button"
-      onClick={logout}
-      disabled={busy}
-      className="p-1.5 rounded-lg hover:bg-cardBorder transition-colors disabled:opacity-50"
-      title="خروج"
-      aria-label="خروج"
-    >
-      <LogOut className="w-4 h-4 text-gray-300" />
-    </button>
-  );
-  // ⚙️ إدارة المصنع (صفحة 9): من جوه الداشبورد بيتنقل على طول، ومن صفحة تانية (العملاء) باللينك
-  // The control page (page 9): inside the dashboard it switches directly, from another route (customers) by URL
-  const openAudit = () => (onAudit ? onAudit() : router.push("/?page=audit"));
-  if (!profile) {
-    const face =
-      viewer.photo && photoOk ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img ref={imgRef} src={viewer.photo} alt="" onError={() => setPhotoOk(false)} className="h-7 w-7 shrink-0 rounded-full border border-cardBorder object-cover" />
-      ) : fit === "compact" ? null : (
-        <UserRound className="w-4 h-4 text-gray-400" />
-      );
-    const gear = viewer.control && (
-      <button
-        type="button"
-        onClick={openAudit}
-        aria-current={auditActive ? "page" : undefined}
-        className={`shrink-0 font-extrabold whitespace-nowrap ${tight ? "rounded-md px-0.5 text-[12px] leading-none" : `rounded-xl border text-[13px] ${fit === "full" ? "px-2 py-1.5" : "px-1.5 py-1"}`} ${auditActive ? "border-amber-400/80 bg-amber-400/15 text-amber-200" : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"}`}
-        title="إدارة المصنع"
-        aria-label="إدارة المصنع"
-      >
-        ⚙️{fit === "full" && <span> إدارة المصنع</span>}
-      </button>
-    );
-    return (
-      <div className={`flex shrink-0 items-center ${fit === "full" ? "gap-1.5" : "gap-1"}`} dir="rtl">
-        <div className={`flex items-center shrink-0 rounded-xl border border-cardBorder bg-background/60 py-1 ${fit === "photo" ? "flex-col !items-center" : ""} ${fit === "full" ? "gap-1.5 ps-1.5 pe-1" : "gap-1 ps-1.5 pe-0.5"}`} dir="rtl">
-          {fit === "photo" && viewer.role && <RolePill role={viewer.role} className="!px-1.5 text-[10px] leading-[15px]" />}
-          <span className={fit === "photo" ? "flex items-center gap-1.5" : "contents"}>
-          <span className="flex items-center gap-1.5 text-[14px] font-bold leading-tight text-gray-200 whitespace-nowrap" dir="ltr" title={`المستخدم الداخل: ${viewer.name}`}>
-            {face}
-            {fit !== "photo" && (
-              <span className="flex flex-col items-start gap-0.5">
-                {viewer.role && <RolePill role={viewer.role} className="text-[11px] leading-[17px]" />}
-                {viewer.name}
-              </span>
-            )}
-          </span>
-          {tight ? (
-            <span className={`flex items-center ${fit === "mini" ? "flex-col gap-0.5" : "gap-1"}`}>
-              {bell && <MessageBell tiny />}
-              <button type="button" onClick={logout} disabled={busy} className="p-0.5 rounded-md hover:bg-cardBorder disabled:opacity-50" title="خروج" aria-label="خروج">
-                <LogOut className="w-3.5 h-3.5 text-gray-300" />
-              </button>
-              {gear}
-            </span>
-          ) : (
-            logoutButton
-          )}
-          </span>
-        </div>
-        {bell && !tight && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
-        {!tight && gear}
-      </div>
-    );
-  }
+  const small = fit === "photo";
   return (
-    <div
-      className={`flex items-center shrink-0 ${fit === "full" ? "gap-2" : "gap-1.5"}`}
-      dir="rtl"
-    >
-      <div
-        className={`flex items-center shrink-0 rounded-xl border border-amber-400/40 bg-background/60 ps-1 pe-0.5 py-1 ${fit === "full" ? "gap-1.5" : "gap-1"} ${fit === "photo" ? "flex-col" : ""}`}
-        title={`${profile.title} · ${profile.name}`}
+    <div className={`flex shrink-0 items-center ${fit === "full" || fit === "compact" ? "gap-2" : "gap-1.5"}`} dir="rtl">
+      <button
+        type="button" data-user-pill onClick={() => !viewer.legacy && setProfile(true)} title={`${viewer.display} — بروفايلي`} aria-label={`بروفايلي: ${viewer.display}`}
+        className={`flex shrink-0 items-center rounded-full border bg-background/60 transition-colors hover:bg-cardBorder ${viewer.admin ? "border-amber-400/50" : "border-cardBorder"} ${small ? "flex-col gap-0.5 !rounded-2xl px-1.5 py-1" : `gap-2 py-1 ps-1 ${fit === "mini" ? "pe-2.5" : "pe-3.5"}`}`}
       >
-        {fit === "photo" && viewer.role && <RolePill role={viewer.role} className="!px-1.5 text-[10px] leading-[15px]" />}
-        <span className={fit === "photo" ? "flex items-center gap-1.5" : "contents"}>
-        {photoOk ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            ref={imgRef}
-            src={profile.photo}
-            alt={profile.name}
-            onError={() => setPhotoOk(false)}
-            className={`${fit === "photo" ? "w-7 h-7" : "w-9 h-9"} shrink-0 rounded-full object-cover border border-amber-400/70`}
-          />
+        <Avatar src={viewer.photo} name={viewer.display} color={viewer.admin ? "#FBBF24" : "#4B5563"} size={small ? 32 : 38} />
+        {small ? (
+          viewer.role && <RolePill role={viewer.role} short className="!px-1.5 text-[10px] leading-[14px]" />
         ) : (
-          <span className={`${fit === "photo" ? "w-7 h-7" : "w-9 h-9"} shrink-0 rounded-full grid place-items-center bg-cardBorder border border-amber-400/70`}>
-            <UserRound className="w-5 h-5 text-gray-300" />
+          <span className="flex min-w-0 flex-col items-start gap-0.5">
+            <b dir="auto" className={`truncate font-extrabold leading-[18px] text-white ${fit === "mini" ? "max-w-[104px] text-[12px]" : "max-w-[170px] text-[14px]"}`}>{viewer.display}</b>
+            {viewer.role && <RolePill role={viewer.role} short={fit === "mini"} className="text-[11px] leading-[16px]" />}
           </span>
         )}
-        {fit !== "photo" && (
-          <span className="flex flex-col leading-tight text-start" dir="ltr">
-            {viewer.role && <RolePill role={viewer.role} className="self-start text-[11px] leading-[17px]" />}
-            <span
-              className={`${fit === "full" ? "text-[13px]" : "text-[12px]"} font-extrabold text-white whitespace-nowrap`}
-            >
-              {profile.name}
-            </span>
-          </span>
-        )}
-        {tight ? (
-          // أضيق درجة: 🚪 و⚙️ صغيرين فوق بعض جنب الصورة - the tightest step: tiny 🚪 and ⚙️ stacked beside the photo
-          <span className={`flex items-center ${fit === "mini" ? "flex-col gap-0.5" : "gap-1"}`}>
-            {bell && <MessageBell tiny />}
-            <button
-              type="button"
-              onClick={logout}
-              disabled={busy}
-              className="p-0.5 rounded-md hover:bg-cardBorder disabled:opacity-50"
-              title="خروج"
-              aria-label="خروج"
-            >
-              <LogOut className="w-3.5 h-3.5 text-gray-300" />
-            </button>
-            <button
-              type="button"
-              onClick={openAudit}
-              aria-current={auditActive ? "page" : undefined}
-              className={`px-0.5 rounded-md text-[12px] leading-none ${auditActive ? "bg-amber-400/20" : "hover:bg-cardBorder"}`}
-              title="إدارة المصنع"
-              aria-label="إدارة المصنع"
-            >
-              ⚙️
-            </button>
-          </span>
-        ) : (
-          logoutButton
-        )}
-        </span>
-      </div>
-      {bell && !tight && <MessageBell className={fit === "full" ? "" : "!p-1.5"} />}
-      {!tight && (
-        <button
-          type="button"
-          onClick={openAudit}
-          aria-current={auditActive ? "page" : undefined}
-          className={`shrink-0 rounded-xl border ${fit === "full" ? "px-2.5" : "px-2"} py-1.5 text-[13px] font-extrabold whitespace-nowrap transition-colors ${
-            auditActive
-              ? "border-amber-400/80 bg-amber-400/15 text-amber-200"
-              : "border-cardBorder bg-background/60 text-gray-200 hover:bg-cardBorder"
-          }`}
-          title="إدارة المصنع"
-          aria-label="إدارة المصنع"
-        >
-          ⚙️{fit === "full" && <span> إدارة المصنع</span>}
+      </button>
+      {bell && <MessageBell className={`${round} !rounded-full !p-0`} />}
+      {viewer.control && (
+        <button type="button" onClick={() => (onAudit ? onAudit() : router.push("/?page=audit"))} aria-current={auditActive ? "page" : undefined} className={`${round} ${auditActive ? "border-amber-400/80 bg-amber-400/15 text-amber-200" : plain}`} title="إدارة المصنع" aria-label="إدارة المصنع">
+          <Settings className="h-5 w-5" />
         </button>
       )}
+      <button type="button" onClick={logout} disabled={busy} className={`${round} ${plain}`} title="خروج" aria-label="خروج">
+        <LogOut className="h-5 w-5" />
+      </button>
+      {/* الاسم والصورة بيتغيروا في كل حتة من غير تحميل - the name and photo change everywhere without a reload */}
+      {profile && <ProfileSheet api="/api/profile" onClose={() => setProfile(false)} onSaved={() => router.refresh()} />}
     </div>
   );
 }

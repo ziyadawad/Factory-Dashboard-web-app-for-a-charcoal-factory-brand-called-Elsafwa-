@@ -5,12 +5,14 @@ import { createCollection, repCollectionReceipt, repCollections } from "@/lib/re
 import { withErpTimeout } from "@/lib/erp";
 import type { RepCollectionRequest } from "@/lib/rep-types";
 import { logged } from "@/lib/ops-log";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // 💵 تحصيلات المندوب النهارده (GET)، أو إيصال واحد للطباعة تاني (?id=) - today's collections, or one receipt to reprint
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const { rep, error } = repAuth(request);
   if (!rep) return error;
   try {
