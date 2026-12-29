@@ -112,14 +112,15 @@ function Done({ result, onClose, text }: { result: StockResult; onClose: () => v
 type Line = { code: string; qty: string; rate: string };
 // fixed = 🏪 تعبئة القطاعي: المخازن متحددة وطريق لوحده. kinds = زرار لكل مخزن (باكتات / شكاير) - the retail filling: set warehouses and its own
 // path. kinds = a button per warehouse (packets / sacks)
-export type FixedStock = { title: string; path: string; from: string[]; to?: string; note?: string; reasons: string[]; kinds?: string[] };
+// groups = المجموعات اللي بتظهر في «ضيف صنف» (واللي ليه رصيد في المخزن) - the item groups offered (plus whatever the warehouse holds)
+export type FixedStock = { title: string; path?: string; from: string[]; to?: string; note?: string; reasons?: string[]; kinds?: string[]; groups?: (group: string) => boolean };
 export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; data: StockPayload; onClose: () => void; fixed?: FixedStock }) {
   const path = fixed?.path ?? "/api/control/stock";
   const key = useRef(newKey()); // نفس الشباك = نفس العملية - one dialog = one operation
   const [warehouse, setWarehouse] = useState(fixed?.from[0] ?? "");
   const [to, setTo] = useState(fixed?.to ?? "");
   const [date, setDate] = useState(data.today);
-  const [reason, setReason] = useState(fixed?.reasons[0] ?? "");
+  const [reason, setReason] = useState(fixed?.reasons?.[0] ?? "");
   const [lines, setLines] = useState<Line[]>([]);
   const [product, setProduct] = useState<{ code: string; qty: string } | null>(null);
   const [recipe, setRecipe] = useState<StockRecipe | null>(null);
@@ -249,7 +250,7 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
                   </div>
                 );
               })}
-              <ItemPicker items={data.items.filter((i) => !lines.some((l) => l.code === i.code) && i.code !== product?.code && (kind === "receipt" || kind === "reco" || !warehouse || (has(i.code) ?? 0) > 0))} onPick={(i) => setLines((ls) => [...ls, { code: i.code, qty: "", rate: "" }])} stock={(code) => has(code)} placeholder={kind === "pack" ? "➕ ضيف خامة…" : "➕ ضيف صنف…"} />
+              <ItemPicker items={data.items.filter((i) => (!fixed?.groups || fixed.groups(i.group) || (has(i.code) ?? 0) !== 0) && !lines.some((l) => l.code === i.code) && i.code !== product?.code && (kind === "receipt" || kind === "reco" || !warehouse || (has(i.code) ?? 0) > 0))} onPick={(i) => setLines((ls) => [...ls, { code: i.code, qty: "", rate: "" }])} stock={(code) => has(code)} placeholder={kind === "pack" ? "➕ ضيف خامة…" : "➕ ضيف صنف…"} />
             </div>
             <Label text="السبب (لازم)">
               <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={field} />

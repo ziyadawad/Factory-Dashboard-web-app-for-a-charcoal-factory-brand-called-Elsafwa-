@@ -9,6 +9,8 @@ import { logOperation } from "@/lib/ops-log";
 import { applyChange, recipeOf, saveStock, StockError, stockDoc, stockMoves, stockPayload } from "@/lib/stock-admin";
 import type { StockChange, StockInput, StockPreview } from "@/lib/stock-admin-types";
 import { syncWrites } from "@/lib/last-write";
+import { FACTORY, warehousesOf } from "@/lib/rep-auth";
+import { forgetRepOptions } from "@/lib/rep-sales";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -21,7 +23,7 @@ const failed = (e: unknown) => {
   return json({ error: e instanceof ErpError ? arabicErpError(e) : "حصل خطأ — جرب تاني" }, 502);
 };
 
-// 📦 GET = الأرصدة | ?view=moves = آخر الحركات | ?recipe=<صنف> | ?doctype=&name= (الأدمن + المشاهدين) - balances, movements, a
+// 📦 GET = الأرصدة | ?view=moves&from=&to= = سجل الحركات | ?recipe=<صنف> | ?doctype=&name= (الأدمن + المشاهدين) - balances, movements, a
 // packing recipe, one document (the admin + the viewers)
 export async function GET(request: NextRequest) {
   await syncWrites();
@@ -29,7 +31,7 @@ export async function GET(request: NextRequest) {
   if (!viewer) return error;
   const p = request.nextUrl.searchParams;
   try {
-    return json(await withErpTimeout<unknown>(20_000, async () => (p.get("view") === "moves" ? stockMoves() : p.get("recipe") ? { recipe: await recipeOf(p.get("recipe")!) } : p.get("name") ? { doc: await stockDoc(p.get("doctype"), p.get("name")) } : stockPayload())));
+    return json(await withErpTimeout<unknown>(20_000, async () => (p.get("view") === "moves" ? stockMoves(p.get("from"), p.get("to")) : p.get("recipe") ? { recipe: await recipeOf(p.get("recipe")!) } : p.get("name") ? { doc: await stockDoc(p.get("doctype"), p.get("name")) } : stockPayload())));
   } catch (e) {
     return failed(e);
   }
@@ -48,6 +50,7 @@ export async function POST(request: NextRequest) {
   const reason = String((input ?? change)!.reason ?? "").slice(0, 200);
   try {
     const { plan, result } = await runAsActor({ user: viewer.name, kind: "user" }, () => withErpTimeout<{ plan: { preview: StockPreview; name?: string; doctype: string }; result: { doctype: string; name: string; url: string; note?: string } }>(25_000, () => (input ? saveStock(input) : applyChange(change!))));
+    if (plan.preview.lines.some((l) => warehousesOf(FACTORY).includes(l.warehouse))) forgetRepOptions(FACTORY); // رصيد أبلكيشن المصنع يتجدد على طول - the factory app's stock refreshes at once
     const side = (k: "before" | "after") => Object.fromEntries(plan.preview.lines.map((l) => [`${l.code} — ${l.warehouse.replace(/ - AC$/, "")}`, l[k]]));
     const docs = [{ doctype: result.doctype, name: result.name }, ...(plan.name && plan.name !== result.name ? [{ doctype: plan.doctype, name: plan.name }] : [])];
     await logOperation({

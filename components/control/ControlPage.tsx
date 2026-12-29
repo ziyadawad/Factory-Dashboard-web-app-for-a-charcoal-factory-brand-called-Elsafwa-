@@ -52,7 +52,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
     setPicked(ctl === "settings" ? "control.settings" : ctl === "changes" || ctl === "log" ? "control.log" : "control.users");
     if (ctl.startsWith("user:")) setUser(ctl.slice(5));
     url.searchParams.delete("ctl");
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(window.history.state, "", url); // بعلامة Next، وإلا أول «رجوع» بيعمل reload - with Next's mark, or the first Back reloads
   }, []);
   const tab = tabs.find((t) => t.id === picked)?.id ?? tabs[0]?.id ?? null;
   const { data, error, mutate } = usePolling<ControlPayload>("/api/control", getJson, 60_000, active && tab !== "control.log", { keepPreviousData: true, revalidateOnFocus: true });

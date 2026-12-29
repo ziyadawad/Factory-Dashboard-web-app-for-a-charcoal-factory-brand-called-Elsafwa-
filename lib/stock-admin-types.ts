@@ -1,8 +1,10 @@
 // 📦 أشكال بيانات تاب «المخزن والإنتاج» (السيرفر والصفحة) - the "stock and production" tab's data shapes (server and page)
 export type WarehouseKind = "finished" | "raw" | "van" | "other";
-export interface StockWarehouse { name: string; title: string; kind: WarehouseKind }
+// 📥👁️ تقسيمة الصفحة: الرئيسي (منتج تام) · القطاعي · الخامات · العربيات · تحت التسوية / التشغيل - the page's groups: main (finished), retail, raw, vans, in between
+export type WarehouseGroup = "main" | "retail" | "raw" | "van" | "wip";
+export interface StockWarehouse { name: string; title: string; kind: WarehouseKind; group: WarehouseGroup; url: string }
 export interface StockItem { code: string; name: string; group: string; uom: string; url: string }
-export interface StockBin { code: string; warehouse: string; qty: number }
+export interface StockBin { code: string; warehouse: string; qty: number; value: number } // value = القيمة بالتكلفة في ERPNext - at cost, from ERPNext
 export interface StockPayload {
   today: string;
   warehouses: StockWarehouse[];
@@ -49,8 +51,14 @@ export interface StockResult { doctype: string; name: string; url: string; note?
 
 export type MoveSource = "page" | "van" | "app" | "manual";
 export interface StockMoveLine { code: string; name: string; qty: number; uom: string; from: string | null; to: string | null }
+// تعبئة (إنتاج أو القطاعي) · تحميل / تفريغ عربية · صرف · إضافة · تحويل · جرد · مبيعات · مرتجع · شراء · تجهيز خامات للتشغيل
+// packing (production or retail filling), van load / unload, issue, receipt, transfer, count, sale, return, purchase, materials prepared for work
+export type MoveKind = "fill" | "load" | "unload" | "issue" | "receipt" | "transfer" | "count" | "sale" | "return" | "buy" | "prep";
 export interface StockMove {
-  doctype: "Stock Entry" | "Stock Reconciliation";
+  doctype: "Stock Entry" | "Stock Reconciliation" | "Sales Invoice" | "Purchase Invoice";
+  kind: MoveKind;
+  who: string; // مين عملها - who made it
+  party: string | null; // العميل / المورد - the customer / supplier
   name: string;
   url: string;
   type: string; // نوع ERPNext - the ERPNext type
@@ -67,6 +75,7 @@ export interface StockMove {
   noEdit: string | null; // ليه مينفعش يتعدل من هنا - why it can't be edited here
   noCancel: string | null;
 }
+export interface StockMoves { moves: StockMove[]; from: string; to: string; today: string; maxDays: number }
 export interface StockRecipe { from: string; date: string; warehouse: string; to: string; costCenter: string | null; perUnit: { code: string; qty: number }[] }
 export interface StockDocLine { idx: number; code: string; name: string; uom: string; qty: number; from: string | null; to: string | null }
 export interface StockDoc { doctype: string; name: string; date: string; type: string; note: string; lines: StockDocLine[] }

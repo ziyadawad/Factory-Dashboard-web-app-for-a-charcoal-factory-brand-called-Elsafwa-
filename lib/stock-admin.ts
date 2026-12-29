@@ -13,7 +13,8 @@ import { copyOf, healMoves } from "./date-move";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn, type StockNeed } from "./erp-amend-safe";
 import { erpAddSellingPrice, erpCreateItem, erpDocUrl, erpGet, erpGetRaw, erpMaterialsCost, erpOutcomeUnknown, erpPost, erpStockDoc, erpToday } from "./erp";
 import { normItem } from "./item-identity";
-import type { MoveSource, StockChange, StockDoc, StockInput, StockMove, StockPayload, StockPreview, StockPreviewLine, StockRecipe, StockResult, StockWarehouse } from "./stock-admin-types";
+import { currentName } from "./user-names";
+import type { MoveKind, MoveSource, StockChange, StockDoc, StockInput, StockMove, StockMoves, StockPayload, StockPreview, StockPreviewLine, StockRecipe, StockResult, StockWarehouse, WarehouseGroup } from "./stock-admin-types";
 
 export class StockError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -25,7 +26,9 @@ type StockDoctype = "Stock Entry" | "Stock Reconciliation";
 const app = dashboardConfig.sales.repApp;
 const vans = new Set([...dashboardConfig.erp.stock.excludedWarehouses, ...dashboardConfig.sales.reps.map((r) => r.warehouse)]);
 const BACK_DAYS = 60;
-const MOVE_DAYS = 30;
+const MOVE_DAYS = 7; // الافتراضي في السجل - the log's default range
+const MAX_MOVE_DAYS = 62;
+const retail = new Set<string>(dashboardConfig.erp.stock.retailWarehouses);
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const s = (v: unknown) => String(v ?? "");
@@ -40,13 +43,15 @@ async function warehouses(): Promise<(StockWarehouse & { factory: boolean })[]> 
   return rows.map((w) => {
     const name = s(w.name);
     const kind = vans.has(name) ? "van" : w.warehouse_type === "Finished Product" ? "finished" : w.warehouse_type === "Raw Materials" ? "raw" : "other";
-    return { name, title: short(name), kind, factory: /انتاج/.test(`${name} ${s(w.parent_warehouse)}`) };
+    const group: WarehouseGroup = vans.has(name) ? "van" : retail.has(name) ? "retail" : kind === "finished" ? "main" : kind === "raw" ? "raw" : "wip";
+    const url = erpDocUrl("Warehouse", name).replace(/\/app\/.*$/, `/app/query-report/Stock%20Balance?warehouse=${encodeURIComponent(name)}`);
+    return { name, title: short(name), kind, group, url, factory: /انتاج/.test(`${name} ${s(w.parent_warehouse)}`) };
   });
 }
 type Item = { name: string; item_name: string; item_group: string; stock_uom: string };
 const items = () => list<Item>("Item", [["is_stock_item", "=", 1], ["disabled", "=", 0], ["has_variants", "=", 0]], ["name", "item_name", "item_group", "stock_uom"], { order_by: "item_group asc, name asc" });
-type Bin = { item_code: string; warehouse: string; actual_qty: number; valuation_rate: number };
-const bins = (codes?: string[]) => list<Bin>("Bin", codes ? [["item_code", "in", codes]] : [["actual_qty", "!=", 0]], ["item_code", "warehouse", "actual_qty", "valuation_rate"]);
+type Bin = { item_code: string; warehouse: string; actual_qty: number; valuation_rate: number; stock_value: number };
+const bins = (codes?: string[]) => list<Bin>("Bin", codes ? [["item_code", "in", codes]] : [["actual_qty", "!=", 0]], ["item_code", "warehouse", "actual_qty", "valuation_rate", "stock_value"]);
 
 // 🔑 يوزر الداشبورد مسموحله؟ (بيتسأل كل دقيقة: أول ما الصلاحية تتدّي الزرار بيشتغل) - is the dashboard user allowed? (asked every
 // minute, so the button works as soon as the right is given)
@@ -71,9 +76,9 @@ export async function stockPayload(): Promise<StockPayload> {
   const known = new Set(whs.map((w) => w.name));
   return {
     today: erpToday(),
-    warehouses: whs.map(({ name, title, kind }) => ({ name, title, kind })),
+    warehouses: whs.map(({ name, title, kind, group, url }) => ({ name, title, kind, group, url })),
     items: its.map((i) => ({ code: i.name, name: i.item_name || i.name, group: i.item_group, uom: i.stock_uom, url: erpDocUrl("Item", i.name) })),
-    bins: bs.filter((b) => known.has(b.warehouse)).map((b) => ({ code: b.item_code, warehouse: b.warehouse, qty: r3(num(b.actual_qty)) })),
+    bins: bs.filter((b) => known.has(b.warehouse)).map((b) => ({ code: b.item_code, warehouse: b.warehouse, qty: r3(num(b.actual_qty)), value: Math.round(num(b.stock_value) * 100) / 100 })),
     groups: Array.from(new Set(its.map((i) => i.item_group))),
     units: Array.from(new Set(its.map((i) => i.stock_uom))),
     priceList: dashboardConfig.sales.priceList,
@@ -104,39 +109,95 @@ const sourceOf = (doctype: string, owner: string, remarks: string): MoveSource =
   /\[stock:/.test(remarks) || (doctype === "Stock Reconciliation" && /^dashboard@/i.test(owner)) ? "page" : /\[van-load:/.test(remarks) ? "van" : /^(dashboard|sales)@/i.test(owner) ? "app" : "manual";
 const cleanNote = (r: string) => r.replace(/\s*\[(stock|van-load):[^\]]*\]/g, "").trim();
 const VAN_LOCK = "ده من طلبات تحميل العربيات — بيتصلح بتحميل / تفريغ عكسي من هناك";
-export async function stockMoves(): Promise<{ moves: StockMove[]; from: string }> {
-  const from = addDays(erpToday(), -MOVE_DAYS);
+const INVOICE_LOCK = "الفاتورة بتتعدل وتتلغي من صفحتها (المناديب / العملاء)، مش من المخزن";
+const PURCHASE_LOCK = "فاتورة شراء — بتتعدل من ERPNext";
+// 👤 مين عملها: [اسم] اللي الداشبورد بيكتبه في الأول، أو المندوب صاحب الفاتورة، وإلا اسم يوزر ERPNext (من غير الإيميل)
+// Who made it: the [name] the dashboard writes first, or the invoice's rep, else the ERPNext user's name (never the e-mail)
+const byName = (remarks: string) => /^\s*\[([A-Za-z0-9_.-]{1,32})\]/.exec(remarks)?.[1] ?? null;
+const repIn = (remarks: string) => /من تطبيق المناديب — (.+?) \(/.exec(remarks)?.[1] ?? null;
+const people = new Map<string, string>();
+async function loadPeople(owners: string[]) {
+  const missing = Array.from(new Set(owners)).filter((o) => o && !people.has(o));
+  if (missing.length) for (const r of await list("User", [["name", "in", missing]], ["name", "full_name"]).catch(() => [])) if (s(r.full_name).trim()) people.set(s(r.name), s(r.full_name).trim());
+}
+const DASH = /^(dashboard|sales)@/i;
+const whoOf = (owner: string, remarks: string) => (byName(remarks) ? currentName(byName(remarks)!) : DASH.test(owner) ? repIn(remarks) ?? "الداشبورد" : people.get(owner) ?? owner.split("@")[0]);
+
+function kindOf(doctype: StockMove["doctype"], purpose: string, isReturn: boolean, lines: StockMove["lines"], group: (w: string | null) => WarehouseGroup | null): MoveKind {
+  if (doctype === "Stock Reconciliation") return "count";
+  if (doctype === "Purchase Invoice") return "buy";
+  if (doctype === "Sales Invoice") return isReturn ? "return" : "sale";
+  if (purpose === "Material Receipt") return "receipt";
+  if (purpose === "Material Issue") return "issue";
+  if (purpose === "Manufacture" || purpose === "Repack") return "fill";
+  if (purpose === "Material Transfer for Manufacture") return "prep";
+  const [from, to] = [group(lines[0]?.from ?? null), group(lines[0]?.to ?? null)];
+  return to === "van" ? "load" : from === "van" ? "unload" : to === "retail" && from === "main" ? "fill" : "transfer";
+}
+// 🧾 كل حركة مخزون في أي مخزن في الفترة: قيود المخزن والجرد (زي ما كانت)، وفواتير البيع والمرتجع والشراء اللي بتحرك مخزون (مشاهدة بس)
+// Every stock movement in any warehouse within the range: stock entries and counts (as before), plus the sales, return and purchase invoices
+// that move stock (view only)
+export async function stockMoves(fromRaw?: string | null, toRaw?: string | null): Promise<StockMoves> {
+  const today = erpToday();
+  if ((fromRaw && !isDay(fromRaw)) || (toRaw && !isDay(toRaw))) throw new StockError("التاريخ غلط");
+  const to = toRaw && toRaw < today ? toRaw : today;
+  let from = fromRaw || addDays(to, 1 - MOVE_DAYS);
+  if (from > to) from = to;
+  if (from < addDays(to, 1 - MAX_MOVE_DAYS)) from = addDays(to, 1 - MAX_MOVE_DAYS);
+  const range = [["posting_date", ">=", from], ["posting_date", "<=", to], ["docstatus", ">", 0]];
+  const head = ["name", "owner", "creation", "docstatus", "amended_from", "posting_date", "posting_time"];
   const D = "`tabStock Entry Detail`.";
-  const rows = await list(
-    "Stock Entry",
-    [["posting_date", ">=", from], ["docstatus", ">", 0]],
-    ["name", "owner", "creation", "docstatus", "amended_from", "stock_entry_type", "posting_date", "posting_time", "remarks", "work_order", "total_additional_costs", `${D}item_code as code`, `${D}item_name as title`, `${D}qty as qty`, `${D}uom as uom`, `${D}s_warehouse as src`, `${D}t_warehouse as dst`],
-    { order_by: "`tabStock Entry`.creation desc, `tabStock Entry Detail`.idx asc" }
-  );
   const D2 = "`tabStock Reconciliation Item`.";
-  const counts = rights?.value.reco
-    ? await list("Stock Reconciliation", [["posting_date", ">=", from], ["docstatus", ">", 0]], ["name", "owner", "creation", "docstatus", "amended_from", "posting_date", "posting_time", `${D2}item_code as code`, `${D2}item_name as title`, `${D2}qty as qty`, `${D2}warehouse as dst`], { order_by: "`tabStock Reconciliation`.creation desc, `tabStock Reconciliation Item`.idx asc" }).catch(() => [])
-    : [];
+  const S = "`tabSales Invoice Item`.";
+  const P = "`tabPurchase Invoice Item`.";
+  const [whs, rows, counts, sales, buys] = await Promise.all([
+    warehouses(),
+    list("Stock Entry", range, [...head, "stock_entry_type", "purpose", "remarks", "work_order", "total_additional_costs", `${D}item_code as code`, `${D}item_name as title`, `${D}qty as qty`, `${D}uom as uom`, `${D}s_warehouse as src`, `${D}t_warehouse as dst`], { order_by: "`tabStock Entry`.creation desc, `tabStock Entry Detail`.idx asc" }),
+    // يوزر الداشبورد ممكن مالوش صلاحية على الجرد - the dashboard user may have no right on counts
+    list("Stock Reconciliation", range, [...head, `${D2}item_code as code`, `${D2}item_name as title`, `${D2}qty as qty`, `${D2}warehouse as dst`], { order_by: "`tabStock Reconciliation`.creation desc, `tabStock Reconciliation Item`.idx asc" }).catch(() => []),
+    list("Sales Invoice", [...range, ["update_stock", "=", 1]], [...head, "remarks", "is_return", "customer_name as party", `${S}item_code as code`, `${S}item_name as title`, `${S}qty as qty`, `${S}uom as uom`, `${S}warehouse as src`], { order_by: "`tabSales Invoice`.creation desc, `tabSales Invoice Item`.idx asc" }),
+    list("Purchase Invoice", [...range, ["update_stock", "=", 1]], [...head, "remarks", "is_return", "supplier_name as party", `${P}item_code as code`, `${P}item_name as title`, `${P}qty as qty`, `${P}uom as uom`, `${P}warehouse as dst`], { order_by: "`tabPurchase Invoice`.creation desc, `tabPurchase Invoice Item`.idx asc" }),
+  ]);
+  const every = [...rows, ...counts, ...sales, ...buys];
+  await loadPeople(every.map((r) => s(r.owner)).filter((o) => !DASH.test(o)));
+  const groups = new Map(whs.map((w) => [w.name, w.group]));
+  const group = (w: string | null) => (w ? groups.get(w) ?? null : null);
   const out = new Map<string, StockMove>();
-  const add = (doctype: StockDoctype) => (r: Row) => {
+  const extra = new Map<string, { purpose: string; isReturn: boolean }>();
+  const add = (doctype: StockMove["doctype"]) => (r: Row) => {
     const name = s(r.name);
     let m = out.get(name);
     if (!m) {
-      const source = sourceOf(doctype, s(r.owner), s(r.remarks));
+      const invoice = doctype === "Sales Invoice" || doctype === "Purchase Invoice";
+      const remarks = s(r.remarks);
+      const source: MoveSource = invoice ? (DASH.test(s(r.owner)) ? "app" : "manual") : sourceOf(doctype as StockDoctype, s(r.owner), remarks);
+      const lock = doctype === "Sales Invoice" ? INVOICE_LOCK : doctype === "Purchase Invoice" ? PURCHASE_LOCK : source === "van" ? VAN_LOCK : null;
       m = {
-        doctype, name, url: erpDocUrl(doctype, name), type: doctype === "Stock Entry" ? s(r.stock_entry_type) : doctype, date: s(r.posting_date).slice(0, 10), time: s(r.posting_time).split(":").slice(0, 2).map((x) => x.padStart(2, "0")).join(":"), created: s(r.creation).slice(0, 19),
-        status: num(r.docstatus) === 1 ? "ok" : "cancelled", source, owner: s(r.owner).split("@")[0], note: cleanNote(s(r.remarks)), amendedFrom: r.amended_from ? s(r.amended_from) : null, replacedBy: null, lines: [],
-        noEdit: source === "van" ? VAN_LOCK : r.work_order ? "مربوط بأمر شغل (Work Order) — الكمية بتتعدل من ERPNext" : num(r.total_additional_costs) ? "عليه تكلفة / ربح إضافي — بيتعدل من ERPNext" : null,
-        noCancel: source === "van" ? VAN_LOCK : null,
+        doctype, name, url: erpDocUrl(doctype, name), type: doctype === "Stock Entry" ? s(r.stock_entry_type) : doctype, kind: "transfer", who: whoOf(s(r.owner), remarks), party: r.party ? s(r.party) : null,
+        date: s(r.posting_date).slice(0, 10), time: s(r.posting_time).split(":").slice(0, 2).map((x) => x.padStart(2, "0")).join(":"), created: s(r.creation).slice(0, 19),
+        status: num(r.docstatus) === 1 ? "ok" : "cancelled", source, owner: s(r.owner).split("@")[0], note: invoice ? "" : cleanNote(remarks).replace(/^\s*\[[A-Za-z0-9_.-]+\]\s*/, ""), amendedFrom: r.amended_from ? s(r.amended_from) : null, replacedBy: null, lines: [],
+        noEdit: lock ?? (r.work_order ? "مربوط بأمر شغل (Work Order) — الكمية بتتعدل من ERPNext" : num(r.total_additional_costs) ? "عليه تكلفة / ربح إضافي — بيتعدل من ERPNext" : null),
+        noCancel: lock,
       };
       out.set(name, m);
+      extra.set(name, { purpose: s(r.purpose), isReturn: num(r.is_return) === 1 });
     }
-    m.lines.push({ code: s(r.code), name: s(r.title || r.code), qty: r3(num(r.qty)), uom: s(r.uom), from: r.src ? s(r.src) : null, to: r.dst ? s(r.dst) : null });
+    // مرتجع البيع داخل المخزن، ومرتجع الشراء خارج منه - a sales return goes into the warehouse, a purchase return out of it
+    const back = extra.get(name)!.isReturn;
+    const [src, dst] = [r.src ? s(r.src) : null, r.dst ? s(r.dst) : null];
+    m.lines.push({ code: s(r.code), name: s(r.title || r.code), qty: r3(back ? Math.abs(num(r.qty)) : num(r.qty)), uom: s(r.uom), from: back ? dst : src, to: back ? src : dst });
   };
   rows.forEach(add("Stock Entry"));
   counts.forEach(add("Stock Reconciliation"));
-  for (const m of Array.from(out.values())) if (m.amendedFrom) { const old = out.get(m.amendedFrom); if (old && (m.status === "ok" || !old.replacedBy)) old.replacedBy = m.name; }
-  return { moves: Array.from(out.values()).sort((a, b) => b.created.localeCompare(a.created)), from };
+  sales.forEach(add("Sales Invoice"));
+  buys.forEach(add("Purchase Invoice"));
+  const all = Array.from(out.values());
+  for (const m of all) {
+    m.kind = kindOf(m.doctype, extra.get(m.name)!.purpose, extra.get(m.name)!.isReturn, m.lines, group);
+    const old = m.amendedFrom ? out.get(m.amendedFrom) : null;
+    if (old && (m.status === "ok" || !old.replacedBy)) old.replacedBy = m.name;
+  }
+  return { moves: all.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) || b.created.localeCompare(a.created)), from, to, today, maxDays: MAX_MOVE_DAYS };
 }
 
 // ===== 🧮 الخطة: قبل ← بعد - the plan: before → after =====
@@ -346,7 +407,7 @@ export async function saveStock(input: StockInput): Promise<{ plan: Plan; result
         ).catch(() => null);
         if (made) return done(made);
       }
-      throw new StockError("ERPNext مردش — ممكن يكون اتسجل. استنى دقيقة وبص على «آخر الحركات» قبل ما تعيد", 504);
+      throw new StockError("ERPNext مردش — ممكن يكون اتسجل. استنى دقيقة وبص على «سجل العمليات» قبل ما تعيد", 504);
     }
   });
 }

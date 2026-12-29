@@ -1594,6 +1594,47 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
 .lt-three .lt-art {
   flex-basis: 44%;
 }
+/* 📦 قوايم «المخزن والإنتاج»: نفس كروت الرئيسية في شبكة، الاسم والسطر الحي بينزلوا سطر بدل ما يتقصوا - the stock menus: the home tiles in a
+   grid; the title and the live line wrap instead of being cut */
+.sx-boxes {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+}
+.sx-boxes.sx-boxes .lt-tile {
+  width: auto;
+  height: auto;
+  min-height: var(--box);
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 12px;
+}
+.sx-boxes.sx-boxes .lt-art {
+  flex: 0 0 auto;
+  height: auto;
+  font-size: var(--icon);
+  line-height: 1.15;
+}
+.sx-boxes.sx-boxes .lt-title {
+  margin-top: 0;
+  font-size: var(--name);
+  white-space: normal;
+}
+.sx-boxes.sx-boxes .lt-sub {
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: normal;
+}
+.sx-big { --box: clamp(210px, calc(36 * var(--vh, 1vh)), 340px); --icon: 76px; --name: 27px; }
+.sx-op { --box: 150px; --icon: 46px; --name: 21px; }
+.sx-small { --box: 92px; --icon: 28px; --name: 17px; }
+@media (max-width: 1023px) {
+  .sx-boxes { gap: 12px; grid-template-columns: repeat(var(--mcols), minmax(0, 1fr)); }
+  .sx-big { --box: 160px; --icon: 58px; --name: 23px; }
+  .sx-op { --box: 124px; --icon: 38px; --name: 18px; }
+  .sx-small { --box: 88px; --icon: 26px; --name: 15px; }
+}
+
 /* 🔴 رقم على ركن الكارت (طلبات جديدة / عملاء مستنيين) - the count on the tile's corner (new orders / waiting customers) */
 .lt-badge {
   position: absolute;

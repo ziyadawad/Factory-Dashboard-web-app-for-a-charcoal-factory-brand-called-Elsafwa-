@@ -46,7 +46,7 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <p className="text-[14px] text-gray-400">العملاء الجدد اللي المناديب سجلوهم بيستنوا التأكيد من صفحتهم.</p>
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
-        <RetailFill shortcut />
+        <RetailFill />
       </div>
       {data.primary && <ViewAsSection users={data.users} me={data.me} />}
     </div>

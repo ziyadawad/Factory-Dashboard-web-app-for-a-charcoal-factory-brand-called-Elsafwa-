@@ -318,7 +318,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         index = home;
         const url = new URL(window.location.href);
         url.searchParams.set("page", HOME_PAGE_ID);
-        window.history.replaceState(null, "", url);
+        window.history.replaceState(window.history.state, "", url); // بعلامة Next، وإلا أول «رجوع» بيعمل reload - with Next's mark, or the first Back reloads
       }
     } catch {}
     forgetReturn();
