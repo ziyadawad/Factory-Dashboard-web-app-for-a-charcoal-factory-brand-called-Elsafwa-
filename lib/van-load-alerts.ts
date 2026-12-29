@@ -20,24 +20,27 @@ export function useVanLoadPending(active: boolean) {
 }
 
 const EVENT = "elsafwa:van-load-open";
-let waiting: string | null = null;
-export function requestVanLoadOpen(repId: string) {
-  waiting = repId;
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: repId }));
+// load = صف التحميل ده في السجل - load = that load's row in the history
+type OpenLoad = { rep: string; load?: number };
+let waiting: OpenLoad | null = null;
+export function requestVanLoadOpen(rep: string, load?: number) {
+  waiting = { rep, load };
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: waiting }));
 }
 // صفحة المناديب: افتح اللوحة اللي اتطلبت (حتى لو الطلب جه قبل ما الصفحة تتفتح) - the sales page opens the requested sheet
-export function useVanLoadOpenRequest(onOpen: (repId: string) => void, enabled: boolean) {
+export function useVanLoadOpenRequest(onOpen: (rep: string, load?: number) => void, enabled: boolean) {
   const cb = useRef(onOpen);
   cb.current = onOpen;
   useEffect(() => {
     if (!enabled) return;
     if (waiting) {
-      cb.current(waiting);
+      cb.current(waiting.rep, waiting.load);
       waiting = null;
     }
     const on = (e: Event) => {
       waiting = null;
-      cb.current(String((e as CustomEvent).detail));
+      const d = (e as CustomEvent<OpenLoad>).detail;
+      cb.current(d.rep, d.load);
     };
     window.addEventListener(EVENT, on);
     return () => window.removeEventListener(EVENT, on);

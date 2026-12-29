@@ -29,7 +29,7 @@ export const SECTIONS: SectionDef[] = [
   { id: "sales.transfers", screen: "sales", title: "💸 التحويلات الآجلة", apis: ["/api/sales/transfers/*"] },
   { id: "sales.cancels", screen: "sales", title: "🗑️ طلبات الإلغاء", apis: ["/api/sales/cancel-requests"] },
   { id: "sales.addons", screen: "sales", title: "✏️ التعديلات", apis: ["/api/sales/addons"] },
-  { id: "sales.vans", screen: "sales", title: "🚚 طلبات التحميل", apis: ["/api/sales/van-loads"] },
+  { id: "sales.vans", screen: "sales", title: "🚚 طلبات التحميل", apis: ["/api/sales/van-loads", "/api/sales/van-loads/bell"] },
   { id: "sales.orders", screen: "sales", title: "🛎️ طلبات العملاء", apis: ["/api/sales/order-requests"] },
   { id: "sales.report", screen: "sales", title: "🧾 تقرير يوم المندوب", apis: ["/api/sales/day-report"] },
   { id: "wallets.inbox", screen: "wallets", title: "📥 دخول من المناديب", apis: ["/api/wallets/receipts"] },

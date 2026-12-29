@@ -252,15 +252,6 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
               </tbody>
             </table>
           )}
-          {/* 🌙 تحميل بالليل: اللي قبل اليوم جوه الحمولة، وبتاع الليلة دي لبكرة - evening loads: the previous one is inside the load, tonight's is tomorrow's */}
-          {[r.stock.before && { ...r.stock.before, tail: " (جوه الحمولة)" }, r.stock.after && { ...r.stock.after, tail: "" }].map(
-            (x) =>
-              x && (
-                <p key={x.title} data-night-load data-row style={{ fontSize: f(12), color: C.muted, margin: `${f(5)} 0 0` }}>
-                  🌙 {x.title}: {x.rows.map((i) => `${i.label} ${n(i.qty)}`).join(" · ")} = <b>{n(x.total)}</b>{x.tail}
-                </p>
-              )
-          )}
         </>
       )}
 

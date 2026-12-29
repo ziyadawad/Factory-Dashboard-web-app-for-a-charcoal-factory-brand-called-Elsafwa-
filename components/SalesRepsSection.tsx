@@ -661,6 +661,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const [transfersFor, setTransfersFor] = useState<string | null | undefined>(undefined);
   // 🚚 لوحة تحميل العربية (الداشبورد ولينك المبيعات، زي بعض بالظبط) - the van-load sheet (dashboard and the sales link, identical)
   const [vanFor, setVanFor] = useState<string | null>(null);
+  const [vanLoad, setVanLoad] = useState<number | undefined>(undefined); // 🔔 صف السجل اللي اتفتح من الجرس - the history row opened from the bell
   // ✏️ التعديلات (الإضافات على الفواتير) و💰 جدول عمولة مندوب - add-ons to invoices and a rep's commission table
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [commissionFor, setCommissionFor] = useState<string | null>(null);
@@ -674,7 +675,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   const show = { debt: useSection("sales.debt"), boxes: useSection("sales.boxes"), collections: useSection("sales.collections"), transfers: useSection("sales.transfers"), cancels: useSection("sales.cancels"), addons: useSection("sales.addons"), vans: useSection("sales.vans"), inbox: useSection("wallets.inbox") };
   const canSettle = useCanSettle();
   const vanPending = useVanLoadPending(show.vans);
-  useVanLoadOpenRequest(setVanFor, true);
+  useVanLoadOpenRequest((rep, load) => (setVanFor(rep), setVanLoad(load)), true);
   useOnGoHome(() => {
     setOpenRep(null);
     setOpenTab(undefined);
@@ -717,7 +718,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
     () => onDetailsChange?.(openRep !== null || cancelsFor !== undefined || transfersFor !== undefined || vanFor !== null || collectionsFor !== null || addonsOpen || commissionFor !== null || settleFor !== null || ledgerFor !== null || cashFor !== null || reviewFor !== null),
     [openRep, cancelsFor, transfersFor, vanFor, collectionsFor, addonsOpen, commissionFor, settleFor, ledgerFor, cashFor, reviewFor, onDetailsChange]
   );
-  const closeVan = useCallback(() => setVanFor(null), []);
+  const closeVan = useCallback(() => (setVanFor(null), setVanLoad(undefined)), []);
   const closeTransfers = useCallback(() => setTransfersFor(undefined), []);
   const closeCancels = useCallback(() => setCancelsFor(undefined), []);
   const closeDetails = useCallback(() => {
@@ -936,7 +937,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
         const r = data.reps.find((x) => x.name === commissionFor);
         return r ? <CommissionSheet rep={r} month={month ?? data.month} onClose={() => setCommissionFor(null)} /> : null;
       })()}
-      {vanFor && <VanLoadPanel repId={vanFor} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
+      {vanFor && <VanLoadPanel key={vanFor} repId={vanFor} focusLoad={vanLoad} onClose={closeVan} onChanged={() => vanPending.mutate()} />}
       {cancelsFor !== undefined && (
         <CancelRequestsPanel
           data={cancels.data}

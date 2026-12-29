@@ -22,13 +22,7 @@ export interface DayReportMoney {
 
 // 📦 صنف: الحمولة (صافي اليوم: أول اليوم + التحميل − التفريغ) | المباع | الجرد (= الحمولة − المباع، اللي لازم يفضل في العربية)
 // A product type: load (the day's net: start + loads − unloads) | sold | count (= load − sold, what must remain in the truck)
-// 🌙 تحميل بالليل: before = اللي قبل اليوم (جوه الحمولة)، after = بتاع الليلة دي (محسوب لبكرة، مش في الحمولة ولا الجرد)
-// Evening loads: before = the previous evening's (inside the load), after = this evening's (tomorrow's: in neither load nor count)
-export interface NightLoad {
-  title: string;
-  rows: { label: string; qty: number }[];
-  total: number;
-}
+// تحميل الليل (من vanLoading.nextDayFromHour) في حمولة اليوم اللي بعده، من غير سطر لوحده - an evening load is in the next day's load, with no line of its own
 export interface DayReportStockRow {
   label: string;
   load: number;
@@ -96,7 +90,7 @@ export interface DayReport {
   date: string; // YYYY-MM-DD
   generatedAt: string; // ISO
   money: DayReportMoney;
-  stock: { rows: DayReportStockRow[]; total: Omit<DayReportStockRow, "label">; before?: NightLoad; after?: NightLoad } | null; // null = المصنع / مش متاح - the factory / unavailable
+  stock: { rows: DayReportStockRow[]; total: Omit<DayReportStockRow, "label"> } | null; // null = المصنع / مش متاح - the factory / unavailable
   rows: DayReportRow[]; // البيع بالوقت، وبعده التحصيلات بالوقت - sales by time, then collections by time
   totals: { packets: number; amount: number; paid: number; credit: number; collections: number; collectionsCount: number; invoices: number };
   fixes: DayReportFix[];

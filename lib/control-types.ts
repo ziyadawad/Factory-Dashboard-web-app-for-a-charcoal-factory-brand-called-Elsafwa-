@@ -30,7 +30,7 @@ export interface ControlPayload {
 
 // load = 🚚 إشعار تحميل عربية (id = المندوب، url = المستند في ERPNext)، من السيرفر بس - a van-load notice (id = the rep, url = its
 // ERPNext document), made by the server only
-export type MessageLink = { type: "invoice" | "customer" | "page" | "load"; id: string; label: string; url?: string };
+export type MessageLink = { type: "invoice" | "customer" | "page"; id: string; label: string };
 export interface ControlMessage {
   id: number;
   thread: number; // أول رسالة في المحادثة - the conversation's first message

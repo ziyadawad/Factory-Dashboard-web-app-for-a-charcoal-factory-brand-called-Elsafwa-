@@ -2,7 +2,6 @@
 // The management messages: the admin sends, users read (timed) and reply. Everyone sees only what they sent or received
 import { dashboardConfig } from "@/config/dashboard.config";
 import { controlDb, MESSAGES } from "./control-store";
-import { normalizeUser } from "./access";
 import type { ControlMessage, MessageLink, MessagesPayload } from "./control-types";
 import { knownUser, people } from "./control-users";
 import { currentName, oldNamesOf } from "./user-names";
@@ -19,7 +18,8 @@ const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients:
 
 export async function messagesFor(me: string, admin: boolean): Promise<MessagesPayload> {
   const sql = await controlDb();
-  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE (sender = ANY($1::text[]) AND COALESCE(link->>'type', '') <> 'load') OR recipients && $1::text[] ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
+  // 🚚 إشعارات التحميل القديمة (وأي رد عليها) مكانها جرس مبيعات المناديب - old van-load notices (and replies to them) belong to the sales bell
+  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE (sender = ANY($1::text[]) OR recipients && $1::text[]) AND COALESCE(thread, id) NOT IN (SELECT id FROM ${MESSAGES} WHERE link->>'type' = 'load') ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
   const all = await people();
   const names = Object.fromEntries(Object.entries(all).map(([id, p]) => [id, p.name]));
   const messages = rows.reverse().map(now).map((r): ControlMessage => ({
@@ -55,17 +55,6 @@ export async function sendMessage(from: string, to: unknown, body: unknown, link
   const sql = await controlDb();
   const rows = (await sql.query(`INSERT INTO ${MESSAGES} (sender, recipients, body, link) VALUES ($1, $2::text[], $3, $4::jsonb) RETURNING id`, [from, recipients, message, JSON.stringify(linkOf(link))])) as { id: string }[];
   return { id: Number(rows[0].id), to: recipients };
-}
-
-// 🔔 إشعار من السيرفر للأدمن (ziyad + admins من config). key = مرة واحدة بس للمستند - a server notice to the admins (from config); once per key
-export async function sendNotice(from: string, body: string, link: MessageLink, key: string): Promise<void> {
-  const to = [dashboardConfig.users.admin, ...dashboardConfig.users.admins].map(normalizeUser);
-  const sql = await controlDb();
-  await sql.query(
-    `INSERT INTO ${MESSAGES} (sender, recipients, body, link) SELECT $1, $2::text[], $3, $4::jsonb
-     WHERE NOT EXISTS (SELECT 1 FROM ${MESSAGES} WHERE link->>'type' = $5 AND link->>'key' = $6)`,
-    [from, to, body, JSON.stringify({ ...link, key }), link.type, key]
-  );
 }
 
 // الرد: المستخدم ← الأدمن، والأدمن ← واحد من المحادثة - a reply: a user → the admin, the admin → one person of the conversation

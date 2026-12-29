@@ -23,23 +23,9 @@ export function threadsOf(data: MessagesPayload | undefined): Thread[] {
   return Array.from(by.values()).sort((a, b) => b.last - a.last);
 }
 export type ReplyFn = (thread: number, to: string | null, body: string) => Promise<void>;
-const LINK_ICON: Record<MessageLink["type"], string> = { invoice: "🧾", customer: "👤", page: "📂", load: "🚚" };
+const LINK_ICON: Record<MessageLink["type"], string> = { invoice: "🧾", customer: "👤", page: "📂" };
 
 export function LinkChip({ link, onOpen }: { link: MessageLink; onOpen: (l: MessageLink) => void }) {
-  // 🚚 إشعار تحميل: «عرض» + المستند في ERPNext - a van-load notice: "show" + its ERPNext document
-  if (link.type === "load")
-    return (
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" onClick={() => onOpen(link)} className="inline-flex min-h-[40px] items-center rounded-xl border border-brandOrange/60 bg-brandOrange/10 px-4 text-[14px] font-bold text-brandOrange">
-          عرض
-        </button>
-        {link.url && (
-          <a href={link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[40px] items-center rounded-xl border border-sky-400/60 bg-sky-400/10 px-3 text-[14px] font-bold text-sky-300">
-            ↗ ERPNext
-          </a>
-        )}
-      </div>
-    );
   return (
     <button type="button" onClick={() => onOpen(link)} className="mt-2 inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl border border-sky-400/60 bg-sky-400/10 px-3 text-[14px] font-bold text-sky-300 hover:bg-sky-400/20">
       <span>{LINK_ICON[link.type]}</span>

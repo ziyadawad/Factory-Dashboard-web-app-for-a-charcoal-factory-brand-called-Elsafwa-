@@ -1,8 +1,7 @@
 "use client";
 
-// 🔔 جرس العملاء الجدد المستنيين التأكيد: لـ newCustomers.users بس، والضغط بيفتح صفحة «🆕 العملاء الجدد»
-// The bell of new customers waiting for approval: newCustomers.users only; a tap opens the "🆕 العملاء الجدد" page
-import { useRouter } from "next/navigation";
+// 🔔 أرقام العملاء (الجدد المستنيين التأكيد: لـ newCustomers.users بس، والتغييرات للأدمن) وزرار الجرس نفسه (SalesBell بيستخدمه)
+// The customers' counts (new ones waiting: newCustomers.users only; changes: admins) and the bell button itself (used by SalesBell)
 import { Bell } from "lucide-react";
 import { useViewer, useCan } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
@@ -28,8 +27,8 @@ export function useCustomerChanges(): { allowed: boolean; pending: number; unsee
   return { allowed: admin, pending: data?.pending ?? 0, unseen: data?.unseen ?? 0 };
 }
 
-// الزرار نفسه: رقم أحمر لو فيه حد مستني - the button itself: a red number when something waits
-export function BellButton({ n, text, onClick, className = "" }: { n: number; text: string; onClick: () => void; className?: string }) {
+// الزرار نفسه: رقم أحمر لو فيه حد مستني، وside = رقم تاني أصفر تحت - the button itself: a red number when something waits, side = a second, amber one below
+export function BellButton({ n, side = 0, text, onClick, className = "" }: { n: number; side?: number; text: string; onClick: () => void; className?: string }) {
   return (
     <button
       type="button"
@@ -37,19 +36,11 @@ export function BellButton({ n, text, onClick, className = "" }: { n: number; te
       onClick={onClick}
       title={text}
       aria-label={text}
-      className={`relative shrink-0 rounded-xl border p-2 transition-colors ${n ? "border-brandOrange bg-brandOrange/15 text-brandOrange hover:bg-brandOrange/25" : "border-cardBorder bg-background text-gray-300 hover:bg-cardBorder"} max-[1023px]:grid max-[1023px]:h-11 max-[1023px]:w-11 max-[1023px]:place-items-center ${className}`}
+      className={`relative shrink-0 rounded-xl border p-2 transition-colors ${n || side ? "border-brandOrange bg-brandOrange/15 text-brandOrange hover:bg-brandOrange/25" : "border-cardBorder bg-background text-gray-300 hover:bg-cardBorder"} max-[1023px]:grid max-[1023px]:h-11 max-[1023px]:w-11 max-[1023px]:place-items-center ${className}`}
     >
       <Bell className="h-5 w-5" />
       {n > 0 && <span className="absolute -end-1.5 -top-1.5 grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] font-extrabold leading-none text-white">{n > 99 ? "99+" : n}</span>}
+      {side > 0 && <span data-side-badge className="absolute -bottom-1.5 -start-1.5 grid h-5 min-w-[20px] place-items-center rounded-full bg-statusAmber px-1 font-numbers text-[12px] font-extrabold leading-none text-black">{side > 99 ? "99+" : side}</span>}
     </button>
   );
-}
-
-// في صفحة مبيعات المناديب بس - on the reps' sales page only
-export default function NewCustomerBell() {
-  const { allowed, pending } = usePendingNewCustomers();
-  const { settings } = useViewer();
-  const router = useRouter();
-  if (!allowed || !settings.newCustomerBell) return null;
-  return <BellButton n={pending} text={pending ? `🆕 ${pending} عميل جديد مستني التأكيد` : "🆕 العملاء الجدد — مفيش حد مستني"} onClick={() => router.push(NEW_CUSTOMERS_URL)} />;
 }

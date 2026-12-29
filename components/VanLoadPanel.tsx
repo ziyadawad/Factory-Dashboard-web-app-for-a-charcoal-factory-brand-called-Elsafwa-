@@ -6,7 +6,7 @@
 // Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
 // a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
 import { useAllowed, useViewer } from "@/lib/share-context";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
@@ -63,21 +63,26 @@ function ItemsLine({ items, names }: { items: VanLoadItem[]; names: Map<string, 
 }
 
 // كارت طلب في السجل - a request card in the history
-function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, string>; children?: React.ReactNode }) {
+function LoadCard({ l, names, focus = false, children }: { l: VanLoad; names: Map<string, string>; focus?: boolean; children?: React.ReactNode }) {
+  // 🔔 اتفتح من الجرس: السجل بينزل عليه - opened from the bell: the history scrolls to it
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.scrollIntoView({ block: "center" });
+  }, [focus]);
   const st = STATUS[l.status];
   const edited = l.approvedItems && JSON.stringify(l.approvedItems) !== JSON.stringify(l.items);
   return (
-    <li className="rounded-xl border border-cardBorder bg-background/50 p-3 flex flex-col gap-1.5">
+    <li ref={ref} data-load={l.id} data-focus={focus || undefined} className={`rounded-xl border bg-background/50 p-3 flex flex-col gap-1.5 ${focus ? "border-brandOrange ring-2 ring-brandOrange/60" : "border-cardBorder"}`}>
       <div className="flex flex-wrap items-center gap-2 text-[14px]">
-        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{l.status === "cancelled" && l.stockEntry ? "🗑️ اتلغى بعد التسجيل" : l.auto && l.status === "approved" ? "🌙 اتسجل على طول" : st.label}</span>
+        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{l.status === "cancelled" && l.stockEntry ? "🗑️ اتلغى بعد التسجيل" : l.auto && l.status === "approved" ? "✅ اتحمّلت" : st.label}</span>
         <span className="font-bold text-white">{l.kind === "load" ? "🚚 تحميل" : "↩️ تفريغ"}</span>
-        <span className="text-gray-400">#{l.id} · {l.origin === "rep" ? "طلب المندوب" : "من لوحة المتابعة"} · {cairoTime(l.createdAt)}</span>
+        <span className="text-gray-400">#{l.id} · {l.origin !== "rep" ? "من لوحة المتابعة" : l.auto ? "من تطبيق المندوب" : "طلب المندوب"} · {cairoTime(l.createdAt)}</span>
         {l.stockEntry && (
           <a href={l.stockEntryUrl ?? undefined} target="_blank" rel="noopener noreferrer" className="font-numbers font-bold text-sky-300 hover:underline" dir="ltr">
             {l.stockEntry}
           </a>
         )}
-        {l.decidedBy && l.status !== "pending" && (
+        {l.decidedBy && l.status !== "pending" && !(l.auto && l.status === "approved") && (
           <span className="text-gray-500">
             {l.decidedBy} · {cairoTime(l.decidedAt)}
           </span>
@@ -110,7 +115,7 @@ function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, strin
   );
 }
 
-export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: string; onClose: () => void; onChanged: () => void }) {
+export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: { repId: string; focusLoad?: number; onClose: () => void; onChanged: () => void }) {
   const allowed = useAllowed("van_loads");
   const { admin } = useViewer();
   const [source, setSource] = useState<string | null>(null);
@@ -416,7 +421,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
               now={data.vanNow}
               onNow={setLogNow}
               renderLoad={(l, extra) => (
-                <LoadCard l={l} names={names}>
+                <LoadCard l={l} names={names} focus={l.id === focusLoad}>
                   {extra}
                   {admin && l.status === "approved" && l.stockEntry && (
                     <VanLoadFix

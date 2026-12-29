@@ -93,6 +93,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
       "/api/sales/cancel-requests",
       "/api/sales/addons",
       "/api/sales/van-loads",
+      "/api/sales/van-loads/bell",
       "/api/sales/order-requests",
       "/api/sales/invoice-payments",
       "/api/sales/invoice-edits",

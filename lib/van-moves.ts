@@ -157,7 +157,7 @@ export async function vanMoves(rep: RepConfig, fromRaw?: unknown, toRaw?: unknow
 
   // كل الحركات من "from" لحد دلوقتي (عشان الرصيد يتمشى لورا)، والعرض لحد "to" - everything up to now (to walk the balance back); shown up to "to"
   const { rows, bins } = await readLedger(van, from);
-  const vanNow = vanNowOf(van, bins, rep.warehouse === dashboardConfig.sales.factory.retail.warehouse ? [] : rows.filter((e) => !num(e.is_cancelled)));
+  const vanNow = vanNowOf(van, bins);
   const shown = (e: Sle) => to === today || e.posting_date <= to;
 
   // الصفوف ← مستندات (بترتيب آخر صف في كل واحد) - rows → documents (ordered by each one's last row)

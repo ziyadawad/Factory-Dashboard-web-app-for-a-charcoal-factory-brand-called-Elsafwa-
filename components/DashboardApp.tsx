@@ -15,7 +15,8 @@ import CharitySection from "@/components/CharitySection";
 import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/CharityDetailsPanel";
 import SalesRepsSection from "@/components/SalesRepsSection";
 import WebsitePage from "@/components/website/WebsitePage";
-import NewCustomerBell, { BellButton } from "@/components/NewCustomerBell";
+import { BellButton } from "@/components/NewCustomerBell";
+import SalesBell from "@/components/SalesBell";
 import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
 import HrReportsPanel from "@/components/HrReportsPanel";
 import HrTools from "./hr/HrTools";
@@ -1076,10 +1077,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         pageTitles={NUMBERED_PAGES.map((p) => p.title)}
         onHome={goHome}
         onAudit={auditIndex >= 0 ? () => navigate(auditIndex, 1) : undefined}
-        // 🔔 كل جرس في صفحته بس: العملاء الجدد في مبيعات المناديب، والطلبات في الويب سايت - each bell on its own page only
+        // 🔔 كل جرس في صفحته بس: تحميلات العربيات والعملاء الجدد في مبيعات المناديب، والطلبات في الويب سايت - each bell on its own page only
         bell={
           pageId === "sales" ? (
-            <NewCustomerBell />
+            <SalesBell />
           ) : pageId === "website" && ordersOn ? (
             <BellButton n={unopenedOrders} text={unopenedOrders ? `🛎️ ${unopenedOrders} طلب جديد لسه متفتحش` : "🛎️ مفيش طلبات جديدة"} onClick={() => setOrdersFocus((n) => n + 1)} />
           ) : undefined
