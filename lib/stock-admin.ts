@@ -262,7 +262,8 @@ export async function planStock(input: StockInput): Promise<Plan> {
   const to = input.kind === "transfer" || pack ? wh(input.to, pack ? "مخزن المنتج" : "المخزن اللي هيدخله") : null;
   if (input.kind === "transfer" && to!.name === main.name) throw new StockError("المخزنين زي بعض");
   const have = (code: string, w: string) => num(bs.find((b) => b.item_code === code && b.warehouse === w)?.actual_qty);
-  const rateOf = (code: string, w: string) => num(bs.find((b) => b.item_code === code && b.warehouse === w)?.valuation_rate) || num(bs.find((b) => b.item_code === code && num(b.valuation_rate) > 0)?.valuation_rate);
+  // تكلفة الصنف في المخزن نفسه، وإلا في المخزن اللي فيه أكبر رصيد منه (مش أي قطعة قديمة) - the item's cost in the warehouse itself, else where most of it is
+  const rateOf = (code: string, w: string) => num(bs.find((b) => b.item_code === code && b.warehouse === w)?.valuation_rate) || num(bs.filter((b) => b.item_code === code && num(b.valuation_rate) > 0).sort((a, b) => num(b.actual_qty) - num(a.actual_qty))[0]?.valuation_rate);
   const line = (code: string, w: string, delta: number, role?: "in" | "out"): StockPreviewLine => ({ code, warehouse: w, uom: byCode.get(code)!.stock_uom, before: r3(have(code, w)), after: r3(have(code, w) + delta), ...(role ? { role } : {}) });
   const preview: StockPreview = { title: TITLES[input.kind], date, lines: [], facts: [{ label: "السبب", value: reason }], warnings: [], problem: null, manualBy: null };
   if (date < today) preview.warnings.push(`التاريخ قديم (${date.split("-").reverse().join("/")}): أرصدة وتقارير الأيام من بعده هتتغير كمان`);
