@@ -267,7 +267,7 @@ export async function erpRetailSetup(step: { kind: "warehouse" } | { kind: "pric
   const per = step.kind === "bag" ? (r.bags as Record<string, number>)[step.code] : 1;
   if (!per) throw new ErpWriteBlocked("🔒 الصنف ده مش بيتباع بالكيس");
   const doc =
-    step.kind === "warehouse" ? { doctype: "Warehouse", warehouse_name: r.warehouse.replace(/ - AC$/, ""), parent_warehouse: r.parent, company: dashboardConfig.sales.repApp.company, is_group: 0 }
+    step.kind === "warehouse" ? { doctype: "Warehouse", warehouse_name: r.warehouse.replace(/ - AC$/, ""), parent_warehouse: r.parent, company: dashboardConfig.sales.repApp.company, warehouse_type: "Finished Product", is_group: 0 }
     : step.kind === "priceList" ? { doctype: "Price List", price_list_name: r.priceList, currency: "EGP", selling: 1, buying: 0, enabled: 1 }
     : { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: r.bagUom, conversion_factor: 1 / per };
   const key = JSON.stringify(doc);

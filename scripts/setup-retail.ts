@@ -2,7 +2,8 @@
 // من غير --apply: قايمة بس من غير أي كتابة. محتاج أدوار Item Manager (المخزن والأصناف) و Sales Master Manager (قايمة الأسعار)
 // The one-time retail setup: the warehouse + the price list + the missing bag rows, one by one with a pause; existing ones are left alone.
 // Without --apply it only lists. Needs the Item Manager and Sales Master Manager roles
-// node --env-file=.env.local scripts/run-ts.cjs scripts/setup-retail.ts [--apply]
+// --no-bags = المخزن وقايمة الأسعار بس - the warehouse and the price list only
+// node --env-file=.env.local scripts/run-ts.cjs scripts/setup-retail.ts [--apply] [--no-bags]
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpGetRaw, erpPost, erpRetailSetup } from "@/lib/erp";
 
@@ -20,7 +21,7 @@ export async function main() {
   ];
   // الاسم في العمود اسم مستعار عشان ييجي زي ما ERPNext كاتبه - aliased, so it comes exactly as ERPNext stores it
   const items = await list<{ code: string; title: string }>({ doctype: "Item", fields: ["name as code", "item_name as title"] });
-  for (const [code, per] of Object.entries(cfg.bags)) {
+  for (const [code, per] of process.argv.includes("--no-bags") ? [] : Object.entries(cfg.bags)) {
     const item = items.find((i) => i.code === code || i.title === code);
     if (!item) {
       console.log(`⛔ ${code}: مش موجود في ERPNext`);
