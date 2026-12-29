@@ -353,30 +353,31 @@ export async function saveStock(input: StockInput): Promise<{ plan: Plan; result
 
 // ===== ✏️🗑️ تعديل / إلغاء حركة - editing / cancelling a movement =====
 const isStock = (d: unknown): d is StockDoctype => d === "Stock Entry" || d === "Stock Reconciliation";
-async function openDoc(doctype: unknown, name: unknown): Promise<{ doctype: StockDoctype; name: string; raw: Row; view: Row; source: MoveSource }> {
+// vanOk = من سجل تحميل العربية نفسه (الأدمن) - from the van's own loading history (the admin)
+async function openDoc(doctype: unknown, name: unknown, vanOk = false): Promise<{ doctype: StockDoctype; name: string; raw: Row; view: Row; source: MoveSource }> {
   if (!isStock(doctype) || !/^[A-Za-z0-9-]{3,60}$/.test(s(name))) throw new StockError("مستند غلط");
   const at = await latestDoc(doctype, s(name)); // 🔗 آخر نسخة معتمدة - the latest submitted copy
   // raw = أكواد ERPNext (للنسخة)، view = أكواد الأبلكيشن (للرصيد والعرض) - raw = ERPNext codes (the copy), view = app codes (balances, display)
   const [raw, view] = await Promise.all([erpGetRaw<Row>(doctype, at), erpPost<{ message: Row }>("/api/method/frappe.client.get", { doctype, name: at }).then((r) => r.message)]);
   if (!raw || num(raw.docstatus) !== 1) throw new StockError("المستند ده ملغي خلاص", 409);
   const source = sourceOf(doctype, s(raw.owner), s(raw.remarks));
-  if (source === "van") throw new StockError(VAN_LOCK, 409);
+  if (source === "van" && !vanOk) throw new StockError(VAN_LOCK, 409);
   return { doctype, name: at, raw, view, source };
 }
 const linesOf = (doc: Row) => ((doc.items as Row[]) ?? []).map((r) => ({ idx: num(r.idx), code: s(r.item_code), name: s(r.item_name || r.item_code), uom: s(r.uom || r.stock_uom), qty: num(r.qty), factor: num(r.conversion_factor) || 1, from: r.s_warehouse ? s(r.s_warehouse) : null, to: r.t_warehouse || r.warehouse ? s(r.t_warehouse || r.warehouse) : null }));
 const editLock = (raw: Row) => (raw.work_order ? "مربوط بأمر شغل (Work Order) — الكمية بتتعدل من ERPNext" : ((raw.additional_costs as Row[]) ?? []).length ? "عليه تكلفة / ربح إضافي — بيتعدل من ERPNext" : null);
-export async function stockDoc(doctype: unknown, name: unknown): Promise<StockDoc> {
-  const d = await openDoc(doctype, name);
+export async function stockDoc(doctype: unknown, name: unknown, vanOk = false): Promise<StockDoc> {
+  const d = await openDoc(doctype, name, vanOk);
   const lock = editLock(d.raw);
   if (lock) throw new StockError(lock, 409);
   return { doctype: d.doctype, name: d.name, date: s(d.raw.posting_date).slice(0, 10), type: s(d.raw.stock_entry_type || d.doctype), note: cleanNote(s(d.raw.remarks)), lines: linesOf(d.view).map(({ idx, code, name: title, uom, qty, from, to }) => ({ idx, code, name: title, uom, qty, from, to })) };
 }
 interface ChangePlan { preview: StockPreview; doctype: StockDoctype; name: string; raw: Row; copy: Row | null }
-export async function planChange(input: StockChange): Promise<ChangePlan> {
+export async function planChange(input: StockChange, vanOk = false): Promise<ChangePlan> {
   if (input?.action !== "cancel" && input?.action !== "edit") throw new StockError("طلب غلط");
   if (!KEY.test(s(input.key))) throw new StockError("طلب غلط");
   const reason = cleanReason(input.reason);
-  const d = await openDoc(input.doctype, input.name);
+  const d = await openDoc(input.doctype, input.name, vanOk);
   const manualBy = d.source === "manual" ? s(d.raw.owner).split("@")[0] : null;
   const preview: StockPreview = { title: `${input.action === "edit" ? "✏️ تعديل" : "🗑️ إلغاء"} ${d.name}`, date: s(d.raw.posting_date).slice(0, 10), lines: [], facts: [{ label: "النوع", value: s(d.raw.stock_entry_type || d.doctype) }, { label: "السبب", value: reason }], warnings: [], problem: null, manualBy };
   const deltas = new Map<string, { code: string; warehouse: string; uom: string; delta: number }>();
@@ -416,7 +417,7 @@ export async function planChange(input: StockChange): Promise<ChangePlan> {
       if (l.from) move(l.code, l.from, l.uom, -diff);
       if (l.to) move(l.code, l.to, l.uom, diff);
     });
-    copy = copyOf(d.raw, date, `✏️ تعديل من صفحة المخزن - ${reason}${manualBy ? ` (أصله يدوي بواسطة ${manualBy})` : ""}${/\[stock:/.test(s(d.raw.remarks)) ? "" : ` [stock:${input.key}]`}`, oldDate, new Map());
+    copy = copyOf(d.raw, date, `✏️ تعديل من ${d.source === "van" ? "سجل تحميل العربية" : "صفحة المخزن"} - ${reason}${manualBy ? ` (أصله يدوي بواسطة ${manualBy})` : ""}${d.source === "van" || /\[stock:/.test(s(d.raw.remarks)) ? "" : ` [stock:${input.key}]`}`, oldDate, new Map());
     if (reco) delete copy.remarks; // الجرد مفيهوش ملاحظة في ERPNext - a count has no remark in ERPNext
     const qtyAt = new Map(next.map((l) => [l.idx, l.qty]));
     copy.items = (copy.items as Row[]).filter((r) => reco || (qtyAt.get(num(r.idx)) ?? 0) > 0).map((r) => {
@@ -443,9 +444,9 @@ export async function planChange(input: StockChange): Promise<ChangePlan> {
   preview.problem ??= shortage(preview.lines);
   return { preview, doctype: d.doctype, name: d.name, raw: d.raw, copy };
 }
-export async function applyChange(input: StockChange): Promise<{ plan: ChangePlan; result: StockResult }> {
+export async function applyChange(input: StockChange, vanOk = false): Promise<{ plan: ChangePlan; result: StockResult }> {
   await healMoves(); // ↩️ أي تعديل وقف في النص بيرجع الأول - anything left half-way is put back first
-  const plan = await planChange(input);
+  const plan = await planChange(input, vanOk);
   if (plan.preview.problem) throw new StockError(plan.preview.problem, 409);
   const result = (name: string): StockResult => ({ doctype: plan.doctype, name, url: erpDocUrl(plan.doctype, name) });
   const lock = `stock-doc:${plan.name}`;

@@ -1641,6 +1641,11 @@ export const dashboardConfig = {
       // المخازن اللي ينفع التحميل يطلع منها / التفريغ يرجعلها - warehouses a load may come from / an unload may go to
       sources: ["مخزن منتج تام - تعبئة - AC", "مخزن منتج تام - انتاج", "مخزن قطاعى - انتاج - AC"] as string[],
       stockEntryType: "Material Transfer",
+      // 🌙 طلب المندوب من الساعة دي (القاهرة) لحد 12 بالليل بيتسجل على طول من غير موافقة. وأي تحميل في الوقت ده محسوب لشغل
+      // اليوم اللي بعده في التقارير، من يوم nextDayFrom (الأيام اللي قبله بأرقامها) - from this hour (Cairo) until midnight a rep's
+      // load is posted at once, no approval; any load in that window counts for the next day in the reports, from nextDayFrom on
+      autoFromHour: 16,
+      nextDayFrom: "2026-12-29",
       alertEveryMinutes: 2, // صوت كل دقيقتين طول ما فيه طلب مستني - a chime every 2 min while a request waits
       historyDays: 14, // السجل (المعتمد / المرفوض) آخر 14 يوم - the history (approved / rejected): last 14 days
     },

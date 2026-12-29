@@ -2,6 +2,7 @@
 
 // 🚚 تحميل: المندوب بيكتب اللي حمّله (نفس كروت الأصناف وأزرار الكمية) + ملاحظة ← "إرسال للمراجعة". ده طلب بس (Neon):
 // ERPNext مبيتلمسش ورصيد العربية مبيتغيرش لحد ما الإدارة تعتمد. يقدر يعدّل / يلغي طلبه وهو مستني بس
+// 🌙 من 4 العصر لـ 12 بالليل: «تسجيل» على طول من غير موافقة (السيرفر هو اللي بيحدد) - from 4 PM until midnight it posts at once (the server decides)
 // Load: the rep enters what he loaded (same item cards and qty buttons) + a note → "send for review". Only a request
 // (Neon): ERPNext is untouched and the van stock changes only once the office approves. Edit / cancel while pending only
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -80,6 +81,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
   // 🚚 حمولة العربية دلوقتي (من ERPNext، قراية بس) - the current van load (ERPNext, read-only)
   const [van, setVan] = useState<VanNow | null>(null);
   const [logNow, setLogNow] = useState<VanNow | null>(null); // من السجل - from the history
+  const [auto, setAuto] = useState(false); // 🌙 دلوقتي بيتسجل على طول؟ - does it post at once now?
   const [listError, setListError] = useState<string | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [note, setNote] = useState("");
@@ -93,7 +95,8 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
 
   const load = useCallback(async () => {
     try {
-      const { loads, van } = await repFetch<{ loads: VanLoad[]; van: VanNow | null }>("/api/rep/loads");
+      const { loads, van, auto } = await repFetch<{ loads: VanLoad[]; van: VanNow | null; auto?: boolean }>("/api/rep/loads");
+      setAuto(!!auto);
       // طلب اتعتمد من آخر مرة: الرصيد اتغير، فبيانات الفاتورة كمان تتحدث - a request got approved since last time: refresh the invoice data too
       setLoads((old) => {
         if (old && loads.some((l) => l.status === "approved" && old.some((o) => o.id === l.id && o.status !== "approved"))) onVanChangedRef.current?.();
@@ -137,8 +140,10 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
     setMsg(null);
     try {
       if (editing) await repFetch("/api/rep/loads", { method: "PUT", json: { id: editing.id, items, note } });
-      else await repFetch("/api/rep/loads", { json: { items, note, key } });
-      setMsg({ text: editing ? "✅ الطلب اتعدل — مستني المراجعة" : "✅ الطلب اتبعت — مستني المراجعة. العربية هتتحدث بعد ما الإدارة تعتمد", ok: true });
+      const sent = editing ? null : (await repFetch<{ load: VanLoad }>("/api/rep/loads", { json: { items, note, key } })).load;
+      const posted = sent?.status === "approved";
+      if (posted) onVanChangedRef.current?.();
+      setMsg({ text: posted ? "✅ التحميل اتسجل ورصيد العربية اتحدث" : editing ? "✅ الطلب اتعدل — مستني المراجعة" : "✅ الطلب اتبعت — مستني المراجعة. العربية هتتحدث بعد ما الإدارة تعتمد", ok: true });
       setCart({});
       setNote("");
       setEditing(null);
@@ -194,7 +199,12 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
 
       <div className="rounded-2xl border border-cardBorder bg-card/80 p-4">
         <h2 className="text-[22px] font-extrabold text-white">{editing ? `✏️ بتعدّل طلب #${editing.id}` : "🚚 حمّلت إيه؟"}</h2>
-        <p className="text-[14px] text-gray-400">اكتب الكميات اللي حمّلتها في العربية وابعتها للمراجعة. رصيد العربية بيتغير بعد ما الإدارة تعتمد بس.</p>
+        {!editing && (
+          <p data-load-rule className={`my-1.5 rounded-xl border px-3 py-1.5 text-[16px] font-extrabold ${auto ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusAmber/60 bg-statusAmber/10 text-statusAmber"}`}>
+            {auto ? "🌙 بعد 4 العصر التحميل بيتسجل على طول" : "⏳ مستني التأكيد (بعد 4 العصر بيتسجل على طول)"}
+          </p>
+        )}
+        <p className="text-[14px] text-gray-400">{auto && !editing ? "اكتب الكميات اللي حمّلتها في العربية واضغط تسجيل. رصيد العربية بيتحدث على طول، والتحميل محسوب لشغل بكرة." : "اكتب الكميات اللي حمّلتها في العربية وابعتها للمراجعة. رصيد العربية بيتغير بعد ما الإدارة تعتمد بس."}</p>
       </div>
 
       {msg && <p className={`rounded-2xl border px-4 py-3 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
@@ -222,7 +232,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
           return (
             <div key={l.id} className="rounded-2xl border border-cardBorder bg-card/80 p-3 flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full border px-2.5 text-[14px] font-bold leading-[1.9] ${st.cls}`}>{st.label}</span>
+                <span className={`rounded-full border px-2.5 text-[14px] font-bold leading-[1.9] ${st.cls}`}>{l.status === "cancelled" && l.stockEntry ? "🗑️ الإدارة لغته" : l.auto && l.status === "approved" ? "🌙 اتسجل على طول" : st.label}</span>
                 <span className="text-[13px] text-gray-400">
                   #{l.id} · {cairoTime(l.createdAt)}
                 </span>
@@ -231,6 +241,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
               {edited && <p className="text-[16px] font-bold text-statusGreen">اتعتمد بالتعديل: {line(l.approvedItems!)}</p>}
               {l.note && <p className="text-[14px] text-gray-400">📝 {l.note}</p>}
               {l.status === "rejected" && <p className="text-[15px] text-statusRed">{l.rejectReason ? `السبب: ${l.rejectReason}` : "من غير سبب"}</p>}
+              {l.status === "failed" && l.error && <p className="text-[15px] text-statusRed">{l.error}</p>}
               {l.status === "approved" && <p className="text-[13px] text-gray-400">رصيد العربية اتحدث ✓</p>}
               {l.status === "pending" &&
                 (confirmCancel === l.id ? (
@@ -269,7 +280,7 @@ export default function MyLoads({ options, onPendingChange, refreshKey = 0, onVa
             </button>
           )}
           <button type="button" disabled={!items.length || !!busy} onClick={send} className="h-14 flex-1 rounded-2xl bg-brandOrange text-[19px] font-extrabold text-white disabled:opacity-40">
-            {busy === "send" ? "جاري الإرسال…" : editing ? `حفظ التعديل (${total})` : `إرسال للمراجعة (${total})`}
+            {busy === "send" ? "جاري الإرسال…" : editing ? `حفظ التعديل (${total})` : auto ? `تسجيل التحميل (${total})` : `إرسال للمراجعة (${total})`}
           </button>
         </div>
       </div>

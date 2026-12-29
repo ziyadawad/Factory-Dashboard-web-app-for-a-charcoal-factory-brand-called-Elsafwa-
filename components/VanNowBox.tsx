@@ -52,6 +52,12 @@ export default function VanNowBox({ van, after, afterLabel }: { van: VanNow; aft
           })}
         </div>
       )}
+      {/* 🌙 تحميل الليل لشغل بكرة: الباقي من النهارده لوحده - the evening load is tomorrow's: what's left from today on its own */}
+      {van.evening && (
+        <p data-evening className="rounded-xl border border-violet-400/40 bg-violet-400/10 px-3 py-1.5 text-[15px] leading-relaxed text-gray-200">
+          🌙 تحميل الليلة (لبكرة) <b className="font-numbers text-white">{n0(van.evening.total)}</b> · الباقي من النهارده <b className="font-numbers text-white">{n0(van.total - van.evening.total)}</b>
+        </p>
+      )}
     </section>
   );
 }

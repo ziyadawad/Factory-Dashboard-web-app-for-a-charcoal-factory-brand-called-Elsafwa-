@@ -4,6 +4,7 @@
 // والتاب ظاهر بس (وده كمان اللي بيقول إن المستخدم أونلاين)
 // The message bell beside the username: a red badge + a popup for a new message + the conversations and replies. It polls
 // every settings.bellSeconds while the tab is visible (which also marks the user online)
+import { requestVanLoadOpen } from "@/lib/van-load-alerts";
 import { markNav } from "@/lib/nav-pages";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -54,13 +55,18 @@ export function useOpenLink(): { open: (l: MessageLink) => void; dialog: React.R
   const [invoice, setInvoice] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const open = useCallback(
-    (l: MessageLink) => {
-      if (l.type === "invoice") return setInvoice(l.id);
+    (link: MessageLink) => {
+      if (link.type === "invoice") return setInvoice(link.id);
+      // 🚚 إشعار تحميل: صفحة المبيعات ولوحة المندوب ده فوقها - a van-load notice: the sales page with this rep's sheet open
+      const l: MessageLink = link.type === "load" ? { type: "page", id: "sales", label: "" } : link;
       const allowed = !scope || (l.type === "customer" ? scope.routes.includes("/customers") : scope.tiles.includes(l.id) || scope.pages.includes(l.id));
       if (!allowed) return setDenied(true);
       if (l.type === "customer") return router.push(customerHref(l.id, l.label));
       const event = new CustomEvent(OPEN_PAGE_EVENT, { detail: l.id, cancelable: true });
-      if (!window.dispatchEvent(event)) return;
+      const inPlace = !window.dispatchEvent(event);
+      // بعد فتح الصفحة (الفتح بيقفل اللوحات) - after the page opens (opening closes the panels)
+      if (link.type === "load") requestVanLoadOpen(link.id);
+      if (inPlace) return;
       markNav("open");
       router.push(dashboardConfig.home.tiles.find((t) => t.id === l.id)?.href ?? `/?page=${encodeURIComponent(l.id)}`);
     },

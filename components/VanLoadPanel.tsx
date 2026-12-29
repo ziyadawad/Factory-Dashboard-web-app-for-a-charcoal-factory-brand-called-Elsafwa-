@@ -2,16 +2,17 @@
 
 // 🚚 تحميل العربية (صفحة مبيعات المناديب، الدخول بالباسورد بس): طلبات المندوب المستنية فوق (✅ اعتماد / ✏️ تعديل / ❌ رفض)،
 // وتحتها تحميل / تفريغ مباشر بنفس أصناف تطبيق المناديب، والسجل. الاعتماد = Stock Entry جديد (Material Transfer) + submit
-// في ERPNext، مرة واحدة بس للطلب. عمره ما بيلغي / يعدّل Stock Entry: الغلط بيتصلح بتفريغ
+// في ERPNext، مرة واحدة بس للطلب. من السجل الأدمن بس يعدّل / يلغي تحميل متسجل (VanLoadFix)، ولغيره الغلط بيتصلح بتفريغ
 // Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
 // a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
-import { useAllowed } from "@/lib/share-context";
+import { useAllowed, useViewer } from "@/lib/share-context";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Minus, Plus, RefreshCw, X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import type { VanLoad, VanLoadItem, VanLoadKind, VanNow } from "@/lib/van-loads";
 import VanNowBox from "./VanNowBox";
+import VanLoadFix from "./VanLoadFix";
 import VanMovesLog, { latestNow } from "./VanMovesLog";
 
 type Product = { code: string; name: string; section?: number; image: string | null; icon?: string; van: number; source: number };
@@ -68,7 +69,7 @@ function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, strin
   return (
     <li className="rounded-xl border border-cardBorder bg-background/50 p-3 flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2 text-[14px]">
-        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{st.label}</span>
+        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{l.status === "cancelled" && l.stockEntry ? "🗑️ اتلغى بعد التسجيل" : l.auto && l.status === "approved" ? "🌙 اتسجل على طول" : st.label}</span>
         <span className="font-bold text-white">{l.kind === "load" ? "🚚 تحميل" : "↩️ تفريغ"}</span>
         <span className="text-gray-400">#{l.id} · {l.origin === "rep" ? "طلب المندوب" : "من لوحة المتابعة"} · {cairoTime(l.createdAt)}</span>
         {l.stockEntry && (
@@ -111,6 +112,7 @@ function LoadCard({ l, names, children }: { l: VanLoad; names: Map<string, strin
 
 export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: string; onClose: () => void; onChanged: () => void }) {
   const allowed = useAllowed("van_loads");
+  const { admin } = useViewer();
   const [source, setSource] = useState<string | null>(null);
   const url = `/api/sales/van-loads?rep=${encodeURIComponent(repId)}${source ? `&source=${encodeURIComponent(source)}` : ""}`;
   const sheet = usePolling<Sheet>(url, jsonFetcher, 60_000, true, { revalidateOnFocus: true, keepPreviousData: true });
@@ -273,7 +275,7 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
                       </div>
                     ) : !allowed ? null : (
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => approve(l)} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
+                        <button type="button" disabled={!!busy || (l.status === "approving" && Date.now() - Date.parse(l.updatedAt) < 60_000)} onClick={() => approve(l)} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
                           {busy === `a${l.id}` ? "جاري التسجيل…" : "✅ اعتماد"}
                         </button>
                         <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => startEdit(l)} className={`${btn} border-sky-400/70 bg-sky-400/10 text-sky-300`}>
@@ -416,6 +418,17 @@ export default function VanLoadPanel({ repId, onClose, onChanged }: { repId: str
               renderLoad={(l, extra) => (
                 <LoadCard l={l} names={names}>
                   {extra}
+                  {admin && l.status === "approved" && l.stockEntry && (
+                    <VanLoadFix
+                      l={l}
+                      names={names}
+                      onDone={(text) => {
+                        setMsg({ text, ok: true });
+                        sheet.mutate();
+                        onChanged();
+                      }}
+                    />
+                  )}
                 </LoadCard>
               )}
               fallback={

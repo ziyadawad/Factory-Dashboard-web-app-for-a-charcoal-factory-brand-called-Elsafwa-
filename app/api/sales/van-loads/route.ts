@@ -1,15 +1,15 @@
-import { actorName } from "@/lib/viewer";
+import { actorName, viewerOf } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { RepError } from "@/lib/rep-sales";
-import { approveLoad, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad, vanRepOf } from "@/lib/van-loads";
+import { approveLoad, changeLoadEntry, directLoad, loadHistory, loadSheet, pendingSummary, rejectLoad, vanRepOf } from "@/lib/van-loads";
 import { vanMoves } from "@/lib/van-moves";
 import { logged } from "@/lib/ops-log";
 import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 // 🚚 تحميل العربيات للداشبورد (الدخول بالباسورد، أو لينك المبيعات وكتاباته بتتسجل share:sales)
 // GET → ملخص الطلبات المستنية (الشارات والصوت) | ?rep=<id>&source=<مخزن> → لوحة المندوب | ?history=<id> → سجل الطلب
@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// ✏️🗑️ { action: "edit_entry" | "cancel_entry", id, qtys?, reason, key, preview? }: الأدمن بس - the admins only
 // POST { action: "direct", rep, kind, source, items, note, key } | { action: "approve", id, items?, source? } | { action: "reject", id, reason? }
 async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
@@ -48,6 +49,11 @@ async function postHandler(request: NextRequest) {
     const body = (await request.json()) as Record<string, unknown>;
     // مين عمل كده في السجل: "share:<النطاق>" من لينك مشاركة، وإلا الإدارة - who did it in the log: the share scope or the office
     const actor = actorName(request);
+    if (body.action === "edit_entry" || body.action === "cancel_entry") {
+      if (!viewerOf(request)?.admin) return NextResponse.json({ error: "🔒 الأدمن بس يلغي أو يعدّل تحميل متسجل" }, { status: 403, headers: NO_STORE });
+      const out = await changeLoadEntry({ action: body.action === "edit_entry" ? "edit" : "cancel", id: body.id, qtys: body.qtys, reason: body.reason, key: body.key, preview: body.preview === true }, actor);
+      return NextResponse.json({ ok: true, ...out }, { headers: NO_STORE });
+    }
     const load =
       body.action === "direct"
         ? await directLoad(body, actor)

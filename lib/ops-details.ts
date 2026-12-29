@@ -148,7 +148,7 @@ export function detailsOf(row: OpRow): string[] {
       break;
     }
     case "van_load_decision": {
-      push([r.action === "approve" ? "✅ موافقة" : r.action === "reject" ? "❌ رفض" : str(r.action), num(r.id) !== null ? `طلب #${num(r.id)}` : "", str(r.note) && `📝 ${str(r.note)}`].filter(Boolean).join(" · "));
+      push([r.action === "approve" ? "✅ موافقة" : r.action === "reject" ? "❌ رفض" : r.action === "edit_entry" ? "✏️ تعديل تحميل متسجل" : r.action === "cancel_entry" ? "🗑️ إلغاء تحميل متسجل" : str(r.action), num(r.id) !== null ? `طلب #${num(r.id)}` : "", (str(r.note) || str(r.reason)) && `📝 ${str(r.note)}`].filter(Boolean).join(" · "));
       break;
     }
     case "customer_location": {
