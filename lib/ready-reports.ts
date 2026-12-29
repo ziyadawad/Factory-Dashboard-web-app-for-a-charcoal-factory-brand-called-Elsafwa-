@@ -148,7 +148,7 @@ export async function buildReadySnapshot(day: string, by: string): Promise<Ready
   // (its sack warehouses): the day and the month, apart — never inside the packets or the 3 kg bags
   const coalRows = await list<{ d: string; qty: number; net: number }>({
     doctype: "Sales Invoice",
-    filters: [["docstatus", "=", 1], ["posting_date", ">=", from], ["posting_date", "<=", day], ["Sales Invoice Item", "warehouse", "in", SACK_WAREHOUSES], ["Sales Invoice Item", "stock_uom", "like", `${sales.factory.sacks.uomPrefix}%`]],
+    filters: [["docstatus", "=", 1], ["posting_date", ">=", from], ["posting_date", "<=", day], ["Sales Invoice Item", "warehouse", "in", [...SACK_WAREHOUSES, sales.factory.retail.warehouse]], ["Sales Invoice Item", "stock_uom", "like", `${sales.factory.sacks.uomPrefix}%`]],
     fields: ["posting_date as d", `sum(${SI}.stock_qty) as qty`, `sum(${SI}.net_amount) as net`],
     group_by: "posting_date",
   });
@@ -399,7 +399,7 @@ export async function buildReadySnapshot(day: string, by: string): Promise<Ready
   return {
     v: 1, day, generatedAt: new Date().toISOString(), by,
     names: { reps: sales.reps.map((r) => ({ key: r.id, name: r.name })), r2: r2Names, r4: r4Names, r5: r5Names },
-    r1, r2: r2rows, coal,
+    r1, r2: r2rows, coal, sources: reports.get(sales.factory.id)?.sources ?? null,
     r3: { months: months3, rows: r3rows },
     r4: { months: monthList4, rows: r4rows },
     r5: { reps: r5reps, dists: r5dists, days: saleDays.size, sacksValue, valueReps, valueDists, split, wholesaleMin: cfg.wholesaleMinPackets },

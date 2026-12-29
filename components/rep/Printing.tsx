@@ -102,7 +102,7 @@ export function ReceiptDetails({ receipt: r }: { receipt: RepReceipt }) {
             {r.items.map((it, i) => (
               <tr key={i} className="border-t border-white/5">
                 <td className="py-1.5 text-start font-bold text-white">{it.name}</td>
-                <td className="py-1.5 text-center font-numbers text-gray-200">{fmt(it.qty)}</td>
+                <td className="py-1.5 text-center font-numbers text-gray-200">{fmt(it.qty)}{it.unit && ` ${it.unit}`}</td>
                 <td className="py-1.5 text-center font-numbers text-gray-200">{fmt(it.rate)}</td>
                 <td className="py-1.5 text-end font-numbers font-bold text-white">{fmt(it.amount)}</td>
               </tr>

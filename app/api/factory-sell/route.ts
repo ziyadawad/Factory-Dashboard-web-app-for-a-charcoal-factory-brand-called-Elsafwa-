@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { can, seesFactorySell } from "@/lib/access";
+import { canOpenApp, seesFactorySell } from "@/lib/access";
 import { controlSnapshot } from "@/lib/control-store";
 import { erpToday } from "@/lib/erp";
 import { noCache } from "@/lib/no-cache";
@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
 async function postHandler(request: NextRequest) {
   const { viewer, error } = viewerOr(request);
   if (!viewer) return error!;
-  if (!can(viewer, "app_open")) return json({ error: "🔒 الدخول من غير باسورد مش من صلاحياتك — ادخل بالرقم السري" }, 403);
+  if (!canOpenApp(viewer)) return json({ error: "🔒 الدخول من غير باسورد مش من صلاحياتك — ادخل بالرقم السري" }, 403);
   const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
   const rep = repById(typeof body?.id === "string" ? body.id : "");
   if (!rep) return json({ error: "اليوزر ده مش موجود" }, 404);

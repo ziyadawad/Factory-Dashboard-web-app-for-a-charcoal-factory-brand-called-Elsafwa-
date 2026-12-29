@@ -12,6 +12,7 @@ import { useRefreshSignal } from "@/lib/refresh-bus";
 import { X } from "lucide-react";
 import type { DayReport as Report, DayReportCheck } from "@/lib/day-report-types";
 import { payText, selfCheck } from "@/lib/day-report-math";
+import { sideText } from "@/lib/retail";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { openExportPreview } from "./ExportPreview";
 import { DeleteDialog } from "./InvoiceAmend";
@@ -363,6 +364,13 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
             <div key={x.id}>
               {toEnglishDigits(x.customer)} ({x.id}): {x.later!.join(" · ")}
             </div>
+          ))}
+        </div>
+      )}
+      {r.sources && (
+        <div data-row data-sources style={{ fontSize: f(12), marginTop: f(6), lineHeight: 1.7 }}>
+          {([["🏪 قطاعي", r.sources.retail], ["🏭 المخزن الرئيسي", r.sources.main]] as const).map(([label, v]) => (
+            <div key={label}><b>{label}:</b> {sideText(v)}</div>
           ))}
         </div>
       )}

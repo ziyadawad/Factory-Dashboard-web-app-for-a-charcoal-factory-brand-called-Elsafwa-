@@ -110,12 +110,15 @@ function Done({ result, onClose, text }: { result: StockResult; onClose: () => v
 }
 
 type Line = { code: string; qty: string; rate: string };
-export function StockDialog({ kind, data, onClose }: { kind: StockKind; data: StockPayload; onClose: () => void }) {
+// fixed = 🏪 تعبئة القطاعي: المخازن متحددة وطريق لوحده - the retail filling: set warehouses and its own path
+export type FixedStock = { title: string; path: string; from: string[]; to?: string; note?: string; reasons: string[] };
+export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; data: StockPayload; onClose: () => void; fixed?: FixedStock }) {
+  const path = fixed?.path ?? "/api/control/stock";
   const key = useRef(newKey()); // نفس الشباك = نفس العملية - one dialog = one operation
-  const [warehouse, setWarehouse] = useState("");
-  const [to, setTo] = useState("");
+  const [warehouse, setWarehouse] = useState(fixed?.from[0] ?? "");
+  const [to, setTo] = useState(fixed?.to ?? "");
   const [date, setDate] = useState(data.today);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(fixed?.reasons[0] ?? "");
   const [lines, setLines] = useState<Line[]>([]);
   const [product, setProduct] = useState<{ code: string; qty: string } | null>(null);
   const [recipe, setRecipe] = useState<StockRecipe | null>(null);
@@ -137,9 +140,9 @@ export function StockDialog({ kind, data, onClose }: { kind: StockKind; data: St
     setError(null);
     try {
       if (save) {
-        setResult((await postJson<{ result: StockResult }>("/api/control/stock", { confirm: true, input: input() })).result);
+        setResult((await postJson<{ result: StockResult }>(path, { confirm: true, input: input() })).result);
         keepFresh();
-      } else setPreview((await postJson<{ preview: StockPreview }>("/api/control/stock/preview", { input: input() })).preview);
+      } else setPreview((await postJson<{ preview: StockPreview }>(`${path}/preview`, { input: input() })).preview);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -174,7 +177,7 @@ export function StockDialog({ kind, data, onClose }: { kind: StockKind; data: St
   const ready = kind === "item" ? item.name.trim() && item.group && item.uom && item.warehouse : warehouse && (kind !== "transfer" && kind !== "pack" ? true : to) && reason.trim().length >= 3 && date && lines.length > 0 && lines.every((l) => l.qty !== "") && (kind !== "pack" || Number(product?.qty) > 0);
 
   return (
-    <Modal title={TITLES[kind]} onClose={busy ? () => {} : onClose} wide={kind !== "item"}>
+    <Modal title={fixed?.title ?? TITLES[kind]} onClose={busy ? () => {} : onClose} wide={kind !== "item"}>
       <div className="flex flex-col gap-4">
         {result ? (
           <Done result={result} onClose={onClose} text={kind === "item" ? "المنتج اتعمل" : "اتسجل في ERPNext"} />
@@ -206,9 +209,20 @@ export function StockDialog({ kind, data, onClose }: { kind: StockKind; data: St
                 {recipe && <p className="text-[13px] font-normal text-gray-400 sm:col-span-2">الخامات محسوبة بنفس نسب آخر تعبئة حقيقية (<bdi>{recipe.from}</bdi> — {recipe.date.split("-").reverse().join("/")}). عدّلها لو الفعلي مختلف.</p>}
               </div>
             )}
+            {fixed?.note && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">⚠️ {fixed.note}</p>}
             <div className="grid gap-3 sm:grid-cols-3">
-              <Warehouses data={data} label={kind === "transfer" ? "من مخزن" : kind === "pack" ? "الخامات من" : "المخزن"} value={warehouse} onChange={setWarehouse} />
-              {(kind === "transfer" || kind === "pack") && <Warehouses data={data} label={kind === "pack" ? "المنتج يدخل" : "لمخزن"} value={to} onChange={setTo} />}
+              {fixed ? (
+                <>
+                  <Label text={fixed.to ? "من المخزن الرئيسي" : "المخزن"}>
+                    {/* تغيير المخزن بيفضّي الأصناف: رصيد كل مخزن غير التاني - another warehouse empties the lines: its stock differs */}
+                    <select value={warehouse} onChange={(e) => (setWarehouse(e.target.value), setLines([]))} disabled={fixed.from.length < 2} className={field}>
+                      {fixed.from.map((w) => <option key={w} value={w}>{data.warehouses.find((x) => x.name === w)?.title ?? w}</option>)}
+                    </select>
+                  </Label>
+                  {fixed.to && <Label text="لمخزن"><input readOnly value={data.warehouses.find((x) => x.name === fixed.to)?.title ?? fixed.to} className={field} /></Label>}
+                </>
+              ) : <Warehouses data={data} label={kind === "transfer" ? "من مخزن" : kind === "pack" ? "الخامات من" : "المخزن"} value={warehouse} onChange={setWarehouse} />}
+              {!fixed && (kind === "transfer" || kind === "pack") && <Warehouses data={data} label={kind === "pack" ? "المنتج يدخل" : "لمخزن"} value={to} onChange={setTo} />}
               <Label text="التاريخ"><input type="date" value={date} max={data.today} onChange={(e) => setDate(e.target.value)} className={`${field} font-numbers`} /></Label>
             </div>
             <div className="flex flex-col gap-2">
@@ -231,7 +245,7 @@ export function StockDialog({ kind, data, onClose }: { kind: StockKind; data: St
             </div>
             <Label text="السبب (لازم)">
               <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={field} />
-              <span className="flex flex-wrap gap-1.5 pt-1">{(REASONS[kind] ?? []).map((r) => <button key={r} type="button" onClick={() => setReason(r)} className="min-h-[36px] rounded-full border border-cardBorder px-3 text-[13px] text-gray-300 hover:bg-cardBorder max-[1023px]:min-h-[44px]">{r}</button>)}</span>
+              <span className="flex flex-wrap gap-1.5 pt-1">{(fixed?.reasons ?? REASONS[kind] ?? []).map((r) => <button key={r} type="button" onClick={() => setReason(r)} className="min-h-[36px] rounded-full border border-cardBorder px-3 text-[13px] text-gray-300 hover:bg-cardBorder max-[1023px]:min-h-[44px]">{r}</button>)}</span>
             </Label>
           </>
         )}

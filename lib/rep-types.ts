@@ -20,6 +20,8 @@ export interface RepProduct {
   stocks?: Record<string, number>;
   askPrice?: boolean;
   fixedPrice?: boolean;
+  // 🏪 قطاعي: الصنف بيتباع بالكيس كمان (per = كام كيس في الباكت، problem = ليه مينفعش) - retail: also sold by the bag (per = bags in a packet; problem = why it can't be)
+  bag?: { per: number; rate: number | null; problem: string | null };
   icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
@@ -105,6 +107,9 @@ export interface RepOptions {
   sections?: string[]; // عناوين أقسام الأصناف (من prices.sections) - the product section titles
   // 🛍️ المصنع بس: أصناف الشكاير ومخازنها - the factory only: the sack items and their warehouses
   sacks?: { products: RepProduct[]; warehouses: { id: string; label: string }[]; quickQty: number[] };
+  // 🏪 المصنع بس: مصدر القطاعي بمخزنه وأسعاره. problem = لسه متعملش في ERPNext / مش متاح - the factory only: the retail source with its own stock and
+  // prices; problem = not created in ERPNext yet / unavailable
+  retail?: { problem: string | null; products: RepProduct[]; sacks: RepProduct[] };
   sectionNotes?: (string | null)[]; // كلام صغير بعد كل عنوان (prices.sections[].note) - small text after each title
   customers: RepCustomer[];
   recent: string[]; // عملاء المندوب الأخيرين (ids، الأحدث الأول) - the rep's recent customers (newest first)
@@ -121,7 +126,8 @@ export interface RepOptions {
 export interface RepInvoiceRequest {
   uuid: string; // مفتاح الفاتورة من الموبايل: الإعادة (الطابور) مش بتعمل نسختين - the phone's key: a retry never duplicates
   customer: string;
-  items: { code: string; qty: number; rate?: number }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس - a price typed by the factory, sacks only
+  items: { code: string; qty: number; rate?: number; unit?: "bag" }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس، unit = بالكيس (قطاعي) - a price typed by the factory, sacks only; unit = by the bag (retail)
+  source?: "retail" | "main"; // 🏪 مصدر البيع (من غيره = الرئيسي) - the sale's source (none = main)
   kind?: RepSaleKind; // 🏭 المصنع: شكاير / باكتات - the factory: sacks / packets
   warehouse?: string | null; // 🛍️ مخزن الشكاير - the sack warehouse
   paid: number;
@@ -150,6 +156,7 @@ export interface RepReceiptItem {
   qty: number;
   rate: number;
   amount: number;
+  unit?: string; // 🏪 قطاعي: "باكت" / "كيس" / "شيكارة" - the retail line's unit
 }
 
 // الفاتورة للطباعة - the receipt to print
@@ -189,6 +196,7 @@ export interface RepReceipt {
   addTo?: string | null; // ➕ "إضافة على فاتورة <الأصلية>" - an add-on to this original invoice
   edited?: boolean; // ✏️ معدّلة: الأرقام بعد التعديلات - edited: the numbers after the edits
   saleKind?: RepSaleKind; // 🏭 المصنع: فاتورة شكاير / باكتات - the factory: a sacks / packets invoice
+  source?: "retail" | "main"; // 🏭 المصنع: من القطاعي ولا الرئيسي - the factory: from the retail or the main warehouse
   customerPhone?: string | null;
   settlementDiscount?: number; // 🏷️ خصم تسوية على إيصال التحصيل - a settlement discount on the collection receipt
 }
@@ -261,7 +269,10 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   edited?: boolean; // ✏️ معدّلة (خصم / مرتجع / طريقة دفع / آجل) - edited
   saleKind?: RepSaleKind; // 🏭 المصنع بس - the factory only
   sacks?: number; // 🛍️ عدد الشكاير - the sack count
+  source?: "retail" | "main"; // 🏪 المصنع بس - the factory only
+  bags?: number; // الأكياس (قطاعي) - bags sold (retail)
 }
+export type FactorySide = { invoices: number; total: number; packets: number; bags: number; sacks: number };
 // 🏭 يوم المصنع: الملخص + كل العمليات (فواتير وتحصيلات) - the factory's day: the summary + every operation (invoices and collections)
 export interface FactoryDay {
   day: string;
@@ -269,7 +280,7 @@ export interface FactoryDay {
   invoices: RepInvoiceRow[];
   collections: RepCollectionRow[];
   collectionsOk: boolean; // false = التحصيلات مش متاحة دلوقتي - the collections couldn't be read
-  summary: { invoices: number; sacks: number; packets: number; total: number; sacksTotal: number; packetsTotal: number; cash: number; wallets: number; credit: number; collected: number; collections: number };
+  summary: { invoices: number; sacks: number; packets: number; total: number; sacksTotal: number; packetsTotal: number; cash: number; wallets: number; credit: number; collected: number; collections: number; bags: number; retail: FactorySide; main: FactorySide };
 }
 export type RepListTotals = { count: number; packets: number; total: number; paid: number; remaining: number };
 

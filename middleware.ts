@@ -12,6 +12,7 @@ import {
 } from "./lib/share-scopes";
 import { CONTROL_HEADER, CONTROL_KEY_HEADER, controlKeyText, DASHBOARD_COOKIE, signSessionEdge } from "./lib/session-token";
 import { isWrite, type UserControl } from "./lib/perms";
+import { dashboardConfig } from "./config/dashboard.config";
 import { apiAllowed, appOpenerOk, firstScreenHref, openerInCookie, ownAuthApi, pageAllowed, routeAllowed, sectionOn, seesAll, treasuryAllowed, viewAllowed, viewerFromToken, withControl, type Viewer } from "./lib/access";
 import { mayHoldPreview, mayViewAs, parseViewAs, VIEW_AS_API, VIEW_AS_BLOCKED, VIEW_AS_COOKIE, VIEW_AS_PAGE, VIEW_AS_REP_URL, viewAsRep, viewAsState, viewAsText, viewAsUser, type ViewAs } from "./lib/view-as";
 
@@ -213,7 +214,8 @@ async function apiRequest(request: NextRequest, pathname: string, va: ViewAs | n
     if (rep && (await controlUsers(request))[`rep:${rep}`]?.off) return jsonError(401, "الحساب ده متوقف — كلم الإدارة");
     // 🔑 مفتوح من الداشبورد: صلاحية اللي فتحه اتشالت = بيقفل - opened from the dashboard: ends once the opener loses the permission
     const opener = rep && !va ? openerInCookie(request.cookies.get("rep-session")?.value) : null;
-    if (opener && !appOpenerOk(opener, await controlUsers(request))) return jsonError(401, "صلاحية الدخول من غير باسورد اتشالت — ادخل بالرقم السري");
+    // 🏭 المصنع: لازم واحد من الأربعة دايما - the factory always needs one of the four
+    if (rep && !va && (opener || rep === dashboardConfig.sales.factory.id) && !(opener && appOpenerOk(opener, await controlUsers(request), rep))) return jsonError(401, "صلاحية الدخول اتشالت — ادخل تاني");
     return pass(request);
   }
   const viewer = await viewerOf(request, va);

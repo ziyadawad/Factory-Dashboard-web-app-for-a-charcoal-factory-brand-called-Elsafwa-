@@ -112,11 +112,12 @@ export function useRouteNav(): MobileNavItem[] {
   const shareHref = useShareHref();
   const share = useShareScope();
   const control = viewer.control && !share;
+  const sell = viewer.sell;
   return useMemo(() => {
     const go = (href: string) => () => {
       markNav("open");
       router.push(shareHref(href));
     };
-    return [{ id: "home", title: "الرئيسية", onOpen: go(HOME_URL) }, ...navTiles(access, control).map((t) => ({ id: t.id, title: t.title, color: t.color, onOpen: go(t.href) }))];
-  }, [access, control, router, shareHref]);
+    return [{ id: "home", title: "الرئيسية", onOpen: go(HOME_URL) }, ...navTiles(access, control, sell).map((t) => ({ id: t.id, title: t.title, color: t.color, onOpen: go(t.href) }))];
+  }, [access, control, sell, router, shareHref]);
 }

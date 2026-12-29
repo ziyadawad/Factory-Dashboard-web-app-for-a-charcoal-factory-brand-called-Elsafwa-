@@ -239,7 +239,7 @@ export interface InvoiceAdjustment {
   returnsTotal: number; // ≤ 0
   returnsDiscount: number; // ≤ 0
   returnsSelfOutstanding: number; // ≤ 0: مرتجع شايل رصيده لوحده (الفاتورة كانت مدفوعة) - a return holding its own credit
-  returnItems: { code: string; qty: number; stockQty: number }[]; // qty > 0 = اترجع - returned
+  returnItems: { code: string; qty: number; stockQty: number; uom?: string }[]; // qty > 0 = اترجع - returned
   returnNames: string[];
   toCredit: { line: string; amount: number }[]; // مدفوع ← آجل - paid → credit
 }
@@ -261,11 +261,11 @@ export async function adjustments(invoices: string[], known?: Map<string, EditRo
       filters: [["docstatus", "=", 1], ["is_return", "=", 1], ["return_against", "in", invoices]],
       fields: ["name", "return_against", "grand_total", "rounded_total", "discount_amount", "outstanding_amount", "update_outstanding_for_self"],
     }),
-    list<{ against: string; item_code: string; qty: number; stock_qty: number }>({
+    list<{ against: string; item_code: string; qty: number; stock_qty: number; uom: string | null }>({
       doctype: "Sales Invoice",
       filters: [["docstatus", "=", 1], ["is_return", "=", 1], ["return_against", "in", invoices]],
-      fields: ["return_against as against", `${SI}.item_code as item_code`, `sum(${SI}.qty) as qty`, `sum(${SI}.stock_qty) as stock_qty`],
-      group_by: `return_against, ${SI}.item_code`,
+      fields: ["return_against as against", `${SI}.item_code as item_code`, `sum(${SI}.qty) as qty`, `sum(${SI}.stock_qty) as stock_qty`, `${SI}.uom as uom`],
+      group_by: `return_against, ${SI}.item_code, ${SI}.uom`,
     }),
   ]);
   const get = (name: string) => {
@@ -281,7 +281,7 @@ export async function adjustments(invoices: string[], known?: Map<string, EditRo
     a.returnsDiscount = r2(a.returnsDiscount + num(r.discount_amount));
     if (Number(r.update_outstanding_for_self) === 1) a.returnsSelfOutstanding = r2(a.returnsSelfOutstanding + num(r.outstanding_amount));
   }
-  for (const r of retItems) get(r.against).returnItems.push({ code: r.item_code, qty: -num(r.qty), stockQty: -num(r.stock_qty) });
+  for (const r of retItems) get(r.against).returnItems.push({ code: r.item_code, qty: -num(r.qty), stockQty: -num(r.stock_qty), ...(r.uom ? { uom: r.uom } : {}) });
   edits.forEach((rows, name) => {
     for (const e of rows) {
       if (e.status !== "done") continue;

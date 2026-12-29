@@ -14,6 +14,7 @@ import { ArrowRight } from "lucide-react";
 import type { RepCollectionRow, RepInvoiceRow, RepListTotals, RepMonthInvoices, RepOptions, RepReceipt, RepToday } from "@/lib/rep-types";
 import type { QueuedInvoice } from "@/lib/rep-queue";
 import { money, repFetch } from "./api";
+import { SOURCE_TEXT } from "@/lib/retail";
 import { appKey } from "@/lib/rep-item-key";
 import { InvoiceEditPanel, type EditSender } from "../InvoicePayments";
 import { AmendDialog } from "../InvoiceAmend";
@@ -203,7 +204,7 @@ const Status = ({ kind }: { kind: "ok" | "wait" | "bad" | "cancelled" }) => {
 };
 
 // 🏭 sacks = عدد الشكاير (المصنع بس) - the sack count (factory only)
-function Totals({ t, title, sacks }: { t: RepListTotals; title?: string; sacks?: number }) {
+function Totals({ t, title, sacks, rows }: { t: RepListTotals; title?: string; sacks?: number; rows?: RepInvoiceRow[] }) {
   const cell = (label: string, value: string, cls: string, big = false) => (
     <div>
       <p className="text-[13px] text-gray-400">{label}</p>
@@ -223,6 +224,21 @@ function Totals({ t, title, sacks }: { t: RepListTotals; title?: string; sacks?:
         {cell("اتحصّل", money(t.paid), "text-statusGreen")}
         {cell("آجل", money(t.remaining), "text-statusAmber")}
       </div>
+      {/* 🏪🏭 المصنع: قطاعي ورئيسي - the factory: retail and main */}
+      {rows && rows.some((i) => i.source === "retail" && !i.cancelled) && (
+        <div data-split className="mt-1 grid grid-cols-2 gap-2 border-t border-white/5 pt-1 text-center text-[13px] text-gray-400">
+          {(["retail", "main"] as const).map((k) => {
+            const own = rows.filter((i) => !i.cancelled && (i.source ?? "main") === k);
+            const add = (f: (i: RepInvoiceRow) => number) => own.reduce((s, i) => s + f(i), 0);
+            return (
+              <p key={k}>
+                {SOURCE_TEXT[k]}: <b className="font-numbers text-[15px] text-white">{money(add((i) => i.total))}</b>
+                <span className="block"><Units packets={add((i) => i.packets)} sacks={add((i) => i.sacks ?? 0)} bags={add((i) => i.bags ?? 0)} plain /></span>
+              </p>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -345,7 +361,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
         )}
         <span className="flex items-center gap-3 text-[14px]">
           <span className="text-brandOrange">
-            <Units packets={inv.packets} sacks={inv.sacks} />
+            <Units packets={inv.packets} sacks={inv.sacks} bags={inv.bags} />{inv.source === "retail" && <b className="text-sky-300"> · 🏪 قطاعي</b>}
           </span>
           <span className="flex-1" />
           <b className="font-numbers text-[19px] text-white">{money(inv.total)}</b>
@@ -447,17 +463,22 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
 
 // فاتورة لسه متبعتتش (على الموبايل): ✏️ تعديل / ابعت دلوقتي / اطبع المؤقتة / 🗑️ امسح - an unsent invoice (on the phone)
 // «12 باكت» أو «🛍️ 5 شيكارة» (فاتورة شكاير المصنع) - packets, or sacks on a factory sack invoice
-function Units({ packets, sacks = 0, plain = false }: { packets: number; sacks?: number; plain?: boolean }) {
+function Units({ packets, sacks = 0, bags = 0, plain = false }: { packets: number; sacks?: number; bags?: number; plain?: boolean }) {
   return (
     <>
-      {(packets !== 0 || !sacks) && (
+      {(packets !== 0 || (!sacks && !bags)) && (
         <>
           <b className="font-numbers">{packets}</b> {plain ? <span className="text-gray-400">باكت</span> : "باكت"}
         </>
       )}
+      {bags !== 0 && (
+        <span className="text-sky-300">
+          {packets !== 0 && " · "}<b className="font-numbers">{bags}</b> كيس
+        </span>
+      )}
       {sacks !== 0 && (
         <span className="text-emerald-300">
-          {packets !== 0 && " · "}🛍️ <b className="font-numbers">{sacks}</b> شيكارة
+          {(packets !== 0 || bags !== 0) && " · "}🛍️ <b className="font-numbers">{sacks}</b> شيكارة
         </span>
       )}
     </>
@@ -465,8 +486,8 @@ function Units({ packets, sacks = 0, plain = false }: { packets: number; sacks?:
 }
 
 function PendingRow({
-  q, packets, sacks, onEdit, onSend, onReprint, onDelete,
-}: { q: QueuedInvoice; packets: number; sacks: number; onEdit: () => void; onSend: () => void; onReprint: () => void; onDelete: () => void }) {
+  q, packets, sacks, bags, onEdit, onSend, onReprint, onDelete,
+}: { q: QueuedInvoice; packets: number; sacks: number; bags: number; onEdit: () => void; onSend: () => void; onReprint: () => void; onDelete: () => void }) {
   const failed = q.status === "failed";
   return (
     <div className={`flex flex-col gap-2 rounded-2xl border bg-card/80 p-3 ${failed ? "border-statusRed/50" : "border-statusAmber/50"}`}>
@@ -480,7 +501,7 @@ function PendingRow({
       </span>
       <span className="flex items-center gap-3 text-[14px]">
         <span className="text-brandOrange">
-          <Units packets={packets} sacks={sacks} />
+          <Units packets={packets} sacks={sacks} bags={bags} />
         </span>
         <span className="flex-1" />
         <b className="font-numbers text-[19px] text-white">{money(q.receipt.total)}</b>
@@ -734,7 +755,7 @@ function TodayRows({ invoices, onChanged, onAddTo }: {
             <p className="flex items-baseline gap-2 px-3 pb-1 text-[14px] text-gray-300">
               <span className="font-bold">الإجمالي مع الإضافة</span>
               <span className="text-brandOrange">
-                <Units packets={sum((i) => i.packets)} sacks={sum((i) => i.sacks ?? 0)} />
+                <Units packets={sum((i) => i.packets)} sacks={sum((i) => i.sacks ?? 0)} bags={sum((i) => i.bags ?? 0)} />
               </span>
               <span className="flex-1" />
               <b className="font-numbers text-[19px] text-white">{money(sum((i) => i.total))}</b>
@@ -771,7 +792,7 @@ function MonthInvoices({ repId, onBack, onAddTo, factory }: { factory: boolean; 
         <span className="flex-1" />
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
       </div>
-      {data && <Totals t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} sacks={factory ? data.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) : undefined} />}
+      {data && <Totals rows={factory ? data.invoices : undefined} t={data.totals} title={`إجمالي شهر ${Number(month.slice(5))}`} sacks={factory ? data.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) : undefined} />}
       {data?.activityTotals && data.activityTotals.collections.amount > 0 && (
         <p className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-card/60 px-3 py-2 text-[15px] font-bold">
           {data.activityTotals.collections.amount > 0 && (
@@ -792,7 +813,7 @@ function MonthInvoices({ repId, onBack, onAddTo, factory }: { factory: boolean; 
             <div className="sticky top-0 z-10 -mx-1 flex items-baseline gap-2 rounded-xl bg-background/90 px-2 py-1.5 backdrop-blur md:top-[68px]">
               <span className="text-[16px] font-extrabold text-white">{dayTitle(date)}</span>
               <span className="text-[13px] text-gray-400">
-                <b className="font-numbers">{live.length}</b> فاتورة · <span className="text-brandOrange"><Units packets={live.reduce((s, i) => s + i.packets, 0)} sacks={live.reduce((s, i) => s + (i.sacks ?? 0), 0)} plain /></span>
+                <b className="font-numbers">{live.length}</b> فاتورة · <span className="text-brandOrange"><Units packets={live.reduce((s, i) => s + i.packets, 0)} sacks={live.reduce((s, i) => s + (i.sacks ?? 0), 0)} bags={live.reduce((s, i) => s + (i.bags ?? 0), 0)} plain /></span>
               </span>
               <span className="flex-1" />
               <b className="font-numbers text-[17px] text-brandOrange">{money(Math.round(live.reduce((s, i) => s + i.total, 0) * 100) / 100)}</b>
@@ -839,7 +860,8 @@ export default function MyInvoices({
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
   const factory = !!options?.rep.factory;
   const sacksOf = (q: QueuedInvoice) => (q.request.kind === "sacks" ? q.request.items.reduce((s, it) => s + it.qty, 0) : 0);
-  const packetsOf = (q: QueuedInvoice) => q.request.kind === "sacks" ? 0 : q.request.items.reduce((s, it) => s + it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
+  const bagsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + (it.unit === "bag" ? it.qty : 0), 0);
+  const packetsOf = (q: QueuedInvoice) => q.request.kind === "sacks" ? 0 : q.request.items.reduce((s, it) => s + (it.unit === "bag" ? 0 : 1) * it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);
   const { printing, note, print } = usePrinter(onDetails, factory);
   const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
   const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
@@ -866,7 +888,7 @@ export default function MyInvoices({
 
   return wrap(
     <div className="flex flex-col gap-3">
-      {totals && <Totals t={totals} sacks={factory ? data!.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) + todayQueue.reduce((s, q) => s + sacksOf(q), 0) : undefined} />}
+      {totals && <Totals rows={factory ? data!.invoices : undefined} t={totals} sacks={factory ? data!.invoices.reduce((s, i) => s + (i.cancelled ? 0 : i.sacks ?? 0), 0) + todayQueue.reduce((s, q) => s + sacksOf(q), 0) : undefined} />}
       <div className="flex items-center gap-2">
         <p className="flex-1 text-[18px] font-extrabold text-white">📋 فواتيري النهارده</p>
         {loading && <span className="text-[13px] text-gray-400">بيحدّث…</span>}
@@ -877,7 +899,7 @@ export default function MyInvoices({
         )}
       </div>
       {pending.map((q) => (
-        <PendingRow key={q.uuid} q={q} packets={packetsOf(q)} sacks={sacksOf(q)} onEdit={() => onEdit(q)} onSend={() => onSend(q.uuid)} onReprint={() => onReprint(q.receipt)} onDelete={() => onDelete(q)} />
+        <PendingRow key={q.uuid} q={q} packets={packetsOf(q)} sacks={sacksOf(q)} bags={bagsOf(q)} onEdit={() => onEdit(q)} onSend={() => onSend(q.uuid)} onReprint={() => onReprint(q.receipt)} onDelete={() => onDelete(q)} />
       ))}
       {error && !data && <p className="text-center text-[16px] font-bold text-statusRed">{error}</p>}
       {!data && !error && <p className="py-8 text-center text-gray-400">جاري التحميل…</p>}

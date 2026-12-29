@@ -2,7 +2,7 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { actionDefault, apiAllowed, can, isManager, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, viewerFor, viewerScope, withControl, type Viewer } from "./access";
+import { actionDefault, apiAllowed, can, isManager, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, seesFactorySell, viewerFor, viewerScope, withControl, type Viewer } from "./access";
 import { ACTIONS, type ActionId, type UserControl } from "./perms";
 import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
@@ -98,7 +98,7 @@ export async function pageViewerInfo(): Promise<ViewerInfo | null> {
     repPhotos: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.photo ? [[id.slice(4), photoUrl(id, c.photo)]] : []))),
     repNames: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.name ? [[id.slice(4), c.name]] : []))),
     role: roleTag(viewer, snap.users[viewer.name]),
-    photo, control: seesControl(viewer), hide: viewer.control?.hide ?? [], settings,
+    photo, control: seesControl(viewer), sell: seesFactorySell(viewer), hide: viewer.control?.hide ?? [], settings,
     can: Object.fromEntries(ACTIONS.map((a) => [a.id, can(viewer, a.id)])) as Record<ActionId, boolean>,
   };
 }

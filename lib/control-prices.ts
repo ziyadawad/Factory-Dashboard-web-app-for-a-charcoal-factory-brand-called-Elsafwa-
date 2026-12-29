@@ -9,6 +9,8 @@ import type { PricePreview, PricesPayload, PriceTarget } from "./control-types";
 import { erpAddSellingPrice, erpPost, erpToday } from "./erp";
 import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
 import { tierRange, type Tier } from "./price-tiers";
+import { sackItems } from "./factory-sacks";
+import { bagsPer, RETAIL } from "./retail";
 
 export class PriceError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -83,18 +85,82 @@ function targetsOf(today: string, erp: Awaited<ReturnType<typeof erpPrices>>, mi
   ].filter((t): t is PriceTarget => !!t);
 }
 
-export async function pricesPayload(): Promise<PricesPayload> {
-  const [erp, mine] = await Promise.all([erpPrices(), loadPriceVersions()]);
-  const today = erpToday();
-  return { today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, targets: targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom))) };
+// 🏪 قايمة «قطاعي»: سعر الباكت وسعر الكيس لكل صنف، والشكاير. null = القايمة لسه متعملتش في ERPNext. سعر ناقص = 0 (الصنف مش بيتباع)
+// The «قطاعي» list: each item's packet and bag price, and the sacks. null = the list isn't in ERPNext yet. A missing price = 0 (not sold)
+type RetailRow = ErpPrice & { valid_upto?: string | null };
+type RetailTarget = PriceTarget & { code: string; uom: string; rows: RetailRow[] };
+async function retailTargets(today: string): Promise<RetailTarget[] | null> {
+  const get = async <T,>(body: Record<string, unknown>) => (await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body })).message ?? [];
+  const list = await get<{ name: string }>({ doctype: "Price List", filters: [["name", "=", RETAIL.priceList], ["enabled", "=", 1]], fields: ["name"] });
+  if (!list.length) return null;
+  const sacks = await sackItems();
+  const order = cfg.sections.filter((s) => !s.publicOnly).flatMap((s) => s.itemCodes);
+  const packets = Array.from(new Set(order)).filter((code) => NAMES.has(code));
+  const codes = [...packets, ...sacks.map((s) => s.code)];
+  const [rows, items] = await Promise.all([
+    get<RetailRow>({ doctype: "Item Price", filters: [["price_list", "=", RETAIL.priceList], ["item_code", "in", codes]], fields: ["item_code", "price_list_rate", "uom", "valid_from", "valid_upto", "owner", "creation"], order_by: "valid_from asc, creation asc" }),
+    get<{ name: string; stock_uom: string }>({ doctype: "Item", filters: [["name", "in", codes], ["disabled", "=", 0]], fields: ["name", "stock_uom"] }),
+  ]);
+  const units = new Map(items.map((i) => [i.name, i.stock_uom]));
+  const build = (code: string, title: string, bag: boolean): RetailTarget | null => {
+    const stock = units.get(code);
+    if (!stock) return null;
+    const uom = bag ? RETAIL.bagUom : stock;
+    const own = rows.filter((r) => r.item_code === code && (r.uom || stock) === uom);
+    const at = erpAt(own, code, today);
+    return {
+      id: `retail:${bag ? "bag" : "unit"}:${code}`, kind: "single", title, items: [], code, uom, rows: own,
+      tiers: [{ from: 1, price: at?.price_list_rate ?? 0 }], since: at?.valid_from ?? null,
+      next: own.filter((r) => r.valid_from && r.valid_from > today).map((r) => ({ from: r.valid_from!, tiers: [{ from: 1, price: r.price_list_rate }] })),
+      history: own.map((r) => ({ from: r.valid_from ?? r.creation.slice(0, 10), prices: fmt(r.price_list_rate), source: "ERPNext" })).reverse(),
+    };
+  };
+  return [
+    ...packets.flatMap((code) => [build(code, `${nameOf(code)} — باكت`, false), bagsPer(code) ? build(code, `${nameOf(code)} — كيس (الباكت ${bagsPer(code)})`, true) : null]),
+    ...sacks.map((s) => build(s.code, s.name, false)),
+  ].filter((t): t is RetailTarget => !!t);
+}
+async function planRetail(targetId: string, day: string, today: string, prices: unknown): Promise<Plan> {
+  const all = await retailTargets(today);
+  if (!all) throw new PriceError(`قايمة «${RETAIL.priceList}» لسه متعملتش في ERPNext`, 409);
+  const target = all.find((t) => t.id === targetId);
+  if (!target) throw new PriceError("الصنف ده مش في القايمة", 404);
+  const after = Array.isArray(prices) && prices.length === 1 ? Number(prices[0]) : NaN;
+  if (!(after > 0) || after > 100_000 || Math.round(after * 100) / 100 !== after) throw new PriceError("اكتب سعر صح");
+  const now = erpAt(target.rows, target.code, day);
+  const before = now?.price_list_rate ?? 0;
+  const warnings = target.next.some((n) => n.from > day) ? [`فيه سعر تاني متسجل يبدأ ${target.next.find((n) => n.from > day)!.from} وهيمشي من يومه`] : [];
+  return {
+    title: `🏪 قطاعي: ${target.title}`, from: day, warnings, version: null,
+    inserts: [{ itemCode: target.code, uom: target.uom, rate: after, list: RETAIL.priceList }],
+    erp: [{ code: target.title, before: now?.price_list_rate ?? null, after, state: "insert" }],
+    rows: [{ label: "السعر", before, after }],
+    problem: before === after ? "السعر زي ما هو — مفيش تغيير" : now?.valid_from === day ? "فيه سعر متسجل بنفس تاريخ البداية والداشبورد مش مسموحله يعدّله — اختار يوم تاني أو عدّله من ERPNext" : null,
+  };
 }
 
-type Plan = PricePreview & { inserts: { itemCode: string; uom: string; rate: number }[]; version: PriceVersion | null };
+export async function pricesPayload(): Promise<PricesPayload> {
+  const today = erpToday();
+  const [erp, mine, retail] = await Promise.all([
+    erpPrices(), loadPriceVersions(),
+    retailTargets(today).catch((e) => {
+      console.error("[control-prices] retail failed:", e instanceof Error ? e.message : e);
+      return undefined;
+    }),
+  ]);
+  return {
+    retailNote: retail === null ? `قايمة «${RETAIL.priceList}» لسه متعملتش في ERPNext — أسعار القطاعي هتظهر هنا أول ما تتعمل` : retail === undefined ? "أسعار القطاعي مش متاحة دلوقتي — حدّث الصفحة" : null,
+    retail: (retail ?? []).map(({ id, kind, title, items, tiers, since, next, history }) => ({ id, kind, title, items, tiers, since, next, history })),
+    today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, targets: targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom))) };
+}
+
+type Plan = PricePreview & { inserts: { itemCode: string; uom: string; rate: number; list?: string }[]; version: PriceVersion | null };
 export async function planPrice(targetId: unknown, from: unknown, prices: unknown): Promise<Plan> {
   const today = erpToday();
   const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && !Number.isNaN(Date.parse(from)) ? from : null;
   if (!day) throw new PriceError("تاريخ «يبدأ من» غلط");
   if (day < today) throw new PriceError("«يبدأ من» لازم يبقى النهارده أو بعده");
+  if (typeof targetId === "string" && targetId.startsWith("retail:")) return planRetail(targetId, day, today, prices);
   const [erp, mine] = await Promise.all([erpPrices(), loadPriceVersions()]);
   const target = targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom))).find((t) => t.id === targetId);
   if (!target) throw new PriceError("الصنف ده مش في القايمة", 404);

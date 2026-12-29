@@ -22,6 +22,7 @@ import { assertNotMainTreasury, erpReasonAr, forgetRepLists, paymentForInvoice, 
 import { allowedAccounts, changePayment, invoicePayments, lineText, planChange, type InvoicePayments } from "./invoice-payments";
 import { EDITS_TABLE, editsDb, KIND_TEXT, publicEdit, toEdit, type EditDetails, type EditDoc, type EditKind, type EditRow, type EditTotals, type InvoiceEdit } from "./invoice-edit-store";
 import { packetsOf, productOfItem } from "./sales";
+import { bagsPer, isBagKey, lineKeyOf, plainKey } from "./retail";
 import { cutText, planCashCuts, withCashCuts, type CashCut } from "./cash-cut";
 
 const app = dashboardConfig.sales.repApp;
@@ -134,7 +135,7 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
     const gross = r2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
     const value = r2(gross * (1 - pct / 100));
     const products = productOfItem();
-    const packets = r2(lines.reduce((s, l) => s + (products.has(l.code) ? packetsOf(l.code, l.qty) : 0), 0));
+    const packets = r2(lines.reduce((s, l) => s + (products.has(plainKey(l.code)) ? packetsOf(plainKey(l.code), l.qty / (isBagKey(l.code) ? bagsPer(plainKey(l.code)) ?? 1 : 1)) : 0), 0));
     const self = value > Math.max(0, data.outstanding) + 0.01;
     const over = self ? r2(value - Math.max(0, data.outstanding)) : 0;
     const cash = await planCashCuts(invoice, data.lines, over);
@@ -361,7 +362,7 @@ async function postDoc(row: EditRow, actor: Actor, req: EditRequest & { account?
     const want = new Map((plan.details.items ?? []).map((i) => [i.code, i.qty]));
     const items: Record<string, unknown>[] = [];
     for (const it of (doc.items as Record<string, unknown>[]) ?? []) {
-      const code = str(it.item_code);
+      const code = lineKeyOf(it.item_code, it.uom);
       const left = want.get(code) ?? 0;
       if (left <= 0) continue;
       const can = Math.abs(num(it.qty)); // اللي لسه ممكن يترجع من السطر ده - what this line can still return

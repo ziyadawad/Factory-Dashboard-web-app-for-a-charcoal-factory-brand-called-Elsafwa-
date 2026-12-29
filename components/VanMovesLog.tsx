@@ -4,7 +4,8 @@
 // والرصيد بعد كل واحدة. قراية بس. اللي اتعمل من الداشبورد بيترسم بكارت الطلب بتاعه (renderLoad)
 // The van's movement history (dashboard + the rep app's load tab): every ERPNext movement of the van warehouse, newest
 // first, with the balance after each. Read-only. Dashboard loads are drawn with their own request card (renderLoad)
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { bagsPer, stockText } from "@/lib/retail";
 import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import type { VanLoad, VanLoadItem, VanNow } from "@/lib/van-loads";
@@ -28,38 +29,49 @@ const TYPE: Record<VanMoveType, { label: string; cls: string }> = {
   count: { label: "📋 جرد", cls: "text-violet-300 border-violet-400/60 bg-violet-400/10" },
   adjust: { label: "⚖️ تظبيط", cls: "text-violet-300 border-violet-400/60 bg-violet-400/10" },
 };
-const sourceText = (s: VanMoveSource) => (s.kind === "dashboard" ? "من لوحة المتابعة" : s.kind === "rep" ? "أبلكيشن المناديب" : `ERPNext يدوي${s.by ? ` · ${s.by}` : ""}`);
+// 🏪 نفس السجل على مخزن القطاعي: كلام تاني، والكسور بالأكياس - the same history on the retail warehouse: other words, and fractions in bags
+const Retail = createContext(false);
+const RETAIL_LABEL: Partial<Record<VanMoveType, string>> = { load: "🔁 تعبئة", unload: "↩️ خرج لمخزن" };
+const shownQty = (n: number, code: string, retail: boolean) => (retail && bagsPer(code) && !Number.isInteger(n) ? stockText(Math.abs(n), bagsPer(code)) : n0(Math.abs(n)));
+const sourceText = (s: VanMoveSource, retail = false) => (s.kind === "dashboard" ? "من لوحة المتابعة" : s.kind === "rep" ? (retail ? "أبلكيشن المصنع" : "أبلكيشن المناديب") : `ERPNext يدوي${s.by ? ` · ${s.by}` : ""}`);
 
 function Items({ items, names, total, signed }: { items: VanLoadItem[]; names: Record<string, string>; total: number; signed: boolean }) {
-  const q = (n: number) => (signed ? `${n > 0 ? "+" : "−"}${n0(Math.abs(n))}` : n0(Math.abs(n)));
+  const retail = useContext(Retail);
+  const q = (n: number, code = "") => (signed ? `${n > 0 ? "+" : "−"}${shownQty(n, code, retail)}` : shownQty(n, code, retail));
   if (!items.length) return <p className="text-[15px] text-gray-400">من غير فرق في الرصيد</p>;
   return (
     <p className="text-[15px] text-gray-200 leading-relaxed">
       {items.map((i, k) => (
         <span key={i.code}>
           {k > 0 && <span className="text-gray-600"> · </span>}
-          {toEnglishDigits(names[i.code] ?? i.code)} <b dir="ltr" className="font-numbers text-white">{q(i.qty)}</b>
+          {toEnglishDigits(names[i.code] ?? i.code)} <b dir={retail ? undefined : "ltr"} className="font-numbers text-white">{q(i.qty, i.code)}</b>
         </span>
       ))}
-      <span className="text-gray-500"> — الإجمالي </span>
-      <b dir="ltr" className="font-numbers text-brandOrange">{total === 0 ? 0 : q(total)}</b>
+      {/* 🏪 باكت وأكياس مع بعض: مجموعهم كسر ملوش معنى - packets and bags together: their fractional sum means nothing */}
+      {(!retail || Number.isInteger(total)) && (
+        <>
+          <span className="text-gray-500"> — الإجمالي </span>
+          <b dir="ltr" className="font-numbers text-brandOrange">{total === 0 ? 0 : q(total)}</b>
+        </>
+      )}
     </p>
   );
 }
 
 function Balance({ m, names }: { m: VanMove; names: Record<string, string> }) {
+  const retail = useContext(Retail);
   if (!m.balance) return null;
   const total = Math.round(m.balance.reduce((t, i) => t + i.qty, 0) * 1000) / 1000;
   return (
     <p data-balance={total} className="rounded-lg bg-white/[0.04] px-2.5 py-1 text-[13px] leading-relaxed text-gray-400">
-      {m.invoices ? "رصيد العربية بعد آخر فاتورة" : "رصيد العربية بعدها"}: <b className="font-numbers text-[15px] text-gray-100">{n0(total)}</b>
+      {`رصيد ${retail ? "المخزن" : "العربية"} ${m.invoices ? "بعد آخر فاتورة" : "بعدها"}`}: {(!retail || Number.isInteger(total)) && <b className="font-numbers text-[15px] text-gray-100">{n0(total)}</b>}
       {m.balance.length > 0 && (
         <span>
           {" "}
           ({m.balance.map((i, k) => (
             <span key={i.code}>
               {k > 0 && " · "}
-              {toEnglishDigits(names[i.code] ?? i.code)} <b className="font-numbers text-gray-200">{n0(i.qty)}</b>
+              {toEnglishDigits(names[i.code] ?? i.code)} <b className="font-numbers text-gray-200">{shownQty(i.qty, i.code, retail)}</b>
             </span>
           ))})
         </span>
@@ -68,16 +80,19 @@ function Balance({ m, names }: { m: VanMove; names: Record<string, string> }) {
   );
 }
 
-const Sources = ({ m }: { m: VanMove }) => (
+const Sources = ({ m }: { m: VanMove }) => {
+  const retail = useContext(Retail);
+  return (
   <>
     {m.sources.map((s) => (
       <span key={sourceText(s)} className="rounded-full border border-cardBorder bg-white/5 px-2.5 text-[13px] leading-[1.8] text-gray-300">
-        {sourceText(s)}
+        {sourceText(s, retail)}
         {m.invoices && m.sources.length > 1 && <b className="font-numbers"> ({s.n})</b>}
       </span>
     ))}
   </>
-);
+  );
+};
 const DocNo = ({ m, links }: { m: VanMove; links: boolean }) => (
   <>
     {m.docs.map((d) =>
@@ -96,13 +111,14 @@ const DocNo = ({ m, links }: { m: VanMove; links: boolean }) => (
 
 function MoveCard({ m, names, links }: { m: VanMove; names: Record<string, string>; links: boolean }) {
   const [open, setOpen] = useState(false);
+  const retail = useContext(Retail);
   const t = TYPE[m.type];
   const day = m.at.slice(0, 10);
   const when = m.since && m.since !== m.at ? `${dayText(day)} · من ${hour(m.since)} لـ ${hour(m.at)}` : `${dayText(day)} · ${hour(m.at)}`;
   return (
     <li data-move={m.type} data-cancelled={m.cancelled || undefined} className={`rounded-xl border border-cardBorder bg-background/50 p-3 flex flex-col gap-1.5 ${m.cancelled ? "opacity-50 grayscale" : ""}`}>
       <div className="flex flex-wrap items-center gap-2 text-[14px]">
-        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${t.cls}`}>{t.label}</span>
+        <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${t.cls}`}>{(retail && RETAIL_LABEL[m.type]) || t.label}</span>
         {m.cancelled && <span className="rounded-full border border-cardBorder bg-white/10 px-2.5 font-bold leading-[1.8] text-gray-300">ملغي</span>}
         {m.invoices && <b className="text-white">{m.invoices.length === 1 ? "فاتورة واحدة" : m.invoices.length === 2 ? "فاتورتين" : `${m.invoices.length} ${m.invoices.length <= 10 ? "فواتير" : "فاتورة"}`}</b>}
         <span className="text-gray-400">{when}</span>
@@ -148,7 +164,8 @@ const sameLoad = (a: VanNow, b: VanNow) => a.total === b.total && a.items.length
 // الصندوق فوق بياخد أحدث قراية من الاتنين - the box on top takes the newer of the two reads
 export const latestNow = <T extends VanNow | null | undefined>(a: T, b: VanNow | null): T | VanNow => (a && b ? (newer(b, a) ? b : a) : b ?? a);
 
-export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fallback, links = true }: {
+export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fallback, links = true, retail = false }: {
+  retail?: boolean; // 🏪 مخزن القطاعي - the retail warehouse
   base: string; // الـ API من غير الفترة - the API without the range
   fetcher: (url: string) => Promise<VanMoves>;
   now?: VanNow | null; // قراية الصندوق اللي فوق - the box's own read
@@ -221,6 +238,7 @@ export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fal
   const chip = "min-h-[40px] rounded-lg border border-cardBorder px-3 text-[14px] font-bold text-gray-300 hover:bg-white/5";
 
   return (
+    <Retail.Provider value={retail}>
     <section data-van-log className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-[16px] font-bold text-gray-400">{range ? `السجل (${dayText(from)} — ${dayText(to)})` : "السجل (آخر 14 يوم)"}</h3>
@@ -275,6 +293,7 @@ export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fal
           <p className="text-center text-[13px] text-gray-500">لأقدم من كده اختار التاريخ من فوق (3 شهور في المرة)</p>
         ))}
     </section>
+    </Retail.Provider>
   );
 }
 const Row = ({ children }: { children: React.ReactNode }) => <>{children}</>;

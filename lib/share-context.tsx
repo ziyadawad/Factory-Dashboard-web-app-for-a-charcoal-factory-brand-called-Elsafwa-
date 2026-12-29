@@ -51,13 +51,14 @@ export interface ViewerInfo {
   role: RoleTag | null; // 🎭 الدور زي «المستخدمين والصلاحيات» - the role as on the users page
   photo: string | null; // صورته جنب اسمه - the photo beside the name
   control: boolean; // ⚙️ بيشوف صفحة «إدارة المصنع» - sees the control page
+  sell: boolean; // 🧾 من بتوع «أبلكيشن البيع» - one of the sales app's users
   hide: SectionId[]; // أجزاء مستخبية عنه - sections hidden from this user
   can: Partial<Record<ActionId, boolean>>; // العمليات المسموحة - the allowed actions
   settings: ControlSettings;
   repNames: Record<string, string>; // id المندوب ← الاسم اللي اختاره - rep id → the chosen display name
   repPhotos: Record<string, string>; // id المندوب ← صورة مرفوعة - rep id → an uploaded photo
 }
-const OPEN_VIEWER: ViewerInfo = { name: "", display: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {}, repNames: {} };
+const OPEN_VIEWER: ViewerInfo = { name: "", display: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, sell: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {}, repNames: {} };
 const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
 
 export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {

@@ -8,6 +8,8 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { runAsActor } from "@/lib/actor-context";
 import { syncWrites } from "@/lib/last-write";
+import { FACTORY } from "@/lib/rep-auth";
+import { forgetRepOptions } from "@/lib/rep-sales";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -57,6 +59,7 @@ export async function POST(request: NextRequest) {
       throw e;
     }
     revalidatePath("/prices");
+    if (String(body.target).startsWith("retail:")) forgetRepOptions(FACTORY); // 🏪 سعر القطاعي على أبلكيشن المصنع على طول - the factory app gets the retail price at once
     return json({ ok: true, preview });
   } catch (e) {
     return failed(e);

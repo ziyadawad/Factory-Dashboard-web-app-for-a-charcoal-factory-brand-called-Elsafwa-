@@ -182,6 +182,7 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
   const has = (s: ScreenId) => viewer.screens.includes(s);
   if (id === "app_open") return isPrimary(viewer);
   if (viewer.admin) return true;
+  if (id === "retail_fill") return false; // الأدمن بس، إلا لو اتدّت لحد - the admins only, unless granted
   switch (id) {
     case "date_move":
       return !viewer.legacy && (viewer.all || has("sales"));
@@ -223,15 +224,20 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
 // 🔑 أبلكيشن البيع من الداشبورد بضغطة: كوكي الجلسة فيه اسم اللي فتحها، والصلاحية بتتفحص مع كل طلب (اتشالت = الجلسة بتقفل)
 // The sales app opened from the dashboard in one tap: the session cookie names who opened it, and the permission is checked on every request
 export const openerInCookie = (value: string | undefined): string | null => (value ?? "").split(".").slice(3).join(".") || null;
-export function appOpenerOk(user: string, users: Record<string, UserControl>): boolean {
+// 🔒 أبلكيشن البيع: sales.factory.sellUsers بس (مفيش زرار صلاحية بيزود حد) - the sales app: sellUsers only (no permission toggle adds anyone)
+export const isSellUser = (viewer: Pick<Viewer, "name" | "legacy">) => !viewer.legacy && dashboardConfig.sales.factory.sellUsers.map(normalizeUser).includes(viewer.name);
+// repId = المفتوح: المصنع محتاج واحد من الأربعة بس (دخل بالرقم أو بضغطة)، والمندوب محتاج صلاحية الضغطة - the app opened: the factory needs one
+// of the four (by PIN or one tap); a rep needs the one-tap permission
+export function appOpenerOk(user: string, users: Record<string, UserControl>, repId: string | undefined): boolean {
   const viewer = viewerFor(user);
   if (!viewer || !dashboardUsers().has(viewer.name)) return false;
   const now = withControl(viewer, users[viewer.name]);
-  return !!now && can(now, "app_open");
+  return !!now && isSellUser(now) && (repId === dashboardConfig.sales.factory.id || can(now, "app_open"));
 }
 export const FACTORY_SELL_API = "/api/factory-sell";
-// كارت «البيع»: اللي معاه الصلاحية، أو عنده صفحة مبيعات المناديب (بيدخل بالرقم) - the sell tile: the permission, or the reps' sales page (then with the PIN)
-export const seesFactorySell = (viewer: Viewer) => !viewer.legacy && (can(viewer, "app_open") || viewer.screens.includes("sales"));
+// كارت «البيع» وصفحته: الأربعة بس (بضغطة لصاحب app_open، والباقي بالرقم) - the sell tile and page: the four only (one tap with app_open, else the PIN)
+export const seesFactorySell = isSellUser;
+export const canOpenApp = (viewer: Viewer) => isSellUser(viewer) && can(viewer, "app_open");
 export const can = (viewer: Viewer, id: ActionId): boolean => (viewer.admin && id !== "app_open") || isPrimary(viewer) || (actionChoice(viewer, id) ?? actionDefault(viewer, id));
 
 // ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
@@ -376,7 +382,9 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
-  if (path === FACTORY_SELL_API) return isWrite(method) ? can(viewer, "app_open") : seesFactorySell(viewer);
+  if (path === FACTORY_SELL_API) return isWrite(method) ? canOpenApp(viewer) : seesFactorySell(viewer);
+  // 🏪 القطاعي: التعبئة لصاحب الصلاحية بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling needs the permission; the stock and history also show to the control page's viewers
+  if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change
   if (path === "/api/employees/files") return canHrFiles(viewer);
   if (path === "/api/employees" || path === "/api/employees/photo") return isWrite(method) ? canHrEmployees(viewer) : viewer.screens.includes("main");
@@ -449,7 +457,7 @@ export function pageAllowed(viewer: Viewer, page: string): boolean {
   if (page === "home") return true;
   const def = dashboardConfig.pages.list.find((p) => p.id === page);
   if (def?.adminOnly) return seesControl(viewer);
-  if (page === "sell") return seesFactorySell(viewer) || seesAll(viewer); // «أبلكيشن البيع»: صلاحية «بيع المصنع» أو صفحة المناديب - the sell page: "factory sales" or the reps' page
+  if (page === "sell") return seesFactorySell(viewer); // «أبلكيشن البيع»: الأربعة بس - the sales app: the four only
   if (seesAll(viewer)) return true;
   return viewer.screens.some((s) => SCREENS[s].pages.includes(page));
 }

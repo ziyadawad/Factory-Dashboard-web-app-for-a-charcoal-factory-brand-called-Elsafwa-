@@ -230,8 +230,7 @@ const warehouseFilter = (whs: string[]) => (whs.length > 0 ? [["warehouse", "in"
 // كارت مخزن القطاعي: كل صنف اتحرك في مخازن القطاعي، والرصيد والحركة جوه المخازن دي بس
 // The retail warehouse card: every item that ever moved in the retail warehouses; balance and moves stay inside them
 async function resolveRetail() {
-  const warehouses = dashboardConfig.erp.stock.retailWarehouses;
-  if (warehouses.length === 0) throw new UnknownStockItemError("no retail warehouses in config");
+  const warehouses = [dashboardConfig.sales.factory.retail.warehouse];
   const items = await getList<{ item_code: string }>("Stock Ledger Entry", {
     filters: [["warehouse", "in", warehouses], ["is_cancelled", "=", 0]],
     fields: ["item_code"],

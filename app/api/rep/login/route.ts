@@ -2,7 +2,9 @@ import { NextRequest } from "next/server";
 import { clientIp, LOCKED_MESSAGE, startAttempt } from "@/lib/login-limit";
 import { SECRET_MISSING } from "@/lib/session";
 import { sessionSecret } from "@/lib/session-token";
-import { clearRepCookie, pinMatches, repById, repPinKeys, repPins, repsConfigured, setRepCookie } from "@/lib/rep-auth";
+import { clearRepCookie, isFactory, PIN_HOURS, pinMatches, repById, repPinKeys, repPins, repsConfigured, setOpenedSession, setRepCookie } from "@/lib/rep-auth";
+import { appOpenerOk } from "@/lib/access";
+import { viewerOf } from "@/lib/viewer";
 import { repJson } from "@/lib/rep-http";
 import { logged } from "@/lib/ops-log";
 import { controlSnapshot } from "@/lib/control-store";
@@ -23,6 +25,10 @@ async function postHandler(request: NextRequest) {
     return repJson({ error: "bad request" }, 400);
   }
   const rep = repById(id);
+  // 🏭 المصنع: الرقم لوحده مش كفاية، لازم واحد من الأربعة داخل الداشبورد على نفس الجهاز - the factory: the PIN alone isn't enough, one of the four must be signed in to the dashboard on this device
+  const viewer = isFactory(rep) ? viewerOf(request) : null;
+  if (isFactory(rep) && !(viewer && !viewer.legacy && appOpenerOk(viewer.name, (await controlSnapshot()).users, id)))
+    return repJson({ error: "🔒 أبلكيشن المصنع للمسموحلهم بس — ادخل الداشبورد باسمك على الجهاز ده الأول" }, 403);
   const attempt = await startAttempt("rep", clientIp(request), rep?.id ?? "unknown");
   if (attempt.locked) return repJson({ error: LOCKED_MESSAGE }, 429);
   if (rep && !repPins()[id]) console.warn(`[rep] ${id}: no usable PIN in REP_PINS (accepted keys: ${repPinKeys(rep).map((k) => k.key).join(" / ")})`);
@@ -31,7 +37,8 @@ async function postHandler(request: NextRequest) {
   await attempt.succeeded();
   if ((await controlSnapshot()).users[`rep:${rep.id}`]?.off) return repJson({ error: "الحساب ده متوقف — كلم الإدارة" }, 403);
   const response = repJson({ ok: true });
-  setRepCookie(response, rep);
+  if (viewer) setOpenedSession(response, rep, viewer.name, PIN_HOURS);
+  else setRepCookie(response, rep);
   return response;
 }
 

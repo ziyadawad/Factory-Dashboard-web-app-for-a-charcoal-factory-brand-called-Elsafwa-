@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { ControlPayload } from "@/lib/control-types";
 import { SETTINGS, type ControlSettings, type SettingDef } from "@/lib/perms";
 import { NEW_CUSTOMERS_URL } from "../NewCustomerBell";
+import RetailFill from "./RetailFill";
 import ViewAsSection from "./ViewAsSection";
 import { btnMain, btnPlain, card, errorText, field, postJson, Toggle } from "./ui";
 
@@ -45,6 +46,7 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <p className="text-[14px] text-gray-400">العملاء الجدد اللي المناديب سجلوهم بيستنوا التأكيد من صفحتهم.</p>
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
+        <RetailFill shortcut />
       </div>
       {data.primary && <ViewAsSection users={data.users} me={data.me} />}
     </div>

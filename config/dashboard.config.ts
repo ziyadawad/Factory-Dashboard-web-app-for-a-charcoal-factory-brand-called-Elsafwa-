@@ -484,7 +484,7 @@ export const dashboardConfig = {
       // Retail warehouses (sacks only): same sack items, kept in the retail warehouse. The big sack numbers and the
       // total = MAIN only (no retail, no excludedWarehouses); retail isn't shown on the stock page at all (no card, details
       // panel or low-stock alert). Low stock compares MAIN only
-      retailWarehouses: ["مخزن قطاعى - انتاج - AC"] as string[],
+      retailWarehouses: ["مخزن قطاعى - انتاج - AC", "مخزن القطاعي - AC"] as string[], // التاني = مصدر «🏪 قطاعي» في أبلكيشن المصنع (sales.factory.retail) - the 2nd = the factory app's retail source
 
       // المنتجات المعبأة: المنتج ← النوع - packaged: product -> variant
     // الأكواد هنا وفي prices = الأكواد الجديدة (= item_name في ERPNext). lib/item-identity.ts بيترجمها للي ERPNext شايله
@@ -1582,7 +1582,7 @@ export const dashboardConfig = {
         uomPrefix: "شيكارة",
         warehouses: [
           { id: "مخزن منتج تام - انتاج", label: "مخزن الإنتاج" },
-          { id: "مخزن قطاعى - انتاج - AC", label: "مخزن القطاعي" },
+          { id: "مخزن قطاعى - انتاج - AC", label: "قطاعي الإنتاج (قديم)" }, // مش «🏪 قطاعي» الجديد (retail تحت) - not the new retail source (below)
         ],
         costCenter: "تسويقية - انتاج - AC",
         branch: "مصنع الانتاج",
@@ -1590,11 +1590,35 @@ export const dashboardConfig = {
         askPrice: ["شيكارة درس"],
         fixedPrice: [],
       },
+      // 🔒 أبلكيشن البيع (الكارت والصفحة) وتطبيق المصنع نفسه: دول بس، والسيرفر بيرفض أي حد تاني - the sales app (tile and page) and the
+      // factory's own app: only these dashboard users; the server refuses anyone else
+      sellUsers: ["ziyad", "moaaz", "hamada", "youssef"],
+      // 🏪 قطاعي: مصدر بيع تاني في تطبيق المصنع بمخزنه وقايمة أسعاره. بيشتغل لوحده أول ما المخزن والقايمة يتعملوا في ERPNext
+      // (scripts/setup-retail.ts). bags = كام كيس في الباكت: الرصيد بيفضل بالباكت، والكيس وحدة بيع معاملها 1 ÷ العدد. صنف مش هنا = باكت بس
+      // Retail: a second source in the factory's app with its own warehouse and price list. It turns on by itself once they exist in
+      // ERPNext (scripts/setup-retail.ts). bags = bags per packet: the stock stays in packets, a bag is a selling unit worth 1 ÷ that
+      // number. An item not listed here = packets only
+      retail: {
+        warehouse: "مخزن القطاعي - AC",
+        parent: "مخازن مصنع التعبئة - AC",
+        priceList: "قطاعي",
+        bagUom: "كيس",
+        bags: {
+          "باكت صغير": 40, "باكت ربع": 40,
+          "باكت وسط": 20, "باكت نص": 20,
+          "باكت كبير": 10, "باكت 1 كيلو": 10,
+          "باكت جامبو": 5, "باكت 2 كيلو": 5,
+        },
+        quickPackets: [1, 5, 10],
+        quickBags: [1, 5, 10],
+      },
     } as {
       id: string;
       name: string;
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[] };
+      sellUsers: string[];
+      retail: { warehouse: string; parent: string; priceList: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[] };
       subtitle: string;
       van: string;
       warehouse: string;

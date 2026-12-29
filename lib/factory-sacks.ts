@@ -43,6 +43,10 @@ export async function sackStock(codes: string[]): Promise<Map<string, Record<str
   return out;
 }
 export const isSackLine = (uom: unknown) => String(uom ?? "").startsWith(cfg.uomPrefix);
+// 🏪 علامة القطاعي (الرئيسي من غير علامة، زي ما كان) - the retail tag (main has none, as before)
+export const RETAIL_TAG = "[source:retail]";
+export const isRetailWarehouse = (w: unknown) => String(w ?? "") === FACTORY.retail.warehouse;
+export const saleSourceOf = (warehouses: unknown[]): "retail" | "main" => (warehouses.some(isRetailWarehouse) ? "retail" : "main");
 export const isSackWarehouse = (w: unknown) => SACK_WAREHOUSES.includes(String(w ?? ""));
 
 // 🏷️ علامة نوع فاتورة المصنع في الملاحظات - the factory invoice kind's tag in the remarks

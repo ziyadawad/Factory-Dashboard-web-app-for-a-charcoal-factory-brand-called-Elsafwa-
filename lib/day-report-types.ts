@@ -1,3 +1,4 @@
+import type { FactorySide } from "./rep-types";
 // 🖨️ تقرير يوم المندوب (صفحة واحدة): الأنواع اللي السيرفر بيرجعها وصفحة التقرير بترسمها. بالترتيب: الهيدر، 💰 الفلوس،
 // 📦 الباكتات والجرد، 👥 العملاء (البيع وتحته التحصيلات في نفس الجدول)
 // A rep's daily report (one page): the shapes the server returns and the page draws. In order: header, 💰 money,
@@ -93,5 +94,6 @@ export interface DayReport {
   totals: { packets: number; amount: number; paid: number; credit: number; collections: number; collectionsCount: number; invoices: number };
   fixes: DayReportFix[];
   checks: DayReportCheck[]; // 🛡️ فحص السيرفر مع ERPNext (فاضي = مظبوط) - the server's check against ERPNext (empty = fine)
+  sources?: { retail: FactorySide; main: FactorySide } | null; // 🏪🏭 المصنع: قطاعي / رئيسي (باكتات وشكاير وأكياس)، لما يبقى فيه بيع قطاعي بس - the factory: retail / main, only when there are retail sales
   notes: string[]; // حاجات مش متاحة - parts that couldn't be read
 }

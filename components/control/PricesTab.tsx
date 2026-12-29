@@ -13,6 +13,7 @@ import { btnGreen, btnMain, btnPlain, card, errorText, field, getJson, Modal, po
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const GROUPS: { title: string; hint: string; is: (t: PriceTarget) => boolean }[] = [
+  { title: "🏪 قطاعي", hint: "أبلكيشن المصنع من مخزن القطاعي: سعر الباكت وسعر الكيس. اللي من غير سعر مش بيتباع", is: (t) => t.id.startsWith("retail:") },
   { title: "🎯 شرايح الكمية", hint: "المناديب والمصنع وصفحة الأسعار: السعر حسب عدد الباكتات", is: (t) => t.id.startsWith("group:") },
   { title: "🏷️ أسعار ثابتة", hint: "سعر واحد لأي كمية", is: (t) => t.id.startsWith("item:") },
   { title: "🧺 الشكاير", hint: "صفحة الأسعار للعملاء", is: (t) => t.id.startsWith("sack:") },
@@ -26,15 +27,16 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
   const [history, setHistory] = useState<PriceTarget | null>(null);
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (data?.targets ?? []).filter((t) => words.every((w) => withOldCasuarina(`${t.title} ${t.items.map((i) => `${i.name} ${i.code}`).join(" ")}`).toLowerCase().includes(w)));
+    return [...(data?.targets ?? []), ...(data?.retail ?? [])].filter((t) => words.every((w) => withOldCasuarina(`${t.title} ${t.items.map((i) => `${i.name} ${i.code}`).join(" ")}`).toLowerCase().includes(w)));
   }, [data, q]);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-72`} />
-        <p className="min-w-0 flex-1 text-[14px] text-gray-400">ERPNext فيه قايمة بيع واحدة ({data.list}). أسعار الجملة = شرايح الكمية تحت.</p>
+        <p className="min-w-0 flex-1 text-[14px] text-gray-400">المناديب والمخزن الرئيسي على قايمة {data.list}، والقطاعي على قايمة «قطاعي». أسعار الجملة = شرايح الكمية تحت.</p>
       </div>
+      {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
       {GROUPS.map((g) => {
         const items = list.filter(g.is);
         if (!items.length) return null;
@@ -52,13 +54,13 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
                     {t.tiers.map((x, i) => (
                       <span key={x.from} className="rounded-xl border border-cardBorder bg-background/60 px-2.5 py-1 text-center">
                         {t.kind === "tiers" && <span className="block text-[12px] text-gray-400"><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</span>}
-                        <b className="font-numbers text-[20px] text-brandOrange">{fmt(x.price)}</b> <span className="text-[12px] text-gray-400">ج</span>
+                        {x.price > 0 ? <><b className="font-numbers text-[20px] text-brandOrange">{fmt(x.price)}</b> <span className="text-[12px] text-gray-400">ج</span></> : <b className="text-[15px] text-statusAmber">السعر لسه متحطش</b>}
                       </span>
                     ))}
                   </div>
                   <div className="text-[13px] leading-relaxed text-gray-400">
                     <p>آخر تغيير: {t.since ? <span className="font-numbers text-gray-200">{dayText(t.since)}</span> : "مش متسجل"}</p>
-                    {!t.id.startsWith("erp:") && t.items.length > 0 && (
+                    {!/^(erp|retail):/.test(t.id) && t.items.length > 0 && (
                       <p>في ERPNext: {Array.from(new Set(t.items.map((i) => (i.erp === null ? "مفيش سعر" : fmt(i.erp))))).join(" / ")}</p>
                     )}
                     {t.next.map((n) => (
@@ -96,8 +98,9 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
 }
 
 function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: PricesPayload; onClose: () => void; onSaved: () => void }) {
-  const [prices, setPrices] = useState(() => t.tiers.map((x) => String(x.price)));
-  const [from, setFrom] = useState(data.tomorrow);
+  const [prices, setPrices] = useState(() => t.tiers.map((x) => (x.price > 0 ? String(x.price) : "")));
+  // 🏪 القطاعي على أبلكيشن المصنع بس: بيبدأ النهارده - retail is the factory app only: it starts today
+  const [from, setFrom] = useState(t.id.startsWith("retail:") ? data.today : data.tomorrow);
   const [preview, setPreview] = useState<PricePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +130,7 @@ function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: Price
               <label key={x.from} className="flex items-center gap-3 text-[16px] font-bold text-gray-200">
                 <span className="w-32 shrink-0">{t.kind === "tiers" ? <><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</> : "السعر الجديد"}</span>
                 <input value={prices[i]} onChange={(e) => setPrices((p) => p.map((v, k) => (k === i ? e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^\d.]/g, "") : v)))} inputMode="decimal" className={`${field} flex-1 font-numbers !text-[20px] font-bold`} />
-                <span className="shrink-0 text-[14px] text-gray-400">كان <span className="font-numbers">{fmt(x.price)}</span></span>
+                <span className="shrink-0 text-[14px] text-gray-400">{x.price > 0 ? <>كان <span className="font-numbers">{fmt(x.price)}</span></> : "أول سعر"}</span>
               </label>
             ))}
             <label className="flex items-center gap-3 text-[16px] font-bold text-gray-200">
@@ -145,7 +148,7 @@ function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: Price
               {preview.rows.map((r) => (
                 <li key={r.label} className="flex items-center gap-3 rounded-xl border border-cardBorder bg-background/50 px-3 py-2 text-[17px]">
                   <span className="flex-1 text-gray-300">{r.label}</span>
-                  <span className="font-numbers text-gray-400">{fmt(r.before)}</span>
+                  <span className="font-numbers text-gray-400">{r.before > 0 ? fmt(r.before) : "من غير سعر"}</span>
                   <span aria-label="بقى">←</span>
                   <b className={`font-numbers ${r.before === r.after ? "text-gray-300" : "text-brandOrange"}`}>{fmt(r.after)}</b>
                 </li>

@@ -12,7 +12,7 @@ import OpenerBanner from "./OpenerBanner";
 import ProfileSheet from "../profile/ProfileSheet";
 import RepShell from "./RepShell";
 import { useWide } from "./useWide";
-import { RepCustomer, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepProduct, RepReceipt, RepSaleKind } from "@/lib/rep-types";
 import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
@@ -20,6 +20,8 @@ import FactoryHome from "./FactoryHome";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
 import { loadPrintSettings, printFactory } from "@/lib/factory-print";
+import { bagKey, bagsPer, isBagKey, plainKey, SOURCE_TEXT, type SaleSource } from "@/lib/retail";
+import { codeOfKey } from "@/lib/rep-item-key";
 import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, warmUpPrinting } from "@/lib/rep-print";
@@ -57,11 +59,12 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
   const customer =
     options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
   // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
-  const cart = Object.fromEntries(r.items.map((it) => [appKey(it.code), it.qty]));
+  const cart = Object.fromEntries(r.items.map((it) => [it.unit === "bag" ? bagKey(appKey(it.code)) : appKey(it.code), it.qty]));
   const parts = (r.payments ?? []).filter((p) => p.amount > 0);
   const base = {
     ...emptyDraft(), customer, cart,
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
+    ...(r.source ? { source: r.source } : {}),
     ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [appKey(it.code), String(it.rate)])) } : {}),
   };
   const discount = {
@@ -376,7 +379,13 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
 
   // بعد الحفظ: الرصيد في العربية بيقل على الموبايل لحد التحديث الجاي - after saving: lower the van stock locally
   const takeStock = (cart: Record<string, number>) =>
-    draft.kind !== "sacks" && setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
+    draft.source === "retail"
+      ? setOptions((o) => {
+          if (!o?.retail) return o;
+          const less = (p: RepProduct) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0) - (cart[bagKey(p.code)] ?? 0) / (bagsPer(codeOfKey(p.code)) ?? 1)) });
+          return { ...o, retail: { ...o.retail, products: o.retail.products.map(less), sacks: o.retail.sacks.map(less) } };
+        })
+      : draft.kind !== "sacks" && setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
 
   // اتحفظت: الطباعة اختياره، والطابعة بتتوصل من دلوقتي - saved: printing is his choice; the printer connects meanwhile
   const markSaved = (uuid: string, r: RepReceipt, at: RepOptions, priceDate: string) => {
@@ -398,16 +407,24 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     setBalance(undefined);
   };
   // 🛍️ / 📦 المصنع: فاتورة جديدة بالنوع ده. نفس النوع مفتوح = بيكمّلها - the factory: a new invoice of this kind; the same kind open = carry on
-  const startKind = (kind: RepSaleKind, customer?: RepCustomer) => {
+  const startKind = (kind: RepSaleKind, source: SaleSource = draft.source ?? "main", customer?: RepCustomer) => {
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
-    const same = !saved && !draft.addTo && (draft.kind ?? "packets") === kind;
+    const same = !saved && !draft.addTo && (draft.kind ?? "packets") === kind && (draft.source ?? "main") === source;
     const items = !saved && Object.values(draft.cart).some((q) => q > 0);
     if (!same && items && !window.confirm("فيه فاتورة لسه مكملتهاش — تسيبها وتبدأ واحدة جديدة؟")) return;
     if (saved) finishInvoice();
-    setDraft((d) => (same ? { ...d, kind, ...(customer ? { customer } : {}) } : { ...emptyDraft(), kind, customer: customer ?? null }));
+    setDraft((d) => (same ? { ...d, kind, source, ...(customer ? { customer } : {}) } : { ...emptyDraft(), kind, source, customer: customer ?? null }));
     setSaveError(null);
     setTab("new");
+  };
+  // 🏪🏭 تغيير المصدر من جوه الفاتورة: الأصناف بتفضى (رصيد وأسعار تانية) - changing the source inside the invoice empties the items (other stock and prices)
+  const switchSource = (source: SaleSource) => {
+    if (source === (draft.source ?? "main") || saving) return;
+    if (source === "retail" && options?.retail?.problem !== null) return setToast({ text: options?.retail?.problem ?? "القطاعي مش متاح دلوقتي", tone: "err" });
+    if (Object.values(draft.cart).some((q) => q > 0) && !window.confirm("تغيير المصدر هيفضّي الأصناف اللي اخترتها — تكمل؟")) return;
+    setDraft((d) => ({ ...d, source, cart: {}, rates: {}, warehouse: null }));
+    setSaveError(null);
   };
   // خلصت: المصنع بيرجع للرئيسية، والمندوب على فاتورة جديدة - done: the factory returns home, a rep gets a new invoice
   const leaveInvoice = () => {
@@ -416,7 +433,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   };
   // 🧾 «فاتورة جديدة» من لوحة العميل: تاب الفاتورة بالعميل ده (الأصناف اللي اتختارت بتفضل) - a new invoice for him (the cart stays)
   const invoiceFor = (c: RepCustomer, kind?: RepSaleKind) => {
-    if (kind) return startKind(kind, c);
+    if (kind) return startKind(kind, undefined, c);
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
     if (saved) finishInvoice();
@@ -433,7 +450,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     setTab("collect");
   };
   // ➕ «إضافة على الفاتورة» من فواتيري النهارده: فاتورة جديدة لنفس العميل مربوطة بالأصلية - a new invoice linked to the original
-  const addToInvoice = (inv: { name: string; customer?: string; customerName: string; total: number; saleKind?: RepSaleKind }) => {
+  const addToInvoice = (inv: { name: string; customer?: string; customerName: string; total: number; saleKind?: RepSaleKind; source?: SaleSource }) => {
     if (!options) return;
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
@@ -442,7 +459,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     const c = options.customers.find((x) => x.id === inv.customer) ?? (inv.customer ? { id: inv.customer, name: inv.customerName, phone: null } : null);
     if (!c) return setToast({ text: "مش لاقي عميل الفاتورة دي — حدّث التطبيق وجرب تاني", tone: "err" });
     if (saved) finishInvoice();
-    setDraft({ ...emptyDraft(), customer: c, addTo: { name: inv.name, total: inv.total }, ...(inv.saleKind ? { kind: inv.saleKind } : {}) });
+    setDraft({ ...emptyDraft(), customer: c, addTo: { name: inv.name, total: inv.total }, ...(inv.saleKind ? { kind: inv.saleKind } : {}), ...(inv.source ? { source: inv.source } : {}) });
     setSaveError(null);
     setTab("new");
   };
@@ -482,7 +499,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     const request = {
       uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
-      items: t.lines.map((l) => ({ code: l.code, qty: l.qty, ...(draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
+      items: t.lines.map((l) => ({ code: plainKey(l.code), qty: l.qty, ...(isBagKey(l.code) ? { unit: "bag" as const } : {}), ...(draft.source !== "retail" && draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
       paid: t.paid,
       payMethod: t.method ?? undefined,
       payTarget: t.method && t.method !== "cash" ? t.parts[0]?.target ?? null : null,
@@ -500,7 +517,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       ...(edit ? { queued: true } : {}),
       // ➕ إضافة على فاتورة متسجلة - an add-on to a saved invoice
       ...(draft.addTo ? { addTo: draft.addTo.name } : {}),
-      ...(isFactoryApp ? { kind: draft.kind ?? ("packets" as const), ...(draft.kind === "sacks" ? { warehouse: draft.warehouse ?? null } : {}) } : {}),
+      ...(isFactoryApp ? { kind: draft.kind ?? ("packets" as const), ...(draft.source === "retail" ? { source: "retail" as const } : draft.kind === "sacks" ? { warehouse: draft.warehouse ?? null } : {}) } : {}),
     };
     setSaving(true);
     setSaveError(null);
@@ -539,10 +556,10 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           time,
           repName: options.rep.name,
           van: options.rep.van,
-          ...(options.rep.factory ? { factory: true, saleKind: draft.kind ?? ("packets" as const), customerPhone: draft.customer.phone ?? null } : {}),
+          ...(options.rep.factory ? { factory: true, saleKind: draft.kind ?? ("packets" as const), source: draft.source ?? ("main" as const), customerPhone: draft.customer.phone ?? null } : {}),
           customerName: draft.customer.name,
           customerAddress: draft.customer.address ?? draft.customer.area ?? null,
-          items: t.lines.map((l) => ({ name: l.name, qty: l.qty, rate: l.rate, amount: l.amount })),
+          items: t.lines.map((l) => ({ name: l.name, qty: l.qty, rate: l.rate, amount: l.amount, ...(l.unit ? { unit: l.unit } : {}) })),
           subtotal: t.subtotal,
           discount: t.discount,
           discountReason: t.discount > 0 ? reasonOf(draft) || null : null,
@@ -782,7 +799,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
       <div key={tab} className={`rep-tab-in ${wide && tab === "collect" ? "hidden" : pane(tab)}`}>
       {tab === "home" && options && (
-        <FactoryHome wide={wide} refreshKey={listVersion} waiting={queue.length} onNew={startKind} onDetails={openDetails} onWaiting={() => setTab("today")} />
+        <FactoryHome wide={wide} options={options} refreshKey={listVersion} waiting={queue.length} onNew={(kind, source) => startKind(kind, source)} onDetails={openDetails} onWaiting={() => setTab("today")} />
       )}
       {tab === "customers" && factoryOptions && (
         <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={factoryOptions} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} version={people} />
@@ -791,11 +808,22 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         (options ? (
           <>
             {factory && (
-              <div className="mb-3 flex items-center gap-2">
+              <div className={`mb-3 flex items-center gap-2 ${wide ? "" : "flex-wrap"}`}>
                 <button type="button" onClick={() => (saved ? leaveInvoice() : setTab("home"))} aria-label="ارجع للرئيسية" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-card/80 text-gray-200">
                   <ArrowRight size={20} />
                 </button>
                 <h1 data-kind={draft.kind ?? "packets"} className={`text-[22px] font-black ${draft.kind === "sacks" ? "text-emerald-300" : "text-brandOrange"}`}>{draft.kind === "sacks" ? "🛍️ فاتورة شكاير" : "📦 فاتورة باكتات"}</h1>
+                {/* المصدر دايما ظاهر فوق الفاتورة، وبيتغير لحد الحفظ (التعديل والإضافة: ثابت) - the source always shows on top; changeable until saved (fixed on an edit / add-on) */}
+                <div data-source={draft.source ?? "main"} role="group" aria-label="المصدر" className={`grid grid-cols-2 gap-1.5 ${wide ? "w-[330px]" : "w-full"}`}>
+                  {(["retail", "main"] as SaleSource[]).map((id) => {
+                    const on = (draft.source ?? "main") === id;
+                    return (
+                      <button key={id} type="button" aria-pressed={on} disabled={!on && (!!saved || !!editing || !!draft.addTo)} onClick={() => switchSource(id)} className={`h-11 whitespace-nowrap rounded-xl border text-[15px] font-extrabold disabled:opacity-30 ${on ? (id === "retail" ? "border-sky-400 bg-sky-400/15 text-sky-300" : "border-violet-400 bg-violet-400/15 text-violet-300") : "border-cardBorder bg-card/70 text-gray-400"}`}>
+                        {SOURCE_TEXT[id]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
             {editing && (

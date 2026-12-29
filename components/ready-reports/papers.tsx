@@ -4,6 +4,7 @@
 // كل ورقة مقاس A4 ثابت (بالطول 794×1123 أو بالعرض 1123×794)، والشاشة بتصغرها بـ transform
 // The ready reports' papers: the factory Excel sheets' look (colours, fonts, order), all inline styles for the export. Each
 // paper is a fixed A4 (portrait 794×1123 or landscape 1123×794); the screen scales it with a transform
+import { sideText } from "@/lib/retail";
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import { dmyDash, monthNo, REPORTS, weekDay, type Cell, type ReadySnapshot, type ReportId, type ReportModel } from "@/lib/ready-reports-types";
 
@@ -312,6 +313,12 @@ function Daily({ id, s, m, logo, hidden, coal = null }: { id: "r1" | "r2"; s: Re
       {!!coal?.day.count.v && (
         <div data-coal style={{ ...box, width: 620, margin: "8px auto 0", padding: "4px 6px", fontSize: 17, fontWeight: 700, fontFamily: CALIBRI }}>
           شكاير الفحم (المصنع): <span style={{ color: RED }}><V c={coal.day.count} /></span> شيكارة بقيمة <span style={{ color: RED }}><V c={coal.day.value} /></span> جنيه — غير إجمالي الباكت
+        </div>
+      )}
+      {!first && s.sources && (
+        <div data-sources style={{ ...box, width: 620, margin: "8px auto 0", padding: "4px 6px", fontSize: 15, fontWeight: 700, fontFamily: CALIBRI }}>
+          <div>بيع المصنع — قطاعي: {sideText(s.sources.retail)}</div>
+          <div>بيع المصنع — المخزن الرئيسي: {sideText(s.sources.main)}</div>
         </div>
       )}
     </Page>

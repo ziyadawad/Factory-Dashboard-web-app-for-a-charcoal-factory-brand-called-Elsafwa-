@@ -107,8 +107,8 @@ const ambient = dashboardConfig.sizes.ambient;
 // العمليات) للأدمن بس (والسيرفر بيرفضها لأي حد تاني)
 // This screen's pages: all of them for ALL; a share link / a restricted user gets its pages only (+ the launcher).
 // The admin page (the operations log) for the admin only (and the server refuses it for anyone else)
-function pageSet(access: AccessView | null, admin: boolean) {
-  const PAGES = navPages(access, admin);
+function pageSet(access: AccessView | null, admin: boolean, sell: boolean) {
+  const PAGES = navPages(access, admin, sell);
   // الصفحات المتعدّة (من غير الرئيسية): الحضور 1/8 ... - the numbered pages (launcher excluded): الحضور 1/8 ...
   const NUMBERED = PAGES.map((_, i) => i).filter((i) => PAGES[i].id !== HOME_PAGE_ID);
   const NUMBERED_PAGES = NUMBERED.map((i) => PAGES[i]);
@@ -149,6 +149,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const access: AccessView | null = share ? SHARE_SCOPES[share] : (viewer?.scope ?? null);
   // ⚙️ «إدارة المصنع»: الأدمن + المشاهدين - the control page: the admin + its viewers
   const admin = !share && !!viewer?.control;
+  const sell = !share && !!viewer?.sell; // 🧾 «أبلكيشن البيع» - the sales app
   const shown = (id: SectionId) => !!share || !viewer?.hide.includes(id);
   const REFRESH_MS = (viewer?.settings.refreshSeconds ?? dashboardConfig.erp.refreshSeconds) * 1000;
   const kilnAlertsOn = !access || access.pages.includes("production");
@@ -157,7 +158,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🧾 «البيع»: معاه «بيع المصنع» = يدخل على طول، وصاحب صفحة المناديب = بالرقم - the sell tile: with "factory sales" straight in; a reps' page holder uses the PIN
   const sellOneTap = !share && !!viewer?.can.app_open;
   const waAllowed = !access || access.pages.includes("whatsapp");
-  const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin), [access, admin]);
+  const { PAGES, NUMBERED, NUMBERED_PAGES, stepNumbered, nextInRotation, pageFromUrl } = useMemo(() => pageSet(access, admin, sell), [access, admin, sell]);
   // الصفحة الحالية - current page index (data stays in SWR, so switching never refetches)
   const router = useRouter();
   const [pageIndex, setPageIndex] = useState(0);
@@ -586,10 +587,10 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // The bottom bar + "More": the allowed launcher tiles (same permissions) + WhatsApp + the operations log (admin)
   const mobileNav = useMemo<MobileNavItem[]>(() => {
     const items: MobileNavItem[] = homeIndex >= 0 ? [{ id: "home", title: "الرئيسية", onOpen: goHome }] : [];
-    for (const t of navTiles(access, admin)) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), openFromLauncher(t)) });
+    for (const t of navTiles(access, admin, sell)) items.push({ id: t.id, title: t.title, color: t.color, onOpen: () => (closePanels(), openFromLauncher(t)) });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access, admin, homeIndex, goHome, openFromLauncher, closePanels]);
+  }, [access, admin, sell, homeIndex, goHome, openFromLauncher, closePanels]);
   // 💬 لينك صفحة من رسالة: نفس فتح الكارت من غير تحميل - a page link in a message: opens like its tile, no reload
   useEffect(() => {
     const onOpen = (e: Event) => {

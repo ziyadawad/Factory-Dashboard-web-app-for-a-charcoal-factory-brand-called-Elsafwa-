@@ -377,9 +377,9 @@ function rowsOf(n: number): number[] {
 export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
   // كروت الصفحات المسموحة بترتيبها (لينك المشاركة: نطاقه بس) - the allowed pages' tiles in their order (a share link: its scope only)
   const access = useAccess();
-  const { control, hide, settings } = useViewer();
+  const { control, sell, hide, settings } = useViewer();
   const share = useShareScope();
-  const tiles = useMemo(() => navTiles(access, control && !share), [access, control, share]);
+  const tiles = useMemo(() => navTiles(access, control && !share, sell), [access, control, sell, share]);
   const rows = rowsOf(tiles.length);
   // 3 صفوف: الخط والرسمة أصغر سنة عشان كله يبان - three rows: slightly smaller type and art so everything fits
   const fit = rows.length >= 3 ? " lt-three" : "";

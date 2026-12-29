@@ -662,8 +662,7 @@ export async function loadStockBalances(filter: unknown[] = ["item_code", "in", 
 // The retail warehouse: every item in stock.retailWarehouses (not only mapped ones); on failure the last good one
 let lastRetail: RetailStock | null = null;
 async function retailSection(results: ErpStatus[]): Promise<RetailStock | null> {
-  const warehouses = dashboardConfig.erp.stock.retailWarehouses;
-  if (warehouses.length === 0) return null;
+  const warehouses = [dashboardConfig.sales.factory.retail.warehouse]; // 🏪 المخزن الجديد بس (القديم فاضي من الشاشات زي ما هو) - the new warehouse only (the old one stays off the screens)
   try {
     const rows = await loadStockBalances(["warehouse", "in", warehouses]);
     const byItem = new Map<string, { qty: number; uom: string }>();

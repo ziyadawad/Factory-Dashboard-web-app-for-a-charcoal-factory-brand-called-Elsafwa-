@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { withOldCasuarina } from "@/lib/casuarina";
 import { usePolling } from "@/lib/usePolling";
 import type { StockKind, StockMove, StockPayload, WarehouseKind } from "@/lib/stock-admin-types";
+import RetailFill from "./RetailFill";
 import { ChangeDialog, StockDialog } from "./StockDialogs";
 import { btnPlain, btnRed, card, errorText, field, getJson, when } from "./ui";
 
@@ -51,6 +52,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
           🔑 مستني صلاحية في ERPNext ليوزر <bdi className="font-bold">{data.erpUser}</bdi>: {missing.join("، ")}. أول ما تتدّي الزرار بيشتغل لوحده.
         </p>
       )}
+      <RetailFill active={active} />
       <Balances data={data} />
       <Moves data={data} admin={admin} active={active} />
       {open && <StockDialog kind={open} data={data} onClose={() => setOpen(null)} />}

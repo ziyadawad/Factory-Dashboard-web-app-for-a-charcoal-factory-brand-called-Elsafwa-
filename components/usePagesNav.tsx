@@ -13,11 +13,11 @@ const noop = () => {};
 // free = مفيش حاجة مفتوحة جوه الصفحة (الكيبورد والسحب شغالين) - free = nothing is open inside the page (keyboard and swipe on)
 export function usePagesNav(id: string, free: boolean, mobile: boolean) {
   const access = useAccess();
-  const { control } = useViewer();
+  const { control, sell } = useViewer();
   const share = useShareScope();
   const router = useRouter();
   const shareHref = useShareHref();
-  const pages = useMemo(() => navPages(access, control && !share).filter((p) => p.id !== HOME_PAGE_ID), [access, control, share]);
+  const pages = useMemo(() => navPages(access, control && !share, sell).filter((p) => p.id !== HOME_PAGE_ID), [access, control, sell, share]);
   const current = pages.findIndex((p) => p.id === id);
   const go = useCallback((i: number) => { markNav("step"); router.push(shareHref(pageHref(pages[i].id))); }, [pages, router, shareHref]);
   const step = useCallback((by: 1 | -1) => { if (current >= 0 && pages.length > 1) go((current + by + pages.length) % pages.length); }, [current, pages, go]);

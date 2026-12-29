@@ -38,7 +38,7 @@ export const SECTIONS: SectionDef[] = [
   { id: "control.messages", screen: "control", title: "💬 الرسائل والإشعارات", apis: [] },
   { id: "control.prices", screen: "control", title: "💲 الأسعار", apis: ["/api/control/prices"] },
   { id: "control.log", screen: "control", title: "🧾 سجل العمليات", apis: ["/api/audit", "/api/audit/neon"] },
-  { id: "control.stock", screen: "control", title: "📦 المخزن والإنتاج", apis: ["/api/control/stock"] },
+  { id: "control.stock", screen: "control", title: "📦 المخزن والإنتاج", apis: ["/api/control/stock", "/api/control/retail"] },
   { id: "control.settings", screen: "control", title: "🛠️ الإعدادات", apis: [] },
 ];
 export const SECTION_IDS = SECTIONS.map((s) => s.id);
@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "app_open" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
+  | "debtors_edit" | "app_open" | "retail_fill" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -70,7 +70,9 @@ export const ACTIONS: ActionDef[] = [
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   // 👑 الافتراضي للأدمن الأساسي بس، وهو بس اللي بيديها (حتى الأدمن التاني) - the primary admin only by default, and only that admin grants it (to second admins too)
-  { id: "app_open", title: "🔑 دخول أبلكيشن البيع بدون باسورد (المصنع وأي مندوب)", apis: ["/api/factory-sell"], money: true },
+  { id: "app_open", title: "🔑 دخول أبلكيشن البيع بدون باسورد (للي مسموحلهم بالأبلكيشن بس)", apis: ["/api/factory-sell"], money: true },
+  // 🏪 تعبئة مخزن القطاعي (تحويل من الرئيسي + رصيد افتتاحي): الأدمن، واللي الأدمن يديهاله - filling the retail warehouse: the admins, and whoever an admin grants it to
+  { id: "retail_fill", title: "🔁 تعبئة القطاعي (من إدارة المصنع → المخزن والإنتاج)", apis: ["/api/control/retail", "/api/control/retail/preview"], money: false },
   { id: "orders", title: "🛎️ حالة طلبات العملاء", apis: ["/api/sales/order-requests"], money: false },
   // صلاحية لكل قسم، وجوه إدارة المصنع بس (canReadyDept) - one per department, inside the control page only (canReadyDept)
   ...READY_DEPTS.map((d): ActionDef => ({ id: d.action, title: `📑 التقارير الجاهزة: ${d.icon} ${d.title}`, apis: ["/api/ready-reports"], read: true, money: false })),

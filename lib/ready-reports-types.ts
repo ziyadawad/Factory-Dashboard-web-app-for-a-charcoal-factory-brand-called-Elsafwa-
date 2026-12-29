@@ -1,3 +1,4 @@
+import type { DayReport } from "./day-report-types";
 // 📑 تقارير جاهزة: شكل اللقطة (أرقام بس) اللي بتتحفظ لكل يوم، والحساب اللي فوقها (إجماليات / نسب) مع تعديلات الأدمن.
 // كل خانة ليها id بالمسار ("r1.karim.packets")، فالورقة والإكسيل والفحص والتعديل بيقروا نفس الرقم. من غير أي استيراد من السيرفر
 // Ready reports: the per-day snapshot (numbers only) and the totals / percentages on top of it with the admin's overrides.
@@ -63,6 +64,7 @@ export interface ReadySnapshot {
     wholesaleMin: number;
   };
   coal?: { day: { count: number; value: number }; month: { count: number; value: number } }; // 🛍️ شكاير الفحم من المصنع (لوحدها، مش في إجمالي الباكت) - the factory's charcoal sacks (apart from the packets)
+  sources?: DayReport["sources"]; // 🏪🏭 بيع المصنع في اليوم: قطاعي / رئيسي - the factory's day: retail / main
   checks: ReadyCheck[]; // الفروقات بس - differences only
   passed: string[]; // الفحوصات السليمة - the checks that passed
   notes: string[];

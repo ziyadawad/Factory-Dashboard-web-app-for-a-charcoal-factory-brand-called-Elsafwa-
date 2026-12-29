@@ -4,10 +4,10 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import type { AccessView } from "./share-context";
 
 const ALL_PAGES = dashboardConfig.pages.list.filter((page) => page.enabled !== false);
-// access null = كل حاجة؛ control = بيشوف إدارة المصنع - access null = everything; control = sees the control page
-const allowed = (access: AccessView | null, control: boolean, id: string) => (id === "audit" ? control : !access || access.tiles.includes(id) || access.pages.includes(id));
-export const navPages = (access: AccessView | null, control: boolean) => ALL_PAGES.filter((p) => p.id === "home" || allowed(access, control, p.id));
-export const navTiles = (access: AccessView | null, control: boolean) => dashboardConfig.home.tiles.filter((t) => allowed(access, control, t.id));
+// access null = كل حاجة؛ control = بيشوف إدارة المصنع؛ sell = من بتوع «أبلكيشن البيع» - access null = everything; control = sees the control page; sell = one of the sales app's users
+const allowed = (access: AccessView | null, control: boolean, sell: boolean, id: string) => (id === "audit" ? control : id === "sell" && !access ? sell : !access || access.tiles.includes(id) || access.pages.includes(id));
+export const navPages = (access: AccessView | null, control: boolean, sell: boolean) => ALL_PAGES.filter((p) => p.id === "home" || allowed(access, control, sell, p.id));
+export const navTiles = (access: AccessView | null, control: boolean, sell: boolean) => dashboardConfig.home.tiles.filter((t) => allowed(access, control, sell, t.id));
 // العملاء عنوانها لوحدها، والباقي ?page= - customers has its own route, the rest are ?page=
 export const CUSTOMERS_PAGE = "customers";
 export const pageHref = (id: string) => (id === CUSTOMERS_PAGE ? "/customers" : `/?page=${id}`);

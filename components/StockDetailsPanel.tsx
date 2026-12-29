@@ -268,7 +268,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
   const [month, setMonth] = useState(cairoMonth);
   const [openId, setOpenId] = useState<string | null>(null);
   const isRetail = target.group === "retail";
-  const retailWarehouseNames = dashboardConfig.erp.stock.retailWarehouses;
+  const retailWarehouseNames = [dashboardConfig.sales.factory.retail.warehouse];
   useIdleClose(onClose);
   const title = target.title ?? target.name;
   const variantTitle = (v: string) => toEnglishDigits(target.variantTitles?.[v] ?? v);

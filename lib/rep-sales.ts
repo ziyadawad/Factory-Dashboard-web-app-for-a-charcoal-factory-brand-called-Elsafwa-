@@ -17,7 +17,8 @@ import { redis, redisSettings } from "./redis";
 import { isNeonError, queueWrite } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { actorOf, appUsers, FACTORY, isFactory, ownsWarehouse, RepConfig, repById, repOfWarehouses, SACK_WAREHOUSES, soldBy } from "./rep-auth";
-import { isSackLine, kindTag, sackItems, sackStock, saleKindOf } from "./factory-sacks";
+import { isRetailWarehouse, isSackLine, kindTag, RETAIL_TAG, sackItems, sackStock, saleKindOf, saleSourceOf } from "./factory-sacks";
+import { bagKey, bagsPer, isBagLine, lineKeyOf, NO_PRICE, RETAIL, SOURCE_TEXT, stockText, wholeBags } from "./retail";
 import { sackTotals } from "./sack-text";
 import { MOVE_FACTORY } from "./customer-types";
 import { aliasText } from "./rep-alias";
@@ -169,6 +170,28 @@ export async function prices(codes: string[], fresh = false, date = erpToday()):
     return map;
   };
   return fresh ? load() : pricesCache(codes.join("|"), load);
+}
+
+// 🏪 أسعار قايمة «قطاعي» (كل الوحدات) ووحدات كل صنف - the «قطاعي» list's prices (every unit) and each item's units
+export const retailPriceRows = (codes: string[]) =>
+  listAs<{ item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null; valid_upto: string | null }>({
+    doctype: "Item Price",
+    filters: [["price_list", "=", RETAIL.priceList], ["item_code", "in", codes]],
+    fields: ["item_code", "price_list_rate", "uom", "valid_from", "valid_upto"],
+    order_by: "valid_from asc, creation asc",
+  });
+export async function erpItemUnits(codes: string[]): Promise<Map<string, { stock: string; factors: Record<string, number> }>> {
+  const U = "`tabUOM Conversion Detail`";
+  const rows = await list<{ name: string; stock_uom: string; uom: string | null; factor: number | null }>({
+    doctype: "Item", filters: [["name", "in", codes], ["disabled", "=", 0]], fields: ["name", "stock_uom", `${U}.uom as uom`, `${U}.conversion_factor as factor`],
+  });
+  const out = new Map<string, { stock: string; factors: Record<string, number> }>();
+  for (const r of rows) {
+    const x = out.get(r.name) ?? { stock: r.stock_uom, factors: {} };
+    if (r.uom) x.factors[r.uom] = num(r.factor);
+    out.set(r.name, x);
+  }
+  return out;
 }
 
 export async function vanStock(warehouse: string, codes: string[]): Promise<Map<string, number>> {
@@ -414,9 +437,16 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   const items = catalog();
   const packetItems = productOfItem();
   const codes = items.map((i) => i.code);
-  const [priceMap, stock, route, recentAll, pay, existing, sacks] = await Promise.all([
+  const [priceMap, stock, route, recentAll, pay, existing, sacks, retail] = await Promise.all([
     prices(codes), vanStock(rep.warehouse, codes), routeCustomers(rep), recentCustomers(rep).catch(() => []), payTargets(rep), existingItems(codes),
     isFactory(rep) ? sackOptions() : undefined,
+    // 🏪 لو القطاعي وقع، الرئيسي يفضل شغال - a retail failure never stops the main source
+    isFactory(rep)
+      ? import("./factory-retail").then((m) => m.retailOptions(erpToday())).catch((e) => {
+          console.error("[rep] retail options failed:", e instanceof Error ? e.message : e);
+          return { problem: "مش متاح دلوقتي — حدّث الصفحة", products: [], sacks: [] };
+        })
+      : undefined,
   ]);
   const territories = (await masters().catch(() => ({ territories: [] as { name: string }[] }))).territories.map((t) => t.name).filter((t) => !/^All Territories$/i.test(t));
   const all = route.list;
@@ -445,6 +475,7 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
     sections: catalogSections(),
     sectionNotes: catalogSectionNotes(),
     ...(sacks ? { sacks } : {}),
+    ...(retail ? { retail } : {}),
     customers: all,
     recent: recent.slice(0, app.recentCustomers),
     areas: areasOf(recent, all),
@@ -934,16 +965,19 @@ async function rememberInvoice(key: string, name: string) {
   }
 }
 
-function cleanItems(raw: unknown): { code: string; qty: number }[] {
+type CleanItem = { code: string; qty: number; unit?: "bag" };
+const lineKey = (it: CleanItem) => (it.unit === "bag" ? bagKey(it.code) : it.code);
+function cleanItems(raw: unknown): CleanItem[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new RepError("اختار صنف واحد على الأقل");
-  const merged = new Map<string, number>();
+  const merged = new Map<string, CleanItem>();
   for (const it of raw.slice(0, 60)) {
     const code = typeof it?.code === "string" ? codeOfKey(it.code) : "";
     const qty = Number(it?.qty);
     if (!code || !Number.isInteger(qty) || qty <= 0 || qty > 100_000) throw new RepError("كمية مش مظبوطة");
-    merged.set(code, (merged.get(code) ?? 0) + qty);
+    const line: CleanItem = { code, qty, ...(it.unit === "bag" ? { unit: "bag" as const } : {}) };
+    merged.set(lineKey(line), { ...line, qty: (merged.get(lineKey(line))?.qty ?? 0) + qty });
   }
-  return Array.from(merged, ([code, qty]) => ({ code, qty }));
+  return Array.from(merged.values());
 }
 
 // الخصم للمندوب: من غير حد — أي مبلغ لحد إجمالي الفاتورة (الإجمالي عمره ما يبقى بالسالب). maxPercent / maxAmount
@@ -983,12 +1017,50 @@ function priceSacks(items: { code: string; qty: number }[], raw: RepInvoiceReque
   return { lines: t.lines.map((l) => ({ id: itemKey(l.code), price: l.rate })), total: t.total, changed };
 }
 
+// 🏪 سعر كل سطر قطاعي: قايمة «قطاعي» بس (من غير شرايح ولا سعر مكتوب)، والكيس بسعره - each retail line's price: the «قطاعي» list only (no tiers,
+// no typed price), a bag at its own price
+async function priceRetail(items: CleanItem[], known: Map<string, { name: string }>) {
+  const { bagProblem, retailPrices, retailProblem } = await import("./factory-retail");
+  const problem = await retailProblem();
+  if (problem) throw new RepError(problem);
+  const codes = Array.from(new Set(items.map((i) => i.code)));
+  const [list, units] = await Promise.all([retailPrices(codes, erpToday()), items.some((i) => i.unit) ? erpItemUnits(codes) : null]);
+  const rated = items.map((it) => {
+    const name = `${known.get(it.code)!.name}${it.unit ? " (كيس)" : ""}`;
+    const bad = it.unit && units ? bagProblem(it.code, units) : null;
+    if (bad) throw new RepError(`${name}: ${bad}`);
+    const rate = list.get(it.code)?.[it.unit ? "bag" : "unit"] ?? null;
+    if (!rate) {
+      forgetOptions(FACTORY); // التطبيق ياخد نسخة جديدة - the app gets a fresh copy
+      throw new RepError(`${name}: ${NO_PRICE}`, 409, { reload: true });
+    }
+    return { code: lineKey(it), qty: it.qty, rate };
+  });
+  const t = sackTotals(rated);
+  return { rates: new Map(t.lines.map((l) => [l.code, l.rate])), total: t.total };
+}
+// 📦 رصيد القطاعي بالباكت، والباكت والكيس بيسحبوا من نفس الرصيد - retail stock is in packets; packets and bags draw on the same stock
+function checkRetailStock(items: CleanItem[], stock: Map<string, number>, known: Map<string, { name: string }>) {
+  for (const code of Array.from(new Set(items.map((i) => i.code)))) {
+    const have = Math.max(0, stock.get(code) ?? 0);
+    const per = bagsPer(code) ?? 1;
+    const need = items.filter((i) => i.code === code).reduce((s, i) => s + (i.unit ? i.qty : i.qty * per), 0);
+    if (need > wholeBags(have, per)) {
+      forgetOptions(FACTORY);
+      throw new RepError(`${known.get(code)!.name}: الموجود في مخزن القطاعي ${bagsPer(code) ? stockText(have, bagsPer(code)) : have.toLocaleString("en-US")} بس`, 409, { reload: true });
+    }
+  }
+}
+
 export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Promise<{ receipt: RepReceipt; existing: boolean; edit?: { invoice: string; amount: number; summary: string } }> {
   const uuid = typeof body.uuid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.uuid) ? body.uuid : "";
   if (!uuid) throw new RepError("uuid is required");
   const customer = typeof body.customer === "string" ? body.customer.trim() : "";
   if (!customer) throw new RepError("اختار العميل");
   const items = cleanItems(body.items);
+  const retail = body.source === "retail"; // 🏪 من مخزن القطاعي - from the retail warehouse
+  if (retail && !isFactory(rep)) throw new RepError("البيع من القطاعي للمصنع بس", 403);
+  if (!retail && items.some((i) => i.unit)) throw new RepError("البيع بالكيس من القطاعي بس");
   const discountMode = body.discountMode === "percent" ? "percent" : "amount";
   // الرقم اللي اتكتب (جنيه أو %)؛ طلبات قديمة بتبعت discount بس - the typed value; older requests only send discount
   const discountValue = Math.max(0, num(body.discountValue ?? body.discount));
@@ -1029,7 +1101,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   // 🔒 عميل من خطه بس (لو القايمة اتحملت؛ لو التحميل فشل الفاتورة متتوقفش) - only a customer of his route (when the list loads)
   const route = await routeCustomers(rep).catch(() => null);
   if (route && route.ids.size > 0 && !route.ids.has(customer)) throw new RepError("العميل ده مش على خطك — اختار عميل من قايمتك", 403);
-  if (addTo) await checkAddonOriginal(rep, addTo, customer);
+  if (addTo) await checkAddonOriginal(rep, addTo, customer, retail);
 
   // 🛍️ المصنع: فاتورة شكاير = أصناف ومخزن ومركز تكلفة الشكاير، والسعر ممكن يتكتب؛ الباقي زي أي فاتورة - the factory's sack invoice:
   // the sacks' own items, warehouse and cost center, a price may be typed; the rest like any invoice
@@ -1037,8 +1109,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   if (body.kind === "sacks" && !factory) throw new RepError("فاتورة الشكاير للمصنع بس", 403);
   const saleKind = factory ? (body.kind === "sacks" ? ("sacks" as const) : ("packets" as const)) : null;
   const sackCfg = saleKind === "sacks" ? FACTORY.sacks : null;
-  const warehouse = sackCfg ? (body.warehouse ? String(body.warehouse) : sackCfg.warehouses[0].id) : rep.warehouse;
-  if (sackCfg && !SACK_WAREHOUSES.includes(warehouse)) throw new RepError("مخزن الشكاير غلط");
+  const warehouse = retail ? RETAIL.warehouse : sackCfg ? (body.warehouse ? String(body.warehouse) : sackCfg.warehouses[0].id) : rep.warehouse;
+  if (sackCfg && !retail && !SACK_WAREHOUSES.includes(warehouse)) throw new RepError("مخزن الشكاير غلط");
   const costCenter = sackCfg?.costCenter ?? app.costCenter;
   const branch = sackCfg?.branch ?? app.branch;
   const known = new Map((sackCfg ? await sackItems() : catalog()).map((c) => [c.code, { name: c.name }]));
@@ -1053,13 +1125,15 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     prices(codes, true, priceDate), vanStock(warehouse, codes), customerBalance(customer), addressOf(customer), loadPriceVersions(),
   ]);
   // الشريحة وسعر كل سطر من config على السيرفر؛ أي سعر جاي من الموبايل بيتساب - every line's tier and rate from config, here; a price sent by the phone is ignored
-  const sackSale = sackCfg ? priceSacks(items, body.items, priceMap, known) : null;
-  const priced = sackSale ?? priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
+  const retailSale = retail ? await priceRetail(items, known) : null;
+  const sackSale = sackCfg && !retail ? priceSacks(items, body.items, priceMap, known) : null;
+  const priced = retailSale ? { lines: [], total: retailSale.total } : sackSale ?? priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
   const rates = new Map(priced.lines.map((l) => [l.id, l.price]));
-  const rateOf = (code: string) => rates.get(itemKey(code)) ?? 0;
-  for (const it of items) {
+  const rateOf = (it: CleanItem) => (retailSale ? retailSale.rates.get(lineKey(it)) : rates.get(itemKey(it.code))) ?? 0;
+  if (retail) checkRetailStock(items, stock, known);
+  for (const it of retail ? [] : items) {
     const name = known.get(it.code)!.name;
-    if (!(rateOf(it.code) > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
+    if (!(rateOf(it) > 0)) throw new RepError(`${name}: مفيش سعر في ${sales.priceList}`);
     const available = stock.get(it.code) ?? 0;
     if (it.qty > available) throw new RepError(`${name}: الموجود في ${sackCfg ? sackCfg.warehouses.find((w) => w.id === warehouse)!.label : factory ? "المصنع" : "العربية"} ${Math.max(0, available)} بس`, 409, { code: itemKey(it.code), available });
   }
@@ -1069,6 +1143,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   // الحد الوحيد: الخصم ميعديش إجمالي الفاتورة (بعد أسعار الشرايح) - the only rule: never above the (tier-priced) total
   if (discount > subtotal + 0.001) throw new RepError(`الخصم أكبر من إجمالي الفاتورة (${subtotal.toLocaleString("en-US")} ج.م)`);
   const total = money(subtotal - discount);
+  if (retail && !oldApp && Math.abs(body.total! - total) > 0.01) forgetOptions(rep);
   // الإجمالي على الموبايل غير اللي السيرفر حسبه: الفاتورة متتعملش، والموبايل ياخد الأسعار الصح والمندوب يراجع ويحفظ تاني
   // The phone's total differs from the server's: no invoice; the phone gets the right prices and the rep checks and saves again
   if (oldApp ? priceVersionOn(priceDate) !== null : Math.abs(body.total! - total) > 0.01) {
@@ -1077,7 +1152,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
         ? "الأسعار اتغيرت والتطبيق ده نسخة قديمة — اقفله وافتحه تاني واعمل الفاتورة من جديد"
         : `الأسعار اتحدّثت — الإجمالي الصح ${total.toLocaleString("en-US")} ج.م. راجع الفاتورة واحفظ تاني`,
       409,
-      { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate, priceVersions }
+      retail ? { reload: true } : { prices: Object.fromEntries(items.map((it) => [itemKey(it.code), priceMap.get(it.code)?.rate ?? null])), priceDate, priceVersions }
     );
   }
   // 🧪 فاتورة تجربة (من الكونفج): متتبعتش أبدا، والموبايل بيمسحها من الطابور - a test invoice: never sent; the phone drops it
@@ -1109,7 +1184,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     parts.push({ method, target, amount: w.amount, ref: w.ref, text: [method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]} — ${target.label}`, w.ref && `رقم ${w.ref}`].filter(Boolean).join(" · ") });
   }
 
-  const key = dupKey(rep, customer, items, total);
+  const key = dupKey(rep, customer, retail ? items.map((i) => ({ ...i, code: `retail:${lineKey(i)}` })) : items, total);
   if (!body.confirmDuplicate) {
     const dup = await recentDuplicate(key);
     if (dup) throw new RepError(`فيه فاتورة بنفس العميل والأصناف والإجمالي من شوية (${dup}) — متأكد إنها فاتورة جديدة؟`, 409, { duplicate: dup });
@@ -1121,7 +1196,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     company: app.company,
     posting_date: erpToday(),
     due_date: erpToday(),
-    selling_price_list: sales.priceList,
+    selling_price_list: retail ? RETAIL.priceList : sales.priceList,
     ignore_pricing_rule: 1,
     update_stock: 1,
     set_warehouse: warehouse,
@@ -1129,10 +1204,12 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
     cost_center: costCenter,
     branch,
     items: items.map((it) => ({
-      item_code: it.code, qty: it.qty, rate: rateOf(it.code), price_list_rate: rateOf(it.code), warehouse,
+      item_code: it.code, qty: it.qty, rate: rateOf(it), price_list_rate: rateOf(it), warehouse,
+      // 🏪 الكيس = كسر من الباكت، فالمخزن بيفضل بالباكت - a bag is a fraction of the packet, so stock stays in packets
+      ...(it.unit ? { uom: RETAIL.bagUom, conversion_factor: 1 / bagsPer(it.code)! } : {}),
       cost_center: costCenter, branch,
     })),
-    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${addTo ? ` — ${ADDON_TEXT} ${addTo}` : ""}${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""}${priceDate !== erpToday() ? ` — بأسعار يوم ${priceDate} (اتعملت من غير نت)` : ""}${sackSale?.changed.length ? ` — سعر متغيّر: ${sackSale.changed.join("، ")}` : ""}${saleKind ? ` ${kindTag(saleKind)}` : ""} ${REF(uuid)}`,
+    remarks: `فاتورة من تطبيق المناديب — ${rep.name} (${rep.van})${addTo ? ` — ${ADDON_TEXT} ${addTo}` : ""}${discountNote}${transferWanted > 0 ? ` — تحويل آجل ${transferWanted} ج.م (مستني يوصل)` : ""}${priceDate !== erpToday() ? ` — بأسعار يوم ${priceDate} (اتعملت من غير نت)` : ""}${sackSale?.changed.length ? ` — سعر متغيّر: ${sackSale.changed.join("، ")}` : ""}${saleKind ? ` ${kindTag(saleKind)}` : ""}${retail ? ` ${RETAIL_TAG}` : ""} ${REF(uuid)}`,
     docstatus: 1,
   };
   // خصم إضافي على Grand Total: نسبة = additional_discount_percentage، مبلغ = discount_amount
@@ -1207,7 +1284,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   const paymentError = failures.length ? failures.join(" · ") : null;
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
-  if (sackCfg) forgetOptions(rep);
+  if (sackCfg || retail) forgetOptions(rep);
   else optionsSold(rep, items); // رصيد العربية في الكاش - the cached van stock
   forgetLists(rep);
   // ➕ سجل «✏️ التعديلات» في الداشبورد (لو فشل الفاتورة متتأثرش، والإعادة بتكتبه) - the dashboard log (a failure never touches the invoice)
@@ -1220,13 +1297,13 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
           edit: {
             invoice: name,
             amount: grand,
-            summary: `${saleKind === "sacks" ? "🛍️ فاتورة شكاير" : "📦 فاتورة باكتات"} ${name} — ${aliasText(String(inv.customer_name ?? customer))} — ${items.map((i) => `${known.get(i.code)!.name} × ${i.qty}`).join("، ")} — ${grand.toLocaleString("en-US")} ج.م${sackSale?.changed.length ? ` — ✏️ سعر متغيّر: ${sackSale.changed.join("، ")}` : ""}`,
+            summary: `${saleKind === "sacks" ? "🛍️ فاتورة شكاير" : "📦 فاتورة باكتات"} (${SOURCE_TEXT[retail ? "retail" : "main"]}) ${name} — ${aliasText(String(inv.customer_name ?? customer))} — ${items.map((i) => `${known.get(i.code)!.name} × ${i.qty}${i.unit ? " كيس" : ""}`).join("، ")} — ${grand.toLocaleString("en-US")} ج.م${sackSale?.changed.length ? ` — ✏️ سعر متغيّر: ${sackSale.changed.join("، ")}` : ""}`,
           },
         }
       : {}),
     receipt: {
       name,
-      ...(saleKind ? { saleKind } : {}),
+      ...(saleKind ? { saleKind, source: retail ? ("retail" as const) : ("main" as const) } : {}),
       ...(addTo ? { addTo } : {}),
       temporary: false,
       date: String(inv.posting_date ?? erpToday()),
@@ -1236,7 +1313,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
       ...(isFactory(rep) ? { factory: true } : {}),
       customerName: aliasText(String(inv.customer_name ?? customer)),
       customerAddress,
-      items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty), rate: num(l.rate), amount: num(l.amount) })),
+      items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty), rate: num(l.rate), amount: num(l.amount), ...unitOf(l) })),
       subtotal: money(num(inv.total)),
       discount: money(num(inv.discount_amount)),
       discountReason: discountReason || null,
@@ -1266,6 +1343,10 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   };
 }
 
+// 🏪 وحدة سطر القطاعي على الفاتورة - a retail line's unit on the invoice
+const unitOf = (l: Record<string, unknown>) =>
+  isRetailWarehouse(l.warehouse) ? { unit: isBagLine(l.item_code, l.uom) ? RETAIL.bagUom : isSackLine(l.stock_uom) ? "شيكارة" : "باكت" } : {};
+
 // الفاتورة للطباعة تاني (بتاعة المندوب ده بس) - an invoice to reprint (this rep's only)
 export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepReceipt> {
   const { message: inv } = await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name }, true);
@@ -1276,7 +1357,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
   const grand = totalAfter(money(num(inv.rounded_total) || num(inv.grand_total)), adj);
   const outstanding = Math.max(0, remainingAfter(money(num(inv.outstanding_amount)), adj));
   const returned = new Map<string, number>();
-  for (const r of adj?.returnItems ?? []) returned.set(r.code, (returned.get(r.code) ?? 0) + r.qty);
+  for (const r of adj?.returnItems ?? []) returned.set(lineKeyOf(r.code, r.uom), (returned.get(lineKeyOf(r.code, r.uom)) ?? 0) + r.qty);
   const [balance, payments0, pendingTransfer] = await Promise.all([
     customerBalance(String(inv.customer)).catch(() => null),
     listAs<{ name: string; mode_of_payment: string | null; paid_to: string | null; reference_no: string | null; remarks: string | null; amount: number }>({
@@ -1304,7 +1385,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     .join(" + ");
   return {
     name: String(inv.name),
-    ...(isFactory(rep) ? { saleKind: saleKindOf(inv.remarks, lines.map((l) => l.warehouse)), customerPhone: String(inv.contact_mobile ?? "") || null } : {}),
+    ...(isFactory(rep) ? { saleKind: saleKindOf(inv.remarks, lines.map((l) => l.warehouse)), source: saleSourceOf(lines.map((l) => l.warehouse)), customerPhone: String(inv.contact_mobile ?? "") || null } : {}),
     temporary: false,
     date: String(inv.posting_date),
     time: String(inv.posting_time ?? "").slice(0, 5),
@@ -1319,11 +1400,11 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     // اللي اترجع بيتشال من الأصناف (السطر اللي اترجع كله بيختفي) - returned quantities come off (a fully returned line vanishes)
     items: lines
       .map((l) => {
-        const code = String(l.item_code);
+        const code = lineKeyOf(l.item_code, l.uom);
         const back = Math.min(num(l.qty), returned.get(code) ?? 0);
         if (back) returned.set(code, (returned.get(code) ?? 0) - back);
         const qty = money(num(l.qty) - back);
-        return { name: String(l.item_name ?? l.item_code), qty, rate: num(l.rate), amount: money(qty * num(l.rate)) };
+        return { name: String(l.item_name ?? l.item_code), qty, rate: num(l.rate), amount: money(qty * num(l.rate)), ...unitOf(l) };
       })
       .filter((l) => l.qty > 0),
     // المرتجع: grand + discount_amount = إجمالي أصنافه (بالسالب) - a return: grand + discount_amount = its items (negative)
@@ -1364,7 +1445,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
 
 // ➕ الفاتورة الأصلية للإضافة: بتاعته (من عربيته)، متسجلة ومش ملغية، مش مرتجع، النهارده، نفس العميل، ومش هي نفسها إضافة
 // The add-on's original: his own (his van), submitted and not cancelled, not a return, today, the same customer, not itself an add-on
-async function checkAddonOriginal(rep: RepConfig, original: string, customer: string): Promise<void> {
+async function checkAddonOriginal(rep: RepConfig, original: string, customer: string, retail: boolean): Promise<void> {
   let inv: Record<string, unknown>;
   try {
     inv = (await erpPostAs<{ message: Record<string, unknown> }>(salesErpAuth(), "/api/method/frappe.client.get", { doctype: "Sales Invoice", name: original }, true)).message;
@@ -1374,6 +1455,7 @@ async function checkAddonOriginal(rep: RepConfig, original: string, customer: st
   }
   const lines = (inv.items as Record<string, unknown>[] | undefined) ?? [];
   if (!lines.some((l) => ownsWarehouse(rep, l.warehouse))) throw new RepError("الإضافة على فواتيرك انت بس", 403);
+  if (retail !== lines.some((l) => isRetailWarehouse(l.warehouse))) throw new RepError("الإضافة لازم من نفس مخزن الفاتورة الأصلية (قطاعي / رئيسي)");
   if (Number(inv.docstatus) !== 1) throw new RepError("الفاتورة الأصلية ملغية أو مش متسجلة — مينفعش تضيف عليها");
   if (Number(inv.is_return)) throw new RepError("مينفعش تضيف على مرتجع");
   // نفس مهلة تعديل الفواتير (editDays بعد تاريخ الفاتورة) - the same window as invoice edits (editDays after the invoice date)
@@ -1397,7 +1479,7 @@ async function logAddon(rep: RepConfig, name: string, original: string, customer
     van: rep.van,
     customer,
     customerName: aliasText(String(inv.customer_name ?? customer)),
-    items: lines.map((l) => ({ name: String(l.item_name ?? l.item_code), qty: num(l.qty) })),
+    items: lines.map((l) => ({ name: `${l.item_name ?? l.item_code}${isBagLine(l.item_code, l.uom) ? " (كيس)" : ""}`, qty: num(l.qty) })),
     packets: lines.reduce((s, l) => s + (packetItems.has(String(l.item_code)) ? packetsOf(String(l.item_code), num(l.stock_qty ?? l.qty)) : 0), 0),
     amount: money(num(inv.rounded_total) || num(inv.grand_total)),
   });
@@ -1478,11 +1560,11 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       group_by: `${SI}.name`,
       order_by: `${SI}.posting_date desc, ${SI}.posting_time desc, ${SI}.creation desc`,
     }),
-    listAs<{ name: string; item_code: string; qty: number; warehouse?: string; uom?: string }>({
+    listAs<{ name: string; item_code: string; qty: number; warehouse?: string; uom?: string; sold_uom?: string; units?: number }>({
       doctype: "Sales Invoice",
       filters,
-      fields: ["name", `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`, ...(factory ? [`${child}.warehouse as warehouse`, `${child}.stock_uom as uom`] : [])],
-      group_by: `${SI}.name, ${child}.item_code${factory ? `, ${child}.warehouse, ${child}.stock_uom` : ""}`,
+      fields: ["name", `${child}.item_code as item_code`, `sum(${child}.stock_qty) as qty`, ...(factory ? [`${child}.warehouse as warehouse`, `${child}.stock_uom as uom`, `${child}.uom as sold_uom`, `sum(${child}.qty) as units`] : [])],
+      group_by: `${SI}.name, ${child}.item_code${factory ? `, ${child}.warehouse, ${child}.stock_uom, ${child}.uom` : ""}`,
     }),
   ]);
   const names = rows.map((r) => r.name);
@@ -1510,7 +1592,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const packets = new Map<string, number>();
   // الباكت من sales.products بس (المضغوط منهم) - packets from sales.products only (compressed charcoal included)
   const packetItems = productOfItem();
-  for (const l of lines) if (packetItems.has(l.item_code)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
+  // 🏪 الأكياس لوحدها، مش كسور باكت - bags on their own, not as packet fractions
+  const bags = new Map<string, number>();
+  for (const l of lines) if (isBagLine(l.item_code, l.sold_uom)) bags.set(l.name, (bags.get(l.name) ?? 0) + num(l.units));
+  for (const l of lines) if (packetItems.has(l.item_code) && !isBagLine(l.item_code, l.sold_uom)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
   // 🛍️ المصنع: عدد الشكاير ومخازن كل فاتورة (للنوع) - the factory: each invoice's sack count and warehouses (for its kind)
   const sackOf = new Map<string, { qty: number; warehouses: string[]; codes: Set<string> }>();
   if (factory)
@@ -1527,7 +1612,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
     if (!factory) return {};
     const x = sackOf.get(r.name);
     const back = (adj?.returnItems ?? []).reduce((s, i) => s + (x?.codes.has(i.code) ? i.stockQty : 0), 0);
-    return { saleKind: saleKindOf(r.remarks, x?.warehouses ?? []), sacks: Math.round((x?.qty ?? 0) - back) };
+    return { saleKind: saleKindOf(r.remarks, x?.warehouses ?? []), sacks: Math.round((x?.qty ?? 0) - back), source: saleSourceOf(x?.warehouses ?? []), bags: Math.round((bags.get(r.name) ?? 0) - (adj?.returnItems ?? []).reduce((s, i) => s + (isBagLine(i.code, i.uom) ? i.qty : 0), 0)) };
   };
   const labelOf = (account: string | null, mode: string | null) => {
     const number = walletNumberOf(setup, account);
@@ -1564,7 +1649,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
     const adj = adjs.get(r.name);
     const total = totalAfter(money(num(r.rounded_total) || num(r.grand_total)), adj);
     const remaining = Math.max(0, remainingAfter(money(num(r.outstanding_amount)), adj));
-    const returnedPackets = (adj?.returnItems ?? []).reduce((s, i) => s + (packetItems.has(i.code) ? packetsOf(i.code, i.stockQty) : 0), 0);
+    const returnedPackets = (adj?.returnItems ?? []).reduce((s, i) => s + (packetItems.has(i.code) && !isBagLine(i.code, i.uom) ? packetsOf(i.code, i.stockQty) : 0), 0);
     return {
       name: r.name,
       date: String(r.posting_date),

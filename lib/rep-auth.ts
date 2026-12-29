@@ -25,10 +25,10 @@ export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 export const FACTORY = dashboardConfig.sales.factory;
 export const appUsers = (): RepConfig[] => [...dashboardConfig.sales.reps, FACTORY];
 export const isFactory = (rep: Pick<RepConfig, "id"> | null | undefined) => !!rep && rep.id === FACTORY.id;
-// 🏭 مخازن كل واحد: المندوب = عربيته بس، والمصنع = مخزن الباكتات + مخازن الشكاير - whose warehouses: a rep = his van only; the
+// 🏭 مخازن كل واحد: المندوب = عربيته بس، والمصنع = مخزن الباكتات + مخازن الشكاير + 🏪 القطاعي - whose warehouses: a rep = his van only; the
 // factory = the packets warehouse + the sack warehouses
 export const SACK_WAREHOUSES = FACTORY.sacks.warehouses.map((w) => w.id);
-export const warehousesOf = (rep: RepConfig): string[] => (isFactory(rep) ? [FACTORY.warehouse, ...SACK_WAREHOUSES] : [rep.warehouse]);
+export const warehousesOf = (rep: RepConfig): string[] => (isFactory(rep) ? [FACTORY.warehouse, ...SACK_WAREHOUSES, FACTORY.retail.warehouse] : [rep.warehouse]);
 export const ownsWarehouse = (rep: RepConfig, warehouse: unknown) => warehousesOf(rep).includes(String(warehouse ?? ""));
 export const repOfWarehouse = (warehouse: string): RepConfig | null => (warehouse ? appUsers().find((r) => ownsWarehouse(r, warehouse)) ?? null : null);
 // صاحب الفاتورة من مخازن سطورها - the invoice's owner from its lines' warehouses
@@ -165,7 +165,8 @@ export function repFromCookie(value: string | undefined): RepConfig | null {
   const pin = repPins()[id];
   const rep = repById(id);
   if (!pin || !rep) return null;
-  if (exp === undefined) return sessionMatches(mac, tokenText(id, pin)) ? rep : null;
+  // 🏭 المصنع: لازم اسم واحد من الأربعة جوه الكوكي (كوكي قديم من غير اسم = مش داخل) - the factory needs one of the four's name in the cookie (an old nameless one = signed out)
+  if (exp === undefined) return !isFactory(rep) && sessionMatches(mac, tokenText(id, pin)) ? rep : null;
   return Number(exp) > Date.now() && user.length > 0 && sessionMatches(mac, viaText(id, pin, exp, user.join("."))) ? rep : null;
 }
 // مين فتحه من الداشبورد (null = دخول عادي بالرقم) - who opened it from the dashboard (null = a normal PIN login)
@@ -191,13 +192,15 @@ export function setRepCookie(response: NextResponse, rep: RepConfig) {
 
 // 🔑 جلسة من الداشبورد (المصنع أو مندوب): httpOnly وموقّعة، 12 ساعة. الرقم السري عمره ما بيخرج من السيرفر
 // A session from the dashboard (the factory or a rep): httpOnly and signed, 12 hours. The PIN never leaves the server
-export function setOpenedSession(response: NextResponse, rep: RepConfig, user: string): boolean {
+// 🏭 دخول المصنع بالرقم بياخد نفس الكوكي (باسم اللي داخل الداشبورد) بمدة الدخول العادي - the factory's PIN login gets the same cookie (naming the dashboard user) for the normal login period
+export const PIN_HOURS = app.sessionDays * 24;
+export function setOpenedSession(response: NextResponse, rep: RepConfig, user: string, hours = VIA_HOURS): boolean {
   const pin = repPins()[rep.id];
   if (!pin) return false;
-  const exp = String(Date.now() + VIA_HOURS * 3600_000);
+  const exp = String(Date.now() + hours * 3600_000);
   const mac = signSession(viaText(rep.id, pin, exp, user));
   if (!mac) return false;
-  response.cookies.set(REP_COOKIE, `${rep.id}.${mac}.${exp}.${user}`, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: VIA_HOURS * 3600, path: "/" });
+  response.cookies.set(REP_COOKIE, `${rep.id}.${mac}.${exp}.${user}`, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: hours * 3600, path: "/" });
   return true;
 }
 

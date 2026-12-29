@@ -1,13 +1,15 @@
 "use client";
 
-// 🏭 فاتورة / تحصيل المصنع: التفاصيل + معاينة الورقة بالظبط (A4 / 80 / 58)، 🖨️ طباعة من شباك المتصفح و📤 مشاركة صورة
-// The factory's invoice / collection: details + the exact paper preview (A4 / 80 / 58), print through the browser, and share as a picture
+// 🏭 فاتورة / تحصيل المصنع: التفاصيل + معاينة الورقة بالظبط (A4 / 80 / 58)، 🖨️ طباعة من شباك المتصفح و⬇️ PDF / صورة و📤 مشاركة
+// The factory's invoice / collection: details + the exact paper preview (A4 / 80 / 58), print through the browser, PDF / picture, and share
 import { useEffect, useRef, useState } from "react";
-import { Share2, X } from "lucide-react";
-import { loadPrinter, printErrorText, printReceiptAsking, receiptPreview } from "@/lib/rep-print";
+import { X } from "lucide-react";
+import { loadPrinter, printErrorText, printReceiptAsking } from "@/lib/rep-print";
 import { drawPaper, type FactoryPrintSettings, loadPrintSettings, PAPERS, paperWidthPx, printFactory, savePrintSettings } from "@/lib/factory-print";
 import type { RepReceipt } from "@/lib/rep-types";
 import { Corrections, ReceiptDetails } from "./Printing";
+import FactoryShare from "./FactoryShare";
+import { SOURCE_TEXT } from "@/lib/retail";
 
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
 
@@ -62,47 +64,12 @@ export default function FactoryReceipt({ receipt, invoice, onClose, onError }: {
   const [settings, setSettings] = useState<FactoryPrintSettings>(loadPrintSettings);
   const [bluetooth, setBluetooth] = useState(false);
   const [busy, setBusy] = useState(false);
-  const image = useRef<File | null>(null);
-  const [ready, setReady] = useState(false);
   useEffect(() => setBluetooth(!!loadPrinter()), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  // صورة المشاركة بتجهز من بدري (المشاركة لازم تفتح من الضغطة نفسها) - the share picture is ready beforehand (sharing must open from the tap itself)
-  useEffect(() => {
-    let stop = false;
-    image.current = null;
-    setReady(false);
-    receiptPreview(receipt, 80)
-      .then((url) => fetch(url))
-      .then((r) => r.blob())
-      .then((b) => {
-        if (stop) return;
-        image.current = new File([b], `${receipt.name}.png`, { type: "image/png" });
-        setReady(true);
-      })
-      .catch((e) => console.error("[factory] share picture:", e));
-    return () => {
-      stop = true;
-    };
-  }, [receipt]);
-  const share = async () => {
-    const file = image.current;
-    if (!file) return;
-    try {
-      if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], title: `${receipt.name} — ${receipt.customerName}` });
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
-    }
-    // الجهاز مش بيشارك ملفات: الصورة بتنزل - no file sharing here: the picture downloads
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(file);
-    a.download = file.name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  };
   const viaBluetooth = async () => {
     setBusy(true);
     try {
@@ -123,6 +90,7 @@ export default function FactoryReceipt({ receipt, invoice, onClose, onError }: {
             <X size={24} />
           </button>
         </div>
+        {receipt.source && <p data-source={receipt.source} className={`self-start rounded-full border px-3 text-[15px] font-extrabold leading-[1.9] ${receipt.source === "retail" ? "border-sky-400/60 bg-sky-400/10 text-sky-300" : "border-cardBorder bg-white/5 text-gray-200"}`}>المصدر: {SOURCE_TEXT[receipt.source]}</p>}
         {receipt.temporary && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">⏳ لسه متسجلتش — هتتبعت لوحدها أول ما النت يرجع</p>}
         {receipt.paymentError && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">⚠ {receipt.paymentError}</p>}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto">
@@ -139,15 +107,13 @@ export default function FactoryReceipt({ receipt, invoice, onClose, onError }: {
           />
           <PaperPreview receipt={receipt} settings={settings} />
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-2">
           <button type="button" onClick={() => printFactory(receipt, settings)} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
             🖨️ طباعة
           </button>
-          <button type="button" disabled={!ready} onClick={share} className={`${btn} bg-brandBlue text-white`}>
-            <Share2 size={20} /> مشاركة
-          </button>
+          <FactoryShare receipt={receipt} />
           {bluetooth && (
-            <button type="button" disabled={busy} onClick={viaBluetooth} className={`${btn} col-span-2 !h-12 border border-cardBorder text-[15px] text-gray-200`}>
+            <button type="button" disabled={busy} onClick={viaBluetooth} className={`${btn} !h-12 border border-cardBorder text-[15px] text-gray-200`}>
               {busy ? "بيطبع…" : "🔵 طابعة البلوتوث المحفوظة"}
             </button>
           )}

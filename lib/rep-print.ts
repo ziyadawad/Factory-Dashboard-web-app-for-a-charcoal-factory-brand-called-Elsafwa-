@@ -718,7 +718,8 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   row("التاريخ", `${r.date}  ${formatTime12(r.time, true)}`, 19);
   // 🏭 بيع مباشر من المصنع: "المصنع" مكان المندوب والعربية - factory direct sale: "المصنع" instead of the rep and van
   if (r.factory) row("البيع", "المصنع — بيع مباشر", 19, 400, 800);
-  else row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
+  if (r.factory && r.source) row("المصدر", r.source === "retail" ? "قطاعي" : "المخزن الرئيسي", 19, 400, 800);
+  if (!r.factory) row("المندوب", `${r.repName} — ${r.van}`, 19, 400, 800);
   // العميل: الاسم في نفس سطر «العميل:» (تقيل وأكبر)، والطويل بيكمل تحته بعرض الورقة، والعنوان تحته
   // The customer: the name on the SAME row as «العميل:» (bold, bigger); a long one continues full width below; then the address
   {
@@ -779,7 +780,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   ]);
   line(1);
   for (const it of r.items) {
-    const lines = wrap(it.name, 18, 700, nameW);
+    const lines = wrap(it.unit === "كيس" ? `${it.name} (كيس)` : it.name, 18, 700, nameW);
     textRow([
       { text: lines[0], px: 18, weight: 700, x: xName, align: "right", maxW: nameW },
       { text: nf(it.qty), px: 18, x: xQty, align: "center", ltr: true, maxW: colW },

@@ -613,7 +613,23 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
         className="grid gap-3"
         style={{ gridTemplateColumns: `minmax(0,${top.packaged}fr) minmax(0,${top.sacks}fr)` }}
       >
-        <SectionCard title="المنتجات المعبأة" icon={Package} accent={colors.packaged} columns={data.packaged.length}>
+        <SectionCard
+          title="المنتجات المعبأة"
+          icon={Package}
+          accent={colors.packaged}
+          columns={data.packaged.length}
+          // 🏪 رصيد مخزن القطاعي (مش جوه أرقام الكروت): بيبان لما يتعبى - the retail warehouse's stock (outside the cards' numbers): shows once filled
+          extra={!!data.retail?.items.length && onOpenItem && (
+            <button
+              type="button"
+              data-retail-card
+              onClick={() => onOpenItem({ ...panelTarget("retail", "القطاعي", "", [], false, false, { icon: "🏪", title: "مخزن القطاعي" }), variant: null })}
+              className="min-w-0 truncate whitespace-nowrap rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 text-[15px] font-bold leading-[1.8] text-sky-300 hover:bg-sky-400/20"
+            >
+              🏪 القطاعي: <span className="font-numbers text-white">{formatNumber(Math.floor(data.retail.packets))}</span> باكت{data.retail.sacks > 0 && <> · <span className="font-numbers text-white">{formatNumber(data.retail.sacks)}</span> شيكارة</>}
+            </button>
+          )}
+        >
           {data.packaged.map((product) => (
             <VariantsCard
               key={product.id}

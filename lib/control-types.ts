@@ -63,6 +63,8 @@ export interface PricesPayload {
   tomorrow: string;
   list: string; // اسم قايمة ERPNext - the ERPNext list's name
   targets: PriceTarget[];
+  retail: PriceTarget[]; // 🏪 قايمة «قطاعي» (السعر 0 = لسه متحطش) - the retail list (a 0 price = not set yet)
+  retailNote: string | null; // ليه مفيش أسعار قطاعي - why there are no retail prices
 }
 export interface PricePreview {
   title: string;

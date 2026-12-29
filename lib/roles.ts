@@ -40,7 +40,7 @@ export function applyRole(id: RoleId, u: RoleBase, d: Draft): Draft {
     case "admin":
       return { ...d, admin: true };
     case "manager":
-      return { ...d, admin: false, control: true, hide: new Set(), screens: screensWhere(() => true), actions: { ...actionsWhere(() => true), hr_employees: d.actions.hr_employees, app_open: d.actions.app_open } }; // 👤 الموظفين بتتفتح لوحدها - employees are granted on their own
+      return { ...d, admin: false, control: true, hide: new Set(), screens: screensWhere(() => true), actions: { ...actionsWhere(() => true), hr_employees: d.actions.hr_employees, app_open: d.actions.app_open, retail_fill: d.actions.retail_fill } }; // 👤 الموظفين بتتفتح لوحدها - employees are granted on their own
     case "accountant":
       return {
         ...d, admin: false, hide: new Set(Array.from(d.hide).filter((s) => s.startsWith("control."))), screens: screensWhere((s) => ACCOUNTANT_PAGES.includes(s)),

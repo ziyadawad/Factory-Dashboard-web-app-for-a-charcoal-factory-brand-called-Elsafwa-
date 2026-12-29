@@ -1,6 +1,7 @@
 // 📑 ملفات التقارير الجاهزة: الورقة ← صورة ← PDF / PNG / طباعة (كل ورقة باتجاهها)، والإكسيل بنفس الأرقام والألوان
 // The ready reports' files: paper → picture → PDF / PNG / print (each page in its own orientation), and Excel with the
 // same numbers and colours
+import { sideText } from "@/lib/retail";
 import type { Worksheet, Borders, Fill } from "exceljs";
 import { dmyDash, monthNo, REPORTS, weekDay, type Cell, type ReadySnapshot, type ReportId, type ReportModel } from "@/lib/ready-reports-types";
 
@@ -173,6 +174,11 @@ export async function excelOf(s: ReadySnapshot, m: ReportModel, ids: ReportId[],
           put(r, 2, "شكاير الفحم (المصنع) — قيمة", {}, [r, 3]);
           put(r, 4, m.coal.day.value, {});
         }
+        if (!first && s.sources)
+          for (const [label, v] of [["بيع المصنع — قطاعي", s.sources.retail], ["بيع المصنع — المخزن الرئيسي", s.sources.main]] as const) {
+            r++;
+            put(r, 2, `${label}: ${sideText(v)}`, {}, [r, 4]);
+          }
         r++;
       }
       if (!hidden.has(`${id}.charts`)) {
