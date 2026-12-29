@@ -169,10 +169,10 @@ export default function ActivityFeed({ active = true, strip = false, onDetailsCh
   const compact = useCompact();
   const sizes: Sizes = compact ? dashboardConfig.sizes.activityCard.compact : dashboardConfig.sizes.activityCard;
 
-  // كل الشاشات بتسأل نفس الرابط (من غير since) عشان الـ CDN يرد على الكل برد واحد متخزن: آخر listSize + 1 حدث النهارده.
+  // كل الشاشات بتسأل نفس الرابط (من غير since) عشان الـ CDN يرد على الكل برد واحد متخزن: آخر stripSize حدث النهارده.
   // أول رد بيملا القايمة، وبعده أي id جديد بس بيدخل الطابور (اللي اتشاف عمره ما بيتعاد)
   // Every screen asks the same URL (no since) so the CDN answers all of them from one cached response: today's last
-  // listSize + 1 events. The first answer fills the list; afterwards only unseen ids join the queue (never replayed)
+  // stripSize events. The first answer fills the list; afterwards only unseen ids join the queue (never replayed)
   const { data, error } = usePolling<ActivityData>("/api/activity", fetcher, config.refreshSeconds * 1000, active, {
     revalidateOnReconnect: true,
     refreshWhenOffline: true,
@@ -201,7 +201,7 @@ export default function ActivityFeed({ active = true, strip = false, onDetailsCh
     if (!data) return;
     if (!seen.current) {
       seen.current = new Set(data.events.map((e) => e.id));
-      setList(data.events.slice(0, config.listSize));
+      setList(data.events.slice(0, config.stripSize));
       return;
     }
     const fresh = data.events.filter((e) => !seen.current!.has(e.id)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -224,7 +224,7 @@ export default function ActivityFeed({ active = true, strip = false, onDetailsCh
   useEffect(() => {
     if (!current) return;
     const timer = setTimeout(() => {
-      setList((l) => [current, ...l.filter((e) => e.id !== current.id)].slice(0, config.listSize));
+      setList((l) => [current, ...l.filter((e) => e.id !== current.id)].slice(0, config.stripSize));
       setFreshId(current.id);
       setCurrent(null);
     }, PULSE_MS);
@@ -252,16 +252,8 @@ export default function ActivityFeed({ active = true, strip = false, onDetailsCh
     return () => observer.disconnect();
   }, [sizes.rowHeight]);
 
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const q = window.matchMedia("(max-width: 1023px)");
-    const update = () => setNarrow(q.matches);
-    update();
-    q.addEventListener("change", update);
-    return () => q.removeEventListener("change", update);
-  }, []);
   const offline = !!error || !!data?.offline;
-  const shown = list.slice(0, Math.min(strip && !narrow ? fit * 2 : fit, config.listSize)); // strip = عمودين - two columns
+  const shown = strip ? list : list.slice(0, Math.min(fit, config.listSize)); // strip = شريط سجل العمليات: كل الأحداث وبيتسحب لوحده - the log's side strip: every event, its own scroll
 
   return (
     <div className="w-full h-full bg-card border border-cardBorder rounded-2xl p-3 min-[1600px]:p-4 flex flex-col gap-2.5 overflow-hidden">
@@ -272,14 +264,15 @@ export default function ActivityFeed({ active = true, strip = false, onDetailsCh
       {!data && !list.length ? (
         <div className="flex-1 flex items-center justify-center">{error ? <OfflineBadge /> : <p className="text-gray-500">جاري التحميل...</p>}</div>
       ) : (
-        <div className={strip ? "flex-1 min-h-0 grid grid-cols-3 gap-3 max-[1023px]:grid-cols-1 max-[1023px]:grid-rows-[auto_minmax(0,1fr)]" : "contents"}>
-          <Spotlight event={current ?? list[0] ?? null} live={!!current} waiting={queue.length} now={now} sizes={sizes} onOpen={openDetails} />
-          <div ref={listRef} className={strip ? "col-span-2 min-h-0 overflow-hidden grid content-start grid-cols-2 max-[1023px]:col-span-1 max-[1023px]:grid-cols-1" : "flex-1 min-h-0 overflow-hidden flex flex-col"} style={{ gap }}>
+        <>
+          {(!strip || current) && <Spotlight event={current ?? list[0] ?? null} live={!!current} waiting={queue.length} now={now} sizes={sizes} onOpen={openDetails} />}
+          <div ref={listRef} className={`flex-1 min-h-0 flex flex-col ${strip ? "overflow-y-auto overscroll-contain pe-1" : "overflow-hidden"}`} style={{ gap }}>
             {shown.map((event, index) => (
-              <Row key={event.id} event={event} index={index} fresh={event.id === freshId} now={now} sizes={sizes} onOpen={openDetails} />
+              <Row key={event.id} event={event} index={strip ? 0 : index} fresh={event.id === freshId} now={now} sizes={sizes} onOpen={openDetails} />
             ))}
+            {strip && !shown.length && <p className="py-4 text-center text-gray-500">لسه مفيش حاجة النهارده</p>}
           </div>
-        </div>
+        </>
       )}
       {opened && <ActivityDetailsPanel event={opened} icon={KINDS[opened.kind].icon} color={KINDS[opened.kind].color} onClose={closeDetails} />}
     </div>

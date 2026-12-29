@@ -68,6 +68,8 @@ export interface TlRow {
   label: string;
   category: TlCategory;
   rep: string | null;
+  say?: string; // حركة مخزن: اتعمل إيه وفي إيه - a stock movement: what was done, to what
+  where?: string | null; // فين: المخزن / العربية / الخزنة - where: the warehouse / van / cash box
   customer: string | null;
   amount: number | null;
   qty: number | null;
@@ -113,6 +115,37 @@ export interface Timeline {
   notes: string[]; // حاجة ما اتقرتش (الأرقام ناقصة) - something that couldn't be read
 }
 
+// «ziyad بالنيابة عن كريم» = اتنين - two people
+export const peopleIn = (who: string) => who.split(" بالنيابة عن ");
+
+// ===== السطر بالكلام - the row in words =====
+const egp = (n: number) => `${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 })} ج`;
+export const plainLabel = (label: string) => label.replace(/^[^\u0621-\u064AA-Za-z]+/, "");
+const KIND_ICON: Partial<Record<TlCategory, string>> = { invoices: "🧾", collections: "💵", deposits: "⬆️", stock: "📦", vouchers: "🏛️" };
+export const iconOf = ({ label, action, category, docs }: TlRow) => (action === "erp_create" || action === "app_doc" ? (docs[0]?.doctype.startsWith("Stock ") ? "📦" : KIND_ICON[category]) : null) ?? (label.slice(0, label.length - plainLabel(label).length).trim() || "⚙️");
+export function sentenceOf(r: TlRow): string {
+  const to = r.customer ? ` لـ «${r.customer}»` : "";
+  const from = r.customer ? ` من «${r.customer}»` : "";
+  const by = r.amount !== null ? ` بـ ${egp(r.amount)}` : "";
+  const type = r.docs[0]?.doctype ?? "";
+  const doc = type === "Sales Invoice" ? "فاتورة" : type === "Payment Entry" ? "سند" : type === "Journal Entry" ? "قيد" : type === "Stock Reconciliation" ? "جرد" : "حركة مخزن";
+  if (r.action === "erp_cancel") return `إلغاء ${doc}${to}${by}`;
+  if (r.action === "erp_edit") return `تعديل على ${doc}${to}${by}`;
+  if (r.action === "erp_submit") return `اعتماد ${doc}${to}${by}`;
+  if (r.say && r.category !== "deposits") return `${r.category === "edits" ? "نسخة معدّلة — " : ""}${r.say}`;
+  if (r.action === "erp_create" || r.action === "app_doc") {
+    if (type === "Sales Invoice") return (r.amount ?? 0) < 0 ? `مرتجع${from}${by}` : r.category === "edits" ? `نسخة معدّلة من فاتورة${to}${by}` : `فاتورة بيع${to}${by}`;
+    if (r.category === "collections") return `تحصيل ${egp(r.amount ?? 0)}${from}`;
+    if (r.category === "deposits") return `توريد ${egp(r.amount ?? 0)} للخزنة الرئيسية${r.rep ? ` من ${r.rep}` : ""}`;
+    return `${plainLabel(r.label).replace(/^نسخة معدلة — /, "نسخة معدّلة: ")}${to}${by}`;
+  }
+  if (r.action === "invoice") return `فاتورة بيع${to}${by}`;
+  if (r.action === "add_on") return `إضافة على فاتورة${to}${by}`;
+  if (r.action === "collection") return `تحصيل${r.amount !== null ? ` ${egp(r.amount)}` : ""}${from}`;
+  if (r.action === "settlement") return `توريد${r.amount !== null ? ` ${egp(r.amount)}` : ""} للخزنة الرئيسية${r.rep ? ` من ${r.rep}` : ""}`;
+  return `${plainLabel(r.label)}${to}${by}`;
+}
+
 // ===== الفلتر - the filter =====
 export interface TlFilter {
   source: TlSource | "";
@@ -131,7 +164,7 @@ export const isBad = (r: TlRow) => r.status === "failed" || r.status === "cancel
 export function matches(r: TlRow, f: TlFilter): boolean {
   if (r.system && !f.system && !f.action) return false;
   if (f.source && r.source !== f.source) return false;
-  if (f.who && r.who !== f.who) return false;
+  if (f.who && !peopleIn(r.who).includes(f.who)) return false;
   if (f.rep && r.rep !== f.rep) return false;
   if (f.action && r.label !== f.action) return false;
   if (f.category === "failed" ? r.status !== "failed" : f.category && r.category !== f.category) return false;

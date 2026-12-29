@@ -18,7 +18,7 @@ import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentF
 import { priceInvoice } from "./price-book";
 import { loadPriceVersions } from "./control-store";
 import { itemKey } from "./rep-item-key";
-import { isRetailWarehouse, isSackWarehouse, sackItems } from "./factory-sacks";
+import { isRetailWarehouse, isSackLine, isSackWarehouse, sackItems } from "./factory-sacks";
 import { editDays } from "./invoice-payments";
 import { EDITS_TABLE, editsDb } from "./invoice-edit-store";
 import { basketDatabaseUrl } from "./customer-store";
@@ -141,8 +141,9 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   const oldDate = String(si.posting_date ?? "").slice(0, 10);
   const wh = String(((si.items as Doc[]) ?? [])[0]?.warehouse ?? si.set_warehouse ?? "");
   const repCfg = repOfWarehouse(wh);
-  // 🏪 القطاعي بأسعاره وأكياسه: مرتجع / خصم / إلغاء وفاتورة جديدة، مش تعديل أصناف - retail has its own prices and bags: return / discount / cancel and make anew
-  if (isRetailWarehouse(wh)) throw new RepError("فاتورة قطاعي: تعديل الأصناف مش متاح — اعمل مرتجع أو ألغيها واعمل واحدة جديدة");
+  // 🏪 القطاعي: فاتورة شكاير كاملة بتتعدل زي أي فاتورة شكاير. أكياس أو كيلو أو طن: مرتجع / خصم / إلغاء وفاتورة جديدة - retail: an all-sacks invoice is
+  // amended like any sack invoice; bags, kilos or tons: return / discount / cancel and make anew
+  if (isRetailWarehouse(wh) && ((si.items as Doc[]) ?? []).some((l) => !isSackLine(l.uom))) throw new RepError("فاتورة قطاعي: تعديل الأصناف مش متاح — اعمل مرتجع أو ألغيها واعمل واحدة جديدة");
   // 🔒 المندوب: فواتيره هو جوه مهلة التعديل، ومن غير تغيير تاريخ - a rep: own invoices within the edit window, no date change
   if (actor.rep) {
     if (!repCfg || repCfg.id !== actor.rep.id) throw new RepError("الفاتورة دي مش من عربيتك", 403);
@@ -222,7 +223,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   // 🧾 بعد - after
   // 🛍️ فاتورة شكاير: أصنافها هي، وسعر السطر اللي على الفاتورة بيفضل زي ما هو (المصنع كتبه) - a sack invoice: its own items, and a line's
   // price already on the invoice stays (the factory typed it)
-  const sacks = isSackWarehouse(wh);
+  const sacks = isSackWarehouse(wh) || isRetailWarehouse(wh);
   const items = sacks ? (await sackItems()).map((c) => ({ code: c.code, name: c.name })) : catalog().map((c) => ({ code: c.code, name: c.name }));
   const known = new Map(items.map((c) => [c.code, c]));
   const rateFor = (code: string, listed: number | undefined) => {

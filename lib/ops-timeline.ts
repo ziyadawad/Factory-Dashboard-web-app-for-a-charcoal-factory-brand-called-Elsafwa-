@@ -20,14 +20,15 @@ import { OP_LABELS } from "./ops-labels";
 import { listOperations, ON_BEHALF, OPS_LIMIT, type OpRow } from "./ops-log";
 import type { Timeline, TlCategory, TlChange, TlCheck, TlDoc, TlRow, TlSource, TlStatus } from "./ops-timeline-types";
 
-const DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Stock Entry"] as const;
+const DOCTYPES = ["Sales Invoice", "Payment Entry", "Journal Entry", "Stock Entry", "Stock Reconciliation"] as const;
 type Doctype = (typeof DOCTYPES)[number];
-const AR_DOC: Record<string, string> = { "Sales Invoice": "فاتورة", "Payment Entry": "سند دفع / قبض", "Journal Entry": "قيد يومية", "Stock Entry": "إذن مخزن", "Kiln Exit": "طرحة" };
+const AR_DOC: Record<string, string> = { "Sales Invoice": "فاتورة", "Payment Entry": "سند دفع / قبض", "Journal Entry": "قيد يومية", "Stock Entry": "إذن مخزن", "Stock Reconciliation": "جرد مخزن", "Kiln Exit": "طرحة" };
 const FIELDS: Record<Doctype, string[]> = {
   "Sales Invoice": ["customer", "customer_name", "grand_total", "is_return", "set_warehouse", "posting_date", "remarks"],
   "Payment Entry": ["party", "party_name", "paid_amount", "payment_type", "paid_from", "paid_to", "reference_no", "remarks", "posting_date"],
   "Journal Entry": ["total_debit", "user_remark", "cheque_no", "posting_date", "`tabJournal Entry Account`.account as account", "`tabJournal Entry Account`.party as party", "`tabJournal Entry Account`.debit as debit", "`tabJournal Entry Account`.credit as credit"],
   "Stock Entry": ["stock_entry_type", "remarks", "posting_date", "`tabStock Entry Detail`.item_code as item", "`tabStock Entry Detail`.qty as qty", "`tabStock Entry Detail`.s_warehouse as s_wh", "`tabStock Entry Detail`.t_warehouse as t_wh"],
+  "Stock Reconciliation": ["posting_date", "purpose", "`tabStock Reconciliation Item`.item_code as item", "`tabStock Reconciliation Item`.qty as qty", "`tabStock Reconciliation Item`.warehouse as t_wh"],
 };
 const BASE = ["name", "owner", "modified_by", "creation", "modified", "docstatus", "amended_from"];
 interface Doc {
@@ -45,7 +46,7 @@ interface Doc {
 const s = (v: unknown) => String(v ?? "").trim();
 const n2 = (v: unknown) => Math.round((Number(v) || 0) * 100) / 100;
 const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
-const base = (name: string) => name.replace(/^((?:ACC-SINV(?:-RET)?|ACC-PAY|ACC-JV|JV|MAT-STE)-\d{4}-\d+)-\d{1,2}$/, "$1");
+const base = (name: string) => name.replace(/^((?:ACC-SINV(?:-RET)?|ACC-PAY|ACC-JV|JV|MAT-STE|MAT-RECO)-\d{4}-\d+)-\d{1,2}$/, "$1");
 // يوزر التطبيقات (مش بني آدم في ERPNext) - the apps' own users (no person working inside ERPNext)
 const isApp = (user: string) => /^(dashboard|sales)@/i.test(user) || user === "Administrator" || user === "Guest" || !user;
 const shortAcc = (a: string) => a.replace(/ - AC$/, "").replace(/^\d+\s*-\s*/, "");
@@ -63,7 +64,7 @@ function fold(doctype: Doctype, rows: Record<string, unknown>[]): Doc[] {
   for (const r of rows) {
     const name = s(r.name);
     const d = out.get(name) ?? { doctype, name, owner: s(r.owner), modifiedBy: s(r.modified_by), creation: s(r.creation).slice(0, 19), modified: s(r.modified).slice(0, 19), docstatus: Number(r.docstatus), amendedFrom: s(r.amended_from) || null, h: r, lines: [] };
-    if (doctype === "Journal Entry" || doctype === "Stock Entry") d.lines.push(r);
+    if (doctype === "Journal Entry" || doctype.startsWith("Stock ")) d.lines.push(r);
     out.set(name, d);
   }
   return Array.from(out.values());
@@ -72,7 +73,7 @@ async function read(doctype: Doctype, filters: unknown[]): Promise<Doc[]> {
   const { message } = await erpPost<{ message: Record<string, unknown>[] }>("/api/method/frappe.client.get_list", { doctype, filters, fields: [...BASE, ...FIELDS[doctype]], limit_page_length: 0 });
   return fold(doctype, message ?? []);
 }
-const doctypeOf = (name: string): Doctype | null => (/^ACC-SINV/.test(name) ? "Sales Invoice" : /^ACC-PAY/.test(name) ? "Payment Entry" : /^(ACC-)?JV/.test(name) ? "Journal Entry" : /^MAT-STE/.test(name) ? "Stock Entry" : null);
+const doctypeOf = (name: string): Doctype | null => (/^ACC-SINV/.test(name) ? "Sales Invoice" : /^ACC-PAY/.test(name) ? "Payment Entry" : /^(ACC-)?JV/.test(name) ? "Journal Entry" : /^MAT-STE/.test(name) ? "Stock Entry" : /^MAT-RECO/.test(name) ? "Stock Reconciliation" : null);
 
 // ===== سجل التعديلات على مستند (Version) — من صفحة المستند نفسها، قراية بس =====
 // a document's own change history (Version), as its page shows it; read only
@@ -193,11 +194,24 @@ function repOfDoc(d: Doc, boxes: Boxes): string | null {
   const text = `${s(d.h.remarks)} ${s(d.h.user_remark)}`;
   if (d.doctype === "Sales Invoice") return repByWarehouse.get(s(d.h.set_warehouse)) ?? repInText(text);
   if (d.doctype === "Payment Entry") return boxes.rep.get(s(d.h.paid_from)) ?? boxes.rep.get(s(d.h.paid_to)) ?? repInText(text);
-  if (d.doctype === "Stock Entry") for (const l of d.lines) { const r = repByWarehouse.get(s(l.s_wh)) ?? repByWarehouse.get(s(l.t_wh)); if (r) return r; }
+  if (d.doctype.startsWith("Stock ")) for (const l of d.lines) { const r = repByWarehouse.get(s(l.s_wh)) ?? repByWarehouse.get(s(l.t_wh)); if (r) return r; }
   if (d.doctype === "Journal Entry") for (const l of d.lines) { const r = boxes.rep.get(s(l.account)); if (r) return r; }
   return repInText(text);
 }
-const STOCK_TYPE: Record<string, string> = { "Material Transfer": "تحويل", "Material Receipt": "استلام", "Material Issue": "صرف من المخزن", Manufacture: "تصنيع", Repack: "إعادة تعبئة" };
+const STOCK_TYPE: Record<string, string> = { "Material Transfer": "تحويل", "Material Receipt": "استلام", "Material Issue": "صرف من المخزن", Manufacture: "تصنيع", Repack: "إعادة تعبئة", "Material Transfer for Manufacture": "صرف للتصنيع", "Material Consumption for Manufacture": "استهلاك في التصنيع" };
+// 📍 فين: المخزن (العربية باسم مندوبها) أو الخزنة / المحفظة - where: the warehouse (a van by its rep) or the cash box / wallet
+const { factory } = dashboardConfig.sales;
+const PLACES = new Map<string, string>([[factory.retail.warehouse, "🏪 القطاعي"], [factory.warehouse, "🏭 الرئيسي — تعبئة"], ...factory.sacks.warehouses.map((w): [string, string] => [w.id, "🏭 الرئيسي — إنتاج"])]);
+const placeOf = (w: string) => (w ? PLACES.get(w) ?? (repByWarehouse.has(w) ? `🚚 عربية ${repByWarehouse.get(w)}` : shortAcc(w)) : "");
+function whereOfDoc(d: Doc): string | null {
+  if (d.doctype === "Sales Invoice") return placeOf(s(d.h.set_warehouse)) || null;
+  if (d.doctype === "Payment Entry") return `💰 ${shortAcc(s(d.h.payment_type) === "Pay" ? s(d.h.paid_from) : s(d.h.paid_to))}`;
+  if (d.doctype === "Journal Entry") return null;
+  const all = (k: "s_wh" | "t_wh") => Array.from(new Set(d.lines.map((l) => placeOf(s(l[k]))).filter(Boolean))).slice(0, 2).join("، ");
+  return Array.from(new Set([all("s_wh"), all("t_wh")].filter(Boolean))).join(" ← ") || null;
+}
+const itemsOf = (d: Doc) => d.lines.slice(0, 4).map((l) => `${fmt(n2(l.qty))} ${s(l.item)}`).join("، ") + (d.lines.length > 4 ? ` +${d.lines.length - 4}` : "");
+const sayOf = (d: Doc): string | undefined => (d.doctype === "Stock Entry" ? `${STOCK_TYPE[s(d.h.stock_entry_type)] ?? s(d.h.stock_entry_type)}: ${itemsOf(d)}` : d.doctype === "Stock Reconciliation" ? `جرد — الرصيد بقى: ${itemsOf(d)}` : d.doctype === "Payment Entry" && s(d.h.payment_type) === "Pay" ? `صرف ${fmt(n2(d.h.paid_amount))} ج${s(d.h.party) ? ` لـ «${s(d.h.party_name) || s(d.h.party)}»` : ""}` : d.doctype === "Payment Entry" && s(d.h.payment_type) === "Internal Transfer" ? `تحويل فلوس ${fmt(n2(d.h.paid_amount))} ج من ${shortAcc(s(d.h.paid_from))} لـ ${shortAcc(s(d.h.paid_to))}` : undefined);
 const customerOfDoc = (d: Doc): string | null => {
   if (d.doctype === "Sales Invoice") return s(d.h.customer_name) || s(d.h.customer) || null;
   if (d.doctype === "Payment Entry") return s(d.h.party_name) || s(d.h.party) || null;
@@ -210,6 +224,7 @@ function detailsOfDoc(d: Doc): string[] {
   const out: string[] = [];
   const auto = /^(No Remarks|لا ملاحظات|Amount EGP|Transaction reference)/;
   const note = (t: string) => {
+    t = t.replace(/\s*\[(stock|source|van-load|kind):[^\]]*\]/g, ""); // العلامات الداخلية مش للعرض - internal markers aren't shown
     const line = stripActor(t).split("\n").map((x) => x.trim()).find((x) => x && !auto.test(x));
     if (line) out.push(`📝 ${line.slice(0, 160)}`);
   };
@@ -224,6 +239,9 @@ function detailsOfDoc(d: Doc): string[] {
     const side = (k: "debit" | "credit") => d.lines.filter((l) => n2(l[k]) > 0).slice(0, 3).map((l) => `${shortAcc(s(l.account))}${s(l.party) ? ` (${s(l.party)})` : ""}`).join("، ");
     out.push(`مدين: ${side("debit")} · دائن: ${side("credit")}`);
     note(s(d.h.user_remark));
+  } else if (d.doctype === "Stock Reconciliation") {
+    out.push(`المخزن: ${Array.from(new Set(d.lines.map((l) => shortAcc(s(l.t_wh))))).join("، ")}`);
+    out.push(d.lines.slice(0, 6).map((l) => `${s(l.item)} = ${fmt(n2(l.qty))}`).join("، ") + (d.lines.length > 6 ? ` +${d.lines.length - 6}` : ""));
   } else {
     const from = Array.from(new Set(d.lines.map((l) => shortAcc(s(l.s_wh))).filter(Boolean)));
     const to = Array.from(new Set(d.lines.map((l) => shortAcc(s(l.t_wh))).filter(Boolean)));
@@ -237,7 +255,7 @@ function detailsOfDoc(d: Doc): string[] {
 }
 function categoryOfDoc(d: Doc, boxes: Boxes): TlCategory {
   if (d.doctype === "Sales Invoice") return Number(d.h.is_return) ? "edits" : "invoices";
-  if (d.doctype === "Stock Entry") return "stock";
+  if (d.doctype.startsWith("Stock ")) return "stock";
   if (d.doctype === "Payment Entry") {
     if (s(d.h.payment_type) === "Receive" && s(d.h.party)) return "collections";
     if (s(d.h.paid_to) === boxes.main && boxes.rep.has(s(d.h.paid_from))) return "deposits";
@@ -449,7 +467,7 @@ export async function buildTimeline(from: string, to: string): Promise<Timeline>
     rows.push({
       key: `op:${r.id}`, at: r.at, source: sourceOf(r), who: whoLine(r), action: r.action, label, category: catOf(r),
       rep: r.source === "rep" ? whoOf(r) : repName(req.rep) ?? (first && repOfDoc(first, boxes)) ?? repInText(r.summary),
-      customer, amount, qty: r.qty,
+      where: (first && whereOfDoc(first)) ?? null, customer, amount, qty: r.qty,
       details: details.length ? details : [`${label} — ${sourceOf(r) === "rep" ? "أبلكيشن الفواتير" : sourceOf(r) === "operator" ? "شاشة الأوبريتر" : sourceOf(r) === "dashboard" ? "الداشبورد" : r.path || "الموقع"}`], // عمر ما سطر يبقى فاضي - a row is never empty
       changes, docs: tl, status, statusNote, flags: r.flags, system: isSystem(r), counts: money && !repeat, op: r,
     });
@@ -483,7 +501,7 @@ export async function buildTimeline(from: string, to: string): Promise<Timeline>
     const category: TlCategory = kind === "cancel" ? "cancels" : kind === "create" && !d.amendedFrom ? categoryOfDoc(d, boxes) : kind === "submit" ? categoryOfDoc(d, boxes) : "edits";
     rows.push({
       key: `erp:${d.name}:${kind}:${at}`, at: isoOf(at), source: "erp", who: person(who), action: `erp_${kind}`, label, category,
-      rep: repOfDoc(d, boxes), customer: customerOfDoc(d), amount: amountOfDoc(d), qty: null,
+      rep: repOfDoc(d, boxes), where: whereOfDoc(d), say: sayOf(d), customer: customerOfDoc(d), amount: amountOfDoc(d), qty: null,
       details: [...(d.amendedFrom && kind === "create" ? [`بدل ${d.amendedFrom}`] : []), ...extra, ...detailsOfDoc(d)],
       changes: [...diff, ...changes.filter((c) => !diff.some((x) => x.key === c.key))],
       docs: [doc], status, statusNote: doc.replacedBy ? `بدله ${doc.replacedBy}` : undefined, flags: [], system: false,
@@ -529,7 +547,7 @@ export async function buildTimeline(from: string, to: string): Promise<Timeline>
     const row: TlRow = {
       key: `app:${d.name}`, at: isoOf(d.creation), source: /^sales@/i.test(d.owner) ? "rep" : "dashboard", who: stamp && stamp !== "script" ? stamp : "سكريبت (تصليح)",
       action: "app_doc", label: /مطابقة مديونية/.test(note) ? "📋 مطابقة مديونيات" : d.amendedFrom ? `✏️ نسخة معدلة — ${AR_DOC[d.doctype]}` : `🧾 ${AR_DOC[d.doctype]} من التطبيق`,
-      category: d.amendedFrom || /مطابقة مديونية/.test(note) ? "edits" : categoryOfDoc(d, boxes), rep: repOfDoc(d, boxes), customer: customerOfDoc(d), amount: amountOfDoc(d), qty: null,
+      category: d.amendedFrom || /مطابقة مديونية/.test(note) ? "edits" : categoryOfDoc(d, boxes), rep: repOfDoc(d, boxes), where: whereOfDoc(d), say: sayOf(d), customer: customerOfDoc(d), amount: amountOfDoc(d), qty: null,
       details: detailsOfDoc(d), changes: [], docs: [doc], status, statusNote: doc.replacedBy ? `بدله ${doc.replacedBy}` : undefined, flags: [], system: false, counts: !d.amendedFrom && d.docstatus !== 0, op: null,
     };
     if (!row.details.length) row.details = [note.split("\n")[0] || row.label];

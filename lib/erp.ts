@@ -242,8 +242,6 @@ function guardWrite(path: string, init: RequestInit) {
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Customer" && (body.merge === 1 || body.merge === true) && mergeChecked.has(`${body.old_name}→${body.new_name}`)) return;
   // 🌲 تصحيح «جازوارينا» في كود صنف: من erpRenameCasuarinaItem بس - the «جازوارينا» fix of an item code: through erpRenameCasuarinaItem only
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Item" && !body.merge && itemRenameChecked.has(`${body.old_name}→${body.new_name}`)) return;
-  // 🏪 تجهيز القطاعي (مخزن، سطر «كيس»): المستند بالظبط من erpRetailSetup بس - the retail setup: that exact document, through erpRetailSetup only
-  if (plain === "/api/method/frappe.client.insert" && retailSetupChecked.has(JSON.stringify(body.doc))) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
@@ -261,25 +259,6 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const itemRenameChecked = new Set<string>();
-// 🏪 تجهيز مخزن القطاعي مرة واحدة (scripts/setup-retail.ts): إضافة بس، بالأسماء والتحويلات اللي في الكونفج، ومفيش تعديل ولا مسح
-// The one-time retail setup: additions only, with the config's own names and conversions; never an edit or a delete
-const retailSetupChecked = new Set<string>();
-export async function erpRetailSetup(step: { kind: "warehouse" } | { kind: "bag"; code: string; item: string }): Promise<string> {
-  const r = dashboardConfig.sales.factory.retail;
-  const per = step.kind === "bag" ? (r.bags as Record<string, number>)[step.code] : 1;
-  if (!per) throw new ErpWriteBlocked("🔒 الصنف ده مش بيتباع بالكيس");
-  const doc =
-    step.kind === "warehouse" ? { doctype: "Warehouse", warehouse_name: r.warehouse.replace(/ - AC$/, ""), parent_warehouse: r.parent, company: dashboardConfig.sales.repApp.company, warehouse_type: "Finished Product", is_group: 0 }
-    : { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: r.bagUom, conversion_factor: 1 / per };
-  const key = JSON.stringify(doc);
-  retailSetupChecked.add(key);
-  try {
-    return (await erpPost<{ message: { name: string } }>("/api/method/frappe.client.insert", { doc })).message.name;
-  } finally {
-    retailSetupChecked.delete(key);
-  }
-}
-
 // ⚖️ وحدة بيع (كيلو / طن / شكارة) على صنف: وحدة جديدة، سطر جديد، أو تصحيح معامل سطر موجود. الوحدات دي بس، وعمره ما بيمسح. item = كود ERPNext نفسه
 // A selling unit (kilo / ton / sack) of an item: a new UOM, a new row, or the factor of an existing row. These units only, never a delete. item = ERPNext's own code
 const sellUnitChecked = new Set<string>();

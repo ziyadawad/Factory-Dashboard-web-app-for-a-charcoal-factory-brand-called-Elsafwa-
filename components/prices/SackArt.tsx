@@ -2,10 +2,11 @@
 // واسم الصفوة على الوش، واللون حسب النوع (جازوارينا أخضر، مانجو أصفر، برتقال برتقالي)
 // The charcoal sack illustration (inline SVG, shows instantly with no download): a woven sack tied at the top with
 // charcoal pieces peeking out, the Elsafwa name on the front, accent color per type
-export default function SackArt({ accent, id }: { accent: string; id: string }) {
+// label = صفحات المخزن والبيع: اسم النوع كبير بلونه على الوش بدل اللوحة - the stock and sales pages: the type's name, big and in its colour, on the front in the label's place
+export default function SackArt({ accent, id, label }: { accent: string; id: string; label?: { type: string; grade: string } }) {
   const g = (name: string) => `${name}-${id}`;
   return (
-    <svg viewBox="18 22 164 194" className="h-full w-full" role="img" aria-hidden>
+    <svg viewBox="18 22 164 194" style={{ width: "100%", height: "100%" }} role="img" aria-hidden>
       <defs>
         {/* نسيج الخيش / البلاستيك المنسوج - the woven texture */}
         <pattern id={g("weave")} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(8)">
@@ -80,12 +81,21 @@ export default function SackArt({ accent, id }: { accent: string; id: string }) 
       <path d="M40 180 C 80 188, 120 188, 160 180 L 160 189 C 120 197, 80 197, 40 189 Z" fill={`url(#${g("band")})`} />
 
       {/* اللوحة على الوش: لهب + "الصفوة" - the front label: a flame + "الصفوة" */}
+      {label ? (
+        <g textAnchor="middle" fontFamily="Cairo, Tahoma, sans-serif" fontWeight="900" fill={accent}>
+          <text x="100" y={label.grade ? 146 : 158} fontSize={label.type.length > 8 ? 22 : label.type.length > 6 ? 27 : 33} stroke="#fffaf0" strokeWidth="3" paintOrder="stroke">{label.type}</text>
+          {label.grade && <text x="100" y="172" fontSize="22" stroke="#fffaf0" strokeWidth="3" paintOrder="stroke">{label.grade}</text>}
+        </g>
+      ) : (
+        <>
       <rect x="62" y="124" width="76" height="50" rx="10" fill="#141820" stroke={accent} strokeWidth="2.5" />
       <path d="M100 131c6 6 9 11 6 17 4-2 6-6 5-10 5 6 5 14-1 19-6 4-15 4-20-2-5-6-2-14 4-18-1 4 0 7 3 8-3-5 0-10 3-14z" fill={accent} />
       <path d="M100 146c3 3 4 6 2 9-2 2-6 2-7-1-1-3 2-5 5-8z" fill="#fff3c4" />
       <text x="100" y="170" textAnchor="middle" fontSize="13" fontWeight="900" fill="#ffffff" fontFamily="Cairo, Tahoma, sans-serif">
         الصفوة
       </text>
+        </>
+      )}
 
       {/* لمعة خفيفة على الجنب - a soft highlight on the side */}
       <path d="M62 92 C 54 120, 52 150, 56 186" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="5" strokeLinecap="round" />

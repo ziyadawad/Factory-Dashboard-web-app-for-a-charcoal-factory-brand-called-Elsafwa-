@@ -26,6 +26,8 @@ export interface RepProduct {
   bag?: { per: number; rate: number | null; problem: string | null };
   // ⚖️ شكاير وخشب القطاعي: وحدات البيع. factor = كام وحدة رصيد في الوحدة دي - retail sacks and wood: the selling units; factor = stock units in one
   units?: RepSellUnit[];
+  single?: boolean; // 🏪 كيس قطاعي: صنف لوحده بيتباع بالكيس - a retail bag: an item of its own, sold by the bag
+  erpName?: string; // اسمه في ERPNext لو غير اللي على الشاشة - its ERPNext name when the shown one differs
   icon?: string; // أيقونة مكان الصورة لو مش موجودة (نفس /prices) - the icon in the photo's place when it's missing (as /prices)
 }
 
@@ -276,6 +278,23 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   source?: "retail" | "main"; // 🏪 المصنع بس - the factory only
   bags?: number; // الأكياس (قطاعي) - bags sold (retail)
   kg?: number; // ⚖️ اللي اتباع بالكيلو والطن، بالكيلو - sold by kilo / ton, in kilos
+  by?: SaleBy; // 🏭 مين عملها ومنين - the factory: who made it and where
+}
+export interface SaleBy { manual: boolean; who: string | null } // manual = من ERPNext بإيده، مش من تطبيق - manual = made by hand in ERPNext, not by an app
+// 🏪 حركة على مخزن القطاعي غير البيع: تعبئة / تحويل / جرد، أو تحصيل اتعمل من ERPNext على فاتورة منه - a retail warehouse operation other than a sale:
+// filling / transfer / count, or a payment made in ERPNext on one of its invoices
+export interface FactoryMove {
+  doctype: "Stock Entry" | "Stock Reconciliation" | "Payment Entry";
+  name: string;
+  url: string;
+  time: string;
+  title: string;
+  dir: "in" | "out" | "count" | "money";
+  detail: string;
+  lines: { name: string; qty: number; uom: string }[];
+  amount: number | null;
+  cancelled: boolean;
+  by: SaleBy;
 }
 export type FactorySide = { invoices: number; total: number; packets: number; bags: number; sacks: number };
 // 🏭 يوم المصنع: الملخص + كل العمليات (فواتير وتحصيلات) - the factory's day: the summary + every operation (invoices and collections)
@@ -284,6 +303,8 @@ export interface FactoryDay {
   today: string;
   invoices: RepInvoiceRow[];
   collections: RepCollectionRow[];
+  moves?: FactoryMove[];
+  movesOk?: boolean; // false = حركات القطاعي ما اتقرتش - the retail movements couldn't be read
   collectionsOk: boolean; // false = التحصيلات مش متاحة دلوقتي - the collections couldn't be read
   summary: { invoices: number; sacks: number; packets: number; total: number; sacksTotal: number; packetsTotal: number; cash: number; wallets: number; credit: number; collected: number; collections: number; bags: number; retail: FactorySide; main: FactorySide };
 }

@@ -5,17 +5,18 @@
 // "فاتورة جديدة": customer (search, the rep's recent first, new customer), big item cards (+/− and quick quantities,
 // never above the van stock), payment (cash / credit / part), a discount when allowed, and the summary. All taps; typing
 // only in the search
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
 import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind } from "@/lib/rep-types";
 import { priceInvoice, priceRetailCart } from "@/lib/price-book";
-import { sackColor, sackTotals } from "@/lib/sack-text";
+import { sackTotals } from "@/lib/sack-text";
+import { codeOfKey } from "@/lib/rep-item-key";
 import { bagKey, isBagKey, NO_PRICE, NO_STOCK, plainKey, qtyOk, RETAIL, stockText, UNIT_LABEL, unitKey, unitOfKey, wholeBags, type SaleSource } from "@/lib/retail";
 import FactoryShare from "./FactoryShare";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
-import SackArt from "../prices/SackArt";
+import ItemArt from "../ItemArt";
 import { money } from "./api";
 import NewCustomer from "./NewCustomer";
 import PrinterBar from "./PrinterBar";
@@ -131,7 +132,7 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
   const sacks = !retail && draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: typedRate(draft, code) ?? byCode.get(code)?.rate ?? null }))) : null;
   const priced = priceInvoice(sacks || shop ? [] : cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
   const lines: { code: string; name: string; unit?: string; qty: number; rate: number; base: number; amount: number }[] = shop
-    ? shop.lines.map((l) => ({ ...l, unit: unitOfKey(l.code) ? UNIT_LABEL[unitOfKey(l.code)!] : draft.kind === "sacks" ? "شيكارة" : "باكت", ...(draft.kind === "sacks" ? { base: unitIn(byCode.get(plainKey(l.code)), l.code)?.rate ?? 0 } : {}) }))
+    ? shop.lines.map((l) => ({ ...l, unit: unitOfKey(l.code) ? UNIT_LABEL[unitOfKey(l.code)!] : draft.kind === "sacks" ? "شيكارة" : byCode.get(plainKey(l.code))?.single ? "كيس" : "باكت", ...(draft.kind === "sacks" ? { base: unitIn(byCode.get(plainKey(l.code)), l.code)?.rate ?? 0 } : {}) }))
     : sacks
       ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(l.code)?.name ?? l.code, qty: l.qty, rate: l.rate, base: byCode.get(l.code)?.rate ?? l.rate, amount: l.amount }))
       : priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
@@ -291,11 +292,11 @@ function ProductCard({ p, price, base, qty, onQty, quick, where = "في العر
     <div className={`rounded-2xl border p-3 flex flex-col gap-2 ${qty > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${disabled ? "opacity-45" : ""}`}>
       <div className="flex items-center gap-3">
         <div className="h-[84px] w-[84px] shrink-0 rounded-2xl bg-white/[0.06] p-1 flex items-center justify-center overflow-hidden">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {pic < pics.length ? (
+          {rate ? <span data-sack className="block h-full w-full"><ItemArt code={codeOfKey(p.code)} name={p.name} /></span> : pic < pics.length ? (
+            // eslint-disable-next-line @next/next/no-img-element
             <img key={pics[pic]} src={pics[pic]} alt="" className="h-full w-full object-contain" onError={() => setPic((n) => n + 1)} />
           ) : (
-            <span data-sack={rate ? "" : undefined} className={rate ? "flex h-full w-full items-center justify-center rounded-xl text-[40px]" : "text-[36px]"} style={rate ? { background: `${sackColor(p.name)}33`, boxShadow: `inset 0 -5px 0 ${sackColor(p.name)}` } : undefined}>{p.icon ?? (p.group === "sacks" ? "🛍️" : "📦")}</span>
+            <span className="text-[36px]">{p.icon ?? "📦"}</span>
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -374,13 +375,13 @@ function RetailCard({ p, price, base, cart, onQty }: { p: RepProduct; price: num
   const empty = total <= 0;
   const [broken, setBroken] = useState(false);
   const rows = [
-    { key: p.code, label: "باكت", rate: price, base, qty: packs, max: packs + Math.floor(left / per), problem: p.registered === false ? "مش متسجل في السيستم" : price ? null : NO_PRICE, quick: RETAIL.quickPackets },
+    { key: p.code, label: p.single ? "كيس" : "باكت", rate: price, base, qty: packs, max: packs + Math.floor(left / per), problem: p.registered === false ? "لسه متعملش في ERPNext" : price ? null : NO_PRICE, quick: RETAIL.quickPackets },
     ...(p.bag && (!p.bag.problem || bags > 0) ? [{ key: bagKey(p.code), label: "كيس", rate: p.bag.rate, base: p.bag.rate, qty: bags, max: bags + left, problem: p.bag.problem, quick: RETAIL.quickBags }] : []),
   ];
   return (
     <div data-retail-item={plainKey(p.code)} className={`flex flex-col gap-2 rounded-2xl border p-3 ${packs + bags > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${empty ? "opacity-50" : ""}`}>
       <div className="flex items-center gap-3">
-        <div className="flex h-[64px] w-[64px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1">
+        <div className="flex h-[84px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1">
           {/* نفس صور صفحة الأسعار - the same pictures as the prices page */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {p.image && !broken ? <img src={p.image} alt="" className="h-full w-full object-contain" onError={() => setBroken(true)} /> : <span className="text-[32px]">{p.icon ?? "📦"}</span>}
@@ -388,7 +389,7 @@ function RetailCard({ p, price, base, cart, onQty }: { p: RepProduct; price: num
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold leading-tight text-white">{p.name}{empty && <SoldOut />}</p>
           <p className="text-[15px] text-gray-400">
-            في القطاعي <b className={`font-numbers ${empty ? "text-statusRed" : "text-gray-100"}`}>{stockText(p.stock, p.bag?.per ?? null)}</b>
+            في القطاعي <b className={`font-numbers ${empty ? "text-statusRed" : "text-gray-100"}`}>{p.single ? `${Math.floor(p.stock).toLocaleString("en-US")} كيس` : stockText(p.stock, p.bag?.per ?? null)}</b>
             {p.bag && <span className="text-[13px]"> · الباكت {per} كيس</span>}
           </p>
         </div>
@@ -426,19 +427,17 @@ function UnitCard({ p, cart, rates, onQty, onRate }: { p: RepProduct; cart: Cart
   const used = units.reduce((s, u) => s + (cart[unitKey(p.code, u.unit)] ?? 0) * u.factor, 0);
   const empty = p.stock <= 0;
   const picked = units.some((u) => (cart[unitKey(p.code, u.unit)] ?? 0) > 0);
-  const art = useId().replace(/:/g, "");
   // «1.» وهي بتتكتب - a half-typed number ("1.")
   const [typing, setTyping] = useState<{ key: string; text: string } | null>(null);
   const wood = p.uom === RETAIL.units.ton;
   return (
     <div data-retail-item={p.code} className={`flex flex-col gap-2 rounded-2xl border p-3 ${picked ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${empty ? "opacity-50" : ""}`}>
       <div className="flex items-center gap-3">
-        <div className="flex h-[64px] w-[64px] shrink-0 items-center justify-center overflow-hidden rounded-2xl p-1" style={{ background: `${sackColor(p.name)}22` }}>
-          {wood ? <span className="text-[38px]" aria-hidden>🪵</span> : <SackArt accent={sackColor(p.name)} id={art} />}
-        </div>
+        <div className="flex h-[84px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1"><ItemArt code={codeOfKey(p.code)} name={p.name} /></div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold leading-tight text-white">{p.name}{empty && <SoldOut />}</p>
           <p className="text-[15px] text-gray-400">في القطاعي <b className={`font-numbers ${empty ? "text-statusRed" : "text-gray-100"}`}>{amount3(p.stock)}</b> {wood ? "طن" : "شيكارة"}{!wood && <span className="text-[13px]"> · {p.uom}</span>}</p>
+          {p.erpName && <p className="text-[13px] text-gray-500">{p.erpName}</p>}
         </div>
       </div>
       {units.map((u) => {

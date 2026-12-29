@@ -1,15 +1,14 @@
-// 🏪 مخزن القطاعي (سيرفر): موجود ولا لأ، أصنافه بأسعار المصنع العادية، وسعر ومعامل الكيس على كل صنف. قراية بس
-// The retail warehouse (server): whether it exists, its items at the factory's normal prices, and each item's bag price and factor. Read only
+// 🏪 مخزن القطاعي (سيرفر): موجود ولا لأ، وأصنافه (الكونفج) بأسعار المصنع العادية ورصيدها. قراية بس
+// The retail warehouse (server): whether it exists, and its items (config) at the factory's normal prices with their stock. Read only
 import { loadPriceVersions } from "./control-store";
-import { bagPriceRows, catalog, erpItemUnits, prices, unitPriceRows, vanStock } from "./rep-sales";
+import { bagPriceRows, erpItemUnits, prices, unitPriceRows, vanStock } from "./rep-sales";
 import { priceVersionOn, versionPrice } from "./price-book";
 import { FACTORY } from "./rep-auth";
 import { sackItems } from "./factory-sacks";
 import { erpPost } from "./erp";
 import { noCache } from "./no-cache";
 import { itemKey } from "./rep-item-key";
-import { bagsPer, isWood, NO_PRICE, RETAIL, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
-import { productOfItem } from "./sales";
+import { bagsPer, isRetailBag, isWood, NO_PRICE, RETAIL, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { RepOptions, RepProduct, RepSellUnit } from "./rep-types";
 
@@ -49,10 +48,17 @@ export function bagProblem(code: string, units: Map<string, { stock: string; fac
   return Math.abs(factor * per - 1) > 1e-6 ? "معامل «كيس» في ERPNext غلط" : null;
 }
 
-// ⚖️🪵 أصناف «شكاير» القطاعي: شكاير المصنع + الخشب - retail's "sacks" items: the factory's sacks + the wood
-export async function retailSackItems(): Promise<{ code: string; name: string; uom: string }[]> {
-  return [...(await sackItems()), ...RETAIL.wood.items.map((code) => ({ code, name: code, uom: RETAIL.units.ton }))];
+// ⚖️🪵 «شكاير» القطاعي: اللي في الكونفج وموجودة في ERPNext + الخشب - retail's "sacks": the config's that ERPNext has + the wood
+export async function retailSackItems(): Promise<{ code: string; name: string; uom: string; erpName?: string }[]> {
+  const all = new Map((await sackItems()).map((i) => [i.code, i]));
+  return [
+    ...RETAIL.items.flatMap((i) => (i.kind === "sack" && all.has(i.code) ? [{ code: i.code, name: i.label, uom: all.get(i.code)!.uom, erpName: all.get(i.code)!.name }] : [])),
+    ...RETAIL.wood.items.map((code) => ({ code, name: code, uom: RETAIL.units.ton })),
+  ];
 }
+// 🛍️ «أكياس» القطاعي: كل كيس صنف لوحده - retail's bags: each one its own item
+const PICTURE = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
+export const retailBagItems = () => RETAIL.items.filter((i) => isRetailBag(i.code)).map((i) => ({ code: i.code, name: i.label, image: PICTURE.get(i.image ?? "") ?? null }));
 type Units = Map<string, { stock: string; factors: Record<string, number> }>;
 // معامل الوحدة لازم يبقى مظبوط في ERPNext، غير كده الرصيد هيغلط - the unit's ERPNext factor must be right, or the stock would drift
 export function unitFactor(code: string, unit: SaleUnit | null, units: Units): { factor: number; problem: string | null } {
@@ -80,6 +86,8 @@ export async function unitPrices(codes: string[], date: string): Promise<Map<str
 // الوحدات اللي الصنف بيتباع بيها: كيلو · شيكارة · طن. شيكارة الفحم = وحدة الصنف نفسها بسعرها العادي - an item's selling units; a charcoal sack = the
 // item's own unit at its normal price
 export const unitsOf = (code: string): (SaleUnit | null)[] => (FACTORY.sacks.askPrice.includes(code) ? [null] : ["kg", isWood(code) ? "sack" : null, "ton"]);
+// 🏪 اللي بيظهر في التطبيق: الشيكارة دايما، والكيلو والطن لما يبقى ليهم سعر بس - shown in the app: the sack always; kilo and ton only once priced
+const shownUnits = (units: RepSellUnit[]) => units.filter((u) => u.unit === null || u.unit === "sack" || u.problem !== NO_PRICE);
 export function sellUnits(code: string, units: Units, list: Map<string, { rate: number }>, priced: Map<string, number>): RepSellUnit[] {
   return unitsOf(code).map((unit) => {
     const { factor, problem } = unitFactor(code, unit, units);
@@ -91,27 +99,21 @@ export function sellUnits(code: string, units: Units, list: Map<string, { rate: 
 export async function retailOptions(date: string): Promise<NonNullable<RepOptions["retail"]>> {
   const problem = await retailProblem();
   if (problem) return { problem, products: [], sacks: [] };
-  const items = catalog();
+  const bagList = retailBagItems();
   const sackList = await retailSackItems();
-  const codes = [...items.map((i) => i.code), ...sackList.map((i) => i.code)];
-  const [list, bags, priced, stock, units] = await Promise.all([prices(codes, true, date), bagPrices(Object.keys(RETAIL.bags), date), unitPrices(sackList.map((i) => i.code), date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes), loadPriceVersions()]);
+  const codes = [...bagList.map((i) => i.code), ...sackList.map((i) => i.code)];
+  const [list, priced, stock, units] = await Promise.all([prices(codes, true, date), unitPrices(sackList.map((i) => i.code), date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes), loadPriceVersions()]);
   const version = priceVersionOn(date);
-  const packets = productOfItem();
   const stockOf = (code: string) => Math.max(0, stock.get(code) ?? 0);
   return {
     problem: null,
-    products: items.map((i): RepProduct => {
-      const bag = bags.get(i.code) ?? null;
-      const per = bagsPer(i.code);
-      return {
-        ...i, code: itemKey(i.code), rate: (version && versionPrice(version, i.code)) ?? list.get(i.code)?.rate ?? null, uom: units.get(i.code)?.stock ?? "", stock: stockOf(i.code), registered: units.has(i.code),
-        packets: packets.has(i.code) ? dashboardConfig.sales.packetsPerUnit[i.code] ?? 1 : 0,
-        ...(per ? { bag: { per, rate: bag, problem: bagProblem(i.code, units) ?? (bag ? null : NO_PRICE) } } : {}),
-      };
-    }),
-    sacks: sackList
-      .filter((i) => i.code !== FACTORY.sacks.split.from || stockOf(i.code) > 0)
-      .map((i): RepProduct => ({ units: sellUnits(i.code, units, list, priced), code: itemKey(i.code), name: i.name, group: "sacks", image: null, rate: isWood(i.code) ? null : sackRate(i.code, list.get(i.code)?.rate ?? null), uom: i.uom, stock: stockOf(i.code), packets: 0 }))
-      .sort((a, b) => b.stock - a.stock || a.name.localeCompare(b.name, "ar")),
+    products: bagList.map((i): RepProduct => ({
+      code: itemKey(i.code), name: i.name, group: "packets", image: i.image, rate: (version && versionPrice(version, i.code)) ?? list.get(i.code)?.rate ?? null,
+      uom: units.get(i.code)?.stock ?? "", stock: stockOf(i.code), registered: units.has(i.code), packets: 0, single: true,
+    })),
+    sacks: sackList.map((i): RepProduct => ({
+      units: shownUnits(sellUnits(i.code, units, list, priced)), code: itemKey(i.code), name: i.name, ...(i.erpName && i.erpName !== i.name ? { erpName: i.erpName } : {}), group: "sacks", image: null,
+      rate: isWood(i.code) ? null : sackRate(i.code, list.get(i.code)?.rate ?? null), uom: i.uom, stock: stockOf(i.code), packets: 0,
+    })),
   };
 }

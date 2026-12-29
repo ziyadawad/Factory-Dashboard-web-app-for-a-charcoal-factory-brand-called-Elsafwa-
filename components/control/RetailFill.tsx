@@ -27,7 +27,7 @@ export function RetailDialog({ action, onClose }: { action: RetailAction; onClos
     );
   const fixed: FixedStock =
     action === "fill"
-      ? { title: TITLE.fill, path: API, from: data.main, to: data.warehouse, kinds: ["📦 باكتات", "🛍️ شكاير", "🪵 خشب"], reasons: ["تعبئة القطاعي", "طلب المحل"] }
+      ? { title: TITLE.fill, path: API, from: data.main, to: data.warehouse, kinds: ["🛍️ شكاير", "📦 أكياس", "🪵 خشب"].slice(0, data.main.length), reasons: ["تعبئة القطاعي", "طلب المحل"] }
       : { title: TITLE.opening, path: API, from: [data.warehouse], reasons: ["رصيد افتتاحي"], note: "لأول مرة بس: بيسجل اللي موجود فعلا في القطاعي من غير ما يخصم من المخزن الرئيسي. أي تعبئة بعد كده من «🔁 تعبئة القطاعي»" };
   return <StockDialog kind={action === "fill" ? "transfer" : "reco"} data={data.data} fixed={fixed} onClose={onClose} />;
 }

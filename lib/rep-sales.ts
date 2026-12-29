@@ -18,7 +18,7 @@ import { isNeonError, queueWrite } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { actorOf, appUsers, FACTORY, isFactory, ownsWarehouse, RepConfig, repById, repOfWarehouses, SACK_WAREHOUSES, soldBy } from "./rep-auth";
 import { isRetailWarehouse, isSackLine, kindTag, RETAIL_TAG, sackItems, sackStock, saleKindOf, saleSourceOf } from "./factory-sacks";
-import { bagKey, bagsPer, isBagLine, isWood, lineKeyOf, NO_PRICE, qtyOk, RETAIL, SOURCE_TEXT, stockText, UNIT_LABEL, unitKey, unitOfUom, wholeBags, type SaleUnit } from "./retail";
+import { bagKey, bagsPer, isBagLine, isRetailBag, isWood, lineKeyOf, NO_PRICE, qtyOk, RETAIL, SOURCE_TEXT, stockText, UNIT_LABEL, unitKey, unitOfUom, wholeBags, type SaleUnit } from "./retail";
 import { sackTotals } from "./sack-text";
 import { MOVE_FACTORY } from "./customer-types";
 import { aliasText } from "./rep-alias";
@@ -1164,9 +1164,11 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   const sackCfg = saleKind === "sacks" ? FACTORY.sacks : null;
   const warehouse = retail ? RETAIL.warehouse : sackCfg ? (body.warehouse ? String(body.warehouse) : sackCfg.warehouses[0].id) : rep.warehouse;
   if (sackCfg && !retail && !SACK_WAREHOUSES.includes(warehouse)) throw new RepError("مخزن الشكاير غلط");
-  const costCenter = sackCfg?.costCenter ?? app.costCenter;
-  const branch = sackCfg?.branch ?? app.branch;
-  const known = new Map((sackCfg ? (retail ? await (await import("./factory-retail")).retailSackItems() : await sackItems()) : catalog()).map((c) => [c.code, { name: c.name }]));
+  // 🏪 مخزن القطاعي تبع مصنع الإنتاج، فكل فواتيره بمركز تكلفته - the retail warehouse belongs to the production factory: all its invoices use that cost center
+  const costCenter = sackCfg || retail ? FACTORY.sacks.costCenter : app.costCenter;
+  const branch = sackCfg || retail ? FACTORY.sacks.branch : app.branch;
+  const shop = retail ? await import("./factory-retail") : null;
+  const known = new Map((sackCfg ? (shop ? await shop.retailSackItems() : await sackItems()) : shop ? shop.retailBagItems() : catalog()).map((c) => [c.code, { name: c.name }]));
   for (const it of items) if (!known.has(it.code)) throw new RepError(`صنف مش في القايمة: ${it.code}`);
   const codes = items.map((i) => i.code);
   // 💰 يوم التسعير: النهارده بساعة السيرفر، إلا فاتورة من طابور الموبايل اتعملت قبل تغيير السعر. من غير total = نسخة قديمة من التطبيق
@@ -1400,7 +1402,7 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
 
 // 🏪 وحدة سطر القطاعي على الفاتورة - a retail line's unit on the invoice
 const unitOf = (l: Record<string, unknown>) =>
-  isRetailWarehouse(l.warehouse) ? { unit: unitOfUom(l.item_code, l.uom) ? UNIT_LABEL[unitOfUom(l.item_code, l.uom)!] : isSackLine(l.stock_uom) ? "شيكارة" : "باكت" } : {};
+  isRetailWarehouse(l.warehouse) ? { unit: unitOfUom(l.item_code, l.uom) ? UNIT_LABEL[unitOfUom(l.item_code, l.uom)!] : isSackLine(l.stock_uom) ? "شيكارة" : isRetailBag(l.item_code) ? "كيس" : "باكت" } : {};
 
 // الفاتورة للطباعة تاني (بتاعة المندوب ده بس) - an invoice to reprint (this rep's only)
 export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepReceipt> {
@@ -1440,7 +1442,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     .join(" + ");
   return {
     name: String(inv.name),
-    ...(isFactory(rep) ? { saleKind: saleKindOf(inv.remarks, lines.map((l) => l.warehouse)), source: saleSourceOf(lines.map((l) => l.warehouse)), customerPhone: String(inv.contact_mobile ?? "") || null } : {}),
+    ...(isFactory(rep) ? { saleKind: saleKindOf(inv.remarks, lines.map((l) => l.warehouse), lines.some((l) => isSackLine(l.stock_uom))), source: saleSourceOf(lines.map((l) => l.warehouse)), customerPhone: String(inv.contact_mobile ?? "") || null } : {}),
     temporary: false,
     date: String(inv.posting_date),
     time: String(inv.posting_time ?? "").slice(0, 5),
@@ -1608,10 +1610,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const filters = [["posting_date", ">=", from], ["posting_date", "<=", to], ["docstatus", "in", [1, 2]], ["is_return", "=", 0], soldBy(rep)];
   const factory = isFactory(rep);
   const [rows, lines] = await Promise.all([
-    listAs<{ name: string; customer: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number; remarks: string | null }>({
+    listAs<{ name: string; customer: string; customer_name: string; grand_total: number; rounded_total: number; outstanding_amount: number; posting_date: string; posting_time: string; docstatus: number; remarks: string | null; owner?: string }>({
       doctype: "Sales Invoice",
       filters,
-      fields: ["name", "customer", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus", "remarks"],
+      fields: ["name", "customer", "customer_name", "grand_total", "rounded_total", "outstanding_amount", "posting_date", "posting_time", "docstatus", "remarks", "owner"],
       group_by: `${SI}.name`,
       order_by: `${SI}.posting_date desc, ${SI}.posting_time desc, ${SI}.creation desc`,
     }),
@@ -1649,8 +1651,9 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const packetItems = productOfItem();
   // 🏪 الأكياس لوحدها، مش كسور باكت - bags on their own, not as packet fractions
   const bags = new Map<string, number>();
-  for (const l of lines) if (isBagLine(l.item_code, l.sold_uom)) bags.set(l.name, (bags.get(l.name) ?? 0) + num(l.units));
-  for (const l of lines) if (packetItems.has(l.item_code) && !isBagLine(l.item_code, l.sold_uom)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
+  const soldAsBag = (l: (typeof lines)[number]) => isBagLine(l.item_code, l.sold_uom) || (isRetailWarehouse(l.warehouse) && isRetailBag(l.item_code));
+  for (const l of lines) if (soldAsBag(l)) bags.set(l.name, (bags.get(l.name) ?? 0) + num(l.units));
+  for (const l of lines) if (packetItems.has(l.item_code) && !soldAsBag(l)) packets.set(l.name, (packets.get(l.name) ?? 0) + packetsOf(l.item_code, num(l.qty)));
   // 🛍️ المصنع: عدد الشكاير ومخازن كل فاتورة (للنوع) - the factory: each invoice's sack count and warehouses (for its kind)
   const sackOf = new Map<string, { qty: number; kg: number; warehouses: string[] }>();
   if (factory)
@@ -1664,13 +1667,15 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       else if (isSackLine(l.uom)) x.qty += num(l.qty);
       sackOf.set(l.name, x);
     }
-  const saleOf = (r: { name: string; remarks: string | null }, adj: InvoiceAdjustment | undefined) => {
+  const people = factory ? await import("./erp-people").then((m) => m.peopleOf(rows.map((r) => r.owner ?? ""))) : null;
+  const inRetail = (name: string) => (sackOf.get(name)?.warehouses ?? []).some(isRetailWarehouse);
+  const saleOf = (r: { name: string; remarks: string | null; owner?: string }, adj: InvoiceAdjustment | undefined) => {
     if (!factory) return {};
     const x = sackOf.get(r.name);
     const returned = (test: (unit: SaleUnit | null, uom: string) => number) => (adj?.returnItems ?? []).reduce((s, i) => s + test(unitOfUom(i.code, i.uom), String(i.uom ?? "")) * i.qty, 0);
     const back = returned((unit, uom) => (unit === "sack" || (!unit && isSackLine(uom)) ? 1 : 0));
     const kg = Math.round(((x?.kg ?? 0) - returned((unit) => (unit === "kg" ? 1 : unit === "ton" ? 1000 : 0))) * 1000) / 1000;
-    return { ...(kg ? { kg } : {}), saleKind: saleKindOf(r.remarks, x?.warehouses ?? []), sacks: Math.round((x?.qty ?? 0) - back), source: saleSourceOf(x?.warehouses ?? []), bags: Math.round((bags.get(r.name) ?? 0) - (adj?.returnItems ?? []).reduce((s, i) => s + (isBagLine(i.code, i.uom) ? i.qty : 0), 0)) };
+    return { ...(kg ? { kg } : {}), by: people!(r.owner ?? "", r.remarks), saleKind: saleKindOf(r.remarks, x?.warehouses ?? [], !!x && x.qty + x.kg > 0), sacks: Math.round((x?.qty ?? 0) - back), source: saleSourceOf(x?.warehouses ?? []), bags: Math.round((bags.get(r.name) ?? 0) - (adj?.returnItems ?? []).reduce((s, i) => s + (isBagLine(i.code, i.uom) || (inRetail(r.name) && isRetailBag(i.code)) ? i.qty : 0), 0)) };
   };
   const labelOf = (account: string | null, mode: string | null) => {
     const number = walletNumberOf(setup, account);
@@ -1707,7 +1712,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
     const adj = adjs.get(r.name);
     const total = totalAfter(money(num(r.rounded_total) || num(r.grand_total)), adj);
     const remaining = Math.max(0, remainingAfter(money(num(r.outstanding_amount)), adj));
-    const returnedPackets = (adj?.returnItems ?? []).reduce((s, i) => s + (packetItems.has(i.code) && !isBagLine(i.code, i.uom) ? packetsOf(i.code, i.stockQty) : 0), 0);
+    const returnedPackets = (adj?.returnItems ?? []).reduce((s, i) => s + (packetItems.has(i.code) && !isBagLine(i.code, i.uom) && !(inRetail(r.name) && isRetailBag(i.code)) ? packetsOf(i.code, i.stockQty) : 0), 0);
     return {
       name: r.name,
       date: String(r.posting_date),

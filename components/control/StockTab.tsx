@@ -33,7 +33,7 @@ function Boxes({ size, cols, mcols, boxes }: { size: "big" | "op" | "small"; col
 
 // ===== المستويات - the levels =====
 const NAMES: Record<string, string> = {
-  fill: "📥 تعبئة المخازن", view: "👁️ عرض المخازن", log: "🧾 سجل العمليات", any: "⚙️ أي مخزن تاني", all: "📋 كل المخازن",
+  fill: "📥 تعبئة المخازن", view: "👁️ عرض المخازن", log: "🧾 سجل العمليات", any: "⚙️ أي مخزن تاني",
   ...Object.fromEntries(GROUPS.map((g) => [g.id, `${g.icon} ${g.title}`])),
 };
 const stepsOf = (state: unknown): string[] => {
@@ -99,7 +99,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
       ...(oldTeeth > 0 ? [op("split", "✂️", "تقسيم الضرس", `القديم ${qtyText(oldTeeth)} شيكارة ← ناعم / خشن`, "#94A3B8", { kind: "split", fixed: { title: "✂️ تقسيم الضرس: ناعم / خشن", from: [FACTORY_SPLIT.warehouse], lines: FACTORY_SPLIT.into, reasons: ["تقسيم الضرس ناعم وخشن"], note: `اكتب كام شيكارة ناعم وكام خشن، ومجموعهم بيتخصم من «${FACTORY_SPLIT.from}» (الموجود ${qtyText(oldTeeth)})` } })] : []),
     ],
     retail: () => [
-      op("fill", "🔁", "تعبئة القطاعي", "باكتات وشكاير من الرئيسي، وخشب من الخامات", "#22C55E", { retail: "fill" }),
+      op("fill", "🔁", "تعبئة القطاعي", "شكاير وأكياس من المخزن الرئيسي", "#22C55E", { retail: "fill" }),
       op("opening", "📋", "رصيد افتتاحي", "لأول مرة بس لكل صنف", "#38BDF8", { retail: "opening" }),
       issue("retail", "القطاعي"), reco("retail", "القطاعي"),
     ],
@@ -114,7 +114,6 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
     ],
   };
   const missing = [!data.can.reco && "تظبيط الجرد (دور Stock Manager)", !data.can.item && "منتج جديد (دور Item Manager)"].filter(Boolean);
-  const viewGroups = GROUPS.filter((g) => warehousesIn(data, g.id).length > 0);
   const openLog = (wh?: string) => go([...steps, wh ? `log:${wh}` : "log"]);
 
   return (
@@ -157,13 +156,8 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
         </>
       ) : one === "fill" && OPS[two] ? (
         <Boxes size="op" cols={Math.max(3, OPS[two]().length)} mcols={2} boxes={OPS[two]()} />
-      ) : one === "view" && !two ? (
-        <Boxes size="op" cols={3} mcols={2} boxes={[
-          ...viewGroups.map((g) => ({ key: g.id, icon: g.icon, title: g.title, color: g.color, line: `${warehousesIn(data, g.id).length > 1 ? `${warehousesIn(data, g.id).length} مخازن · ` : ""}${summary(g.id)}`, onOpen: () => go(["view", g.id]) })),
-          { key: "all", icon: "📋", title: "كل المخازن", color: "#FF7A00", line: "الجدول الكبير", onOpen: () => go(["view", "all"]) },
-        ]} />
       ) : (
-        <StockView key={two} data={data} group={two === "all" ? null : (two as WarehouseGroup)} onLog={openLog} onRetailLog={() => setDialog({ retail: "log" })} />
+        <StockView data={data} onLog={openLog} onRetailLog={() => setDialog({ retail: "log" })} />
       )}
 
       {dialog && ("retail" in dialog

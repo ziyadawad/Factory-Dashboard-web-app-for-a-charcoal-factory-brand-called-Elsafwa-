@@ -484,7 +484,7 @@ export const dashboardConfig = {
       // Retail warehouses (sacks only): same sack items, kept in the retail warehouse. The big sack numbers and the
       // total = MAIN only (no retail, no excludedWarehouses); retail isn't shown on the stock page at all (no card, details
       // panel or low-stock alert). Low stock compares MAIN only
-      retailWarehouses: ["مخزن قطاعى - انتاج - AC", "مخزن القطاعي - AC"] as string[], // التاني = مصدر «🏪 قطاعي» في أبلكيشن المصنع (sales.factory.retail) - the 2nd = the factory app's retail source
+      retailWarehouses: ["مخزن قطاعى - انتاج - AC"] as string[], // = مصدر «🏪 قطاعي» في أبلكيشن المصنع (sales.factory.retail) - also the factory app's retail source
 
       // المنتجات المعبأة: المنتج ← النوع - packaged: product -> variant
     // الأكواد هنا وفي prices = الأكواد الجديدة (= item_name في ERPNext). lib/item-identity.ts بيترجمها للي ERPNext شايله
@@ -673,6 +673,7 @@ export const dashboardConfig = {
     pulseCount: 5, // الحدث الجديد بينبض كام مرة قبل ما ينزل للقايمة - how many times a new event pulses before it moves down
     pulseSeconds: 1, // مدة النبضة الواحدة بالثواني - one pulse, in seconds
     listSize: 8, // عدد الأحداث في القايمة تحت الصندوق (الأحدث فوق) - events kept in the list under the box (newest on top)
+    stripSize: 60, // في شريط «سجل العمليات» (بـ scroll لوحده) - in the operations log's strip (its own scroll)
   },
 
   // ============================================================
@@ -1580,10 +1581,7 @@ export const dashboardConfig = {
       sacks: {
         itemGroup: "منتج تام",
         uomPrefix: "شيكارة",
-        warehouses: [
-          { id: "مخزن منتج تام - انتاج", label: "مخزن الإنتاج" },
-          { id: "مخزن قطاعى - انتاج - AC", label: "قطاعي الإنتاج (قديم)" }, // مش «🏪 قطاعي» الجديد (retail تحت) - not the new retail source (below)
-        ],
+        warehouses: [{ id: "مخزن منتج تام - انتاج", label: "مخزن الإنتاج" }],
         costCenter: "تسويقية - انتاج - AC",
         branch: "مصنع الانتاج",
         quickQty: [5, 10, 50],
@@ -1596,15 +1594,25 @@ export const dashboardConfig = {
       // 🔒 أبلكيشن البيع (الكارت والصفحة) وتطبيق المصنع نفسه: دول بس، والسيرفر بيرفض أي حد تاني - the sales app (tile and page) and the
       // factory's own app: only these dashboard users; the server refuses anyone else
       sellUsers: ["ziyad", "moaaz", "hamada", "youssef"],
-      // 🏪 قطاعي: مصدر بيع تاني في تطبيق المصنع بمخزنه، وبنفس أسعار المصنع (شرايح الباكت وأسعار الشكاير). الجديد الوحيد = سعر الكيس: Item Price
-      // بوحدة «كيس» على نفس قايمة البيع (إدارة المصنع → الأسعار)، ومن غيره الصنف باكت بس. bags = كام كيس في الباكت: الرصيد بيفضل بالباكت،
-      // والكيس وحدة بيع معاملها 1 ÷ العدد
-      // Retail: a second source in the factory's app with its own warehouse and the factory's own prices (packet tiers, sack prices). The only new
-      // price is the bag's: an Item Price in «كيس» on the same selling list (the control page's prices tab); without one the item is packets only.
-      // bags = bags per packet: the stock stays in packets, a bag is a selling unit worth 1 ÷ that number
+      // 🏪 قطاعي: مصدر بيع تاني في تطبيق المصنع بمخزنه (اللي بيتباع منه كمان من ERPNext على طول)، وبنفس أسعار المصنع. items = الأصناف اللي بتتباع
+      // منه بس، بالترتيب، وأي حاجة تانية مستخبية: code = كود ERPNext، label = الاسم على الشاشة. الصنف اللي لسه متعملش في ERPNext بيظهر مقفول ويشتغل
+      // لوحده أول ما يتعمل بنفس الكود. bags = باكتات بتتباع بالكيس (الكيس وحدة معاملها 1 ÷ العدد): مفيش منها في items دلوقتي
+      // Retail: a second source in the factory's app with its own warehouse (people also sell from it straight in ERPNext), at the factory's own prices.
+      // items = the only items sold from it, in order; everything else is hidden: code = the ERPNext code, label = the shown name. An item ERPNext doesn't
+      // have yet shows locked and starts working by itself once created with that code. bags = packets sold by the bag (a unit worth 1 ÷ that number):
+      // none of them is in items now
       retail: {
-        warehouse: "مخزن القطاعي - AC",
-        parent: "مخازن مصنع التعبئة - AC",
+        warehouse: "مخزن قطاعى - انتاج - AC",
+        items: [
+          { code: "شيكارة فحم برتقال خشن", label: "فحم برتقال", kind: "sack" },
+          { code: "شيكارة فحم جازوارينا خشن", label: "فحم بلدي", kind: "sack" }, // البلدي = جازوارينا خشن (نفس الرصيد في المخزن) - بلدي = the coarse جازوارينا (the same stock)
+          { code: "شيكارة فحم مانجة خشن", label: "فحم مانجو", kind: "sack" },
+          { code: "كيس ربع", label: "كيس ربع", kind: "bag", image: "ربع كيلو" }, // image = المفتاح من data.stock.packaged - the key in data.stock.packaged
+          { code: "كيس نص", label: "كيس نص", kind: "bag", image: "نص كيلو" },
+          { code: "كيس كيلو", label: "كيس كيلو", kind: "bag", image: "كيلو" },
+          { code: "كيس 2 كيلو", label: "كيس 2 كيلو", kind: "bag", image: "2 كيلو" },
+          { code: "كيس 3 كيلو جازوارينا", label: "كيس 3 كيلو", kind: "bag", image: "3 كيلو" },
+        ],
         bagUom: "كيس",
         bags: {
           "باكت صغير": 40, "باكت ربع": 40,
@@ -1614,8 +1622,9 @@ export const dashboardConfig = {
         },
         quickPackets: [1, 5, 10],
         quickBags: [1, 5, 10],
-        // 🪵 خشب بيتباع من القطاعي: الرصيد بالطن، وبيتعبى من مخزن خامات الإنتاج - wood sold from retail: stock in طن, filled from the production raw store
-        wood: { items: ["خشب برتقال", "خشب توت", "خشب جازوارينا"], from: "مخزن خامات - انتاج - AC" },
+        // 🪵 خشب بيتباع من القطاعي: الرصيد بالطن، وبيتعبى من مخزن خامات الإنتاج. فاضي = مفيش خشب بيتباع - wood sold from retail: stock in طن, filled from
+        // the production raw store. Empty = none is sold
+        wood: { items: [], from: "مخزن خامات - انتاج - AC" },
         // ⚖️ وحدات بيع الشكاير والخشب في القطاعي (أسماءها في ERPNext). السعر لكل وحدة من «الأسعار»، وأي سعر أقدم من pricesFrom مش محسوب (أسعار
         // الخشب القديمة في ERPNext بالطن مش مظبوطة، زي 15 ج للبرتقال) - the sacks' and wood's selling units in retail (their ERPNext names). Each unit's
         // price comes from the prices tab; rows older than pricesFrom don't count (ERPNext's old wood prices per طن are wrong, e.g. 15 for برتقال)
@@ -1628,7 +1637,7 @@ export const dashboardConfig = {
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[]; split: { from: string; into: string[]; warehouse: string } };
       sellUsers: string[];
-      retail: { warehouse: string; parent: string; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[]; wood: { items: string[]; from: string }; units: { kg: string; ton: string; sack: string }; pricesFrom: string };
+      retail: { warehouse: string; items: { code: string; label: string; kind: "sack" | "bag"; image?: string }[]; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[]; wood: { items: string[]; from: string }; units: { kg: string; ton: string; sack: string }; pricesFrom: string };
       subtitle: string;
       van: string;
       warehouse: string;

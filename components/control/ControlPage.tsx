@@ -37,7 +37,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const [picked, setPicked] = useState<TabId | null>(null);
   const [reportsOn, setReportsOn] = useState(viewer.settings.readyReports); // ⚙️ من الإعدادات - from the settings
   const tabs = TABS.filter((t) => (t.id === "control.reports" ? reportsOn && readyDeptsOf(viewer).length > 0 : !viewer.hide.includes(t.id)));
-  const [live, setLive] = useState(true);
+  const [live, setLive] = useState(false); // ⚡ على الموبايل بيتفتح بالضغط، وعلى اللابتوب دايما ظاهر - tapped open on phones; always shown on laptops
   const [to, setTo] = useState<string | null>(null);
   // ?ctl=settings | user:<id> (راجعين من المعاينة): التاب بيتفتح مرة واحدة - back from a preview: opens that tab once
   const [user, setUser] = useState<string | null>(null);
@@ -94,15 +94,15 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ) : tab === "control.prices" ? (
           <PricesTab admin={viewer.admin} active={active} />
         ) : tab === "control.log" ? (
-          <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto">
+          <div className="flex h-full min-h-0 gap-3 max-[1023px]:h-auto max-[1023px]:flex-col max-[1023px]:gap-2">
+            <div className="min-h-0 min-w-0 flex-1"><AuditLogPage active={active} changes={changes} onChanges={setChanges} /></div>
             {/* ⚡ لايف للأدمن بس (والسيرفر بيرفض غيره) - live, admins only (the server refuses the rest) */}
             {viewer.admin && !changes && (
-              <div data-live-feed className="shrink-0">
-                <button type="button" aria-expanded={live} onClick={() => setLive((x) => !x)} className="mb-1 text-[14px] font-bold text-gray-300 hover:text-white max-[1023px]:min-h-[44px]">{live ? "▾ اخفي اللايف" : "▸ ⚡ اللي بيحصل دلوقتي"}</button>
-                {live && <div className="h-[212px] min-[1600px]:h-[262px] max-[1023px]:h-[420px]"><ActivityFeed strip active={active} onDetailsChange={onOverlayChange} /></div>}
-              </div>
+              <aside data-live-feed className="flex min-h-0 w-[290px] shrink-0 flex-col max-[1279px]:w-[250px] min-[1600px]:w-[350px] max-[1023px]:-order-1 max-[1023px]:w-full">
+                <button type="button" aria-expanded={live} onClick={() => setLive((x) => !x)} className="min-h-[44px] rounded-xl border border-cardBorder bg-card px-3 text-start text-[15px] font-bold text-gray-200 min-[1024px]:hidden">{live ? "▾" : "◂"} ⚡ اللي بيحصل دلوقتي</button>
+                <div className={`min-h-0 flex-1 max-[1023px]:mt-2 max-[1023px]:h-[380px] max-[1023px]:flex-none ${live ? "" : "max-[1023px]:hidden"}`}><ActivityFeed strip active={active} onDetailsChange={onOverlayChange} /></div>
+              </aside>
             )}
-            <div className="min-h-0 flex-1"><AuditLogPage active={active} changes={changes} onChanges={setChanges} /></div>
           </div>
         ) : tab === "control.stock" ? (
           <StockTab admin={viewer.admin} active={active} />

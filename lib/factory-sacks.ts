@@ -51,8 +51,9 @@ export const isSackWarehouse = (w: unknown) => SACK_WAREHOUSES.includes(String(w
 
 // 🏷️ علامة نوع فاتورة المصنع في الملاحظات - the factory invoice kind's tag in the remarks
 export const kindTag = (kind: "sacks" | "packets") => `[factory:${kind}]`;
-// النوع: من العلامة، وإلا من مخزن الفاتورة (اللي اتعملت من ERPNext) - the kind: from the tag, else the invoice's warehouse (made in ERPNext)
-export function saleKindOf(remarks: unknown, warehouses: unknown[]): "sacks" | "packets" {
+// النوع: من العلامة، وإلا من مخزن الفاتورة (اللي اتعملت من ERPNext). القطاعي فيه النوعين: من أصنافها (sacks = فيها شكاير)
+// The kind: from the tag, else the invoice's warehouse (made in ERPNext). Retail holds both: by its items (sacks = it has some)
+export function saleKindOf(remarks: unknown, warehouses: unknown[], sacks: boolean): "sacks" | "packets" {
   const tag = /\[factory:(sacks|packets)\]/.exec(String(remarks ?? ""))?.[1];
-  return tag ? (tag as "sacks" | "packets") : warehouses.some(isSackWarehouse) ? "sacks" : "packets";
+  return tag ? (tag as "sacks" | "packets") : warehouses.some(isSackWarehouse) || (sacks && warehouses.some(isRetailWarehouse)) ? "sacks" : "packets";
 }

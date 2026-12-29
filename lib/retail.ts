@@ -14,6 +14,10 @@ export const SOURCE_TEXT: Record<SaleSource, string> = { retail: "🏪 قطاع�
 export const NO_PRICE = "السعر لسه متحطش";
 export const NO_STOCK = "خلصان";
 
+// 🏪 أصناف القطاعي بس (الكونفج) - the only retail items (config)
+export const retailItem = (code: string) => cfg.items.find((i) => i.code === code) ?? null;
+export const isRetailBag = (code: unknown) => retailItem(String(code ?? ""))?.kind === "bag";
+
 // كام كيس في الباكت (null = الصنف باكت بس) - bags per packet (null = sold by the packet only)
 export const bagsPer = (code: string): number | null => cfg.bags[code] ?? null;
 export const isBagLine = (code: unknown, uom: unknown) => uom === cfg.bagUom && bagsPer(String(code ?? "")) !== null;

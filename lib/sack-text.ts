@@ -2,16 +2,25 @@
 // A sack's short name on screen (no repeated words) and its kind's colour (browser + server)
 export const sackText = (name: string) => name.replace(/\s+/g, " ").trim();
 export const sackShort = (name: string) => sackText(name).replace(/^شيكار[ةه]\s+/, "").replace(/^فحم\s+/, "").replace(/زايتون/, "زيتون").trim();
+// برتقال أخضر، مانجو برتقاني، جازوارينا أسود، بلدي رمادي، والباقي كل نوع بلونه - برتقال green, مانجو orange, جازوارينا black, بلدي gray, each other type its own
 const COLORS: [RegExp, string][] = [
-  [/برتقال/, "#F97316"],
-  [/جازوارينا/, "#22C55E"],
-  [/مانج/, "#F5B800"],
-  [/جواف/, "#F472B6"],
-  [/زا?يتون/, "#A3B83A"],
-  [/درس|ضرس/, "#94A3B8"],
-  [/توت/, "#A855F7"],
+  [/برتقال/, "#15803D"],
+  [/مانج/, "#EA580C"],
+  [/جازوارينا/, "#111111"],
+  [/بلدي/, "#6B7280"],
+  [/جواف/, "#DB2777"],
+  [/زا?يتون/, "#6B7A12"],
+  [/درس|ضرس/, "#1D4ED8"],
+  [/توت/, "#7E22CE"],
+  [/فواكه/, "#B91C1C"],
 ];
-export const sackColor = (name: string) => COLORS.find(([re]) => re.test(name))?.[1] ?? "#FB923C";
+export const sackColor = (name: string) => COLORS.find(([re]) => re.test(name))?.[1] ?? "#92400E";
+// النوع ودرجته على الشيكارة: «برتقال» و«خشن» - the type and its grade, as written on the sack: «برتقال», «خشن»
+export function sackLabel(name: string): { type: string; grade: string } {
+  const grade = /ناعم|خشن/.exec(name)?.[0] ?? "";
+  const type = sackShort(name).replace(/ناعم|خشن|مكمورة|مصنع/g, "").replace(/زايتون/, "زيتون").replace(/^درس$/, "ضرس").replace(/\s+/g, " ").trim();
+  return { type: type || "فحم", grade };
+}
 // كلام «3 شكاير» - "3 sacks" in words
 export const sackCount = (n: number) => `${n.toLocaleString("en-US")} شيكارة`;
 

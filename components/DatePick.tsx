@@ -130,6 +130,7 @@ export function CalendarPopup({
   onPick,
   onClose,
   quick = true,
+  range,
 }: {
   value: string | null;
   min?: string;
@@ -138,6 +139,7 @@ export function CalendarPopup({
   onPick: (d: string) => void;
   onClose: () => void;
   quick?: boolean;
+  range?: { from: string; to: string; onRange: (from: string, to: string) => void }; // ↔️ ممكن كذا يوم - several days allowed
 }) {
   const today = cairoToday();
   const start = value ?? (max && max < today ? max : today);
@@ -170,7 +172,16 @@ export function CalendarPopup({
     setYm(([yy, mm]) =>
       mm + n < 1 ? [yy - 1, 12] : mm + n > 12 ? [yy + 1, 1] : [yy, mm + n],
     );
+  // ↔️ من يوم لـ يوم: ضغطة للأول وضغطة للآخر (بأي ترتيب) - from / to: one tap for each end, in any order
+  const [several, setSeveral] = useState(!!range && range.from !== range.to);
+  const [firstDay, setFirstDay] = useState<string | null>(null);
+  const setRange = (a: string, b: string) => {
+    range!.onRange(a < b ? a : b, a < b ? b : a);
+    onClose();
+  };
+  const inside = (d: string) => several && !!range && (firstDay ? d === firstDay : d >= range.from && d <= range.to);
   const pick = (d: string) => {
+    if (several && range) return firstDay ? setRange(firstDay, d) : setFirstDay(d);
     onPick(d);
     onClose();
   };
@@ -206,7 +217,15 @@ export function CalendarPopup({
               <X size={22} />
             </button>
           </div>
-          {quick && (
+          {range && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" aria-pressed={several} onClick={() => (setSeveral((x) => !x), setFirstDay(null))} className={`min-h-[44px] rounded-xl border px-3 text-[15px] font-bold ${several ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-background/60 text-gray-300"}`}>↔️ من يوم لـ يوم</button>
+              {several && ([["آخر 7 أيام", shiftDay(today, -6)], ["الشهر ده", `${today.slice(0, 8)}01`]] as const).map(([label, from]) => (
+                <button key={label} type="button" onClick={() => setRange(from, today)} className="min-h-[44px] rounded-xl border border-cardBorder bg-background/60 px-3 text-[15px] font-bold text-gray-300">{label}</button>
+              ))}
+            </div>
+          )}
+          {quick && !several && (
             <div className="flex flex-wrap gap-2">
               <QuickChips
                 value={value ?? ""}
@@ -218,7 +237,7 @@ export function CalendarPopup({
             </div>
           )}
           <p className="text-center text-[15px] font-bold text-gray-300">
-            {value ? arabicDate(value) : "ما اخترتش يوم"}
+            {several ? (firstDay ? `من ${arabicDate(firstDay)} — اختار آخر يوم` : "اختار أول يوم") : value ? arabicDate(value) : "ما اخترتش يوم"}
           </p>
         </div>
         <div className="flex flex-col gap-2">
@@ -257,7 +276,7 @@ export function CalendarPopup({
             {cells.map((d, i) => {
               if (!d) return <span key={`e${i}`} />;
               const ok = inRange(d, min, max);
-              const on = d === value;
+              const on = several ? inside(d) : d === value;
               const isToday = d === today;
               return (
                 <button
@@ -449,5 +468,20 @@ export function DateButton({
         />
       )}
     </span>
+  );
+}
+
+// ===== زرار واحد: يوم (أو كذا يوم) من نفس التقويم - one button: a day (or several) from the same calendar =====
+export function DaysButton({ from, to, onChange, className = "" }: { from: string; to: string; onChange: (from: string, to: string) => void; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const today = cairoToday();
+  const name = from === today ? "النهارده · " : from === shiftDay(today, -1) ? "امبارح · " : "";
+  return (
+    <>
+      <button type="button" data-days onClick={() => setOpen(true)} className={`whitespace-nowrap rounded-xl border border-brandOrange/70 bg-brandOrange/10 font-bold text-white hover:border-brandOrange ${className}`}>
+        📅 {from === to ? `${name}${shortDate(from)}` : `من ${shortDate(from)} لـ ${shortDate(to)}`}
+      </button>
+      {open && <CalendarPopup value={from === to ? from : null} max={today} title="اختار اليوم" onPick={(d) => onChange(d, d)} onClose={() => setOpen(false)} range={{ from, to, onRange: onChange }} />}
+    </>
   );
 }

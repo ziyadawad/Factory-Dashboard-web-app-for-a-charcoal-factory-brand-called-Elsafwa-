@@ -1,14 +1,12 @@
 "use client";
 
 // 🛡️ صفحة 9 (للأدمن بس): سجل العمليات = كل حاجة حصلت من أي حد في خط زمني واحد — 🖥️ الداشبورد، 📱 أبلكيشن الفواتير، و🗂️ الشغل
-// اليدوي في ERPNext (لايف). كل سطر متراجع على مستنده في ERPNext. فوق: 🔴 المراجعة + ملخص الفترة (الضغط بيفلتر)، وفواصل أيام
-// بإجمالياتها، و🖨️ تقرير اليوم. الفلاتر كلها في الصفحة. عمليات النظام مستخبية افتراضيًا، والمتكرر بيتجمع في سطر بيتفتح.
-// ✏️ 📅 🗑️ زي ما هم، على سطور السجل بتاعتنا بس
-// Page 9 (admin only): the operations log = everything that happened, by anyone, in one timeline — the dashboard, the invoices
-// app and the manual work in ERPNext (live). Every row is checked against its ERPNext document. On top: the reconciliation +
-// the period's summary (a click filters), day separators with totals, and the daily report. All filters run in the page.
-// System events are hidden by default and repeats collapse into one expandable row. The ✏️ 📅 🗑️ buttons are unchanged, on our
-// own log's rows only
+// اليدوي في ERPNext (لايف). كل سطر متراجع على مستنده في ERPNext. السطر = الساعة · مين · جملة بالعربي · فين · الحالة · ↗ ERPNext، والضغط بيفتح
+// التفاصيل وزراير ✏️ 📅 🗑️. فوق فلترين بس: 👤 اليوزر و📅 التاريخ، والباقي (التصنيفات، المراجعة، البحث…) جوه «⚙️ فلاتر أكتر»
+// Page 9 (admin only): the operations log = everything that happened, by anyone, in one timeline — the dashboard, the invoices app and the manual
+// work in ERPNext (live). Every row is checked against its ERPNext document. A row = the time, who, an Arabic sentence, where, the status and the
+// ERPNext link; a tap opens the details with the ✏️ 📅 🗑️ buttons. Two filters on top, the user and the date; the rest (categories, the
+// reconciliation, search…) sits inside "more filters"
 import { useViewer } from "@/lib/share-context";
 import { DateMoveButton, type MoveTargetInput } from "@/components/DateMoveDialog";
 import { Fragment, useMemo, useState } from "react";
@@ -16,12 +14,12 @@ import { useRouter } from "next/navigation";
 import CustomerChangesView from "../customers/CustomerChangesView";
 import { useCustomerChanges } from "../NewCustomerBell";
 import { ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
-import { DateButton, shortDate } from "../DatePick";
+import { DaysButton, shortDate } from "../DatePick";
 import { usePolling } from "@/lib/usePolling";
 import { OP_LABELS } from "@/lib/ops-labels";
-import { addDays, cairoToday, dayRange } from "@/lib/cairo-day";
+import { cairoToday } from "@/lib/cairo-day";
 import { isGroupable } from "@/lib/ops-details";
-import { CHECK_LABEL, matches, MONEY_CATEGORIES, NO_FILTER, SOURCE_BADGE, STATUS_LABEL, TL_CATEGORIES, totalsOf, type Timeline, type TlCategory, type TlFilter, type TlRow, type TlSource } from "@/lib/ops-timeline-types";
+import { CHECK_LABEL, iconOf, matches, MONEY_CATEGORIES, NO_FILTER, peopleIn, sentenceOf, SOURCE_BADGE, STATUS_LABEL, TL_CATEGORIES, totalsOf, type Timeline, type TlCategory, type TlFilter, type TlRow, type TlSource } from "@/lib/ops-timeline-types";
 import type { OpRow } from "@/lib/ops-log";
 import type { CancelPreview } from "@/lib/audit-admin";
 import InvoicePaymentsBox from "../InvoicePayments";
@@ -42,12 +40,6 @@ const post = async (body: Record<string, unknown>) => {
 };
 
 // ===== التواريخ بتوقيت القاهرة - Cairo dates =====
-type Range = "today" | "yesterday" | "week" | "month" | "custom";
-function rangeOf(range: Range, custom: { from: string; to: string }) {
-  if (range === "custom") return custom;
-  const { from, to } = dayRange(range);
-  return { from, to };
-}
 const PARTS = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", year: "numeric", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true });
 const cairoParts = (iso: string) => Object.fromEntries(PARTS.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
 // "03:13:50 م" بتوقيت القاهرة - in Cairo time
@@ -92,7 +84,7 @@ const ANY_CUSTOMER = { has: () => true };
 // 👤 مين: بالاسم والصورة اللي كل واحد مختارهم في «بروفايلي». «ziyad بالنيابة عن كريم» = اتنين - who, with the name and photo each one chose in
 // "my profile". "ziyad بالنيابة عن كريم" = two people
 function Who({ who, people }: { who: string; people?: Timeline["people"] }) {
-  const parts = who.split(" بالنيابة عن ");
+  const parts = peopleIn(who);
   const shown = (w: string) => people?.[w]?.name ?? w;
   return (
     <span className="flex items-center gap-1.5" title={who}>
@@ -106,15 +98,15 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
   const viewer = useViewer();
   const router = useRouter();
   const news = useCustomerChanges();
-  const [range, setRange] = useState<Range>("today");
-  const [custom, setCustom] = useState(() => ({ from: addDays(cairoToday(), -7), to: cairoToday() }));
+  const [{ from, to }, setDays] = useState(() => ({ from: cairoToday(), to: cairoToday() }));
   const [f, setF] = useState<TlFilter>(NO_FILTER);
   const set = (part: Partial<TlFilter>) => (setF((x) => ({ ...x, ...part })), setLimit(PAGE));
   const [limit, setLimit] = useState(PAGE);
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
   const [openChecks, setOpenChecks] = useState(false);
   const [report, setReport] = useState<string | null>(null);
-  const { from, to } = rangeOf(range, custom);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [openRow, setOpenRow] = useState<string | null>(null);
   const url = `/api/audit?from=${from}&to=${to}`;
   const { data, error, mutate, isValidating } = usePolling<Timeline>(url, fetcher, 60_000, active, { keepPreviousData: true });
   // بعد أي عملية / 🔄: اقرا ERPNext من جديد - after an action / 🔄: read ERPNext again
@@ -128,7 +120,7 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
   // القوايم من اللي موجود في الفترة - the lists come from what the period holds
   const options = useMemo(() => {
     const list = (pick: (r: TlRow) => string | null) => Array.from(new Set(all.map(pick).filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, "ar"));
-    return { who: list((r) => r.who), rep: list((r) => r.rep), action: list((r) => r.label), customer: list((r) => r.customer) };
+    return { who: Array.from(new Set(all.flatMap((r) => peopleIn(r.who)))).sort((a, b) => a.localeCompare(b, "ar")), rep: list((r) => r.rep), action: list((r) => r.label), customer: list((r) => r.customer) };
   }, [all]);
   // الملخص على كل الفلاتر ما عدا التصنيف نفسه - the summary follows every filter but the category itself
   const base = useMemo(() => all.filter((r) => matches(r, { ...f, category: "" })), [all, f]);
@@ -251,108 +243,52 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
     </span>
   );
 
-  // سطر عملية واحدة - one operation row
+  const chain = "min-[1280px]:grid min-[1280px]:grid-cols-[76px_142px_minmax(0,1fr)_minmax(0,150px)_112px_86px] min-[1600px]:grid-cols-[92px_190px_minmax(0,1fr)_minmax(0,260px)_140px_92px] min-[1280px]:items-center min-[1280px]:gap-x-3";
+  // سطر عملية واحدة: ضغطة = التفاصيل - one operation row: a tap opens the details
   const renderRow = (row: TlRow, inner = false) => {
     const red = isRed(row);
-    const cell = "px-2 py-1.5 align-top";
+    const doc = row.docs.find((d) => d.url) ?? null;
     return (
-      <tr key={row.key} className={`${red ? "bg-statusRed/10" : inner ? "bg-background/50" : "odd:bg-background/30"} border-b border-cardBorder/40`}>
-        <td className={`${cell} whitespace-nowrap font-numbers text-gray-300 ${inner ? "ps-6" : ""}`}>{time(row.at)}</td>
-        <td className={cell} data-label="مين">
+      <div key={row.key} data-log-row={row.key} role="button" tabIndex={0} onClick={() => setOpenRow(row.key)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && setOpenRow(row.key)} className={`flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 border-b border-cardBorder/50 px-3 py-2 text-[15px] hover:bg-cardBorder/40 max-[1279px]:py-2.5 ${chain} ${red ? "bg-statusRed/10" : inner ? "bg-background/50 ps-7" : ""}`}>
+        <span className="whitespace-nowrap font-numbers text-[15px] font-bold text-gray-300">{time(row.at, false)}</span>
+        <span className="min-w-0 text-[14px] max-[1279px]:flex max-[1279px]:flex-wrap max-[1279px]:items-center max-[1279px]:gap-x-2">
           <Who who={row.who} people={data?.people} />
           {badge(row.source)}
-        </td>
-        <td className={cell} data-label="العملية">
-          <span className={red ? "text-statusRed font-bold" : "text-gray-100"}>{row.label}</span>
-          {row.flags.map((x) => (
-            <span key={x} className="ms-1 rounded-full border border-statusRed/60 px-1.5 text-[11px] text-statusRed whitespace-nowrap">
-              {FLAGS[x] ?? x}
-            </span>
-          ))}
-        </td>
-        <td className={`${cell} text-gray-200`} data-label="العميل / المندوب">
-          {row.customer && <span className="block break-words font-bold">👤 {row.customer}</span>}
-          {row.rep && <span className="block break-words text-[13px] text-gray-400">🚚 {row.rep}</span>}
-          {!row.customer && !row.rep && <span className="text-gray-600">—</span>}
-        </td>
-        <td className={`${cell} text-gray-200`} data-label="التفاصيل">
-          {row.details.map((d, i) => (
-            <span key={i} className={`block break-words ${i ? "text-[13px] text-gray-400" : ""}`}>
-              {d}
-            </span>
-          ))}
-        </td>
-        <td className={`${cell} whitespace-nowrap font-numbers text-white`} data-label="المبلغ">
-          {row.amount !== null ? <span>{money(row.amount)} ج</span> : row.qty === null && <span className="text-gray-600">—</span>}
-          {row.qty !== null && <span className="block text-[12px] text-gray-400">{money(row.qty)} باكت</span>}
-        </td>
-        <td className={`${cell} text-[13px] text-gray-300 font-numbers`} data-label="قبل ← بعد">
-          {row.changes.length ? (
-            row.changes.slice(0, 6).map((c) => (
-              <span key={c.key} className="block break-words">
-                {c.key}: {c.before} ← <b className="text-white">{c.after}</b>
-              </span>
-            ))
-          ) : (
-            <span className="text-gray-600">—</span>
-          )}
-          {row.changes.length > 6 && <span className="block text-gray-500">+{row.changes.length - 6} كمان</span>}
-        </td>
-        <td className={cell} data-label="ERPNext">
-          <div className="flex flex-col gap-0.5">
-            {row.docs.map((d) => (
-              <a key={d.name} href={d.url ?? undefined} target="_blank" rel="noopener noreferrer" className={`inline-flex items-center gap-1 hover:underline font-numbers text-[13px] whitespace-nowrap ${d.docstatus === 2 ? "text-gray-500 line-through" : d.docstatus === null ? "text-statusRed" : "text-sky-300"}`} dir="ltr" title={`${d.doctype}${d.docstatus === 2 ? ` — ملغي${d.replacedBy ? `، بدله ${d.replacedBy}` : ""}` : d.docstatus === 0 ? " — مسودة" : d.docstatus === null ? " — مش موجود في ERPNext" : " — معتمد"}`}>
-                {d.name} <ExternalLink className="w-3 h-3 shrink-0" />
-              </a>
-            ))}
-            {!row.docs.length && <span className="text-gray-600">—</span>}
-          </div>
-        </td>
-        <td className={`${cell} text-[13px]`} data-label="الحالة">
-          <span className={`block font-bold ${STATUS_COLOR[row.status]}`}>{STATUS_LABEL[row.status]}{row.status === "failed" && row.op?.http ? ` ${row.op.http}` : ""}</span>
-          {row.statusNote && <span className="block break-words text-[12px] text-gray-400">{row.statusNote}</span>}
-        </td>
-        <td className={cell}>{buttons(row.op)}</td>
-      </tr>
+        </span>
+        <span data-sentence className="min-w-0 max-[1279px]:order-last max-[1279px]:basis-full">
+          <span className={`block break-words text-[16px] font-bold leading-snug ${red ? "text-statusRed" : "text-white"}`}><span aria-hidden>{iconOf(row)}</span> {sentenceOf(row)}</span>
+          {row.details[0] && <span className="line-clamp-1 break-words text-[13px] text-gray-400">{row.docs[0]?.doctype.startsWith("Stock ") && row.say ? row.details.slice(2).join(" · ") : row.details[0]}</span>}
+        </span>
+        <span data-where className="min-w-0 break-words text-[14px] text-gray-300 max-[1279px]:order-last max-[1279px]:flex-1">{row.where ?? (row.rep ? `🚚 ${row.rep}` : "—")}</span>
+        <span className={`text-[13px] font-bold max-[1279px]:ms-auto ${STATUS_COLOR[row.status]}`}>{STATUS_LABEL[row.status]}{row.status === "failed" && row.op?.http ? ` ${row.op.http}` : ""}</span>
+        <span className="text-[13px] max-[1279px]:order-last">
+          {doc && <a href={doc.url!} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} title={doc.name} className="inline-flex items-center whitespace-nowrap rounded-lg border border-sky-400/40 px-2 py-1 font-bold text-sky-300 hover:bg-sky-400/10 max-[1023px]:min-h-[44px]">↗ ERPNext</a>}
+        </span>
+      </div>
     );
   };
 
-  // سطر مجموعة متكررة: "⚖️ الميزان ×13 (07:11 - 08:33)" وبيتفتح - a repeated group's row, expandable
+  // سطر مجموعة متكررة: "⚖️ الميزان ×13" وبيتفتح - a repeated group's row, expandable
   const renderGroup = (g: Item & { kind: "group" }) => {
     const open = openGroups.has(g.key);
     const first = g.rows[0];
     const newest = time(first.at, false);
     const oldest = time(g.rows[g.rows.length - 1].at, false);
-    const preview = g.rows.slice(0, 4).map((r) => r.details[0]).filter(Boolean).join(" · ");
     return (
       <Fragment key={g.key}>
-        <tr className={`${first.status === "failed" ? "bg-statusRed/10" : "bg-background/40"} border-b border-cardBorder/40 cursor-pointer hover:bg-cardBorder/40`} onClick={() => toggleGroup(g.key)}>
-          <td className="px-2 py-1.5 align-top whitespace-nowrap font-numbers text-gray-300">
-            <span className="flex items-start gap-1">
-              {open ? <ChevronDown className="w-4 h-4 shrink-0 mt-0.5" /> : <ChevronLeft className="w-4 h-4 shrink-0 mt-0.5" />}
-              <span className="flex flex-col leading-tight">
-                <span>{oldest}</span>
-                {oldest !== newest && <span className="text-gray-500">← {newest}</span>}
-              </span>
-            </span>
-          </td>
-          <td className="px-2 py-1.5 align-top" data-label="مين">
-            <Who who={first.who} people={data?.people} />
-            {badge(first.source)}
-          </td>
-          <td className="px-2 py-1.5 align-top" data-label="العملية">
-            <span className={first.status === "failed" ? "text-statusRed font-bold" : "text-gray-100 font-bold"}>
-              {first.label} <span className="font-numbers text-brandOrange">×{g.rows.length}</span>
-            </span>
-          </td>
-          <td className="px-2 py-1.5 align-top text-[13px] text-gray-400" colSpan={7} data-label="التفاصيل">
-            <span className="line-clamp-1 break-words">{preview ? `${preview}${g.rows.length > 4 ? " …" : ""}` : "اضغط عشان تشوف التفاصيل"}</span>
-          </td>
-        </tr>
+        <button type="button" data-log-group aria-expanded={open} onClick={() => toggleGroup(g.key)} className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b border-cardBorder/50 px-3 py-2 text-start text-[15px] hover:bg-cardBorder/40 max-[1279px]:py-2.5 ${chain} ${first.status === "failed" ? "bg-statusRed/10" : ""}`}>
+          <span className="flex items-center gap-1 whitespace-nowrap font-numbers font-bold text-gray-300">{newest}{open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronLeft className="h-4 w-4 shrink-0" />}</span>
+          <span className="min-w-0 text-[14px] max-[1279px]:flex max-[1279px]:flex-wrap max-[1279px]:items-center max-[1279px]:gap-x-2"><Who who={first.who} people={data?.people} />{badge(first.source)}</span>
+          <span className={`min-w-0 text-[16px] font-bold max-[1279px]:order-last max-[1279px]:basis-full ${first.status === "failed" ? "text-statusRed" : "text-white"}`}>
+            {first.label} <span className="font-numbers text-brandOrange">×{g.rows.length}</span>
+            {oldest !== newest && <span className="block text-[13px] font-normal text-gray-400">من {oldest} لـ {newest}</span>}
+          </span>
+        </button>
         {open && g.rows.map((r) => renderRow(r, true))}
       </Fragment>
     );
   };
+  const opened = openRow ? all.find((r) => r.key === openRow) ?? null : null;
 
   const CHIPS: (TlCategory | "failed")[] = [...TL_CATEGORIES.map(([c]) => c).filter((c) => DAY_TOTALS.includes(c) || summary[c].n > 0 || f.category === c), "failed"];
   const filtered = f.source || f.who || f.rep || f.action || f.category || f.customer || f.q;
@@ -366,43 +302,52 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
       ))}
     </select>
   );
+  const fact = (label: string, value: React.ReactNode) => (
+    <div className="flex gap-3 border-b border-cardBorder/50 py-1.5 last:border-0">
+      <span className="w-[92px] shrink-0 text-[14px] text-gray-400">{label}</span>
+      <div className="min-w-0 flex-1 break-words text-[15px] text-gray-100">{value}</div>
+    </div>
+  );
+  // فلاتر شغالة جوه «فلاتر أكتر» - the active filters inside "more filters"
+  const hiddenOn = [f.source, f.rep, f.action, f.category, f.customer, f.q].filter(Boolean).length + Number(f.system);
+  const alerts = reds + (news.allowed ? news.pending + news.unseen : 0);
   return (
-    <div className="h-full flex flex-col gap-2 min-h-0 max-[639px]:h-auto" dir="rtl">
+    <div className="h-full flex flex-col gap-2 min-h-0 max-[1023px]:h-auto" dir="rtl">
       {/* الفترة + التقرير - the period + the report */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 rounded-2xl border border-cardBorder bg-card px-3 py-2">
-        <h2 className="text-[20px] font-extrabold text-white me-2">🛡️ سجل العمليات</h2>
-        <NeonUsage />
-        {(
-          [
-            ["today", "النهارده"],
-            ["yesterday", "امبارح"],
-            ["week", "الأسبوع"],
-            ["month", "الشهر"],
-            ["custom", "من / لـ"],
-          ] as [Range, string][]
-        ).map(([id, label]) => (
-          <button key={id} type="button" className={chip(range === id)} onClick={() => (setRange(id), setLimit(PAGE))}>
-            {label}
+        <h2 className="text-[20px] font-extrabold text-white me-2 max-[639px]:w-full">🧾 سجل العمليات</h2>
+        {!changes && (
+          <>
+            <select value={f.who} onChange={(e) => set({ who: e.target.value })} className={`${field} !text-[15px] min-h-[40px] min-w-0 max-w-[230px] font-bold max-[639px]:flex-1 ${f.who ? "!border-brandOrange" : ""}`} aria-label="اليوزر">
+              <option value="">👤 كل اليوزرات</option>
+              {(f.who && !options.who.includes(f.who) ? [f.who, ...options.who] : options.who).map((w) => <option key={w} value={w}>{data?.people?.[w]?.name ?? w}</option>)}
+            </select>
+            <DaysButton from={from} to={to} onChange={(a, b) => (setDays({ from: a, to: b }), setLimit(PAGE))} className="min-h-[40px] px-3 text-[15px] max-[1023px]:min-h-[44px] max-[639px]:flex-1" />
+          </>
+        )}
+        <button type="button" data-more-filters aria-expanded={moreOpen} onClick={() => setMoreOpen((x) => !x)} className={`${chip(moreOpen || hiddenOn > 0)} min-h-[40px]`}>
+          ⚙️ فلاتر أكتر{hiddenOn > 0 && <span className="font-numbers text-brandOrange"> ({hiddenOn})</span>}
+          {alerts > 0 && <span className="ms-1.5 inline-grid h-5 min-w-[20px] place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] leading-none text-white" title="محتاج مراجعة / تغييرات عملاء">{alerts}</span>}
+        </button>
+        {filtered && (
+          <button type="button" onClick={() => set({ ...NO_FILTER, system: f.system })} className="flex items-center gap-1 text-[14px] text-gray-300 underline hover:text-white max-[1023px]:min-h-[44px]">
+            <X className="w-4 h-4" /> شيل الفلاتر
           </button>
-        ))}
-        {range === "custom" && (
-          <span className="flex items-center gap-1 text-gray-300 text-[14px]">
-            <DateButton value={custom.from} max={custom.to} title="من" onChange={(d) => d && setCustom({ ...custom, from: d })} />
-            ←
-            <DateButton value={custom.to} min={custom.from} title="لحد" onChange={(d) => d && setCustom({ ...custom, to: d })} />
-          </span>
         )}
         <span className="ms-auto flex items-center gap-2 text-[13px] text-gray-400">
           {data && <span className="font-numbers whitespace-nowrap">{rows.length} عملية</span>}
           <button type="button" onClick={reload} className="p-1.5 rounded-lg border border-cardBorder hover:bg-cardBorder max-[1023px]:min-h-[44px] max-[1023px]:min-w-[44px] max-[1023px]:grid max-[1023px]:place-items-center" title="تحديث من ERPNext (كل دقيقة لوحده)" aria-label="تحديث">
             <RefreshCw className={`w-4 h-4 ${isValidating ? "animate-spin" : ""}`} />
           </button>
-          <button type="button" onClick={() => setReport(to)} className="rounded-xl bg-brandOrange px-4 py-1.5 text-[15px] font-extrabold text-white whitespace-nowrap max-[1023px]:min-h-[44px]">
+          <button type="button" onClick={() => setReport(to)} className="rounded-xl bg-brandOrange px-4 py-1.5 min-h-[40px] text-[15px] font-extrabold text-white whitespace-nowrap max-[1023px]:min-h-[44px]">
             🖨️ تقرير اليوم
           </button>
         </span>
-        {/* الفلاتر - the filters */}
-        <div className={changes ? "hidden" : "basis-full flex flex-wrap items-center gap-2 max-[639px]:grid max-[639px]:grid-cols-2 max-[639px]:[&>*]:!w-full max-[639px]:[&>*]:!max-w-none"}>
+      </div>
+      {(moreOpen || changes) && (
+      <div data-more-panel className="shrink-0 flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card px-3 py-2 max-h-[calc(40*var(--vh,1vh))] overflow-y-auto max-[1023px]:max-h-none">
+        {/* باقي الفلاتر - the other filters */}
+        <div className={changes ? "hidden" : "flex flex-wrap items-center gap-2 max-[639px]:grid max-[639px]:grid-cols-2 max-[639px]:[&>*]:!w-full max-[639px]:[&>*]:!max-w-none"}>
           <select value={f.source} onChange={(e) => set({ source: e.target.value as TlSource | "" })} className={`${field} ${f.source ? "!border-brandOrange" : ""}`} aria-label="المصدر">
             <option value="">كل المصادر</option>
             {(Object.keys(SOURCE_BADGE) as TlSource[]).map((x) => (
@@ -411,7 +356,6 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
               </option>
             ))}
           </select>
-          {select("👤 كل الناس", f.who, options.who, (who) => set({ who }), "max-w-[170px]")}
           {select("🚚 كل المناديب", f.rep, options.rep, (rep) => set({ rep }), "max-w-[160px]")}
           {select("⚙️ كل الأنواع", f.action, options.action, (action) => set({ action }), "max-w-[210px]")}
           <input list="audit-customers" value={f.customer} onChange={(e) => set({ customer: e.target.value })} placeholder="العميل" aria-label="العميل" className={`${field} w-[150px] ${f.customer ? "!border-brandOrange" : ""}`} />
@@ -430,16 +374,11 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
               ⚙️ عمليات النظام <span className="font-numbers text-gray-500">({systemCount})</span>
             </label>
           )}
-          {filtered && (
-            <button type="button" onClick={() => set({ ...NO_FILTER, system: f.system })} className="flex items-center gap-1 text-[14px] text-gray-300 hover:text-white underline max-[1023px]:min-h-[44px]">
-              <X className="w-4 h-4" /> شيل الفلاتر
-            </button>
-          )}
+          <NeonUsage />
         </div>
-      </div>
 
-      {/* 📊 ملخص الفترة: الضغط بيفلتر (وتاني ضغطة بتشيل الفلتر) - the period's summary: a click filters (again = clear) */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto max-[639px]:[&>*]:shrink-0">
+        {/* 📊 ملخص الفترة: الضغط بيفلتر (وتاني ضغطة بتشيل الفلتر) - the period's summary: a click filters (again = clear) */}
+      <div className="shrink-0 flex flex-wrap items-center gap-2">
         {/* 👥 تغييرات العملاء (للأدمن): كل تعديل / لوكيشن / شيل، والطلبات المستنية موافقة - customer changes (admins): edits, locations, removals and the requests waiting for approval */}
         {news.allowed && (
           <button type="button" data-changes-filter aria-pressed={changes} onClick={() => onChanges(!changes)} className={`flex items-center gap-2 ${chip(changes)}`}>
@@ -474,7 +413,7 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
             onClick={() => setOpenChecks((x) => !x)}
             aria-expanded={openChecks}
             disabled={!data.checks.length}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[14px] font-extrabold whitespace-nowrap max-[1023px]:min-h-[44px] max-[639px]:-order-1 ${reds ? "border-statusRed bg-statusRed/20 text-white" : "border-statusGreen/50 bg-card text-statusGreen"}`}
+            className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[14px] font-extrabold whitespace-nowrap max-[1023px]:min-h-[44px] ${reds ? "border-statusRed bg-statusRed/20 text-white" : "border-statusGreen/50 bg-card text-statusGreen"}`}
           >
             {reds ? `🔴 محتاج مراجعة: ${reds}` : "🟢 كله متطابق مع ERPNext"}
             {data.checks.length > reds && <span className="text-[13px] text-gray-300">(+{data.checks.length - reds} للعلم)</span>}
@@ -482,7 +421,9 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
           </button>
         )}
       </div>
-      {!changes && openChecks && data && data.checks.length > 0 && (
+      </div>
+      )}
+      {!changes && moreOpen && openChecks && data && data.checks.length > 0 && (
         <div className="shrink-0 max-h-[calc(34*var(--vh,1vh))] overflow-auto rounded-2xl border border-statusRed/50 bg-card p-2 flex flex-col gap-1">
           {data.checks.map((c, i) => (
             <div key={i} className={`flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-xl px-3 py-1.5 text-[14px] ${c.level === "red" ? "bg-statusRed/10" : "bg-background/40"}`}>
@@ -518,60 +459,31 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
         </div>
       )}
       {/* الجدول - the table */}
-      <div className={changes ? "hidden" : "flex-1 min-h-0 overflow-auto rounded-2xl border border-cardBorder bg-card max-[639px]:flex-none max-[639px]:overflow-visible"}>
+      <div data-log className={changes ? "hidden" : "flex-1 min-h-0 overflow-auto rounded-2xl border border-cardBorder bg-card max-[1023px]:flex-none max-[1023px]:overflow-visible"}>
         {!data ? (
           <p className="p-6 text-center text-gray-400">{error ? `مش قادر أقرا السجل — ${error.message}` : "بيقرا السجل وشغل ERPNext…"}</p>
         ) : rows.length === 0 ? (
           <p className="p-6 text-center text-gray-400">{filtered ? "مفيش عمليات بالفلاتر دي" : "مفيش عمليات في الفترة دي 👌"}</p>
         ) : (
-          <table data-m-cards className="w-full min-w-[1330px] table-fixed text-[14px] border-separate border-spacing-0">
-            <colgroup>
-              <col className="w-[104px]" />
-              <col className="w-[132px]" />
-              <col className="w-[140px]" />
-              <col className="w-[140px]" />
-              <col />
-              <col className="w-[92px]" />
-              <col className="w-[160px]" />
-              <col className="w-[172px]" />
-              <col className="w-[136px]" />
-              <col className="w-[92px]" />
-            </colgroup>
-            <thead className="sticky top-0 bg-card z-10">
-              <tr className="text-gray-400 text-start">
-                {["الوقت", "مين", "العملية", "العميل / المندوب", "التفاصيل", "المبلغ", "قبل ← بعد", "ERPNext", "الحالة", ""].map((h, i) => (
-                  <th key={i} className="px-2 py-2 text-start font-bold border-b border-cardBorder whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {drawn.map((d) => {
-                const t = totalsOf(d.rows);
-                return (
-                  <Fragment key={d.day}>
-                    {/* فاصل اليوم بإجمالياته - the day separator with its totals */}
-                    <tr>
-                      <td colSpan={10} className="sticky top-[37px] z-[5] bg-cardBorder/70 backdrop-blur px-3 py-1.5 border-b border-cardBorder">
-                        <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px]">
-                          <b className="text-white">📅 {dayTitle(d.day)}</b>
-                          <span className="text-gray-300 font-numbers">{d.rows.length} عملية</span>
-                          {DAY_TOTALS.filter((c) => t[c].n > 0).map((c) => (
-                            <span key={c} className={c === "failed" ? "text-statusRed" : "text-gray-300"}>
-                              {LABEL_OF[c]} <b className="font-numbers text-white">{t[c].n}</b>
-                              {MONEY_CATEGORIES.includes(c as TlCategory) && t[c].sum > 0 && <span className="font-numbers"> · {money(t[c].sum)} ج</span>}
-                            </span>
-                          ))}
-                        </span>
-                      </td>
-                    </tr>
-                    {d.items.map((it) => (it.kind === "group" ? renderGroup(it) : renderRow(it.row)))}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+          drawn.map((d) => {
+            const t = totalsOf(d.rows);
+            return (
+              <section key={d.day} data-day={d.day}>
+                {/* فاصل اليوم بإجمالياته - the day separator with its totals */}
+                <h3 className="sticky top-0 z-[5] flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-cardBorder bg-[#232B38] px-3 py-2 text-[14px] font-normal max-[1023px]:static">
+                  <b className="text-[16px] text-white">📅 {dayTitle(d.day)}</b>
+                  <span className="text-gray-300 font-numbers">{d.rows.length} عملية</span>
+                  {DAY_TOTALS.filter((c) => t[c].n > 0).map((c) => (
+                    <span key={c} className={c === "failed" ? "text-statusRed" : "text-gray-300"}>
+                      {LABEL_OF[c]} <b className="font-numbers text-white">{t[c].n}</b>
+                      {MONEY_CATEGORIES.includes(c as TlCategory) && t[c].sum > 0 && <span className="font-numbers"> · {money(t[c].sum)} ج</span>}
+                    </span>
+                  ))}
+                </h3>
+                {d.items.map((it) => (it.kind === "group" ? renderGroup(it) : renderRow(it.row)))}
+              </section>
+            );
+          })
         )}
         {more > 0 && (
           <button type="button" onClick={() => setLimit((x) => x + PAGE)} className="m-3 min-h-[44px] rounded-xl border border-cardBorder px-4 text-[15px] font-bold text-white hover:bg-cardBorder">
@@ -580,6 +492,30 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
         )}
       </div>
 
+      {opened && (
+        <Modal title={`${iconOf(opened)} ${sentenceOf(opened)}`} onClose={() => setOpenRow(null)}>
+          <div data-log-details>
+            {fact("الوقت", <span className="font-numbers">{dayTitle(dayOf(opened.at))} · {time(opened.at)}</span>)}
+            {fact("مين", <span className="flex flex-wrap items-center gap-2"><Who who={opened.who} people={data?.people} />{badge(opened.source)}</span>)}
+            {fact("العملية", <>{opened.label}{opened.flags.map((x) => <span key={x} className="ms-1 rounded-full border border-statusRed/60 px-1.5 text-[12px] text-statusRed">{FLAGS[x] ?? x}</span>)}</>)}
+            {opened.customer && fact("العميل", <b>{opened.customer}</b>)}
+            {opened.rep && fact("المندوب", opened.rep)}
+            {opened.where && fact("فين", opened.where)}
+            {(opened.amount !== null || opened.qty !== null) && fact("المبلغ", <b className="font-numbers">{[opened.amount !== null && `${money(opened.amount)} ج`, opened.qty !== null && `${money(opened.qty)} باكت`].filter(Boolean).join(" · ")}</b>)}
+            {opened.details.length > 0 && fact("التفاصيل", opened.details.map((d, i) => <p key={i}>{d}</p>))}
+            {opened.changes.length > 0 && fact("قبل ← بعد", opened.changes.map((c) => <p key={c.key} className="font-numbers">{c.key}: {c.before} ← <b className="text-white">{c.after}</b></p>))}
+            {fact("الحالة", <><b className={STATUS_COLOR[opened.status]}>{STATUS_LABEL[opened.status]}{opened.status === "failed" && opened.op?.http ? ` ${opened.op.http}` : ""}</b>{opened.statusNote && <span className="block text-[14px] text-gray-400">{opened.statusNote}</span>}</>)}
+            {opened.docs.length > 0 && fact("ERPNext", <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {opened.docs.map((d) => (
+                <a key={d.name} href={d.url ?? undefined} target="_blank" rel="noopener noreferrer" className={`inline-flex items-center gap-1 font-numbers text-[14px] hover:underline max-[1023px]:min-h-[44px] ${d.docstatus === 2 ? "text-gray-500 line-through" : d.docstatus === null ? "text-statusRed" : "text-sky-300"}`} dir="ltr" title={`${d.doctype}${d.docstatus === 2 ? ` — ملغي${d.replacedBy ? `، بدله ${d.replacedBy}` : ""}` : d.docstatus === 0 ? " — مسودة" : d.docstatus === null ? " — مش موجود في ERPNext" : " — معتمد"}`}>
+                  {d.name} <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              ))}
+            </div>)}
+          </div>
+          {buttons(opened.op)}
+        </Modal>
+      )}
       {report && <AuditReport date={report} onClose={() => setReport(null)} />}
       {invoice && (
         <Modal title={`✏️ تصحيح الفاتورة ${invoice}`} onClose={() => (setInvoice(null), reload())}>

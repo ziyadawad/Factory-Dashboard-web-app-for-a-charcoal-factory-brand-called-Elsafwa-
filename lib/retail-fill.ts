@@ -3,24 +3,25 @@
 // Filling the retail warehouse: a transfer from the main one (packets or sacks), or an opening balance the first time. The server sets the
 // warehouses; writing goes the "stock and production" way (a NEW submitted ERPNext document, never below zero)
 import { erpPost } from "./erp";
-import { retailProblem, retailSackItems } from "./factory-retail";
+import { retailBagItems, retailProblem, retailSackItems } from "./factory-retail";
 import { FACTORY, SACK_WAREHOUSES } from "./rep-auth";
-import { catalog } from "./rep-sales";
-import { RETAIL } from "./retail";
+import { RETAIL, retailItem } from "./retail";
 import { StockError, stockPayload } from "./stock-admin";
 import type { StockInput, StockPayload } from "./stock-admin-types";
 import { vanMoves } from "./van-moves";
 
-// الباكتات من مخزن التعبئة، والشكاير من مخزن الإنتاج (الأول في الكونفج)، والخشب من خامات الإنتاج - packets from the packing store, sacks from the production store (the first in config), wood from the production raw store
-export const MAIN_WAREHOUSES = [FACTORY.warehouse, SACK_WAREHOUSES[0], RETAIL.wood.from];
+// الشكاير من مخزن الإنتاج (الأول في الكونفج)، والأكياس من مخزن التعبئة، والخشب (لو بيتباع) من خامات الإنتاج - sacks from the production store (the first in config), bags from the packing store, wood (if sold) from the production raw store
+export const MAIN_WAREHOUSES = [SACK_WAREHOUSES[0], FACTORY.warehouse, ...(RETAIL.wood.items.length ? [RETAIL.wood.from] : [])];
 export interface RetailPayload {
   problem: string | null; // لسه متعملش في ERPNext - not created in ERPNext yet
   warehouse: string;
   main: string[];
   data: StockPayload | null;
 }
-const sellable = async () => new Set([...catalog().map((i) => i.code), ...(await retailSackItems()).map((i) => i.code)]);
+const sellable = async () => new Set([...retailBagItems(), ...(await retailSackItems())].map((i) => i.code));
 
+// «فحم بلدي (شيكارة فحم جازوارينا خشن)»: الاسم اللي بيتباع بيه واسم ERPNext - the selling name and ERPNext's
+const shownName = (code: string, name: string) => { const label = retailItem(code)?.label; return label && label !== name ? `${label} (${name})` : name; };
 export async function retailPayload(): Promise<RetailPayload> {
   const base = { warehouse: RETAIL.warehouse, main: MAIN_WAREHOUSES };
   const [problem, all, codes] = await Promise.all([retailProblem(), stockPayload(), sellable()]);
@@ -29,7 +30,7 @@ export async function retailPayload(): Promise<RetailPayload> {
   const exists = warehouses.some((w) => w.name === RETAIL.warehouse);
   return {
     ...base, problem,
-    data: exists ? { ...all, warehouses, items: all.items.filter((i) => codes.has(i.code)), bins: all.bins.filter((b) => order.includes(b.warehouse) && codes.has(b.code)) } : null,
+    data: exists ? { ...all, warehouses, items: all.items.filter((i) => codes.has(i.code)).map((i) => ({ ...i, name: shownName(i.code, i.name) })), bins: all.bins.filter((b) => order.includes(b.warehouse) && codes.has(b.code)) } : null,
   };
 }
 
@@ -42,7 +43,7 @@ export async function fillInput(raw: unknown): Promise<StockInput> {
   if (!items.length || items.some((i) => !codes.has(String(i?.code)))) throw new StockError("اختار أصناف من اللي بتتباع");
   const base = { key: r.key, date: r.date, reason: r.reason, items };
   if (r.kind === "transfer") {
-    if (!MAIN_WAREHOUSES.includes(String(r.warehouse))) throw new StockError("التعبئة من المخزن الرئيسي أو خامات الإنتاج بس");
+    if (!MAIN_WAREHOUSES.includes(String(r.warehouse))) throw new StockError("التعبئة من المخزن الرئيسي بس");
     return { ...base, kind: "transfer", warehouse: r.warehouse, to: RETAIL.warehouse };
   }
   // 📋 الافتتاحي مرة واحدة لكل صنف: بعد أي حركة هيمسح اللي اتباع - the opening balance once per item: after any movement it would wipe what was sold

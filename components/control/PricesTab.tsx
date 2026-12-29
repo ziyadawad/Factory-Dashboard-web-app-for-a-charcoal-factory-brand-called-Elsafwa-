@@ -13,7 +13,7 @@ import { btnGreen, btnMain, btnPlain, card, errorText, field, getJson, Modal, po
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const GROUPS: { title: string; hint: string; is: (t: PriceTarget) => boolean }[] = [
-  { title: "🏪 سعر الكيس (قطاعي)", hint: "البيع بالكيس من مخزن القطاعي في أبلكيشن المصنع. اللي من غير سعر بيتباع بالباكت بس، والباكت بنفس شرايح الكمية تحت", is: (t) => t.id.startsWith("retail:bag:") },
+  { title: "🏪 أكياس القطاعي", hint: "سعر الكيس من مخزن القطاعي في أبلكيشن المصنع. اللي من غير سعر مش بيتباع", is: (t) => t.id.startsWith("retail:bag:") },
   { title: "🎯 شرايح الكمية", hint: "المناديب والمصنع وصفحة الأسعار: السعر حسب عدد الباكتات", is: (t) => t.id.startsWith("group:") },
   { title: "🏷️ أسعار ثابتة", hint: "سعر واحد لأي كمية", is: (t) => t.id.startsWith("item:") },
   { title: "🧺 الشكاير على صفحة العملاء", hint: "اللي بيظهر في صفحة الأسعار بس، ومش بيغيّر أبلكيشن المصنع", is: (t) => t.id.startsWith("sack:") },
@@ -105,7 +105,7 @@ function UnitPrices({ list, admin, onEdit, onHistory }: { list: PriceTarget[]; a
   if (!names.length) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-[18px] font-extrabold text-white">🛍️🪵 الشكاير والخشب <span className="text-[14px] font-normal text-gray-400">سعر الشيكارة للقطاعي والمخزن الرئيسي، والكيلو والطن (والخشب كله) للقطاعي بس. وحدة من غير سعر = مش بتتباع</span></h2>
+      <h2 className="text-[18px] font-extrabold text-white">🛍️ الشكاير <span className="text-[14px] font-normal text-gray-400">سعر الشيكارة للقطاعي والمخزن الرئيسي، والكيلو والطن لأصناف القطاعي بس. وحدة من غير سعر = مش بتتباع</span></h2>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-3">
         {names.map((name) => (
           <article key={name} data-unit-prices={name} className={`${card} flex flex-col gap-2 p-3`}>

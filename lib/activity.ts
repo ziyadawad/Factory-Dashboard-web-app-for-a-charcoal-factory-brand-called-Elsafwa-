@@ -488,10 +488,10 @@ function todayActivity(): Promise<ActivityData> {
   return inFlight;
 }
 
-// since فاضي = أول تحميل: آخر listSize + 1 حدث النهارده. since = "YYYY-MM-DD HH:MM:SS" = اللي حصل من الوقت ده
-// No since = first load: today's last listSize + 1 events. With since: every event at or after that time
+// since فاضي = أول تحميل: آخر stripSize حدث النهارده (كارت الرئيسية بيعرض أول listSize). since = "YYYY-MM-DD HH:MM:SS" = اللي حصل من الوقت ده
+// No since = first load: today's last stripSize events (the home card shows the first listSize). With since: every event at or after that time
 export async function activity(since: string | null): Promise<ActivityData> {
   const data = await todayActivity();
-  const events = since ? data.events.filter((e) => e.at >= since) : data.events.slice(0, config.listSize + 1);
+  const events = since ? data.events.filter((e) => e.at >= since) : data.events.slice(0, config.stripSize);
   return { ...data, events };
 }
