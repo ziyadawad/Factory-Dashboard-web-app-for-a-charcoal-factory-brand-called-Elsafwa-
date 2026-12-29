@@ -8,11 +8,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
-import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind, RepSellUnit } from "@/lib/rep-types";
 import { priceInvoice, priceRetailCart } from "@/lib/price-book";
 import { sackTotals } from "@/lib/sack-text";
 import { codeOfKey } from "@/lib/rep-item-key";
-import { bagKey, isBagKey, NO_PRICE, NO_STOCK, plainKey, qtyOk, RETAIL, stockText, UNIT_LABEL, unitKey, unitOfKey, wholeBags, type SaleSource } from "@/lib/retail";
+import { bagKey, isBagKey, isWeight, kgPer, loadText, MAX_SACKS, NO_PRICE, NO_STOCK, plainKey, qtyOk, RETAIL, round6, stockText, UNIT_LABEL, unitKey, unitOfKey, weightText, wholeBags, type SaleSource } from "@/lib/retail";
 import FactoryShare from "./FactoryShare";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
@@ -52,11 +52,30 @@ export type Draft = {
   kind?: RepSaleKind;
   warehouse?: string | null;
   rates?: Record<string, string>;
+  weights?: Record<string, WeightEntry>; // ⚖️ كود الصنف ← اللي اتكتب في سطر الوزن - the item code → what was typed on its weight line
 };
+// ⚖️ عدد الشكاير، والوزن الكلي أو وزن الشيكارة الواحدة (each) - the sacks, and the total weight or one sack's (each)
+export type WeightEntry = { unit: "kg" | "ton"; sacks: string; kg: string; each: boolean };
+export const kgOf = (w: WeightEntry) => round6((Number(w.kg) || 0) * (w.each ? Number(w.sacks) || 0 : 1));
 export const emptyDraft = (): Draft => ({
   customer: null, cart: {}, pay: "cash", partMethod: "cash", target: null, payRef: "", partPaid: "", parts: [emptyPart()],
   discountMode: "amount", discount: "", discountReason: "", discountNote: "", managerPin: "",
 });
+
+// ⚖️ سطر الوزن ← الكمية في السلة بوحدة السعر (كيلو أو طن)، سطر واحد للصنف - the weight line → the cart quantity in the priced unit; one line per item
+export function withWeight(d: Draft, code: string, w: WeightEntry | null): Draft {
+  const cart = { ...d.cart };
+  const weights = { ...d.weights };
+  delete cart[unitKey(code, "kg")];
+  delete cart[unitKey(code, "ton")];
+  delete weights[code];
+  if (w) {
+    weights[code] = w;
+    const qty = round6(kgOf(w) / kgPer(w.unit));
+    if (qtyOk(qty, w.unit)) cart[unitKey(code, w.unit)] = qty;
+  }
+  return { ...d, cart, weights };
+}
 
 // 🛍️ فاتورة شكاير: الأصناف = الشكاير برصيد المخزن المختار وسعرها (المكتوب أو القايمة). غير كده الأوبشنز زي ما هي
 // A sack invoice: the items are the sacks with the chosen warehouse's stock and their price (typed or list). Otherwise unchanged
@@ -65,17 +84,18 @@ export const typedRate = (d: Draft, code: string): number | null => {
   const v = t === undefined || t === "" ? 0 : Number(t);
   return v > 0 ? Math.round(v * 100) / 100 : null;
 };
+// 🛍️⚖️ الشكاير قسم، والخشب والضرس بالوزن قسم - sacks in one section, wood and ضرس by weight in another
+const sackSections = (list: RepProduct[] | undefined) => ((list ?? []).some((p) => p.section === 1) ? { sections: ["🛍️ شكاير الفحم", "⚖️ بالوزن — خشب وضرس"], sectionNotes: [] } : { sections: [], sectionNotes: [] });
 const unitIn = (p: RepProduct | undefined, key: string) => p?.units?.find((u) => u.unit === unitOfKey(key));
 export function formOptions(options: RepOptions, d: Draft): RepOptions {
   // 🏪 القطاعي: أصنافه ورصيده هو، بنفس أسعار المصنع - retail: its own items and stock at the factory's prices
-  if (d.source === "retail") return { ...options, products: (d.kind === "sacks" ? options.retail?.sacks : options.retail?.products) ?? [], ...(d.kind === "sacks" ? { sections: [], sectionNotes: [] } : {}) };
+  if (d.source === "retail") return { ...options, products: (d.kind === "sacks" ? options.retail?.sacks : options.retail?.products) ?? [], ...(d.kind === "sacks" ? sackSections(options.retail?.sacks) : {}) };
   if (d.kind !== "sacks" || !options.sacks) return options;
   const wh = d.warehouse ?? options.sacks.warehouses[0]?.id;
   return {
     ...options,
-    products: options.sacks.products.map((p) => ({ ...p, stock: Math.max(0, p.stocks?.[wh] ?? 0) })),
-    sections: [],
-    sectionNotes: [],
+    products: options.sacks.products.map((p) => (p.stocks ? { ...p, stock: Math.max(0, p.stocks[wh] ?? 0) } : p)), // الخشب رصيده من مخزن الخامات - wood's stock is the raw store's
+    ...sackSections(options.sacks.products),
     quickQty: options.sacks.quickQty,
   };
 }
@@ -123,18 +143,24 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
   const byCode = new Map(products.map((p) => [p.code, p]));
   const cart = Object.entries(draft.cart).filter(([, q]) => q > 0);
   const retail = draft.source === "retail";
+  const listRate = (key: string) => unitIn(byCode.get(plainKey(key)), key)?.rate ?? (unitOfKey(key) ? null : byCode.get(key)?.rate) ?? null;
+  // ⚖️ سطر بالوزن: الكيلوهات وعدد الشكاير - a by-weight line: its kilos and sacks
+  const weightOf = (key: string, qty: number) => {
+    const unit = unitOfKey(key);
+    return isWeight(unit) ? { kg: round6(qty * kgPer(unit)), sacks: Number(draft.weights?.[plainKey(key)]?.sacks) || 0 } : {};
+  };
   const priceOf = (key: string) => draft.kind === "sacks"
-    ? typedRate(draft, key) ?? unitIn(byCode.get(plainKey(key)), key)?.rate ?? null // ⚖️ سعر الوحدة، أو اللي اتكتب للسطر ده - the unit's price, or the one typed for this line
+    ? typedRate(draft, key) ?? listRate(key) // ⚖️ سعر الوحدة، أو اللي اتكتب للسطر ده - the unit's price, or the one typed for this line
     : (isBagKey(key) ? byCode.get(plainKey(key))?.bag?.rate : byCode.get(key)?.rate) ?? null;
   // 🏪 القطاعي: الباكت بشرايحه، والكيس والشيكارة بسعرهم - retail: packets at their tiers, bags and sacks at their price
   const shop = retail ? priceRetailCart(cart.map(([key, qty]) => ({ key, name: byCode.get(plainKey(key))?.name ?? plainKey(key), qty, rate: priceOf(key) })), draft.kind === "sacks", priceDate) : null;
   // الشكاير: كل سطر × سعره - sacks: each line × its price
-  const sacks = !retail && draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: typedRate(draft, code) ?? byCode.get(code)?.rate ?? null }))) : null;
+  const sacks = !retail && draft.kind === "sacks" ? sackTotals(cart.map(([code, qty]) => ({ code, qty, rate: priceOf(code) }))) : null;
   const priced = priceInvoice(sacks || shop ? [] : cart.map(([code, qty]) => ({ key: code, qty, name: byCode.get(code)?.name ?? code, rate: byCode.get(code)?.rate ?? null })), priceDate);
-  const lines: { code: string; name: string; unit?: string; qty: number; rate: number; base: number; amount: number }[] = shop
-    ? shop.lines.map((l) => ({ ...l, unit: unitOfKey(l.code) ? UNIT_LABEL[unitOfKey(l.code)!] : draft.kind === "sacks" ? "شيكارة" : byCode.get(plainKey(l.code))?.single ? "كيس" : "باكت", ...(draft.kind === "sacks" ? { base: unitIn(byCode.get(plainKey(l.code)), l.code)?.rate ?? 0 } : {}) }))
+  const lines: { code: string; name: string; unit?: string; qty: number; rate: number; base: number; amount: number; kg?: number; sacks?: number }[] = shop
+    ? shop.lines.map((l) => ({ ...l, unit: unitOfKey(l.code) ? UNIT_LABEL[unitOfKey(l.code)!] : draft.kind === "sacks" ? "شيكارة" : byCode.get(plainKey(l.code))?.single ? "كيس" : "باكت", ...(draft.kind === "sacks" ? { base: listRate(l.code) ?? 0, ...weightOf(l.code, l.qty) } : {}) }))
     : sacks
-      ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(l.code)?.name ?? l.code, qty: l.qty, rate: l.rate, base: byCode.get(l.code)?.rate ?? l.rate, amount: l.amount }))
+      ? sacks.lines.map((l) => ({ code: l.code, name: byCode.get(plainKey(l.code))?.name ?? plainKey(l.code), qty: l.qty, rate: l.rate, base: listRate(l.code) ?? l.rate, amount: l.amount, ...(unitOfKey(l.code) ? { unit: UNIT_LABEL[unitOfKey(l.code)!], ...weightOf(l.code, l.qty) } : {}) }))
       : priced.lines.map((l) => ({ code: l.id, name: l.name, qty: l.qty, rate: l.price, base: l.base, amount: l.total }));
   const subtotal = shop?.total ?? sacks?.total ?? priced.total;
   // النسبة بتتحسب من الإجمالي قبل الخصم - a percent is taken from the total before the discount
@@ -418,17 +444,27 @@ function RetailCard({ p, price, base, cart, onQty }: { p: RepProduct; price: num
   );
 }
 
-// ⚖️ شيكارة / خشب من القطاعي: سطر لكل وحدة (كيلو · شيكارة · طن) بسعرها، والكل من نفس الرصيد. السعر ممكن يتغيّر للسطر (بيتسجل)
-// A retail sack / wood item: a row per unit at its price, all drawing on one stock; a line's price may be changed (logged)
+// ⚖️ شيكارة / خشب / ضرس: سطر للشيكارة لو ليها سعر، وسطر بالوزن لو فيه سعر كيلو أو طن، والكل من نفس الرصيد. السعر ممكن يتغيّر للسطر (بيتسجل)
+// A sack / wood / ضرس item: a row by the sack when it has a price, and one by weight when it has a kilo or ton price, all drawing on one stock; a line's price
+// may be changed (logged)
 const digitsOf = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").slice(0, 9);
 const amount3 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
-function UnitCard({ p, cart, rates, onQty, onRate }: { p: RepProduct; cart: Cart; rates: Record<string, string>; onQty: (key: string, q: number) => void; onRate: (key: string, v: string) => void }) {
+type UnitCardProps = {
+  p: RepProduct;
+  where: string;
+  cart: Cart;
+  rates: Record<string, string>;
+  weight: WeightEntry | null;
+  onQty: (key: string, q: number) => void;
+  onRate: (key: string, v: string) => void;
+  onWeight: (w: WeightEntry | null) => void;
+};
+function UnitCard({ p, where, cart, rates, weight, onQty, onRate, onWeight }: UnitCardProps) {
   const units = p.units ?? [];
+  const byWeight = units.filter((u) => isWeight(u.unit));
   const used = units.reduce((s, u) => s + (cart[unitKey(p.code, u.unit)] ?? 0) * u.factor, 0);
   const empty = p.stock <= 0;
   const picked = units.some((u) => (cart[unitKey(p.code, u.unit)] ?? 0) > 0);
-  // «1.» وهي بتتكتب - a half-typed number ("1.")
-  const [typing, setTyping] = useState<{ key: string; text: string } | null>(null);
   const wood = p.uom === RETAIL.units.ton;
   return (
     <div data-retail-item={p.code} className={`flex flex-col gap-2 rounded-2xl border p-3 ${picked ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"} ${empty ? "opacity-50" : ""}`}>
@@ -436,55 +472,124 @@ function UnitCard({ p, cart, rates, onQty, onRate }: { p: RepProduct; cart: Cart
         <div className="flex h-[84px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] p-1"><ItemArt code={codeOfKey(p.code)} name={p.name} /></div>
         <div className="min-w-0 flex-1">
           <p className="text-[18px] font-extrabold leading-tight text-white">{p.name}{empty && <SoldOut />}</p>
-          <p className="text-[15px] text-gray-400">في القطاعي <b className={`font-numbers ${empty ? "text-statusRed" : "text-gray-100"}`}>{amount3(p.stock)}</b> {wood ? "طن" : "شيكارة"}{!wood && <span className="text-[13px]"> · {p.uom}</span>}</p>
+          <p className="text-[15px] text-gray-400">{where} <b className={`font-numbers ${empty ? "text-statusRed" : "text-gray-100"}`}>{amount3(p.stock)}</b> {wood ? "طن" : "شيكارة"}{!wood && <span className="text-[13px]"> · {p.uom}</span>}</p>
           {p.erpName && <p className="text-[13px] text-gray-500">{p.erpName}</p>}
         </div>
       </div>
-      {units.map((u) => {
+      {units.filter((u) => !isWeight(u.unit)).map((u) => {
         const key = unitKey(p.code, u.unit);
         const qty = cart[key] ?? 0;
-        const loose = u.unit === "kg" || u.unit === "ton";
-        const room = u.factor > 0 ? (p.stock - used) / u.factor + qty : 0;
-        const max = Math.max(0, loose ? Math.floor(room * 1000 + 1e-4) / 1000 : Math.floor(room + 1e-6));
+        const max = Math.max(0, Math.floor((u.factor > 0 ? (p.stock - used) / u.factor + qty : 0) + 1e-6));
         const off = empty || !!u.problem;
-        const set = (q: number) => (setTyping(null), onQty(key, Math.max(0, Math.min(max, Math.round(q * 1000) / 1000))));
-        const typed = Number(rates[key] ?? "") || 0;
-        const changed = u.rate !== null && typed > 0 && Math.abs(typed - u.rate) > 0.004;
+        const set = (q: number) => onQty(key, Math.max(0, Math.min(max, Math.round(q))));
         return (
           <div key={key} data-unit={u.label} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-background/40 px-2 py-1.5">
             <span className="min-w-[88px] flex-1">
               <b className="block text-[16px] leading-tight text-white">{u.label}</b>
-              {u.problem ? <span className="text-[13px] font-bold text-statusAmber">{u.problem}</span> : <span className="text-[14px] text-gray-300"><b className={`font-numbers ${changed ? "text-gray-500 line-through" : "text-brandOrange"}`}>{money(u.rate!)}</b> ج.م</span>}
+              {u.problem ? <span className="text-[13px] font-bold text-statusAmber">{u.problem}</span> : <UnitPrice rate={u.rate!} typed={rates[key]} />}
             </span>
-            <button type="button" disabled={off || qty <= 0} onClick={() => set(qty - 1)} aria-label={`ناقص ${u.label}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-background/60 text-white disabled:opacity-40"><Minus size={20} /></button>
+            <button type="button" disabled={off || qty <= 0} onClick={() => set(qty - 1)} aria-label={`ناقص ${u.label}`} className={stepBtn}><Minus size={20} /></button>
             <input
-              value={typing?.key === key ? typing.text : qty ? String(qty) : ""}
-              onChange={(e) => {
-                const text = digitsOf(e.target.value);
-                const n = Number(text) || 0;
-                if (n > max) return set(max);
-                setTyping({ key, text });
-                onQty(key, qtyOk(n, u.unit) ? n : 0);
-              }}
-              onBlur={() => setTyping(null)}
+              value={qty ? String(qty) : ""}
+              onChange={(e) => set(Number(digitsOf(e.target.value).replace(/\..*/, "")) || 0)}
               disabled={off}
-              inputMode={loose ? "decimal" : "numeric"}
+              inputMode="numeric"
               dir="ltr"
               placeholder="0"
               aria-label={`كمية ${p.name} ${u.label}`}
-              className="h-11 w-[76px] shrink-0 rounded-xl border border-cardBorder bg-background/60 text-center font-numbers text-[20px] font-extrabold text-white outline-none placeholder:text-gray-500 focus:border-brandOrange disabled:opacity-40"
+              className={`${numberBox} w-[76px]`}
             />
-            <button type="button" disabled={off || qty >= max} onClick={() => set(qty + 1)} aria-label={`زيادة ${u.label}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brandOrange text-white disabled:opacity-40"><Plus size={20} /></button>
-            {qty > 0 && !u.problem && (
-              <label className={`flex h-11 basis-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 focus-within:border-brandOrange ${changed ? "border-statusAmber" : "border-cardBorder"}`}>
-                <span className="shrink-0 text-[13px] text-gray-400">سعر ال{u.label}</span>
-                <input value={rates[key] ?? ""} onChange={(e) => onRate(key, digitsOf(e.target.value))} inputMode="decimal" dir="ltr" placeholder={String(u.rate)} aria-label={`سعر ${p.name} ${u.label}`} className="min-w-0 flex-1 bg-transparent text-center font-numbers text-[18px] font-extrabold text-brandOrange outline-none placeholder:text-gray-500" />
-                {changed ? <button type="button" onClick={() => onRate(key, "")} className="shrink-0 text-[13px] font-bold text-statusAmber underline underline-offset-4">✏️ متغيّر — رجّعه</button> : <span className="shrink-0 text-[13px] text-gray-400">ج.م</span>}
-              </label>
-            )}
+            <button type="button" disabled={off || qty >= max} onClick={() => set(qty + 1)} aria-label={`زيادة ${u.label}`} className={plusBtn}><Plus size={20} /></button>
+            {qty > 0 && !u.problem && <RateInput name={p.name} label={u.label} rate={u.rate!} value={rates[key] ?? ""} onChange={(v) => onRate(key, v)} />}
           </div>
         );
       })}
+      {byWeight.length > 0 && <WeightRow p={p} units={byWeight} off={empty} left={p.stock - used} cart={cart} rates={rates} weight={weight} onWeight={onWeight} onRate={onRate} />}
+    </div>
+  );
+}
+const WEIGHT = "⚖️ بالوزن";
+const stepBtn = "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-background/60 text-white disabled:opacity-40";
+const plusBtn = "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brandOrange text-white disabled:opacity-40";
+const numberBox = "h-11 shrink-0 rounded-xl border border-cardBorder bg-background/60 text-center font-numbers text-[20px] font-extrabold text-white outline-none placeholder:text-gray-500 focus:border-brandOrange disabled:opacity-40";
+const isChanged = (typed: string | undefined, rate: number) => Number(typed) > 0 && Math.abs(Number(typed) - rate) > 0.004;
+const UnitPrice = ({ rate, typed }: { rate: number; typed?: string }) => (
+  <span className="text-[14px] text-gray-300"><b className={`font-numbers ${isChanged(typed, rate) ? "text-gray-500 line-through" : "text-brandOrange"}`}>{money(rate)}</b> ج.م</span>
+);
+function RateInput({ name, label, rate, value, onChange }: { name: string; label: string; rate: number; value: string; onChange: (v: string) => void }) {
+  const changed = isChanged(value, rate);
+  return (
+    <label className={`flex h-11 basis-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 focus-within:border-brandOrange ${changed ? "border-statusAmber" : "border-cardBorder"}`}>
+      <span className="shrink-0 text-[13px] text-gray-400">سعر ال{label}</span>
+      <input value={value} onChange={(e) => onChange(digitsOf(e.target.value))} inputMode="decimal" dir="ltr" placeholder={String(rate)} aria-label={`سعر ${name} ${label}`} className="min-w-0 flex-1 bg-transparent text-center font-numbers text-[18px] font-extrabold text-brandOrange outline-none placeholder:text-gray-500" />
+      {changed ? <button type="button" onClick={() => onChange("")} className="shrink-0 text-[13px] font-bold text-statusAmber underline underline-offset-4">✏️ متغيّر — رجّعه</button> : <span className="shrink-0 text-[13px] text-gray-400">ج.م</span>}
+    </label>
+  );
+}
+
+// ⚖️ سطر بالوزن: عدد الشكاير + الوزن (الكل أو الشيكارة الواحدة)، والحساب بيظهر وهو بيكتب. المخزن بيتخصم بالوزن - a by-weight line: the sacks + the weight (in
+// all, or of one sack) with the sum shown while typing. The stock moves by weight
+type WeightRowProps = { p: RepProduct; units: RepSellUnit[]; off: boolean; left: number; cart: Cart; rates: Record<string, string>; weight: WeightEntry | null; onWeight: (w: WeightEntry | null) => void; onRate: (key: string, v: string) => void };
+function WeightRow({ p, units, off, left, cart, rates, weight, onWeight, onRate }: WeightRowProps) {
+  const u = units.find((x) => x.unit === weight?.unit) ?? units[0];
+  const unit = u.unit as "kg" | "ton";
+  const key = unitKey(p.code, unit);
+  const w: WeightEntry = weight ?? { unit, sacks: "", kg: "", each: false };
+  const kg = kgOf(w);
+  const sacks = Number(w.sacks) || 0;
+  const free = Math.max(0, Math.floor(((left + (cart[key] ?? 0) * u.factor) / u.factor) * kgPer(unit) * 1000 + 1e-3) / 1000); // الموجود بالكيلو - what's there, in kilos
+  const over = kg > free + 1e-6;
+  const rate = Number(rates[key]) > 0 ? Math.round(Number(rates[key]) * 100) / 100 : u.rate ?? 0;
+  const set = (patch: Partial<WeightEntry>) => {
+    const next = { ...w, unit, ...patch };
+    onWeight(next.sacks || next.kg || next.unit !== units[0].unit ? next : null); // اختيار الطن بيفضل حتى قبل الوزن - picking the ton price holds before a weight is typed
+  };
+  const count = (v: string) => set({ sacks: v ? String(Math.min(MAX_SACKS, Number(v))) : "" });
+  const mode = (each: boolean) => {
+    // الوزن الكلي بيفضل زي ما هو لما يغيّر الطريقة - the total stays the same when the way changes
+    if (each !== w.each) set({ each, kg: !kg || !sacks ? w.kg : String(each ? Math.round((kg / sacks) * 1000) / 1000 : kg) });
+  };
+  const blocked = off || !!u.problem;
+  return (
+    <div data-weight className="flex flex-col gap-2 rounded-xl bg-background/40 px-2 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-[16px] text-white">⚖️ بالوزن</b>
+        {u.problem ? <span className="text-[13px] font-bold text-statusAmber">{u.problem}</span> : units.length > 1 ? (
+          <span className="flex gap-1.5" role="group" aria-label="السعر بإيه">
+            {units.map((x) => (
+              <button key={x.label} type="button" disabled={blocked} aria-pressed={x.unit === unit} onClick={() => set({ unit: x.unit as "kg" | "ton" })} className={`h-11 rounded-xl border px-2.5 text-[14px] font-bold disabled:opacity-40 ${x.unit === unit ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder text-gray-300"}`}>
+                ال{x.label} <span className="font-numbers">{money(x.rate ?? 0)}</span>
+              </button>
+            ))}
+          </span>
+        ) : <span className="text-[14px] text-gray-300">ال{u.label} <UnitPrice rate={u.rate!} typed={rates[key]} /></span>}
+        {weight && <button type="button" onClick={() => onWeight(null)} aria-label={`امسح وزن ${p.name}`} className="ms-auto flex h-11 w-11 items-center justify-center rounded-xl text-gray-400"><X size={20} /></button>}
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 text-[15px] font-bold text-gray-200">عدد الشكاير</span>
+        <button type="button" disabled={blocked || sacks <= 1} onClick={() => count(String(sacks - 1))} aria-label="ناقص شيكارة" className={stepBtn}><Minus size={20} /></button>
+        <input value={w.sacks} onChange={(e) => count(digitsOf(e.target.value).replace(/\..*/, "").replace(/^0+/, ""))} disabled={blocked} inputMode="numeric" dir="ltr" placeholder="0" aria-label={`عدد شكاير ${p.name}`} className={`${numberBox} w-[76px]`} />
+        <button type="button" disabled={blocked} onClick={() => count(String(sacks + 1))} aria-label="زيادة شيكارة" className={plusBtn}><Plus size={20} /></button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex min-w-[165px] flex-1 rounded-xl border border-cardBorder p-0.5" role="group" aria-label="الوزن ده لإيه">
+          {([[false, "الوزن كله"], [true, "وزن الشيكارة"]] as const).map(([each, label]) => (
+            <button key={label} type="button" disabled={blocked} aria-pressed={w.each === each} onClick={() => mode(each)} className={`h-10 flex-1 rounded-[10px] px-1 text-[14px] font-bold disabled:opacity-40 ${w.each === each ? "bg-brandOrange/25 text-white" : "text-gray-400"}`}>{label}</button>
+          ))}
+        </span>
+        <label className="flex shrink-0 items-center gap-1.5 text-[14px] text-gray-400">
+          <input value={w.kg} onChange={(e) => set({ kg: digitsOf(e.target.value).replace(/(\.\d{3})\d+$/, "$1") })} disabled={blocked} inputMode="decimal" dir="ltr" placeholder="0" aria-label={`وزن ${p.name} بالكيلو`} className={`${numberBox} w-[92px] ${over ? "!border-statusRed" : ""}`} />
+          كيلو
+        </label>
+      </div>
+      {!blocked && weight && <div className="flex"><RateInput name={p.name} label={u.label} rate={u.rate!} value={rates[key] ?? ""} onChange={(v) => onRate(key, v)} /></div>}
+      {over ? (
+        <p data-weight-sum className="rounded-xl border border-statusRed/60 bg-statusRed/10 px-2.5 py-2 text-[15px] font-bold text-statusRed">الموجود <span className="font-numbers">{weightText(free)}</span> كيلو بس</p>
+      ) : kg > 0 ? (
+        <p data-weight-sum className="rounded-xl border border-statusGreen/50 bg-statusGreen/10 px-2.5 py-2 text-[16px] font-extrabold text-white">
+          {loadText(kg, sacks)} × <span className="font-numbers">{money(rate)}</span>{unit === "ton" && " للطن"} = <span className="font-numbers text-statusGreen">{money(Math.round((kg / kgPer(unit)) * rate * 100 + 1e-7) / 100)}</span> ج.م
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -580,9 +685,24 @@ export default function InvoiceForm({
   const overLimit = draft.discountMode === "percent" ? typedDiscount > 100 : typedDiscount > t.subtotal + 0.001;
   const discountReady = !overLimit;
   // ليه الحفظ مقفول (null = الفاتورة جاهزة). الطابعة ملهاش دعوة بالحفظ خالص - why saving is off (null = ready); the printer never matters here
+  // ⚖️ سطر وزن ناقص أو أكبر من الموجود - a weight line that is incomplete or above the stock
+  const weightProblem = (): string | null => {
+    if (draft.kind !== "sacks") return null;
+    for (const [code, w] of Object.entries(draft.weights ?? {})) {
+      const p = options.products.find((x) => x.code === code);
+      if (!p || (!w.sacks && !w.kg)) continue;
+      if (!(Number(w.sacks) > 0)) return `${WEIGHT}: اكتب عدد الشكاير — ${p.name}`;
+      if (!(kgOf(w) > 0)) return `${WEIGHT}: اكتب الوزن — ${p.name}`;
+      const need = (p.units ?? []).reduce((s, u) => s + (draft.cart[unitKey(code, u.unit)] ?? 0) * u.factor, 0);
+      if (need > p.stock + 1e-6) return `${WEIGHT}: ${p.name} — الوزن أكبر من الموجود`;
+    }
+    return null;
+  };
   const blocked = (): string | null => {
     if (!draft.customer) return "اختار العميل الأول";
-    if (!t.lines.length) return "اختار صنف واحد على الأقل";
+    if (!t.lines.length && !Object.values(draft.weights ?? {}).some((w) => w.sacks || w.kg)) return "اختار صنف واحد على الأقل";
+    const w = weightProblem();
+    if (w) return w;
     const unpriced = sacks && t.lines.find((l) => !(l.rate > 0));
     if (unpriced) return `اكتب سعر الشيكارة: ${unpriced.name}`;
     const noPrice = retail && t.lines.find((l) => !(l.rate > 0));
@@ -600,7 +720,7 @@ export default function InvoiceForm({
   const canSave = !saveBlock && !saving && !saved;
   // الحفظ مقفول: الضغط بيروح للخانة الناقصة وينورها - a blocked save: the tap goes to the missing field and lights it up
   const needOf = (why: string) =>
-    why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" || why.startsWith("اكتب سعر الشيكارة") || why.startsWith(NO_PRICE) ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
+    why === "اختار العميل الأول" ? "customer" : why === "اختار صنف واحد على الأقل" || why.startsWith("اكتب سعر الشيكارة") || why.startsWith(NO_PRICE) || why.startsWith(WEIGHT) ? "items" : why.startsWith("الخصم") ? "discount" : "pay";
   const trySave = () => {
     if (saving || saved) return;
     if (saveBlock) return showMissing(rootRef.current?.querySelector(`[data-need="${needOf(saveBlock)}"]`));
@@ -681,8 +801,8 @@ export default function InvoiceForm({
                   <TierNudge s={s} />
                 </div>
               ))}
-            {sec.items.map((p) => retail && draft.kind === "sacks" ? (
-              <UnitCard key={p.code} p={p} cart={draft.cart} rates={draft.rates ?? {}} onQty={(k, q) => setDraft({ ...draft, cart: { ...draft.cart, [k]: q } })} onRate={(k, v) => setDraft({ ...draft, rates: { ...draft.rates, [k]: v } })} />
+            {sec.items.map((p) => draft.kind === "sacks" && p.units ? (
+              <UnitCard key={p.code} p={p} where={retail ? "في القطاعي" : p.stocks ? "في المصنع" : "في مخزن الخامات"} cart={draft.cart} rates={draft.rates ?? {}} weight={draft.weights?.[p.code] ?? null} onWeight={(w) => setDraft(withWeight(draft, p.code, w))} onQty={(k, q) => setDraft({ ...draft, cart: { ...draft.cart, [k]: q } })} onRate={(k, v) => setDraft({ ...draft, rates: { ...draft.rates, [k]: v } })} />
             ) : retail ? (
               <RetailCard key={p.code} p={p} price={cards.get(p.code)?.price || (cards.has(p.code) ? null : p.rate)} base={cards.get(p.code)?.base ?? null} cart={draft.cart} onQty={(k, q) => setDraft({ ...draft, cart: { ...draft.cart, [k]: q } })} />
             ) : (
@@ -977,7 +1097,7 @@ export default function InvoiceForm({
         {t.lines.map((l) => (
           <p key={l.code} className="flex justify-between gap-2 text-gray-300">
             <span className="truncate">
-              {l.name} × <span className="font-numbers">{l.qty}</span>{l.unit && ` ${l.unit}`}
+              {l.kg !== undefined ? <>{l.name} · {loadText(l.kg, l.sacks)}</> : <>{l.name} × <span className="font-numbers">{l.qty}</span>{l.unit && ` ${l.unit}`}</>}
             </span>
             <span className="font-numbers">{money(l.amount)}</span>
           </p>

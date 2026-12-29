@@ -4,7 +4,7 @@
 // The factory's home: retail / main → sacks / packets, and the day's summary. The operations live in the log screen (FactoryLog)
 import { useState } from "react";
 import type { FactorySide, RepOptions, RepReceipt, RepSaleKind } from "@/lib/rep-types";
-import { SOURCE_TEXT, type SaleSource } from "@/lib/retail";
+import { RETAIL, SOURCE_TEXT, type SaleSource } from "@/lib/retail";
 import { ArrowRight } from "lucide-react";
 import { cairoToday, DayPick } from "../DatePick";
 import { money } from "./api";
@@ -31,7 +31,7 @@ export default function FactoryHome({ wide = false, options, refreshKey, waiting
   // 📦 ملخص رصيد كل مصدر - each source's stock at a glance
   const whole = (list: { stock: number }[] | undefined) => (list ?? []).reduce((t, p) => t + Math.floor(Math.max(0, p.stock)), 0);
   const stockOf: Record<SaleSource, Record<RepSaleKind, number>> = {
-    retail: { packets: whole(options.retail?.products), sacks: whole(options.retail?.sacks) },
+    retail: { packets: whole(options.retail?.products), sacks: whole(options.retail?.sacks.filter((p) => p.uom !== RETAIL.units.ton)) },
     main: { packets: whole(options.products), sacks: (options.sacks?.products ?? []).reduce((t, p) => t + Object.values(p.stocks ?? {}).reduce((x, q) => x + Math.floor(Math.max(0, q)), 0), 0) },
   };
   const retailOff = options.retail ? options.retail.problem : "حدّث الصفحة";

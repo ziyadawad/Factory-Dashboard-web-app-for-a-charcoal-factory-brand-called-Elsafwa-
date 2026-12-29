@@ -11,6 +11,7 @@ import QRCode from "qrcode";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatTime12 } from "./format";
 import { RepReceipt } from "./rep-types";
+import { sackWord } from "./retail";
 
 export type PaperWidth = 58 | 80;
 export type PrinterKind = "bluetooth" | "usb";
@@ -780,7 +781,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   ]);
   line(1);
   for (const it of r.items) {
-    const lines = wrap(it.unit === "كيس" || it.unit === "كيلو" || it.unit === "طن" ? `${it.name} (${it.unit})` : it.name, 18, 700, nameW);
+    const lines = wrap(it.unit === "كيس" || it.unit === "كيلو" || it.unit === "طن" ? `${it.name} (${it.sacks ? `${sackWord(it.sacks)} · ` : ""}${it.unit})` : it.name, 18, 700, nameW);
     textRow([
       { text: lines[0], px: 18, weight: 700, x: xName, align: "right", maxW: nameW },
       { text: nf(it.qty), px: 18, x: xQty, align: "center", ltr: true, maxW: colW },

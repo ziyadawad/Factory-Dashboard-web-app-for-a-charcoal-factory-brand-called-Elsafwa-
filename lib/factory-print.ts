@@ -2,6 +2,7 @@
 // The factory's printing through the browser's print dialog (any printer connected to the device): A4, or thermal 80 / 58 mm (one narrow
 // column, big text). The settings live on the device
 import type { RepReceipt } from "./rep-types";
+import { sackWord, weightText } from "./retail";
 
 export type FactoryPaper = "a4" | "80" | "58";
 export interface FactoryPrintSettings {
@@ -70,8 +71,10 @@ const titleOf = (r: RepReceipt) => (r.kind === "collection" ? "إيصال تحص
 const marksOf = (r: RepReceipt) => [r.cancelled ? "ملغية" : "", r.temporary ? "مؤقتة — لسه متسجلتش" : "", r.copy ? "نسخة" : "", r.edited ? "معدّلة" : ""].filter(Boolean).join(" · ");
 // 🏪 المصدر على كل فاتورة مصنع - the source on every factory invoice
 const sourceOf = (r: RepReceipt) => (r.source ? (r.source === "retail" ? "قطاعي" : "المخزن الرئيسي") : "");
-const qtyOf = (i: RepReceipt["items"][number]) => `${num(i.qty)}${i.unit ? ` ${esc(i.unit)}` : ""}`;
-const qtyName = (r: RepReceipt) => (r.saleKind === "sacks" && r.source !== "retail" ? "شيكارة" : "الكمية");
+const qtyOf = (i: RepReceipt["items"][number]) => i.unit === "كيلو" ? `${i.sacks ? `${esc(sackWord(i.sacks))} · ` : ""}<bdi class="n" dir="ltr">${weightText(i.qty)}</bdi> كيلو` : `${num(i.qty)}${i.unit ? ` ${esc(i.unit)}` : ""}`;
+// ⚖️ سعر الكيلو ممكن يبقى بكسور أكتر (سعر طن ÷ 1000) - a kilo price may have more decimals (a ton price ÷ 1000)
+const rateOf = (i: RepReceipt["items"][number]) => (i.unit === "كيلو" ? `<bdi class="n" dir="ltr">${weightText(i.rate)}</bdi>` : num(i.rate));
+const qtyName = (r: RepReceipt) => (r.saleKind === "sacks" && r.source !== "retail" && !r.items.some((i) => i.unit) ? "شيكارة" : "الكمية");
 
 const FONT = `font-family:"Cairo Print",Cairo,Tahoma,Arial,sans-serif;`;
 const BASE = `*{box-sizing:border-box;margin:0;padding:0}.doc{${FONT}direction:rtl;color:#000;background:#fff;line-height:1.5;-webkit-print-color-adjust:exact;print-color-adjust:exact}.n{font-variant-numeric:tabular-nums;white-space:nowrap}table{width:100%;border-collapse:collapse}`;
@@ -85,7 +88,7 @@ function a4(r: RepReceipt, note: string) {
     html: `<div class="head"><img src="/rep/logo-round.png" alt=""><div class="co"><b>${esc(r.companyName)}</b><span>بيع مباشر من المصنع${sourceOf(r) ? ` — المصدر: <b style="display:inline;font-size:inherit">${sourceOf(r)}</b>` : ""}</span></div><div class="inv"><b>${titleOf(r)}</b>${ltr(r.name)}<br>${ltr(dmy(r.date))} — ${esc(time12(r.time))}</div></div>
 ${marks ? `<div class="mark">${esc(marks)}</div>` : ""}${r.addTo ? `<div class="note">إضافة على فاتورة ${ltr(r.addTo)}</div>` : ""}
 <div class="who"><div><small>العميل</small><b>${esc(r.customerName)}</b></div>${r.customerPhone ? `<div><small>الموبايل</small>${ltr(r.customerPhone)}</div>` : ""}${r.customerAddress ? `<div><small>العنوان</small>${esc(r.customerAddress)}</div>` : ""}</div>
-${r.items.length ? `<table class="items"><thead><tr><th>م</th><th>الصنف</th><th>${qtyName(r)}</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${r.items.map((i, k) => `<tr><td>${num(k + 1)}</td><td>${esc(i.name)}</td><td>${qtyOf(i)}</td><td>${num(i.rate)}</td><td><b>${num(i.amount)}</b></td></tr>`).join("")}</tbody></table>` : ""}
+${r.items.length ? `<table class="items"><thead><tr><th>م</th><th>الصنف</th><th>${qtyName(r)}</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${r.items.map((i, k) => `<tr><td>${num(k + 1)}</td><td>${esc(i.name)}</td><td>${qtyOf(i)}</td><td>${rateOf(i)}</td><td><b>${num(i.amount)}</b></td></tr>`).join("")}</tbody></table>` : ""}
 <div class="sum"><table>${money.map(line).join("")}</table>${debt.length ? `<table>${debt.map(line).join("")}</table>` : ""}</div>
 ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}${note ? `<div class="note" data-note>${esc(note)}</div>` : ""}
 <div class="sign"><span>المستلم</span><span>المصنع</span></div><div class="thx">${esc(r.thanks)}</div>`,
@@ -104,7 +107,7 @@ function thermal(r: RepReceipt, mm: 80 | 58, note: string) {
     html: `<div class="c"><img src="/rep/logo-round.png" alt=""><div class="co">${esc(r.companyName)}</div><div class="t">${titleOf(r)}</div>${marks ? `<div class="mark">${esc(marks)}</div>` : ""}</div>
 <div class="l"><span>رقم</span><span>${ltr(r.name)}</span></div><div class="l"><span>التاريخ</span><span>${ltr(dmy(r.date))} ${esc(time12(r.time))}</span></div>${sourceOf(r) ? `<div class="l"><span>المصدر</span><span>${sourceOf(r)}</span></div>` : ""}${r.addTo ? `<div class="l"><span>إضافة على</span><span>${ltr(r.addTo)}</span></div>` : ""}
 <div class="hr"></div><div class="cust">${esc(r.customerName)}</div>${r.customerPhone ? `<div>${ltr(r.customerPhone)}</div>` : ""}${r.customerAddress ? `<div>${esc(r.customerAddress)}</div>` : ""}<div class="hr"></div>
-${r.items.map((i) => `<div class="i"><b>${esc(i.name)}</b><div class="l"><span>${qtyOf(i)} × ${num(i.rate)}</span><span>${num(i.amount)}</span></div></div>`).join("")}
+${r.items.map((i) => `<div class="i"><b>${esc(i.name)}</b><div class="l"><span>${qtyOf(i)} × ${rateOf(i)}</span><span>${num(i.amount)}</span></div></div>`).join("")}
 ${money.map(line).join("")}${debt.length ? `<div class="hr"></div>${debt.map(line).join("")}` : ""}
 ${r.note ? `<div class="hr"></div><div>${esc(r.note)}</div>` : ""}${note ? `<div class="hr"></div><div class="c" data-note>${esc(note)}</div>` : ""}<div class="thx">${esc(r.thanks)}</div>`,
   };

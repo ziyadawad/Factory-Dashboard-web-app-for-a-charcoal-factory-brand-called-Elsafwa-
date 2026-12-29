@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
-import { applyPrice, planPrice, PriceError, pricesPayload } from "@/lib/control-prices";
+import { applyPrice, moveCard, planPrice, PriceError, pricesPayload } from "@/lib/control-prices";
 import type { PricePreview } from "@/lib/control-types";
 import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
@@ -34,11 +34,21 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { action: "preview" | "save", target, from, prices[], confirm? } — الأدمن بس - the admin only
+// POST { action: "category", key, category | null } أو { action: "preview" | "save", target, from, prices[], confirm? } — الأدمن بس - the admin only
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
   if (!viewer) return error;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  // 🗂️ نقل صنف لقسم تاني (ترتيب الصفحة بس، مش بيلمس ERPNext) - moving an item to another category (the page's order only; ERPNext is untouched)
+  if (body?.action === "category") {
+    try {
+      const m = await withErpTimeout(20_000, () => moveCard(body.key, body.category ?? null, viewer.name));
+      await logOperation({ actor: viewer.name, actorKind: "user", source: "dashboard", action: "price_category", method: "POST", path: "/api/control/prices", ip: clientIp(request), status: "ok", http: 200, request: { key: body.key, category: body.category ?? null }, before: { القسم: m.before }, after: { القسم: m.after }, summary: `🗂️ ${m.title}: ${m.before} ← ${m.after}` });
+      return json({ ok: true });
+    } catch (e) {
+      return failed(e);
+    }
+  }
   if (body?.action !== "preview" && body?.action !== "save") return json({ error: "طلب غلط" }, 400);
   try {
     const plan = await withErpTimeout(20_000, () => planPrice(body.target, body.from, body.prices));

@@ -864,7 +864,7 @@ export default function MyInvoices({
   }, [refreshKey, load]);
   const packetsPer = useMemo(() => new Map((options?.products ?? []).map((p) => [p.code, p.packets ?? 1])), [options]);
   const factory = !!options?.rep.factory;
-  const sacksOf = (q: QueuedInvoice) => (q.request.kind === "sacks" ? q.request.items.reduce((s, it) => s + (it.unit === "kg" || it.unit === "ton" ? 0 : it.qty), 0) : 0);
+  const sacksOf = (q: QueuedInvoice) => (q.request.kind === "sacks" ? q.request.items.reduce((s, it) => s + (it.unit === "kg" || it.unit === "ton" ? it.sacks ?? 0 : it.qty), 0) : 0);
   const kgOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + (it.unit === "kg" ? it.qty : it.unit === "ton" ? it.qty * 1000 : 0), 0);
   const bagsOf = (q: QueuedInvoice) => q.request.items.reduce((s, it) => s + (it.unit === "bag" ? it.qty : 0), 0);
   const packetsOf = (q: QueuedInvoice) => q.request.kind === "sacks" ? 0 : q.request.items.reduce((s, it) => s + (it.unit === "bag" ? 0 : 1) * it.qty * (packetsPer.get(appKey(it.code)) ?? 1), 0);

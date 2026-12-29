@@ -10,8 +10,8 @@ import { StockError, stockPayload } from "./stock-admin";
 import type { StockInput, StockPayload } from "./stock-admin-types";
 import { vanMoves } from "./van-moves";
 
-// الشكاير من مخزن الإنتاج (الأول في الكونفج)، والأكياس من مخزن التعبئة، والخشب (لو بيتباع) من خامات الإنتاج - sacks from the production store (the first in config), bags from the packing store, wood (if sold) from the production raw store
-export const MAIN_WAREHOUSES = [SACK_WAREHOUSES[0], FACTORY.warehouse, ...(RETAIL.wood.items.length ? [RETAIL.wood.from] : [])];
+// الشكاير من مخزن الإنتاج (الأول في الكونفج)، والأكياس من مخزن التعبئة، والخشب من خامات الإنتاج - sacks from the production store (the first in config), bags from the packing store, wood from the production raw store
+export const MAIN_WAREHOUSES = [SACK_WAREHOUSES[0], FACTORY.warehouse, RETAIL.wood.from];
 export interface RetailPayload {
   problem: string | null; // لسه متعملش في ERPNext - not created in ERPNext yet
   warehouse: string;

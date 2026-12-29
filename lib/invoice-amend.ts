@@ -13,6 +13,7 @@ import { erpDocUrl, erpGetRaw, erpPost, erpToday, salesErpAuth } from "./erp";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn } from "./erp-amend-safe";
 import { copyOf } from "./date-move";
 import { heldCash, resized } from "./cash-cut";
+import { isWeight, unitOfUom } from "./retail";
 import { FACTORY, isFactory, repById, repOfWarehouse, type RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentForInvoice, payMarker, payTargets, prices, RepError, vanStock } from "./rep-sales";
 import { priceInvoice } from "./price-book";
@@ -143,6 +144,8 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   const repCfg = repOfWarehouse(wh);
   // 🏪 القطاعي: فاتورة شكاير كاملة بتتعدل زي أي فاتورة شكاير. أكياس أو كيلو أو طن: مرتجع / خصم / إلغاء وفاتورة جديدة - retail: an all-sacks invoice is
   // amended like any sack invoice; bags, kilos or tons: return / discount / cancel and make anew
+  // ⚖️ وأي سطر بالوزن (كيلو / طن) كذلك في الرئيسي - and so is any by-weight line (kilo / ton) from main
+  if (repCfg && isFactory(repCfg) && ((si.items as Doc[]) ?? []).some((l) => isWeight(unitOfUom(l.item_code, l.uom)))) throw new RepError("فاتورة فيها أصناف بالوزن: تعديل الأصناف مش متاح — اعمل مرتجع أو ألغيها واعمل واحدة جديدة");
   if (isRetailWarehouse(wh) && ((si.items as Doc[]) ?? []).some((l) => !isSackLine(l.uom))) throw new RepError("فاتورة قطاعي: تعديل الأصناف مش متاح — اعمل مرتجع أو ألغيها واعمل واحدة جديدة");
   // 🔒 المندوب: فواتيره هو جوه مهلة التعديل، ومن غير تغيير تاريخ - a rep: own invoices within the edit window, no date change
   if (actor.rep) {

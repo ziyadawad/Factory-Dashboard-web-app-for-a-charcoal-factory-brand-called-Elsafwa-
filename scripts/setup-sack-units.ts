@@ -1,6 +1,6 @@
-// ⚖️🦷 تجهيز وحدات بيع الشكاير في ERPNext مرة واحدة: وحدة «شكارة»، صنفين الضرس بنفس إعدادات القديم، وسطر «طن» على كل شيكارة (أو تصحيح معامله).
+// ⚖️🦷 تجهيز وحدات بيع الشكاير في ERPNext مرة واحدة: صنفين الضرس بنفس إعدادات القديم، وسطر «طن» على كل شيكارة (أو تصحيح معامله).
 // واحد واحد وبينهم وقفة، والموجود الصح بيتساب، ومفيش أي حركة رصيد. من غير --apply: قايمة بس
-// The one-time setup of the sacks' selling units: the «شكارة» UOM, the two ضرس items with the old one's settings, and a «طن» row on every sack item
+// The one-time setup of the sacks' selling units: the two ضرس items with the old one's settings, and a «طن» row on every sack item
 // (or its factor corrected). One by one with a pause; correct ones are left alone; no stock moves. Without --apply it only lists
 // node --env-file=.env.local scripts/run-ts.cjs scripts/setup-sack-units.ts [--apply]
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -25,8 +25,6 @@ export async function main() {
     console.log("   ✅ اتعمل");
     await wait(3000);
   };
-  await step(`UOM «${units.sack}»`, await has("UOM", units.sack), () => erpSellUnit({ kind: "uom" }), () => has("UOM", units.sack));
-
   const old = await erpGetRaw<Row>("Item", split.from);
   const keep = (from: Row, keys: string[]) => Object.fromEntries(keys.filter((k) => from[k] !== undefined && from[k] !== null && from[k] !== "").map((k) => [k, from[k]]));
   const kg = sackKg(String(old.stock_uom))!;

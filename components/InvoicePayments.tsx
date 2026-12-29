@@ -503,10 +503,12 @@ function ReturnForm({ data, send, onClose, onDone }: { data: Data; send: EditSen
                   ممكن يترجع <span className="font-numbers">{it.left}</span> · <span className="font-numbers">{money(it.rate)}</span> ج.م
                 </span>
               </span>
+              {/* ⚖️ الوزن بيتكتب - a weight is typed */}
+              {/#(kg|ton)$/.test(code) && <input type="number" min={0} max={it.left} step="any" value={n || ""} placeholder="0" aria-label={`كمية مرتجع ${it.name}`} onChange={(e) => set(code, Number(e.target.value) || 0, it.left)} className="h-10 w-24 rounded-xl border border-cardBorder bg-background text-center font-numbers text-[18px] font-extrabold text-white outline-none focus:border-brandOrange" />}
               <button type="button" aria-label="أقل" onClick={() => set(code, n - 1, it.left)} className="h-10 w-10 rounded-xl border border-cardBorder text-[20px] font-bold text-white">
                 −
               </button>
-              <span className="w-10 text-center font-numbers text-[20px] font-extrabold text-white">{n}</span>
+              <span className={`w-10 text-center font-numbers text-[20px] font-extrabold text-white ${/#(kg|ton)$/.test(code) ? "hidden" : ""}`}>{n}</span>
               <button type="button" aria-label="أكتر" onClick={() => set(code, n + 1, it.left)} className="h-10 w-10 rounded-xl border border-cardBorder text-[20px] font-bold text-white">
                 +
               </button>

@@ -22,7 +22,7 @@ import { assertNotMainTreasury, erpReasonAr, forgetRepLists, paymentForInvoice, 
 import { allowedAccounts, changePayment, invoicePayments, lineText, planChange, type InvoicePayments } from "./invoice-payments";
 import { EDITS_TABLE, editsDb, KIND_TEXT, publicEdit, toEdit, type EditDetails, type EditDoc, type EditKind, type EditRow, type EditTotals, type InvoiceEdit } from "./invoice-edit-store";
 import { packetsOf, productOfItem } from "./sales";
-import { bagsPer, isBagKey, lineKeyOf, plainKey } from "./retail";
+import { bagsPer, isBagKey, lineKeyOf, plainKey, round6 } from "./retail";
 import { cutText, planCashCuts, withCashCuts, type CashCut } from "./cash-cut";
 
 const app = dashboardConfig.sales.repApp;
@@ -119,13 +119,13 @@ export async function planEdit(body: EditRequest, actor: Actor): Promise<{ plan:
 
   if (kind === "return") {
     const want = (Array.isArray(body.items) ? (body.items as { code?: unknown; qty?: unknown }[]) : [])
-      .map((i) => ({ code: str(i.code), qty: r2(num(i.qty)) }))
+      .map((i) => ({ code: str(i.code), qty: round6(num(i.qty)) }))
       .filter((i) => i.code && i.qty > 0);
     if (!want.length) throw new RepError("اختار الأصناف اللي هترجع وكميتها");
     const lines: NonNullable<EditDetails["items"]> = [];
     for (const w of want) {
       const rows = data.items.filter((i) => i.code === w.code);
-      const left = r2(rows.reduce((s, i) => s + i.qty - i.returned, 0));
+      const left = round6(rows.reduce((s, i) => s + i.qty - i.returned, 0));
       if (!rows.length) throw new RepError(`الصنف ${w.code} مش في الفاتورة`);
       if (w.qty > left + 0.0001) throw new RepError(`«${rows[0].name}»: الباقي اللي ممكن يترجع ${left} بس`);
       lines.push({ code: w.code, name: rows[0].name, qty: w.qty, rate: rows[0].rate });
@@ -366,13 +366,15 @@ async function postDoc(row: EditRow, actor: Actor, req: EditRequest & { account?
       const left = want.get(code) ?? 0;
       if (left <= 0) continue;
       const can = Math.abs(num(it.qty)); // اللي لسه ممكن يترجع من السطر ده - what this line can still return
-      const take = r2(Math.min(left, can));
+      const take = round6(Math.min(left, can));
       if (take <= 0) continue;
-      want.set(code, r2(left - take));
+      want.set(code, round6(left - take));
       const cf = num(it.conversion_factor) || 1;
       items.push({ ...it, qty: -take, stock_qty: -take * cf, warehouse: it.warehouse || rep.warehouse });
     }
-    if (Array.from(want.values()).some((q) => q > 0.0001)) throw new RepError("الكمية أكبر من اللي ممكن يترجع — افتح الفاتورة تاني", 409);
+    // 🪵 خشب وشكاير في فاتورة واحدة = مخزنين، والمرتجع مخزن واحد - wood and sacks on one invoice are two warehouses; a return holds one
+    if (new Set(items.map((i) => i.warehouse)).size > 1) throw new RepError("الأصناف دي من مخزنين — اعمل مرتجع للخشب لوحده وللشكاير لوحدها");
+    if (Array.from(want.values()).some((q) => q > 0.0000001)) throw new RepError("الكمية أكبر من اللي ممكن يترجع — افتح الفاتورة تاني", 409);
     // الخصم كنسبة (المرتجع الجزئي بياخد نصيبه بس) - the discount as a percentage (a partial return takes its share only)
     const pct = discountPct(data);
     const now = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date());

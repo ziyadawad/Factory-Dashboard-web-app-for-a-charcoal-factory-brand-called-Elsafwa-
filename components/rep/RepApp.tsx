@@ -19,7 +19,7 @@ import FactoryHome from "./FactoryHome";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
 import { loadPrintSettings, printFactory } from "@/lib/factory-print";
-import { bagKey, bagsPer, plainKey, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
+import { bagKey, bagsPer, isWeight, kgPer, plainKey, round6, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
 import { codeOfKey } from "@/lib/rep-item-key";
 import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
@@ -64,6 +64,8 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
     ...emptyDraft(), customer, cart,
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
     ...(r.source ? { source: r.source } : {}),
+    // ⚖️ سطور الوزن بعدد شكايرها - the weight lines with their sacks
+    weights: Object.fromEntries(r.items.flatMap((it) => (isWeight(it.unit) ? [[appKey(it.code), { unit: it.unit, sacks: it.sacks ? String(it.sacks) : "", kg: String(round6(it.qty * kgPer(it.unit))), each: false }]] : []))),
     ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [unitKey(appKey(it.code), it.unit), String(it.rate)])) } : {}),
   };
   const discount = {
@@ -422,7 +424,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     if (source === (draft.source ?? "main") || saving) return;
     if (source === "retail" && options?.retail?.problem !== null) return setToast({ text: options?.retail?.problem ?? "القطاعي مش متاح دلوقتي", tone: "err" });
     if (Object.values(draft.cart).some((q) => q > 0) && !window.confirm("تغيير المصدر هيفضّي الأصناف اللي اخترتها — تكمل؟")) return;
-    setDraft((d) => ({ ...d, source, cart: {}, rates: {}, warehouse: null }));
+    setDraft((d) => ({ ...d, source, cart: {}, rates: {}, weights: {}, warehouse: null }));
     setSaveError(null);
   };
   // خلصت: المصنع بيرجع للرئيسية، والمندوب على فاتورة جديدة - done: the factory returns home, a rep gets a new invoice
@@ -498,7 +500,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     const request = {
       uuid: uuid ?? edit?.uuid ?? newUuid(),
       customer: draft.customer.id,
-      items: t.lines.map((l) => ({ code: plainKey(l.code), qty: l.qty, ...(unitOfKey(l.code) ? { unit: unitOfKey(l.code)! } : {}), ...(draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
+      items: t.lines.map((l) => ({ code: plainKey(l.code), qty: l.qty, ...(unitOfKey(l.code) ? { unit: unitOfKey(l.code)! } : {}), ...(l.sacks ? { sacks: l.sacks } : {}), ...(draft.kind === "sacks" && typedRate(draft, l.code) !== null ? { rate: typedRate(draft, l.code) ?? undefined } : {}) })),
       paid: t.paid,
       payMethod: t.method ?? undefined,
       payTarget: t.method && t.method !== "cash" ? t.parts[0]?.target ?? null : null,
@@ -558,7 +560,8 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           ...(options.rep.factory ? { factory: true, saleKind: draft.kind ?? ("packets" as const), source: draft.source ?? ("main" as const), customerPhone: draft.customer.phone ?? null } : {}),
           customerName: draft.customer.name,
           customerAddress: draft.customer.address ?? draft.customer.area ?? null,
-          items: t.lines.map((l) => ({ name: l.name, qty: l.qty, rate: l.rate, amount: l.amount, ...(l.unit ? { unit: l.unit } : {}) })),
+          // ⚖️ الوزن بالكيلو وسعر الكيلو زي إيصال السيرفر - weights in kilos at the kilo price, as on the server's receipt
+          items: t.lines.map((l) => (l.kg !== undefined ? { name: l.name, qty: l.kg, rate: round6(l.unit === "طن" ? l.rate / 1000 : l.rate), amount: l.amount, unit: "كيلو", ...(l.sacks ? { sacks: l.sacks } : {}) } : { name: l.name, qty: l.qty, rate: l.rate, amount: l.amount, ...(l.unit ? { unit: l.unit } : t.lines.some((x) => x.kg !== undefined) ? { unit: "شيكارة" } : {}) })),
           subtotal: t.subtotal,
           discount: t.discount,
           discountReason: t.discount > 0 ? reasonOf(draft) || null : null,

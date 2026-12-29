@@ -6,8 +6,6 @@ import type { ControlPayload } from "@/lib/control-types";
 import { SETTINGS, type ControlSettings, type SettingDef } from "@/lib/perms";
 import { NEW_CUSTOMERS_URL } from "../NewCustomerBell";
 import RetailFill from "./RetailFill";
-import SackWeights from "./SackWeights";
-import { RETAIL } from "@/lib/retail";
 import ViewAsSection from "./ViewAsSection";
 import { btnMain, btnPlain, card, errorText, field, postJson, Toggle } from "./ui";
 
@@ -49,7 +47,6 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
         <RetailFill />
-        {RETAIL.wood.items.length > 0 && <SackWeights admin={data.admin} />}
       </div>
       {data.primary && <ViewAsSection users={data.users} me={data.me} />}
     </div>

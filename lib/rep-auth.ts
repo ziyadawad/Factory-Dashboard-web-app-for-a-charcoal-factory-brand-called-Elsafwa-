@@ -25,10 +25,10 @@ export type RepConfig = (typeof dashboardConfig.sales.reps)[number];
 export const FACTORY = dashboardConfig.sales.factory;
 export const appUsers = (): RepConfig[] => [...dashboardConfig.sales.reps, FACTORY];
 export const isFactory = (rep: Pick<RepConfig, "id"> | null | undefined) => !!rep && rep.id === FACTORY.id;
-// 🏭 مخازن كل واحد: المندوب = عربيته بس، والمصنع = مخزن الباكتات + مخازن الشكاير + 🏪 القطاعي - whose warehouses: a rep = his van only; the
+// 🏭 مخازن كل واحد: المندوب = عربيته بس، والمصنع = مخزن الباكتات + مخازن الشكاير + 🏪 القطاعي + 🪵 خامات الخشب - whose warehouses: a rep = his van only; the
 // factory = the packets warehouse + the sack warehouses
 export const SACK_WAREHOUSES = FACTORY.sacks.warehouses.map((w) => w.id);
-export const warehousesOf = (rep: RepConfig): string[] => (isFactory(rep) ? [FACTORY.warehouse, ...SACK_WAREHOUSES, FACTORY.retail.warehouse] : [rep.warehouse]);
+export const warehousesOf = (rep: RepConfig): string[] => (isFactory(rep) ? [FACTORY.warehouse, ...SACK_WAREHOUSES, FACTORY.retail.warehouse, FACTORY.retail.wood.from] : [rep.warehouse]);
 export const ownsWarehouse = (rep: RepConfig, warehouse: unknown) => warehousesOf(rep).includes(String(warehouse ?? ""));
 export const repOfWarehouse = (warehouse: string): RepConfig | null => (warehouse ? appUsers().find((r) => ownsWarehouse(r, warehouse)) ?? null : null);
 // صاحب الفاتورة من مخازن سطورها - the invoice's owner from its lines' warehouses

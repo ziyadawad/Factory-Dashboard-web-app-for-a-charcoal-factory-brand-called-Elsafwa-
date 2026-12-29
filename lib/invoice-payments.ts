@@ -20,7 +20,7 @@ import { postTransfer, treasuryAccounts } from "./rep-treasury";
 import { transferByInvoice, transferLeft } from "./rep-transfers";
 import { adjustments, applyToCredit, editsOfInvoices, publicEdit, remainingAfter, totalAfter, type EditRow, type InvoiceEdit } from "./invoice-edit-store";
 import { addonOriginalOf } from "./invoice-addons";
-import { lineKeyOf, UNIT_LABEL, unitOfKey } from "./retail";
+import { lineKeyOf, round6, UNIT_LABEL, unitOfKey } from "./retail";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -384,14 +384,14 @@ export async function invoicePayments(name: string, opts: { rep?: RepConfig } = 
   for (const it of (doc.items as Record<string, unknown>[] | undefined) ?? []) {
     const code = lineKeyOf(it.item_code, it.uom); // 🏪 الكيس والباكت من نفس الصنف سطرين - a bag and a packet of one item are two lines
     const row = items.find((x) => x.code === code && Math.abs(x.rate - num(it.rate)) < 0.001);
-    if (row) row.qty = r2(row.qty + num(it.qty));
-    else items.push({ code, name: `${str(it.item_name) || code}${unitOfKey(code) ? ` (${UNIT_LABEL[unitOfKey(code)!]})` : ""}`, qty: r2(num(it.qty)), returned: 0, rate: r2(num(it.rate)), uom: str(it.uom) });
+    if (row) row.qty = round6(row.qty + num(it.qty)); // ⚖️ الوزن لحد الجرام - weights down to the gram
+    else items.push({ code, name: `${str(it.item_name) || code}${unitOfKey(code) ? ` (${UNIT_LABEL[unitOfKey(code)!]})` : ""}`, qty: round6(num(it.qty)), returned: 0, rate: r2(num(it.rate)), uom: str(it.uom) });
   }
   for (const ri of adj?.returnItems ?? []) {
     let left_ = ri.qty;
     for (const row of items.filter((x) => x.code === lineKeyOf(ri.code, ri.uom))) {
       const take = Math.min(left_, row.qty - row.returned);
-      row.returned = r2(row.returned + take);
+      row.returned = round6(row.returned + take);
       left_ -= take;
     }
   }

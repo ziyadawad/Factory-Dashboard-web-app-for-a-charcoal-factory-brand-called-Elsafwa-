@@ -30,6 +30,22 @@ export async function sackItems(): Promise<SackItem[]> {
   return value;
 }
 
+// 🪵 أصناف الخشب (المجموعة + الاسم + رصيدها بالطن) - the wood items (the group + the name + stocked in طن)
+let woodMemo: { at: number; value: SackItem[] } | null = null;
+export async function woodItems(): Promise<SackItem[]> {
+  if (woodMemo && !noCache() && Date.now() - woodMemo.at < 5 * 60_000) return woodMemo.value;
+  const { wood, units } = FACTORY.retail;
+  const rows = await list<{ name: string; item_name: string | null; stock_uom: string }>({
+    doctype: "Item",
+    filters: [["item_group", "=", wood.itemGroup], ["name", "like", `${wood.prefix}%`], ["stock_uom", "=", units.ton], ["disabled", "=", 0], ["is_sales_item", "=", 1]],
+    fields: ["name", "item_name", "stock_uom"],
+    order_by: "name asc",
+  });
+  const value = rows.map((r) => ({ code: r.name, name: r.name, uom: r.stock_uom }));
+  woodMemo = { at: Date.now(), value };
+  return value;
+}
+
 // الصنف ← المخزن ← الرصيد - item → warehouse → stock
 export async function sackStock(codes: string[]): Promise<Map<string, Record<string, number>>> {
   const out = new Map<string, Record<string, number>>();
@@ -55,5 +71,5 @@ export const kindTag = (kind: "sacks" | "packets") => `[factory:${kind}]`;
 // The kind: from the tag, else the invoice's warehouse (made in ERPNext). Retail holds both: by its items (sacks = it has some)
 export function saleKindOf(remarks: unknown, warehouses: unknown[], sacks: boolean): "sacks" | "packets" {
   const tag = /\[factory:(sacks|packets)\]/.exec(String(remarks ?? ""))?.[1];
-  return tag ? (tag as "sacks" | "packets") : warehouses.some(isSackWarehouse) || (sacks && warehouses.some(isRetailWarehouse)) ? "sacks" : "packets";
+  return tag ? (tag as "sacks" | "packets") : warehouses.some((w) => isSackWarehouse(w) || w === FACTORY.retail.wood.from) || (sacks && warehouses.some(isRetailWarehouse)) ? "sacks" : "packets";
 }

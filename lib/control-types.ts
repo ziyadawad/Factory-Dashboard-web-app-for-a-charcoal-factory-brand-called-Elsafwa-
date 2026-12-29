@@ -59,16 +59,25 @@ export interface PriceTarget {
   since: string | null; // يبدأ من - effective from
   next: { from: string; tiers: { from: number; price: number }[] }[]; // اللي جاي - upcoming
   history: { from: string; prices: string; source: string }[];
-  item?: string; // ⚖️ شكاير وخشب: اسم الصنف ووحدة السعر ده (كارت واحد لكل صنف) - sacks and wood: the item and this price's unit (one card per item)
-  unit?: string;
+  unit?: string; // وحدة السعر ده: كيلو / طن / شيكارة / كيس - this price's unit
   blocked?: string | null; // ليه مينفعش يتحطله سعر دلوقتي - why a price can't be set now
+}
+// 🗂️ كارت واحد لكل صنف (أو مجموعة شرايح) بكل أسعاره - one card per item (or tier group) with all its prices
+export interface PriceCard {
+  key: string; // كود الصنف، أو id الهدف لو مش صنف واحد - the item code, or the target's id when it isn't one item
+  title: string;
+  category: string;
+  moved: boolean; // اتنقل من الصفحة - moved from the page
+  missing: boolean; // مالوش ولا سعر - it has no price at all
+  prices: { unit: string; target: PriceTarget }[];
+  note?: string;
 }
 export interface PricesPayload {
   today: string;
   tomorrow: string;
   list: string; // اسم قايمة ERPNext - the ERPNext list's name
-  targets: PriceTarget[];
-  retail: PriceTarget[]; // 🏪 أسعار الكيس، وشكاير المصنع (السعر 0 = لسه متحطش) - the bag prices and the factory's sacks (a 0 price = not set yet)
+  categories: { id: string; icon: string; label: string }[];
+  cards: PriceCard[];
   retailNote: string | null; // أسعار الكيس والشكاير متقرتش - the bag and sack prices couldn't be read
 }
 export interface PricePreview {

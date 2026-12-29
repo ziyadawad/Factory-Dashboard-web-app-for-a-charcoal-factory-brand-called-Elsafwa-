@@ -4,94 +4,79 @@
 // Prices: every item with its current price, last change and history. The admin: a new price + a start date → a review
 // (old → new) → confirm
 import { useMemo, useState } from "react";
-import type { PricePreview, PricesPayload, PriceTarget } from "@/lib/control-types";
+import type { PriceCard, PricePreview, PricesPayload, PriceTarget } from "@/lib/control-types";
 import { withOldCasuarina } from "@/lib/casuarina";
 import { usePolling } from "@/lib/usePolling";
 import { tierRange } from "@/lib/price-tiers";
+import ItemArt from "../ItemArt";
 import { btnGreen, btnMain, btnPlain, card, errorText, field, getJson, Modal, postJson } from "./ui";
 
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
-const GROUPS: { title: string; hint: string; is: (t: PriceTarget) => boolean }[] = [
-  { title: "🏪 أكياس القطاعي", hint: "سعر الكيس من مخزن القطاعي في أبلكيشن المصنع. اللي من غير سعر مش بيتباع", is: (t) => t.id.startsWith("retail:bag:") },
-  { title: "🎯 شرايح الكمية", hint: "المناديب والمصنع وصفحة الأسعار: السعر حسب عدد الباكتات", is: (t) => t.id.startsWith("group:") },
-  { title: "🏷️ أسعار ثابتة", hint: "سعر واحد لأي كمية", is: (t) => t.id.startsWith("item:") },
-  { title: "🧺 الشكاير على صفحة العملاء", hint: "اللي بيظهر في صفحة الأسعار بس، ومش بيغيّر أبلكيشن المصنع", is: (t) => t.id.startsWith("sack:") },
-  { title: "📦 باقي أصناف قايمة ERPNext", hint: "مش بتتباع من تطبيق المناديب", is: (t) => t.id.startsWith("erp:") },
-];
+const ALL = "all";
+const plain = (t: string) => withOldCasuarina(t).toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
 
+// 🗂️ الأسعار بالأقسام: بحث فوق، وتاب لكل قسم بعدده، وكارت لكل صنف بكل وحداته. اللي مالوش سعر الأول - prices by category: a search on top, a tab per
+// category with its count, and a card per item with all its units; items without a price first
 export default function PricesTab({ admin, active }: { admin: boolean; active: boolean }) {
   const { data, error, mutate } = usePolling<PricesPayload>("/api/control/prices", getJson, 5 * 60_000, active, { keepPreviousData: true });
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<string | null>(null);
   const [edit, setEdit] = useState<PriceTarget | null>(null);
-  const [history, setHistory] = useState<PriceTarget | null>(null);
+  const [history, setHistory] = useState<PriceCard | null>(null);
   const list = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return [...(data?.targets ?? []), ...(data?.retail ?? [])].filter((t) => words.every((w) => withOldCasuarina(`${t.title} ${t.items.map((i) => `${i.name} ${i.code}`).join(" ")}`).toLowerCase().includes(w)));
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    return (data?.cards ?? [])
+      .filter((c) => words.every((w) => plain(`${c.title} ${c.note ?? ""} ${c.key}`).includes(w)))
+      .sort((a, b) => Number(b.missing) - Number(a.missing));
   }, [data, q]);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
+  const current = q.trim() ? ALL : tab ?? data.categories[0].id; // البحث في كل الأقسام - a search covers every category
+  const shown = data.categories.filter((c) => current === ALL || c.id === current).map((c) => ({ ...c, cards: list.filter((x) => x.category === c.id) }));
+  const tabs = [...data.categories, { id: ALL, icon: "🗂️", label: "الكل" }].map((c) => ({ ...c, cards: list.filter((x) => c.id === ALL || x.category === c.id) }));
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-72`} />
-        <p className="min-w-0 flex-1 text-[14px] text-gray-400">كل الأسعار على قايمة واحدة: {data.list} (المناديب والمخزن الرئيسي والقطاعي). أسعار الجملة = شرايح الكمية تحت.</p>
+        <p className="min-w-0 flex-1 text-[14px] text-gray-400">كل الأسعار على قايمة {data.list}. اللي ليه سعر كيلو أو طن بيتباع بالوزن، ووحدة من غير سعر = مش بتتباع.</p>
+      </div>
+      <div role="group" aria-label="أقسام الأسعار" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+        {tabs.map((c) => {
+          const missing = c.cards.filter((x) => x.missing).length;
+          return (
+            <button key={c.id} type="button" data-price-tab={c.id} aria-pressed={current === c.id} onClick={() => (setQ(""), setTab(c.id))} className={`flex min-h-[56px] items-center gap-2 rounded-2xl border px-3 py-1.5 text-start ${current === c.id ? "border-brandOrange bg-brandOrange/15" : "border-cardBorder bg-card hover:bg-cardBorder"}`}>
+              <span className="text-[24px] leading-none" aria-hidden>{c.icon}</span>
+              <span className="min-w-0 flex-1 text-[15px] font-extrabold leading-tight text-white">
+                {c.label}
+                {missing > 0 && <span className="block whitespace-nowrap text-[12px] font-bold text-statusAmber">⚠️ {missing} بلا سعر</span>}
+              </span>
+              <b className="font-numbers text-[17px] text-gray-300">{c.cards.length}</b>
+            </button>
+          );
+        })}
       </div>
       {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
-      <UnitPrices list={list.filter((t) => t.item)} admin={admin} onEdit={setEdit} onHistory={setHistory} />
-      {GROUPS.map((g) => {
-        const items = list.filter(g.is);
-        if (!items.length) return null;
-        return (
-          <section key={g.title} className="flex flex-col gap-2">
-            <h2 className="text-[18px] font-extrabold text-white">
-              {g.title} <span className="text-[14px] font-normal text-gray-400">{g.hint}</span>
-            </h2>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-3">
-              {items.map((t) => (
-                <article key={t.id} className={`${card} flex flex-col gap-2 p-3`}>
-                  <h3 className="break-words text-[17px] font-extrabold text-white">{t.title}</h3>
-                  {t.items.length > 1 && <p className="text-[13px] text-gray-400">{t.items.map((i) => i.name).join(" · ")}</p>}
-                  <div className="flex flex-wrap gap-1.5">
-                    {t.tiers.map((x, i) => (
-                      <span key={x.from} className="rounded-xl border border-cardBorder bg-background/60 px-2.5 py-1 text-center">
-                        {t.kind === "tiers" && <span className="block text-[12px] text-gray-400"><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</span>}
-                        {x.price > 0 ? <><b className="font-numbers text-[20px] text-brandOrange">{fmt(x.price)}</b> <span className="text-[12px] text-gray-400">ج</span></> : <b className="text-[15px] text-statusAmber">السعر لسه متحطش</b>}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="text-[13px] leading-relaxed text-gray-400">
-                    <p>آخر تغيير: {t.since ? <span className="font-numbers text-gray-200">{dayText(t.since)}</span> : "مش متسجل"}</p>
-                    {!/^(erp|retail):/.test(t.id) && t.items.length > 0 && (
-                      <p>في ERPNext: {Array.from(new Set(t.items.map((i) => (i.erp === null ? "مفيش سعر" : fmt(i.erp))))).join(" / ")}</p>
-                    )}
-                    {t.next.map((n) => (
-                      <p key={n.from} className="font-bold text-sky-300">⏳ من {dayText(n.from)}: {n.tiers.map((x) => fmt(x.price)).join(" / ")}</p>
-                    ))}
-                  </div>
-                  {t.blocked && <p className="text-[14px] font-bold text-statusAmber">⏳ {t.blocked}</p>}
-                  <div className="mt-auto flex gap-2">
-                    {admin && !t.blocked && <button type="button" onClick={() => setEdit(t)} className={`${btnPlain} flex-1`}>✏️ غيّر السعر</button>}
-                    <button type="button" onClick={() => setHistory(t)} className={`${btnPlain} flex-1`}>📜 التاريخ</button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        );
-      })}
-      {!list.length && <p className="py-8 text-center text-gray-400">مفيش صنف بالاسم ده</p>}
+      {shown.filter((c) => c.cards.length > 0).map((c) => (
+        <section key={c.id} data-price-category={c.id} className="flex flex-col gap-2">
+          <h2 className="text-[18px] font-extrabold text-white">{c.icon} {c.label} <span className="font-numbers text-[15px] font-bold text-gray-400">({c.cards.length})</span></h2>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,350px),1fr))] items-start gap-3">
+            {c.cards.map((x) => <Card key={x.key} c={x} data={data} admin={admin} onEdit={setEdit} onHistory={() => setHistory(x)} onMoved={() => mutate()} />)}
+          </div>
+        </section>
+      ))}
+      {!shown.some((c) => c.cards.length) && <p className="py-8 text-center text-gray-400">{q.trim() ? "مفيش صنف بالاسم ده" : "مفيش أصناف في القسم ده"}</p>}
       {edit && <EditDialog t={edit} data={data} onClose={() => setEdit(null)} onSaved={() => mutate()} />}
       {history && (
         <Modal title={`📜 ${history.title}`} onClose={() => setHistory(null)}>
           <ul className="flex flex-col gap-1.5">
-            {history.history.map((h, i) => (
+            {history.prices.flatMap((p) => p.target.history.map((h) => ({ ...h, unit: p.unit }))).sort((a, b) => b.from.localeCompare(a.from)).map((h, i) => (
               <li key={i} className="flex flex-wrap items-baseline gap-x-3 rounded-xl border border-cardBorder/60 bg-background/40 px-3 py-2 text-[15px]">
                 <span className="font-numbers text-gray-400">{dayText(h.from)}</span>
-                <span className="min-w-0 flex-1 break-words font-bold text-white">{h.prices}</span>
+                <span className="min-w-0 flex-1 break-words font-bold text-white">{history.prices.length > 1 && `${h.unit}: `}{h.prices}</span>
                 <span className="text-[12px] text-gray-400">{h.source}</span>
               </li>
             ))}
-            {!history.history.length && <li className="text-gray-400">مفيش تاريخ متسجل</li>}
+            {!history.prices.some((p) => p.target.history.length) && <li className="text-gray-400">مفيش تاريخ متسجل</li>}
           </ul>
         </Modal>
       )}
@@ -99,36 +84,70 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
   );
 }
 
-// 🛍️🪵 كارت لكل صنف بسعر الكيلو والشيكارة والطن - one card per item with its kilo, sack and ton prices
-function UnitPrices({ list, admin, onEdit, onHistory }: { list: PriceTarget[]; admin: boolean; onEdit: (t: PriceTarget) => void; onHistory: (t: PriceTarget) => void }) {
-  const names = Array.from(new Set(list.map((t) => t.item!))).sort((a, b) => rank(a) - rank(b));
-  if (!names.length) return null;
+function Card({ c, data, admin, onEdit, onHistory, onMoved }: { c: PriceCard; data: PricesPayload; admin: boolean; onEdit: (t: PriceTarget) => void; onHistory: () => void; onMoved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const move = async (category: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await postJson("/api/control/prices", { action: "category", key: c.key, category: category === HOME ? null : category });
+      onMoved();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-[18px] font-extrabold text-white">🛍️ الشكاير <span className="text-[14px] font-normal text-gray-400">سعر الشيكارة للقطاعي والمخزن الرئيسي، والكيلو والطن لأصناف القطاعي بس. وحدة من غير سعر = مش بتتباع</span></h2>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-3">
-        {names.map((name) => (
-          <article key={name} data-unit-prices={name} className={`${card} flex flex-col gap-2 p-3`}>
-            <h3 className="break-words text-[17px] font-extrabold text-white">{name}</h3>
-            {list.filter((t) => t.item === name).map((t) => (
-              <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-cardBorder/60 bg-background/40 px-2.5 py-1.5">
-                <b className="w-[58px] shrink-0 text-[15px] text-gray-200">{t.unit}</b>
-                <span className="min-w-0 flex-1 text-[14px]">
-                  {t.tiers[0].price > 0 ? <><b className="font-numbers text-[19px] text-brandOrange">{fmt(t.tiers[0].price)}</b> <span className="text-[12px] text-gray-400">ج{t.since && <> · من {dayText(t.since)}</>}</span></> : <b className="text-statusAmber">{t.blocked ?? "السعر لسه متحطش"}</b>}
-                  {t.tiers[0].price > 0 && t.blocked && <span className="block text-[13px] font-bold text-statusAmber">⏳ {t.blocked}</span>}
-                  {t.next.map((n) => <span key={n.from} className="block text-[13px] font-bold text-sky-300">⏳ من {dayText(n.from)}: {fmt(n.tiers[0].price)}</span>)}
-                </span>
-                {admin && !t.blocked && <button type="button" aria-label={`غيّر سعر ${t.title}`} onClick={() => onEdit(t)} className={`${btnPlain} min-h-[40px] max-[1023px]:min-h-[44px]`}>✏️ {t.tiers[0].price > 0 ? "غيّر" : "حط سعر"}</button>}
-                {t.history.length > 0 && <button type="button" aria-label={`تاريخ ${t.title}`} onClick={() => onHistory(t)} className={`${btnPlain} min-h-[40px] max-[1023px]:min-h-[44px]`}>📜</button>}
-              </div>
-            ))}
-          </article>
-        ))}
+    <article data-price-card={c.key} className={`${card} flex flex-col gap-2 p-3 ${c.missing ? "!border-statusAmber/60" : ""}`}>
+      <div className="flex items-start gap-3">
+        <div className="flex h-[58px] w-[58px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/[0.06] p-1"><ItemArt code={c.key.startsWith("group:") ? c.prices[0].target.items[0].code : c.key} name={c.title} /></div>
+        <div className="min-w-0 flex-1">
+          <h3 className="break-words text-[17px] font-extrabold leading-snug text-white">{c.title}</h3>
+          {c.missing && <p className="text-[14px] font-extrabold text-statusAmber">⚠️ مالوش سعر</p>}
+          {c.note && <p className="text-[13px] text-gray-400">{c.note}</p>}
+        </div>
       </div>
-    </section>
+      {c.prices.map(({ unit, target: t }) => {
+        const has = t.tiers[0].price > 0;
+        return (
+          <div key={t.id} data-price-unit={unit} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-cardBorder/60 bg-background/40 px-2.5 py-1.5">
+            <b className="w-[58px] shrink-0 text-[15px] text-gray-200">{unit}</b>
+            <span className="min-w-0 flex-1 text-[14px]">
+              {t.kind === "tiers" ? (
+                <span className="flex flex-wrap gap-1.5">
+                  {t.tiers.map((x, i) => (
+                    <span key={x.from} className="rounded-lg border border-cardBorder bg-background/60 px-2 py-0.5 text-center">
+                      <span className="block text-[12px] text-gray-400"><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</span>
+                      <b className="font-numbers text-[17px] text-brandOrange">{fmt(x.price)}</b>
+                    </span>
+                  ))}
+                </span>
+              ) : has ? <><b className="font-numbers text-[19px] text-brandOrange">{fmt(t.tiers[0].price)}</b> <span className="text-[12px] text-gray-400">ج</span></> : <span className="text-gray-500">{t.blocked ?? "مفيش سعر"}</span>}
+              {has && <span className="block text-[12px] text-gray-400">من {t.since ? <span className="font-numbers">{dayText(t.since)}</span> : "زمان"}</span>}
+              {has && t.blocked && <span className="block text-[13px] font-bold text-statusAmber">⏳ {t.blocked}</span>}
+              {t.next.map((n) => <span key={n.from} className="block text-[13px] font-bold text-sky-300">⏳ من {dayText(n.from)}: {n.tiers.map((x) => fmt(x.price)).join(" / ")}</span>)}
+            </span>
+            {admin && !t.blocked && <button type="button" aria-label={`غيّر سعر ${t.title}`} onClick={() => onEdit(t)} className={`${has ? btnPlain : btnGreen} min-h-[40px] max-[1023px]:min-h-[44px]`}>{has ? "✏️ غيّر" : "➕ حط سعر"}</button>}
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={onHistory} aria-label={`تاريخ ${c.title}`} className={btnPlain}>📜 التاريخ</button>
+        {admin && (
+          <select value="" disabled={busy} onChange={(e) => e.target.value && void move(e.target.value)} aria-label={`انقل ${c.title} لقسم تاني`} className={`${field} ms-auto max-w-[170px] !py-1.5 !text-[14px]`}>
+            <option value="">{busy ? "بينقل…" : "🗂️ انقله لـ…"}</option>
+            {c.moved && <option value={HOME}>↩️ قسمه الأصلي</option>}
+            {data.categories.filter((x) => x.id !== c.category).map((x) => <option key={x.id} value={x.id}>{x.icon} {x.label}</option>)}
+          </select>
+        )}
+      </div>
+      {error && <p className="text-[14px] font-bold text-statusRed">{error}</p>}
+    </article>
   );
 }
-const rank = (name: string) => (/^ضرس/.test(name) ? 0 : /^خشب/.test(name) ? 1 : 2);
+const HOME = "home";
 
 function EditDialog({ t, data, onClose, onSaved }: { t: PriceTarget; data: PricesPayload; onClose: () => void; onSaved: () => void }) {
   const [prices, setPrices] = useState(() => t.tiers.map((x) => (x.price > 0 ? String(x.price) : "")));

@@ -1358,6 +1358,17 @@ export const dashboardConfig = {
   // Manual prices on /prices (not from ERPNext). sacks = the "شكاير" section under the packets: name, price (EGP),
   // grade = a small sub-label telling types apart (empty = hidden), accent = the sack color in the drawing
   prices: {
+    // 🗂️ أقسام تاب «الأسعار» في إدارة المصنع بالترتيب. القسم من مجموعة الصنف في ERPNext (groups) واسمه (names = أول الاسم)، وأول قسم يطابق بيكسب،
+    // واللي مش بيطابق حاجة = آخر قسم. الأدمن يقدر ينقل صنف من الصفحة نفسها - the control page's price categories in order: from the item's ERPNext group
+    // (groups) and its name (names = how it starts); the first match wins and anything else goes to the last one. The admin can move an item from the page
+    categories: [
+      { id: "sacks", icon: "🛍️", label: "شكاير الفحم", groups: ["منتج تام"], names: ["شيكارة فحم", "شيكاره فحم", "فحم"] },
+      { id: "wood", icon: "🪵", label: "الأخشاب", groups: ["خامات أخشاب"], names: [] },
+      { id: "dars", icon: "🪨", label: "الضرس", groups: ["منتج تام"], names: ["ضرس", "شيكارة درس"] },
+      { id: "packets", icon: "📦", label: "الباكتات", groups: ["منتج تام"], names: ["باكت", "كارتون", "كرتون"] },
+      { id: "bags", icon: "🧂", label: "الأكياس الفرط", groups: ["منتج تام"], names: ["كيس"] },
+      { id: "other", icon: "📋", label: "تاني", groups: ["خامات فحم"], names: [] },
+    ] as { id: string; icon: string; label: string; groups: string[]; names: string[] }[],
     // 🛒 منتجات /prices بالترتيب (كل واحد كارت لوحده). itemCode = كود الصنف في ERPNext (مش الاسم، فتغيير الاسم في
     // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت (الشريحة "📦 الباكت = …")، bag =
     // كلام الشريحة للكيس اللي لوحده بس (bags = 0)، السعر من versions تحت، image = صورة المقاس (المفتاح من data.stock.packaged). "3 كيلو" والشكاير زي ما هم
@@ -1622,13 +1633,14 @@ export const dashboardConfig = {
         },
         quickPackets: [1, 5, 10],
         quickBags: [1, 5, 10],
-        // 🪵 خشب بيتباع من القطاعي: الرصيد بالطن، وبيتعبى من مخزن خامات الإنتاج. فاضي = مفيش خشب بيتباع - wood sold from retail: stock in طن, filled from
-        // the production raw store. Empty = none is sold
-        wood: { items: [], from: "مخزن خامات - انتاج - AC" },
-        // ⚖️ وحدات بيع الشكاير والخشب في القطاعي (أسماءها في ERPNext). السعر لكل وحدة من «الأسعار»، وأي سعر أقدم من pricesFrom مش محسوب (أسعار
-        // الخشب القديمة في ERPNext بالطن مش مظبوطة، زي 15 ج للبرتقال) - the sacks' and wood's selling units in retail (their ERPNext names). Each unit's
-        // price comes from the prices tab; rows older than pricesFrom don't count (ERPNext's old wood prices per طن are wrong, e.g. 15 for برتقال)
-        units: { kg: "كيلو جرام", ton: "طن", sack: "شكارة" },
+        // 🪵 الخشب: كل أصناف المجموعة دي اللي اسمها بيبدأ بـ prefix ورصيدها بالطن. بيتباع بالوزن لو ليه سعر كيلو أو طن: الرئيسي من مخزن الخامات ده،
+        // والقطاعي بعد ما يتعبى منه - wood: this group's items named with the prefix, stocked in طن. Sold by weight once it has a kilo or ton price: main sells
+        // from this raw store, retail after being filled from it
+        wood: { itemGroup: "خامات أخشاب", prefix: "خشب ", from: "مخزن خامات - انتاج - AC" },
+        // ⚖️ وحدات البيع بالوزن (أسماءها في ERPNext)، في القطاعي والرئيسي. السعر لكل وحدة من «الأسعار»، وأي سعر أقدم من pricesFrom مش محسوب (أسعار
+        // الخشب القديمة في ERPNext بالطن مش مظبوطة، زي 15 ج للبرتقال) - the by-weight units (their ERPNext names), in retail and main. Each unit's price
+        // comes from the prices tab; rows older than pricesFrom don't count (ERPNext's old wood prices per طن are wrong, e.g. 15 for برتقال)
+        units: { kg: "كيلو جرام", ton: "طن" },
         pricesFrom: "2026-12-29",
       },
     } as {
@@ -1637,7 +1649,7 @@ export const dashboardConfig = {
       customerGroup: string;
       sacks: { itemGroup: string; uomPrefix: string; warehouses: { id: string; label: string }[]; costCenter: string; branch: string; quickQty: number[]; askPrice: string[]; fixedPrice: string[]; split: { from: string; into: string[]; warehouse: string } };
       sellUsers: string[];
-      retail: { warehouse: string; items: { code: string; label: string; kind: "sack" | "bag"; image?: string }[]; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[]; wood: { items: string[]; from: string }; units: { kg: string; ton: string; sack: string }; pricesFrom: string };
+      retail: { warehouse: string; items: { code: string; label: string; kind: "sack" | "bag"; image?: string }[]; bagUom: string; bags: Record<string, number>; quickPackets: number[]; quickBags: number[]; wood: { itemGroup: string; prefix: string; from: string }; units: { kg: string; ton: string }; pricesFrom: string };
       subtitle: string;
       van: string;
       warehouse: string;

@@ -132,7 +132,7 @@ export interface RepOptions {
 export interface RepInvoiceRequest {
   uuid: string; // مفتاح الفاتورة من الموبايل: الإعادة (الطابور) مش بتعمل نسختين - the phone's key: a retry never duplicates
   customer: string;
-  items: { code: string; qty: number; rate?: number; unit?: SaleUnit }[]; // rate = سعر اتكتب بإيد المصنع للشكاير بس، unit = بالكيس (قطاعي) - a price typed by the factory, sacks only; unit = by the bag (retail)
+  items: { code: string; qty: number; rate?: number; unit?: SaleUnit; sacks?: number }[]; // ⚖️ sacks = عدد الشكاير في سطر بالوزن - the sack count of a by-weight line. rate = سعر اتكتب بإيد المصنع للشكاير بس، unit = بالكيس (قطاعي) - a price typed by the factory, sacks only; unit = by the bag (retail)
   source?: "retail" | "main"; // 🏪 مصدر البيع (من غيره = الرئيسي) - the sale's source (none = main)
   kind?: RepSaleKind; // 🏭 المصنع: شكاير / باكتات - the factory: sacks / packets
   warehouse?: string | null; // 🛍️ مخزن الشكاير - the sack warehouse
@@ -162,6 +162,7 @@ export interface RepReceiptItem {
   qty: number;
   rate: number;
   amount: number;
+  sacks?: number; // ⚖️ سطر بالوزن: عدد الشكاير (qty = الكيلو، rate = سعر الكيلو) - a by-weight line: the sacks (qty = kilos, rate = the kilo price)
   unit?: string; // 🏪 قطاعي: "باكت" / "كيس" / "شيكارة" - the retail line's unit
 }
 

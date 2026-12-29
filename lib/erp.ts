@@ -219,7 +219,7 @@ function guardWrite(path: string, init: RequestInit) {
   // 📦 تاب «المخزن والإنتاج» (الأدمن بس): مستند مخزن / صنف جديد، بنفس الجسم بالظبط اللي erpStockDoc / erpCreateItem فحصوه
   // The "stock and production" tab (admin only): a NEW stock document / item, exactly the body erpStockDoc / erpCreateItem checked
   if (method === "POST" && resource && !resource[2] && typeof init.body === "string" && newDocChecked.has(`${resource[1]}|${init.body}`)) return;
-  // ⚖️ وحدات بيع الشكاير والخشب: الطلب بالظبط من erpSellUnit بس - the sacks' and wood's selling units: that exact request, through erpSellUnit only
+  // ⚖️ وحدات البيع بالوزن: الطلب بالظبط من erpSellUnit بس - the by-weight selling units: that exact request, through erpSellUnit only
   if (sellUnitChecked.has(`${plain}|${init.body}`)) return;
   // أي حاجة على حركة (إلغاء / submit / amend / مسح / تعديل) ممنوعة - anything on a transaction is refused
   const doctype = String(body.doctype ?? /^\/api\/resource\/([^/]+)/.exec(plain)?.[1] ?? "");
@@ -259,20 +259,20 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const itemRenameChecked = new Set<string>();
-// ⚖️ وحدة بيع (كيلو / طن / شكارة) على صنف: وحدة جديدة، سطر جديد، أو تصحيح معامل سطر موجود. الوحدات دي بس، وعمره ما بيمسح. item = كود ERPNext نفسه
-// A selling unit (kilo / ton / sack) of an item: a new UOM, a new row, or the factor of an existing row. These units only, never a delete. item = ERPNext's own code
+
+// ⚖️ وحدة وزن (كيلو / طن) على صنف: سطر جديد، أو تصحيح معامل سطر موجود. الوحدات دي بس، وعمره ما بيمسح. item = كود ERPNext نفسه (scripts/setup-sack-units.ts)
+// A weight unit (kilo / ton) of an item: a new row, or the factor of an existing one. These units only, never a delete. item = ERPNext's own code
 const sellUnitChecked = new Set<string>();
-export async function erpSellUnit(step: { kind: "uom" } | { kind: "add"; item: string; uom: string; factor: number } | { kind: "set"; item: string; row: string; uom: string; factor: number }): Promise<void> {
+export async function erpSellUnit(step: { kind: "add"; item: string; uom: string; factor: number } | { kind: "set"; item: string; row: string; uom: string; factor: number }): Promise<void> {
   const units = dashboardConfig.sales.factory.retail.units;
-  if (step.kind !== "uom" && (!Object.values(units).includes(step.uom) || !(step.factor > 0 && step.factor <= 1000) || !step.item)) throw new ErpWriteBlocked("🔒 وحدة البيع دي مش مسموحة");
-  const [path, body] =
-    step.kind === "uom" ? ["/api/method/frappe.client.insert", { doc: { doctype: "UOM", uom_name: units.sack, enabled: 1, must_be_whole_number: 0 } }]
-    : step.kind === "add" ? ["/api/method/frappe.client.insert", { doc: { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: step.uom, conversion_factor: step.factor } }]
+  if (!Object.values(units).includes(step.uom) || !(step.factor > 0 && step.factor <= 1000) || !step.item) throw new ErpWriteBlocked("🔒 وحدة البيع دي مش مسموحة");
+  const [path, body]: [string, Record<string, unknown>] =
+    step.kind === "add" ? ["/api/method/frappe.client.insert", { doc: { doctype: "UOM Conversion Detail", parenttype: "Item", parentfield: "uoms", parent: step.item, uom: step.uom, conversion_factor: step.factor } }]
     : ["/api/method/frappe.client.set_value", { doctype: "UOM Conversion Detail", name: step.row, fieldname: { conversion_factor: step.factor } }];
   const key = `${path}|${JSON.stringify(body)}`;
   sellUnitChecked.add(key);
   try {
-    await erpPost(path as string, body as Record<string, unknown>);
+    await erpPost(path, body);
   } finally {
     sellUnitChecked.delete(key);
   }
