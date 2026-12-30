@@ -84,7 +84,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ))}
         {!viewer.admin && <span className="ms-auto rounded-full border border-cardBorder px-3 py-1 text-[14px] font-bold text-gray-300 max-[1023px]:col-span-full max-[1023px]:ms-0 max-[1023px]:text-center">👁️ مشاهدة فقط</span>}
       </div>
-      <div className={tab === "control.log" ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto pe-1 max-[1023px]:overflow-visible max-[1023px]:pe-0"} role="tabpanel">
+      <div className={tab === "control.log" || tab === "control.messages" ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto pe-1 max-[1023px]:overflow-visible max-[1023px]:pe-0"} role="tabpanel">
         {tab === null ? (
           <p className="py-10 text-center text-gray-400">مفيش تابات متاحة</p>
         ) : needs && !data ? (

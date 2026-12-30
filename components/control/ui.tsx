@@ -59,7 +59,7 @@ export function Avatar({ src, name, color, size = 44, online, contain = false }:
   );
 }
 
-export function Modal({ title, onClose, children, wide = false }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide = false, bare = false }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; bare?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -74,7 +74,8 @@ export function Modal({ title, onClose, children, wide = false }: { title: React
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+        {/* bare = المحتوى بياخد الشباك كله وبيتزحلق بنفسه (الشات) - bare: the content fills the box and scrolls itself (the chat) */}
+        <div className={bare ? "flex h-[78vh] min-h-0 flex-col max-[639px]:h-auto max-[639px]:flex-1" : "min-h-0 flex-1 overflow-y-auto p-4"}>{children}</div>
       </div>
     </div>
   );

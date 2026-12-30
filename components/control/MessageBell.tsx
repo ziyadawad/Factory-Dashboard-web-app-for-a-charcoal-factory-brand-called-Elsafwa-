@@ -16,7 +16,8 @@ import { useShareScope, useViewer } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
 import InvoicePaymentsBox from "../InvoicePayments";
 import { getJson, Modal, postJson } from "./ui";
-import Threads, { isUnread, NewMessagePopup, type ReplyFn } from "./Threads";
+import ChatApp, { type SendFn } from "./ChatApp";
+import { isUnread, NewMessagePopup } from "./Threads";
 
 const URL_ = "/api/control/messages";
 // الداشبورد بيسمع الحدث ده ويفتح الصفحة من غير تحميل - the dashboard listens to this and switches without a reload
@@ -37,14 +38,14 @@ export function useMessages() {
     },
     [mutate]
   );
-  const reply: ReplyFn = useCallback(
-    async (thread, to, body) => {
-      await postJson(URL_, { action: "reply", thread, to, body });
+  const send: SendFn = useCallback(
+    async (msg) => {
+      await postJson(URL_, { action: "send", ...msg });
       await mutate();
     },
     [mutate]
   );
-  return { on, data, error, mutate, read, reply, unread: data ? data.messages.filter((m) => isUnread(m, data.me)) : [] };
+  return { on, data, error, mutate, read, send, unread: data ? data.messages.filter((m) => isUnread(m, data.me)) : [] };
 }
 
 // فتح اللينك: صفحة / عميل / فاتورة، بنفس صلاحيات المستخدم - opening a link (page / customer / invoice) with the user's own permissions
@@ -79,10 +80,11 @@ export function useOpenLink(): { open: (l: MessageLink) => void; dialog: React.R
 }
 
 export default function MessageBell({ className = "" }: { className?: string }) {
-  const { on, data, unread, read, reply } = useMessages();
+  const { on, data, unread, read, send, mutate } = useMessages();
   const { admin, settings } = useViewer();
   const { open: openLink, dialog } = useOpenLink();
   const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<string | null>(null);
   const [popup, setPopup] = useState<ControlMessage[] | null>(null);
   const [asked, setAsked] = useState<Set<number>>(() => new Set());
   const close = useCallback(() => setOpen(false), []);
@@ -102,7 +104,7 @@ export default function MessageBell({ className = "" }: { className?: string }) 
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => (setTo(null), setOpen(true))}
         title={text}
         aria-label={text}
         className={`relative shrink-0 transition-colors rounded-xl border p-2 ${unread.length ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : `border-cardBorder bg-background/60 text-gray-300 hover:bg-cardBorder`} ${className}`}
@@ -113,15 +115,15 @@ export default function MessageBell({ className = "" }: { className?: string }) 
       {(open || popup || dialog) && createPortal(
         <>
           {open && (
-            <Modal title="💬 الرسايل" onClose={close}>
-              <Threads data={data} openUnread onReply={reply} onRead={read} onOpen={follow} />
+            <Modal title="💬 الرسايل" onClose={close} wide bare>
+              <ChatApp data={data} admin={admin} first={to} onSend={send} onRead={read} onOpen={follow} onPoll={() => void mutate()} />
             </Modal>
           )}
           {popup && (
             <NewMessagePopup
               fresh={popup}
               onClose={() => (read(popup.map((m) => m.id)), setPopup(null))}
-              onShow={() => (setPopup(null), setOpen(true))}
+              onShow={() => (setTo(popup.at(-1)!.sender), setPopup(null), setOpen(true))}
               onOpen={(l) => (read(popup.map((m) => m.id)), follow(l))}
             />
           )}

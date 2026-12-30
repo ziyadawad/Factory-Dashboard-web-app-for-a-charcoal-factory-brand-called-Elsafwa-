@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { action: "send", to[], body, link? } (الأدمن بس - the admin only) | { action: "reply", thread, to?, body } | { action: "read", ids[] }
+// POST { action: "send", to[] | group, body, link? } (الجروبات للأدمن بس - groups: admins only) | { action: "reply", thread, to?, body } | { action: "read", ids[] }
 export async function POST(request: NextRequest) {
   const viewer = me(request);
   if (!viewer) return json({ error: "login required" }, 401);
@@ -54,8 +54,7 @@ export async function POST(request: NextRequest) {
       return json({ ok: true });
     }
     if (body.action === "send") {
-      if (!viewer.admin) return json({ error: "🔒 الإرسال للأدمن بس" }, 403);
-      const { to } = await sendMessage(viewer.name, body.to, body.body, body.link);
+      const { to } = await sendMessage(viewer.name, viewer.admin, body);
       await log("message_send", `لـ ${to.map((t) => names[t] ?? t).join("، ")}: ${String(body.body).trim().slice(0, 200)}`);
       return json({ ok: true });
     }

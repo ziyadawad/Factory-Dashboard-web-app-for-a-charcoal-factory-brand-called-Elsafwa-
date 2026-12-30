@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
-import { MessageError, messagesFor, readMessages, replyMessage } from "@/lib/control-messages";
+import { MessageError, messagesFor, readMessages, replyMessage, sendMessage } from "@/lib/control-messages";
 import { controlSettings, controlSnapshot, markSeen } from "@/lib/control-store";
+import { userNames } from "@/lib/control-users";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { REP_COOKIE, repAuth, repOpenedBy } from "@/lib/rep-auth";
@@ -41,6 +42,12 @@ export async function POST(request: NextRequest) {
     if (body?.action === "read") {
       // 🔑 اللي فاتحها من الداشبورد مش هو اللي بعتوله - whoever opened it from the dashboard isn't the one it was sent to
       if (!openedBy(request)) await readMessages(`rep:${rep.id}`, body.ids);
+      return repJson({ ok: true });
+    }
+    if (body?.action === "send") {
+      const { to } = await sendMessage(`rep:${rep.id}`, false, body);
+      const names = userNames();
+      await logOperation({ by: openedBy(request), actor: rep.name, actorKind: "rep", source: "rep", action: "message_reply", status: "ok", http: 200, method: "POST", path: "/api/rep/messages", ip: clientIp(request), summary: `لـ ${to.map((t) => names[t] ?? t).join("، ")}: ${String(body.body).trim().slice(0, 200)}` });
       return repJson({ ok: true });
     }
     if (body?.action !== "reply") return repJson({ error: "طلب غلط" }, 400);

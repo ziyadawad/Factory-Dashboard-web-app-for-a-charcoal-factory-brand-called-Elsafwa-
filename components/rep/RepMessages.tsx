@@ -8,7 +8,8 @@ import { createPortal } from "react-dom";
 import { MessageSquareText } from "lucide-react";
 import type { ControlMessage, MessageLink, MessagesPayload } from "@/lib/control-types";
 import { usePolling } from "@/lib/usePolling";
-import Threads, { isUnread, NewMessagePopup, type ReplyFn } from "../control/Threads";
+import ChatApp, { type SendFn } from "../control/ChatApp";
+import { isUnread, NewMessagePopup } from "../control/Threads";
 import { Modal } from "../control/ui";
 import { repFetch } from "./api";
 
@@ -28,6 +29,7 @@ export function useRepMessages(active: boolean) {
 export default function RepMessages({ swr, busy, className, onOpen }: { swr: ReturnType<typeof useRepMessages>; busy: boolean; className: string; onOpen: (l: MessageLink) => void }) {
   const { data, mutate } = swr;
   const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<string | null>(null);
   const [popup, setPopup] = useState<ControlMessage[] | null>(null);
   const [asked, setAsked] = useState<Set<number>>(() => new Set());
   const close = useCallback(() => setOpen(false), []);
@@ -41,8 +43,8 @@ export default function RepMessages({ swr, busy, className, onOpen }: { swr: Ret
     },
     [mutate]
   );
-  const reply: ReplyFn = async (thread, _to, body) => {
-    await repFetch(URL_, { json: { action: "reply", thread, body } });
+  const send: SendFn = async (msg) => {
+    await repFetch(URL_, { json: { action: "send", ...msg } });
     await mutate();
   };
   const fresh = data?.popup && !busy && !open ? unread.filter((m) => !asked.has(m.id)) : [];
@@ -59,7 +61,7 @@ export default function RepMessages({ swr, busy, className, onOpen }: { swr: Ret
   const label = unread.length ? `${unread.length} رسالة جديدة` : "الرسايل";
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={`relative ${className} ${unread.length ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label={label} title={label}>
+      <button type="button" onClick={() => (setTo(null), setOpen(true))} className={`relative ${className} ${unread.length ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label={label} title={label}>
         <MessageSquareText size={20} />
         {unread.length > 0 && (
           <span dir="ltr" className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[11px] font-extrabold leading-none text-white ring-2 ring-background">
@@ -70,15 +72,15 @@ export default function RepMessages({ swr, busy, className, onOpen }: { swr: Ret
       {(open || popup) && createPortal(
         <>
           {open && (
-            <Modal title="💬 رسايل الإدارة" onClose={close}>
-              <Threads data={data} openUnread onReply={reply} onRead={read} onOpen={follow} />
+            <Modal title="💬 الرسايل" onClose={close} wide bare>
+              <ChatApp data={data} admin={false} first={to} onSend={send} onRead={read} onOpen={follow} onPoll={() => void mutate()} />
             </Modal>
           )}
           {popup && (
             <NewMessagePopup
               fresh={popup}
               onClose={() => (read(popup.map((m) => m.id)), setPopup(null))}
-              onShow={() => (setPopup(null), setOpen(true))}
+              onShow={() => (setTo(popup.at(-1)!.sender), setPopup(null), setOpen(true))}
               onOpen={(l) => (read(popup.map((m) => m.id)), follow(l))}
             />
           )}

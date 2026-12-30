@@ -31,6 +31,8 @@ export interface ControlPayload {
 // load = 🚚 إشعار تحميل عربية (id = المندوب، url = المستند في ERPNext)، من السيرفر بس - a van-load notice (id = the rep, url = its
 // ERPNext document), made by the server only
 export type MessageLink = { type: "invoice" | "customer" | "page"; id: string; label: string };
+// 📢 جروبات الأدمن: كل واحد بترد عليه لوحده - the admin's broadcast groups: each person answers privately
+export type MessageGroup = "all" | "users" | "reps";
 export interface ControlMessage {
   id: number;
   thread: number; // أول رسالة في المحادثة - the conversation's first message
@@ -40,6 +42,7 @@ export interface ControlMessage {
   body: string;
   link: MessageLink | null;
   reads: Record<string, string>; // مين قراها وإمتى - who read it, and when
+  group: MessageGroup | null;
   at: string;
 }
 export interface MessagesPayload {

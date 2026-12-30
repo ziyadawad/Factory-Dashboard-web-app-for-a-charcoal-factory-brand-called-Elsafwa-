@@ -22,6 +22,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ${MESSAGES} (
      id bigserial PRIMARY KEY, thread bigint, sender text NOT NULL, recipients text[] NOT NULL, body text NOT NULL,
      link jsonb, reads jsonb NOT NULL DEFAULT '{}'::jsonb, at timestamptz NOT NULL DEFAULT now())`,
+  // 📢 رسالة اتبعتت لجروب: all | users | reps - a message sent to a group
+  `ALTER TABLE ${MESSAGES} ADD COLUMN IF NOT EXISTS grp text`,
 ];
 let client: NeonQueryFunction<false, false> | null = null;
 let ready: Promise<void> | null = null;

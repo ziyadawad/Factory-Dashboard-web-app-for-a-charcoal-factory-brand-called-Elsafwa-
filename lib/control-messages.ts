@@ -2,7 +2,7 @@
 // The management messages: the admin sends, users read (timed) and reply. Everyone sees only what they sent or received
 import { dashboardConfig } from "@/config/dashboard.config";
 import { controlDb, MESSAGES } from "./control-store";
-import type { ControlMessage, MessageLink, MessagesPayload } from "./control-types";
+import type { ControlMessage, MessageGroup, MessageLink, MessagesPayload } from "./control-types";
 import { knownUser, people } from "./control-users";
 import { currentName, oldNamesOf } from "./user-names";
 
@@ -11,7 +11,7 @@ export class MessageError extends Error {
     super(message);
   }
 }
-type Row = { id: string | number; thread: string | number | null; sender: string; recipients: string[]; body: string; link: MessageLink | null; reads: Record<string, string>; at: Date | string };
+type Row = { id: string | number; thread: string | number | null; sender: string; recipients: string[]; body: string; link: MessageLink | null; reads: Record<string, string>; at: Date | string; grp: string | null };
 // الرسايل القديمة متخزنة بالاسم القديم لو اليوزر اتغير اسمه - older messages keep a renamed user's old name
 const allNames = (me: string) => [me, ...oldNamesOf(me)];
 const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients: r.recipients.map(currentName), reads: Object.fromEntries(Object.entries(r.reads).map(([k, v]) => [currentName(k), v])) });
@@ -19,14 +19,14 @@ const now = (r: Row): Row => ({ ...r, sender: currentName(r.sender), recipients:
 export async function messagesFor(me: string, admin: boolean): Promise<MessagesPayload> {
   const sql = await controlDb();
   // 🚚 إشعارات التحميل القديمة (وأي رد عليها) مكانها جرس مبيعات المناديب - old van-load notices (and replies to them) belong to the sales bell
-  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at FROM ${MESSAGES} WHERE (sender = ANY($1::text[]) OR recipients && $1::text[]) AND COALESCE(thread, id) NOT IN (SELECT id FROM ${MESSAGES} WHERE link->>'type' = 'load') ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
+  const rows = (await sql.query(`SELECT id, thread, sender, recipients, body, link, reads, at, grp FROM ${MESSAGES} WHERE (sender = ANY($1::text[]) OR recipients && $1::text[]) AND COALESCE(thread, id) NOT IN (SELECT id FROM ${MESSAGES} WHERE link->>'type' = 'load') ORDER BY id DESC LIMIT 300`, [allNames(me)])) as Row[];
   const all = await people();
   const names = Object.fromEntries(Object.entries(all).map(([id, p]) => [id, p.name]));
   const messages = rows.reverse().map(now).map((r): ControlMessage => ({
     id: Number(r.id), thread: Number(r.thread ?? r.id), sender: r.sender, senderName: names[r.sender] ?? r.sender,
     // المستلمين والقراءات للي بعت بس (غير كده اللي يخصه هو) - recipients and receipts for the sender only (else just one's own)
     recipients: r.sender === me ? r.recipients : [me], body: r.body, link: r.link,
-    reads: r.sender === me ? r.reads : r.reads[me] ? { [me]: r.reads[me] } : {}, at: new Date(r.at).toISOString(),
+    reads: r.sender === me ? r.reads : r.reads[me] ? { [me]: r.reads[me] } : {}, at: new Date(r.at).toISOString(), group: groupOf(r.grp),
   }));
   const used = new Set(messages.flatMap((m) => [m.sender, ...m.recipients]));
   // 🖼️ المندوب بيجيب الصور من مسار تطبيقه - a rep loads the photos from the app's own route
@@ -35,6 +35,7 @@ export async function messagesFor(me: string, admin: boolean): Promise<MessagesP
   return { me, photos, names: admin ? names : Object.fromEntries(Object.entries(names).filter(([id]) => used.has(id))), messages };
 }
 
+const groupOf = (v: unknown): MessageGroup | null => (v === "all" || v === "users" || v === "reps" ? v : null);
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\r/g, "").trim().slice(0, max) : "");
 function linkOf(raw: unknown): MessageLink | null {
   if (!raw || typeof raw !== "object") return null;
@@ -47,13 +48,22 @@ function linkOf(raw: unknown): MessageLink | null {
   return { type: l.type, id, label: text(l.label, 80) || id };
 }
 
-export async function sendMessage(from: string, to: unknown, body: unknown, link: unknown): Promise<{ id: number; to: string[] }> {
-  const recipients = Array.from(new Set((Array.isArray(to) ? to : []).filter((t): t is string => typeof t === "string" && t !== from && !!knownUser(t))));
-  const message = text(body, 2000);
+// group = لجروب كامل (الأدمن بس): السيرفر هو اللي بيحدد مين فيه. غير الأدمن: بيبعت للي كلموه بس
+// group = a whole group (admins only): the server decides who is in it. Non-admins write only to those who wrote to them
+export async function sendMessage(from: string, admin: boolean, input: { to?: unknown; group?: unknown; body?: unknown; link?: unknown }): Promise<{ id: number; to: string[] }> {
+  const group = admin ? groupOf(input.group) : null;
+  const asked = group ? Object.keys(await people()).filter((id) => group === "all" || (group === "reps") === id.startsWith("rep:")) : Array.isArray(input.to) ? input.to : [];
+  const recipients = Array.from(new Set(asked.filter((t): t is string => typeof t === "string" && t !== from && !!knownUser(t))));
+  const message = text(input.body, 2000);
   if (!recipients.length) throw new MessageError("اختار مين هتوصله الرسالة");
   if (!message) throw new MessageError("اكتب الرسالة");
   const sql = await controlDb();
-  const rows = (await sql.query(`INSERT INTO ${MESSAGES} (sender, recipients, body, link) VALUES ($1, $2::text[], $3, $4::jsonb) RETURNING id`, [from, recipients, message, JSON.stringify(linkOf(link))])) as { id: string }[];
+  if (!admin) {
+    const met = (await sql.query(`SELECT DISTINCT sender FROM ${MESSAGES} WHERE recipients && $1::text[]`, [allNames(from)])) as { sender: string }[];
+    const known = new Set(met.map((m) => currentName(m.sender)));
+    if (recipients.some((t) => !known.has(t))) throw new MessageError("🔒 تقدر تكتب للي بعتلك رسالة قبل كده بس", 403);
+  }
+  const rows = (await sql.query(`INSERT INTO ${MESSAGES} (sender, recipients, body, link, grp) VALUES ($1, $2::text[], $3, $4::jsonb, $5) RETURNING id`, [from, recipients, message, JSON.stringify(linkOf(input.link)), group])) as { id: string }[];
   return { id: Number(rows[0].id), to: recipients };
 }
 
