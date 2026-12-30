@@ -1742,6 +1742,8 @@ export const dashboardConfig = {
       // الدخول الرئيسي بيعدّل أي فاتورة. الخصم بيتسجل قيد على الحساب ده (Expense) - a rep edits his own invoices up to N days
       // after the invoice date (0 = today only); the main login edits any invoice. Discount JEs go to this account
       editDays: 3,
+      // 🗑️ المندوب يحذف فاتورته لوحده لحد كام ساعة من عملها (بعدها طلب حذف للإدارة) - a rep deletes their own invoice up to N hours after making it
+      deleteHours: 48,
       discountAccount: "5244 - خصم مسموح به - AC",
       // أصناف التطبيق = prices.products بأقسامها (prices.sections) — مفيش شكاير - the app items = prices.products by section; no sacks
       // طرق الدفع: كاش = خزنة المندوب، فودافون كاش = محافظ الكاش (wallets.accounts اللي kind "cash")، انستاباي = حسابات

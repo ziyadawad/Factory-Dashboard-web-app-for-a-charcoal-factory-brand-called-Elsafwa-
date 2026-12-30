@@ -267,6 +267,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   packets: number;
   // طلب الإلغاء (من قاعدة بياناتنا): مستني / اتلغت / اترفض - the cancel request (from our database)
   cancelStatus: "pending" | "approved" | "rejected" | null;
+  canDelete?: boolean; // 🗑️ المندوب يقدر يحذفها لوحده دلوقتي - the rep may delete it now, no approval
   payments: { text: string; amount: number }[];
   transfer?: number; // ⏳ تحويل آجل لسه موصلش (من الباقي) - a later transfer not yet confirmed (part of the remaining)
   pendingPay?: number; // ⏳ دفعة مستنية (من الباقي، مش آجل) — زرار 🔄 إعادة تسجيل الدفعة - a pending payment (part of the remaining, not credit)

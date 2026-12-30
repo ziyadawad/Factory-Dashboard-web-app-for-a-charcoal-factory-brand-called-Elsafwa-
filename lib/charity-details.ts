@@ -2,6 +2,7 @@
 // Charity fund details (clicking a fund card, or the month / today spending boxes on the charity page)
 // بتتجاب بس لما اللوحة تتفتح، كاش 30 ثانية، قراية بس من ERPNext
 // Fetched only when a panel opens, 30 s cache, read-only from ERPNext
+import { cairoEpoch } from "./cairo-day";
 import { docActors } from "./doc-actor";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpToday } from "./erp";
@@ -17,18 +18,6 @@ const TYPES: Record<string, CharityDetailOp["type"]> = { صرف: "out", إيدا
 const money = (value: number) => Math.round(value * 100) / 100;
 const dayDiff = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-
-// "2026-11-07 14:45:24" بتوقيت مصر ← epoch ms - Cairo local time -> epoch ms (offset from Intl, Egypt has DST)
-const cairoParts = new Intl.DateTimeFormat("en-US", {
-  timeZone: "Africa/Cairo", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
-function cairoEpoch(text: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(text);
-  if (!m) return Date.parse(text) || 0;
-  const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-  const p = Object.fromEntries(cairoParts.formatToParts(new Date(asUtc)).map((x) => [x.type, x.value]));
-  return asUtc - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - asUtc);
-}
 
 export class UnknownFundError extends Error {}
 

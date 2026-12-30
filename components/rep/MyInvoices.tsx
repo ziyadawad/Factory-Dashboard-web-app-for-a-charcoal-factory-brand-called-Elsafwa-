@@ -301,8 +301,8 @@ function RetryPayment({ invoice, onDone }: { invoice: string; onDone: () => void
   );
 }
 
-// فاتورة متسجلة: الضغط بيفتح الأزرار (📄 التفاصيل / 🖨️ طباعة / تعديل / طلب إلغاء). مفيش إلغاء من التطبيق
-// A saved invoice: tapping opens its buttons (details / print / edit / request a cancel). Never cancelled here
+// فاتورة متسجلة: الضغط بيفتح الأزرار (📄 التفاصيل / 🖨️ طباعة / تعديل / 🗑️ حذف لحد 48 ساعة وبعدها طلب)
+// A saved invoice: tapping opens its buttons (details / print / edit / delete within 48 h, then a request)
 // onAddTo = «➕ إضافة على الفاتورة» (الأصلية بس؛ السيرفر بيتأكد من مهلة editDays) - the add-on button (originals only; the server checks the editDays window)
 function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
   inv: RepInvoiceRow;
@@ -314,7 +314,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
   const card = useCard();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<null | "edit" | "cancel">(null);
+  const [mode, setMode] = useState<null | "edit" | "cancel" | "delete">(null);
   const [editable, setEditable] = useState(false); // ✏️ بيتعدّل على طول (من غير طلب) - editable directly (no request)
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -337,7 +337,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
   const send = () =>
     run(async () => {
       if (mode === "edit") await repFetch("/api/rep/edit-request", { json: { name: inv.name, note } });
-      else await repFetch("/api/rep/cancel", { json: { name: inv.name, reason: note } });
+      else await repFetch("/api/rep/cancel", { json: { name: inv.name, reason: note, ...(mode === "delete" ? { action: "delete" } : {}) } });
       setMode(null);
       setNote("");
       onChanged();
@@ -378,7 +378,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
                   : "border-statusRed/60 bg-statusRed/10 text-statusRed"
             }`}
           >
-            {inv.cancelStatus === "pending" ? "⏳ طلب إلغاء مستني المراجعة" : inv.cancelStatus === "approved" ? "✅ اتلغت" : "❌ اترفض"}
+            {inv.cancelStatus === "pending" ? "⏳ طلب حذف مستني المراجعة" : inv.cancelStatus === "approved" ? "✅ اتلغت" : "❌ اترفض"}
           </span>
         )}
         {inv.editRequested && <span className="text-[12px] font-bold text-statusAmber">طلب التعديل اتبعت</span>}
@@ -397,12 +397,18 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
           <MyPayments name={inv.name} onEdited={onChanged} onAddItems={onAddTo} onEditable={setEditable} />
           {mode ? (
             <>
+              {mode === "delete" && (
+                <p data-delete-confirm className="rounded-xl border border-statusRed/50 bg-statusRed/10 p-3 text-[15px] font-bold leading-relaxed text-white">
+                  🗑️ تحذف فاتورة <b className="text-brandOrange">{inv.customerName}</b> بـ <b className="font-numbers">{money(inv.total)}</b>؟
+                  <span className="block text-[14px] font-normal text-gray-300">الأصناف بترجع مخزنك، والفلوس اللي اتسجلت عليها بتتلغي معاها.</span>
+                </p>
+              )}
               <textarea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 rows={2}
-                autoFocus
-                placeholder={mode === "edit" ? "اكتب التعديل المطلوب (مثلا: الكمية 8 مش 10)" : "سبب الإلغاء (اختياري)"}
+                autoFocus={mode !== "delete"}
+                placeholder={mode === "delete" ? "سبب الحذف (اختياري)" : mode === "edit" ? "اكتب التعديل المطلوب (مثلا: الكمية 8 مش 10)" : "سبب طلب الحذف (اختياري)"}
                 className="w-full rounded-xl border border-cardBorder bg-background/60 p-2 text-[16px] text-white outline-none focus:border-brandOrange"
               />
               <div className="grid grid-cols-2 gap-2">
@@ -415,7 +421,7 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
                   onClick={send}
                   className={`h-11 rounded-xl text-[15px] font-extrabold text-white disabled:opacity-50 ${mode === "edit" ? "bg-brandBlue" : "bg-statusRed"}`}
                 >
-                  {busy ? "بيبعت…" : "ابعت الطلب للمراجعة"}
+                  {mode === "delete" ? (busy ? "بيحذف…" : "🗑️ احذف الفاتورة") : busy ? "بيبعت…" : "ابعت الطلب للمراجعة"}
                 </button>
               </div>
             </>
@@ -444,17 +450,22 @@ function SavedRow({ inv, showDate, onChanged, onAddTo, nested }: {
               </button>
               <button
                 type="button"
-                // طلب واحد بس لكل فاتورة - one request per invoice
-                disabled={inv.cancelStatus !== null}
-                onClick={() => setMode("cancel")}
+                // جوه المهلة بيحذفها لوحده، وبعدها طلب واحد بس لكل فاتورة - inside the window it's deleted directly; later, one request per invoice
+                data-invoice-delete={inv.canDelete ? "now" : "ask"}
+                disabled={!inv.canDelete && inv.cancelStatus !== null}
+                onClick={() => (setError(null), setMode(inv.canDelete ? "delete" : "cancel"))}
                 className="h-11 rounded-xl border border-statusRed/50 text-[14px] font-bold text-statusRed disabled:opacity-40"
               >
-                طلب إلغاء
+                {inv.canDelete ? "🗑️ احذف" : "🗑️ اطلب حذف"}
               </button>
             </div>
           )}
           <PrintNoteLine k={printKey} />
           {error && <p className="text-center text-[14px] font-bold text-statusRed">{error}</p>}
+          {/* الحذف وقف (عليها إضافة، دفعة اتأكدت...): الإدارة تشوفها - the delete was stopped (an add-on, a confirmed payment…): the office looks */}
+          {mode === "delete" && error && inv.cancelStatus === null && (
+            <button type="button" onClick={() => (setError(null), setMode("cancel"))} className="h-11 rounded-xl border border-statusRed/50 text-[14px] font-bold text-statusRed">🗑️ اطلب حذف من الإدارة</button>
+          )}
         </div>
       )}
     </div>

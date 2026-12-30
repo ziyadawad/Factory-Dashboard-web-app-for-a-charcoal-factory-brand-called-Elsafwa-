@@ -6,7 +6,8 @@
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
 import { cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
-import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelStatus } from "./cancel-requests";
+import { cairoEpoch } from "./cairo-day";
+import { addCancelRequest, cancelStatuses, cancelStoreAvailable, type CancelDetails, type CancelStatus } from "./cancel-requests";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpCollectionPayment, erpDocUrl, ErpError, ErpUnavailableError, erpPost, erpPostAs, erpToday, salesErpAuth, withErpTimeout } from "./erp";
 import {
@@ -1824,7 +1825,7 @@ async function withCancelStatus(rows: RepInvoiceRow[]): Promise<RepInvoiceRow[]>
   return rows.map((r) => {
     const status = statuses.get(r.name) ?? null;
     const t = transfers.get(r.name);
-    return { ...r, cancelStatus: status, cancelRequested: status !== null, transfer: t ? Math.min(r.remaining, transferLeft(t)) : 0 };
+    return { ...r, cancelStatus: status, cancelRequested: status !== null, canDelete: canDeleteNow(r, status), transfer: t ? Math.min(r.remaining, transferLeft(t)) : 0 };
   });
 }
 
@@ -1893,27 +1894,38 @@ export async function requestEdit(rep: RepConfig, name: string, noteRaw: unknown
 // A cancel REQUEST (not a cancel): stored in our database only — nothing is written to ERPNext; accounts cancel themselves
 export async function requestCancel(rep: RepConfig, name: string, reasonRaw: unknown): Promise<CancelStatus> {
   if (!cancelStoreAvailable()) throw new RepError("طلبات الإلغاء مش متاحة دلوقتي (DATABASE_URL)", 503);
-  const receipt = await invoiceReceipt(rep, name); // بتاعته؟ (قراية بس) - his? (a read only)
+  const { receipt, details } = await cancelDetails(rep, name, reasonRaw);
   if (receipt.cancelled) throw new RepError("الفاتورة دي اتلغت خلاص");
-  const reason = typeof reasonRaw === "string" ? reasonRaw.replace(/\s+/g, " ").trim().slice(0, 300) : "";
-  // الباكتات وتقسيم الدفع زي القايمة - packets and the payment split as in the list
-  const row = (await repInvoiceRows(rep, receipt.date, receipt.date).catch(() => [] as RepInvoiceRow[])).find((r) => r.name === name);
-  const saved = await addCancelRequest({
-    invoice: name,
-    repId: rep.id,
-    repName: rep.name,
-    van: rep.van,
-    customer: receipt.customerName,
-    postedAt: `${receipt.date} ${receipt.time}`.trim(),
-    packets: row?.packets ?? 0,
-    amount: receipt.total,
-    payments: row?.payments ?? (receipt.payments ?? []).map((p) => ({ text: p.text, amount: p.amount })),
-    remaining: receipt.remaining,
-    reason,
-  });
+  const saved = await addCancelRequest(details);
   if (!saved) throw new RepError("طلبات الإلغاء مش متاحة دلوقتي (DATABASE_URL)", 503);
   return saved.request.status;
 }
+// بيانات الفاتورة للطلب / لسطر المعلومة. بتقف لو مش بتاعة المندوب - the invoice's details for the request / info line; throws if it isn't this rep's
+export async function cancelDetails(rep: RepConfig, name: string, reasonRaw: unknown): Promise<{ receipt: RepReceipt; details: CancelDetails }> {
+  const receipt = await invoiceReceipt(rep, name); // بتاعته؟ (قراية بس) - theirs? (a read only)
+  const reason = typeof reasonRaw === "string" ? reasonRaw.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  // الباكتات وتقسيم الدفع زي القايمة - packets and the payment split as in the list
+  const row = receipt.cancelled ? undefined : (await repInvoiceRows(rep, receipt.date, receipt.date).catch(() => [] as RepInvoiceRow[])).find((r) => r.name === name);
+  return {
+    receipt,
+    details: {
+      invoice: name,
+      repId: rep.id,
+      repName: rep.name,
+      van: rep.van,
+      customer: receipt.customerName,
+      postedAt: `${receipt.date} ${receipt.time}`.trim(),
+      packets: row?.packets ?? 0,
+      amount: receipt.total,
+      payments: row?.payments ?? (receipt.payments ?? []).map((p) => ({ text: p.text, amount: p.amount })),
+      remaining: receipt.remaining,
+      reason,
+    },
+  };
+}
+// 🗑️ جوه مهلة الحذف؟ (بتتحسب مع كل قراية، والسيرفر بيتأكد تاني وقت الحذف) - inside the delete window? (per read; checked again on delete)
+export const DELETE_HOURS = Math.max(0, Number((dashboardConfig.sales.repApp as { deleteHours?: number }).deleteHours ?? 48));
+const canDeleteNow = (r: RepInvoiceRow, status: CancelStatus | null) => !r.cancelled && status !== "rejected" && status !== "approved" && Date.now() - cairoEpoch(`${r.date} ${r.time || "00:00"}:00`) < DELETE_HOURS * 3_600_000;
 
 // 🛒 صفحة "منتجاتنا وأسعارنا" العامة (/prices): كل منتج بصورته ومقاسه وسعر الباكت / الكامل من قايمة الأسعار بس —
 // مفيش أرصدة ولا تكاليف ولا عملاء. The public products & prices page: each product with its photo, size and the packet /

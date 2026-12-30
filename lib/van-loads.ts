@@ -8,6 +8,7 @@
 // shows in the sales page's bell. The dashboard loads / unloads directly; approve / reject is only for a load that got stuck. Only an admin may cancel / amend an entry, from the
 // history (changeLoadEntry). Approval happens once: a Neon lock (approving) before
 // ERPNext, and [van-load:<id>] in the remarks is looked up before any retry. Everything is logged in van_load_log
+import { selfDeletes } from "./cancel-requests";
 import { fixCasuarina } from "./casuarina";
 import { neon, NeonQueryFunction } from "./neon-db";
 import { dashboardConfig } from "@/config/dashboard.config";
@@ -367,9 +368,12 @@ const postAuto = (load: VanLoad) => approveLoad(load.id, undefined, undefined, A
 // ===== 🔔 جرس مبيعات المناديب: كل تحميل مندوب عمله (إشعار بس)، والجديد = بعد آخر مرة المستخدم فتح الجرس =====
 // The sales page's bell: every load a rep made (info only); new = after the user last opened the bell
 export type LoadNotice = { id: number; repId: string; repName: string; items: { name: string; qty: number }[]; total: number; note: string; at: string; isNew: boolean };
-export type LoadBell = { unseen: number; loads: LoadNotice[] };
-export async function loadBell(user: string): Promise<LoadBell> {
+// 🗑️ فاتورة المندوب حذفها بنفسه (معلومة بس) - an invoice the rep deleted themselves (info only)
+export type DeleteNotice = { id: number; repName: string; invoice: string; customer: string; amount: number; reason: string; at: string; isNew: boolean };
+export type LoadBell = { unseen: number; loads: LoadNotice[]; deletes: DeleteNotice[] };
+export async function loadBell(user: string, withDeletes: boolean): Promise<LoadBell> {
   const sql = await db();
+  const gone = withDeletes ? selfDeletes(cfg.historyDays).catch(() => []) : [];
   const [seen, rows] = (await Promise.all([
     sql.query(`SELECT seen_at FROM van_load_seen WHERE username = $1`, [user]),
     sql.query(
@@ -386,7 +390,8 @@ export async function loadBell(user: string): Promise<LoadBell> {
     const at = l.decidedAt ?? l.createdAt;
     return { id: l.id, repId: l.repId, repName: l.repName, items: items.map((i) => ({ name: names.get(i.code) ?? i.code, qty: i.qty })), total: items.reduce((t, i) => t + i.qty, 0), note: l.note, at, isNew: Date.parse(at) > since };
   });
-  return { unseen: loads.filter((l) => l.isNew).length, loads };
+  const deletes = (await gone).map((d): DeleteNotice => ({ id: d.id, repName: d.repName, invoice: d.invoice, customer: d.customer, amount: d.amount, reason: d.reason, at: d.decidedAt ?? d.createdAt, isNew: Date.parse(d.decidedAt ?? d.createdAt) > since }));
+  return { unseen: [...loads, ...deletes].filter((l) => l.isNew).length, loads, deletes };
 }
 // اتشافت لحد أحدث واحد كان قدامه (مش «دلوقتي»: اللي وصل في اللحظة دي يفضل جديد) - seen up to the newest one shown, not "now"
 export async function markLoadsSeen(user: string, upTo: unknown): Promise<void> {

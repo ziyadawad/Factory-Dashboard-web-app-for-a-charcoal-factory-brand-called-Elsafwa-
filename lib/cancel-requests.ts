@@ -25,6 +25,7 @@ export interface CancelRequest {
   createdAt: string; // ISO
   status: CancelStatus;
   decidedAt: string | null; // ISO
+  self: boolean; // 🗑️ المندوب حذفها بنفسه جوه المهلة (معلومة بس) - the rep deleted it within the window (info only)
 }
 
 const SCHEMA = [
@@ -44,6 +45,7 @@ const SCHEMA = [
      created_at timestamptz NOT NULL DEFAULT now(),
      status text NOT NULL DEFAULT 'pending',
      decided_at timestamptz)`,
+  `ALTER TABLE rep_cancel_requests ADD COLUMN IF NOT EXISTS self_deleted boolean NOT NULL DEFAULT false`,
   `CREATE INDEX IF NOT EXISTS rep_cancel_requests_status ON rep_cancel_requests (status, created_at DESC)`,
 ];
 
@@ -82,12 +84,14 @@ const toRequest = (r: Record<string, unknown>): CancelRequest => ({
   reason: String(r.reason ?? ""),
   createdAt: new Date(String(r.created_at)).toISOString(),
   status: (["pending", "approved", "rejected"].includes(String(r.status)) ? r.status : "pending") as CancelStatus,
+  self: r.self_deleted === true,
   decidedAt: r.decided_at ? new Date(String(r.decided_at)).toISOString() : null,
 });
 
+export type CancelDetails = Omit<CancelRequest, "id" | "createdAt" | "status" | "decidedAt" | "self">;
 // طلب جديد (لو فيه طلب للفاتورة دي قبل كده بيرجع القديم، مفيش تكرار) - a new request (an existing one is returned, no duplicates)
 export async function addCancelRequest(
-  r: Omit<CancelRequest, "id" | "createdAt" | "status" | "decidedAt">
+  r: CancelDetails
 ): Promise<{ request: CancelRequest; created: boolean } | null> {
   const sql = await db();
   if (!sql) return null;
@@ -100,6 +104,25 @@ export async function addCancelRequest(
   if (inserted[0]) return { request: toRequest(inserted[0]), created: true };
   const existing = (await sql.query(`SELECT * FROM rep_cancel_requests WHERE invoice = $1`, [r.invoice])) as Record<string, unknown>[];
   return existing[0] ? { request: toRequest(existing[0]), created: false } : null;
+}
+
+// 🗑️ المندوب حذف فاتورته بنفسه: سطر معلومة للإدارة (لو كان فيه طلب مستني عليها بيتقفل هو نفسه) - an info line (an open request becomes it)
+export async function recordSelfDelete(r: CancelDetails): Promise<void> {
+  const sql = await db();
+  if (!sql) return;
+  await sql.query(
+    `INSERT INTO rep_cancel_requests (invoice, rep_id, rep_name, van, customer, posted_at, packets, amount, payments, remaining, reason, status, decided_at, self_deleted)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, 'approved', now(), true)
+     ON CONFLICT (invoice) DO UPDATE SET status = 'approved', decided_at = now(), self_deleted = true, reason = CASE WHEN EXCLUDED.reason <> '' THEN EXCLUDED.reason ELSE rep_cancel_requests.reason END`,
+    [r.invoice, r.repId, r.repName, r.van, r.customer, r.postedAt, r.packets, r.amount, JSON.stringify(r.payments), r.remaining, r.reason]
+  );
+}
+// اللي المناديب حذفوه بنفسهم في آخر كام يوم (للجرس) - what the reps deleted themselves lately (for the bell)
+export async function selfDeletes(days: number): Promise<CancelRequest[]> {
+  const sql = await db();
+  if (!sql) return [];
+  const rows = (await sql.query(`SELECT * FROM rep_cancel_requests WHERE self_deleted AND decided_at > now() - ($1::int * interval '1 day') ORDER BY decided_at DESC LIMIT 100`, [days])) as Record<string, unknown>[];
+  return rows.map(toRequest);
 }
 
 // حالة الطلب لكل فاتورة (للتطبيق) - each invoice's request status (for the app)

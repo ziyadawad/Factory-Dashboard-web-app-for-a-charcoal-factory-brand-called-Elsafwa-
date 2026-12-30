@@ -73,7 +73,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         <span className="flex-1" />
         {!pending && (
           <span className={`rounded-full border px-2.5 py-0.5 text-[14px] font-extrabold ${r.status === "approved" ? "border-statusGreen/60 text-statusGreen" : "border-statusRed/60 text-statusRed"}`}>
-            {r.status === "approved" ? "✅ اتلغت" : "❌ اترفض"}
+            {r.self ? "🗑️ المندوب حذفها بنفسه" : r.status === "approved" ? "✅ اتلغت" : "❌ اترفض"}
             {r.decidedAt && <span className="font-numbers font-semibold text-gray-400"> · {cairoTime(r.decidedAt)}</span>}
           </span>
         )}
@@ -82,7 +82,7 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         <Info label="وقت الفاتورة" value={<span dir="ltr" className="font-numbers">{r.postedAt}</span>} />
         <Info label="الباكتات" value={<b className="font-numbers text-brandOrange">{r.packets}</b>} />
         <Info label="المبلغ" value={<b className="font-numbers text-white">{money(r.amount)} ج.م</b>} />
-        <Info label="الطلب اتبعت" value={<span className="font-numbers">{cairoTime(r.createdAt)}</span>} />
+        <Info label={r.self ? "اتحذفت" : "الطلب اتبعت"} value={<span className="font-numbers">{cairoTime(r.createdAt)}</span>} />
       </div>
       {/* تقسيم الدفع - the payment split */}
       <div className="flex flex-wrap gap-2 text-[14px]">

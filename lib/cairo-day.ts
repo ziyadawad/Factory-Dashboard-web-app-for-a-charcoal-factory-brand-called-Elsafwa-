@@ -81,3 +81,15 @@ export function dayRange(raw: unknown, opts: { month?: unknown; day?: unknown; t
   }
   return { range: "today", from: today, to: today, month: thisMonth };
 }
+
+// "2026-11-07 14:45:24" بتوقيت مصر ← epoch ms - Cairo local time -> epoch ms (offset from Intl, Egypt has DST)
+const cairoParts = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Africa/Cairo", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+export function cairoEpoch(text: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(text);
+  if (!m) return Date.parse(text) || 0;
+  const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  const p = Object.fromEntries(cairoParts.formatToParts(new Date(asUtc)).map((x) => [x.type, x.value]));
+  return asUtc - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - asUtc);
+}

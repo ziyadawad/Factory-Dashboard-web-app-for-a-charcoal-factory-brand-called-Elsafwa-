@@ -232,7 +232,7 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
     case "/api/rep/invoice":
       return body?.addOnTo ? "add_on" : "invoice";
     case "/api/rep/cancel":
-      return "cancel_request";
+      return a === "delete" ? "invoice_delete" : "cancel_request";
     case "/api/rep/edit-request":
       return "edit_request";
     case "/api/rep/collection":
@@ -365,7 +365,7 @@ function flagsOf(action: string, amount: number | null, edit: Record<string, unk
 function targetOf(path: string, method: string, body: Record<string, unknown> | null, res: Record<string, unknown> | null): OpTarget | null {
   if (path === "/api/order-requests" && typeof res?.code === "string") return { kind: "order", code: res.code };
   if (path === "/api/rep/loads" && method === "POST" && num(obj(res?.load)?.id) !== null) return { kind: "van_load", id: num(obj(res?.load)?.id)! };
-  if (path === "/api/rep/cancel" && typeof body?.name === "string") return { kind: "cancel_request", invoice: body.name };
+  if (path === "/api/rep/cancel" && body?.action !== "delete" && typeof body?.name === "string") return { kind: "cancel_request", invoice: body.name };
   if (path === "/api/rep/transfers" && typeof body?.invoice === "string") return { kind: "transfer", invoice: body.invoice };
   return null;
 }
