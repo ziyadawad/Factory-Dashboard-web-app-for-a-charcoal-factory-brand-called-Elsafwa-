@@ -1163,7 +1163,7 @@ export const dashboardConfig = {
     rows: [5, 5, 5] as number[],
     tiles: [
       // الصف الأول (يمين ← شمال): الحضور، الخزنة، انستا، المدينون المتنوعون، الصدقات - row 1 (right → left)
-      { id: "main", title: "الحضور", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
+      { id: "main", title: "الحضور (HR)", href: "/?page=main", art: "attendance", color: "#FF7A00", metric: "attendance" },
       { id: "treasury", title: "الخزنة الرئيسية", href: "/?page=treasury", art: "treasury", color: "#22C55E", metric: "treasury" },
       { id: "wallets", title: "انستا والمحافظ", href: "/?page=wallets", art: "wallets", color: "#A78BFA", metric: "wallets" },
       { id: "debtors", title: "المدينون المتنوعون", href: "/?page=debtors", art: "debtors", color: "#EAB308", metric: "debtors" },

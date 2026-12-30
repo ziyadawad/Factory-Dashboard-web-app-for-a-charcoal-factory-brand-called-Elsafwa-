@@ -944,7 +944,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onOpenReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onPerson={openPerson} />
+                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onPerson={openPerson} />
                 )}
               </div>
             </div>
