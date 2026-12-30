@@ -8,6 +8,8 @@ import { AttendanceSectionKey, TodayAttendanceRows, displayNameOf, employeeStatu
 import { toEnglishDigits } from "./format";
 import { AttendanceDetails, DayStatus, EmployeeAttendance, EmployeeDay } from "./types";
 import { noCache } from "./no-cache";
+import { tagManual } from "./attendance-manual";
+import { markName, personOf, type ManualMark } from "./attendance-marks";
 
 const CACHE_MS = 60_000;
 const PRESENT_STATUSES = ["Present", "Half Day", "Work From Home"];
@@ -48,7 +50,7 @@ export function rangeStartOf(day: string, month: string = day.slice(0, 7)): stri
 }
 
 type EmployeeRow = TodayAttendanceRows["employees"][number] & { date_of_joining: string | null; holiday_list: string | null };
-type AttendanceRow = { employee: string; employee_name: string | null; status: string; attendance_date: string };
+type AttendanceRow = { employee: string; employee_name: string | null; status: string; attendance_date: string; name: string; amended_from: string | null; manual?: ManualMark };
 type CheckinRow = { employee: string; time: string; log_type: string | null };
 
 type MonthRows = {
@@ -93,14 +95,14 @@ async function loadMonth(month: string, today: string): Promise<MonthRows> {
   // من أول الأسبوع اللي فيه أول الشهر (أو الأسبوع اللي فات) عشان أسابيع اليومية - from the first daily-pay week
   const rangeStart = rangeStartOf(asOf, month);
   const from = trackingStartDate > rangeStart ? trackingStartDate : rangeStart;
-  const [employees, attendance, checkins, companies] = await Promise.all([
+  const [employees, records, checkins, companies] = await Promise.all([
     list<EmployeeRow>("Employee", {
       filters: [["status", "=", "Active"]],
       fields: ["name", "employee_name", "attendance_device_id", "department", "designation", "branch", "ctc", "date_of_joining", "holiday_list", "bio"],
     }),
     list<AttendanceRow>("Attendance", {
       filters: [["attendance_date", ">=", rangeStart], ["attendance_date", "<=", asOf], ["docstatus", "=", 1]],
-      fields: ["employee", "employee_name", "status", "attendance_date"],
+      fields: ["name", "amended_from", "employee", "employee_name", "status", "attendance_date"],
     }),
     list<CheckinRow>("Employee Checkin", {
       filters: [["time", ">=", `${from} 00:00:00`], ["time", "<=", `${asOf} 23:59:59`]],
@@ -109,6 +111,7 @@ async function loadMonth(month: string, today: string): Promise<MonthRows> {
     }),
     list<{ default_holiday_list: string | null }>("Company", { fields: ["default_holiday_list"] }).catch(() => []),
   ]);
+  const attendance = await tagManual(records, rangeStart, asOf, (a) => dayOf(a.attendance_date));
   const defaultHolidayList = companies.find((c) => c.default_holiday_list)?.default_holiday_list ?? null;
   const names = Array.from(
     new Set([defaultHolidayList, ...employees.map((e) => e.holiday_list)].filter((n): n is string => !!n))
@@ -172,6 +175,7 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
     marked.set(k, status);
   }
 
+  const manual = new Map<string, ManualMark>(rows.attendance.flatMap((a) => (a.manual ? [[`${a.employee}|${dayOf(a.attendance_date)}`, a.manual] as const] : [])));
   const byId = new Map(rows.employees.map((e) => [e.name, e]));
   const attendanceNames = new Map(rows.attendance.map((a) => [a.employee, a.employee_name]));
   const dates = monthDates(month);
@@ -217,6 +221,18 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
         halfDay.enabled &&
         date < realToday &&
         (halfMarked.has(k) || (punchCount.get(k) === 1 && !!punch && punch < halfDay.singlePunchBefore));
+      // ✏️ المتعدّل يدوي هو النهائي (التقارير والمرتبات بتقرا من هنا) - a manual change is final (the reports and salaries read from here)
+      const byHand = manual.get(k);
+      if (byHand && status !== "future" && status !== "none") {
+        const person_ = personOf(byHand.to);
+        const isHalf = byHand.to === "half";
+        const note = `من ${markName(byHand.from)} ل${markName(byHand.to)}`;
+        const here = person_ === "present";
+        const times = here ? { firstPunch: punch, ...(lastPunch.get(k) && lastPunch.get(k) !== punch ? { lastPunch: lastPunch.get(k) } : {}) } : { firstPunch: null };
+        if (status === "off") return { date, status, ...times, ...(here && mode !== "fixed" ? { fridayWork: isHalf ? (0.5 as const) : (1 as const) } : {}), manual: note };
+        if (status === "holiday" && !here) return { date, status, ...times, manual: note };
+        return { date, status: person_, ...times, ...(isHalf ? { half: true as const } : {}), manual: note };
+      }
       const last = lastPunch.get(k);
       return {
         date,
@@ -303,7 +319,7 @@ export async function attendanceDetails(key: AttendanceSectionKey, month?: strin
   const selected = isMonth(month) && month <= current ? month : current;
   const cacheKey = `${selected}|${today}`;
   let rows = cache.get(cacheKey);
-  if (!rows || noCache() || Date.now() - rows.at >= CACHE_MS) {
+  if (!rows || noCache(rows.at) || Date.now() - rows.at >= CACHE_MS) {
     let pending = inFlight.get(cacheKey);
     if (!pending) {
       pending = loadMonth(selected, today)

@@ -5,7 +5,7 @@
 // The HR reports' papers: the same as the hand-kept sheets (tables, bands and colours, columns, order). All inline styles for the
 // export, on a fixed A4 (portrait 794×1123 or landscape 1123×794)
 import type { CSSProperties, ReactNode } from "react";
-import { HR_REPORTS, HR_STATUS, LEAVE_BLUE, OVERTIME_PURPLE, round2, type HrAttendance, type HrModel, type HrReportId } from "@/lib/hr-daily-types";
+import { HR_REPORTS, statusText, LEAVE_BLUE, OVERTIME_PURPLE, round2, type HrAttendance, type HrModel, type HrReportId } from "@/lib/hr-daily-types";
 import { weekDay } from "@/lib/ready-reports-types";
 
 export const hrSize = (id: HrReportId) => (HR_REPORTS.find((r) => r.id === id)?.landscape ? { w: 1123, h: 794 } : { w: 794, h: 1123 });
@@ -68,7 +68,7 @@ function Attendance({ id, day, m }: { id: "h1" | "h2"; day: string; m: HrAttenda
                 <td style={td(r.name.length > 25 ? { fontSize: font * 0.86 } : {})}>{r.name}</td>
                 <td style={td(r.title.length > 13 ? { fontSize: font * 0.8 } : {})}>{r.title}</td>
                 <td style={td(r.status === "leave" ? { background: LEAVE_BLUE } : {})}>
-                  {HR_STATUS[r.status]}
+                  {statusText(r)}
                   {r.mark && <sup title={r.mark.reason} style={{ fontSize: 10, lineHeight: 0, color: "#7030A0", fontWeight: 700, marginInlineStart: 2 }}>✎</sup>}
                 </td>
                 <td style={td({ fontWeight: 600 })}>{r.in && <Ltr>{r.in}</Ltr>}</td>

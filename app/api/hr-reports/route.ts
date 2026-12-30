@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE, salaryAuthError, xlsxResponse } from "@/lib/api-auth";
 import { hrMonth } from "@/lib/hr-month";
 import { ReportNotFoundError, buildReport, reportEmployees, reportWorkbook } from "@/lib/hr-reports";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -11,6 +12,7 @@ export const maxDuration = 60;
 // GET /api/hr-reports?kind=day&date=YYYY-MM-DD | overtime&week=YYYY-MM-DD | daily&week=… | salaries&month=YYYY-MM
 //     | employee&employee=HR-EMP-…&month=… | employees | month&month=YYYY-MM   [&format=xlsx]
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const denied = salaryAuthError(request);
   if (denied) return denied;
   const params = request.nextUrl.searchParams;

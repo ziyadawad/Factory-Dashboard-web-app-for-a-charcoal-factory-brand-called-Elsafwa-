@@ -1,7 +1,7 @@
 "use client";
 
 // 🧰 شريط صفحة الحضور: التقارير، الموظفين، موظف جديد، وقايمتين البصمة. اللوحات كلها هنا - the attendance page's toolbar and all its panels
-import { useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import useSWR, { useSWRConfig } from "swr";
 import { X } from "lucide-react";
@@ -19,7 +19,7 @@ import EmployeesPanel from "./EmployeesPanel";
 import MonthSheet from "./MonthSheet";
 
 type Panel = "reports" | "month" | "people" | "new" | "att" | "unlisted" | null;
-export default function HrTools({ active, person, onPerson, onSalaryReports, onOverlayChange }: { active: boolean; person: string | null; onPerson: (id: string | null) => void; onSalaryReports?: () => void; onOverlayChange: (open: boolean) => void }) {
+export default function HrTools({ active, person, onPerson, onSalaryReports, onOverlayChange, dayButton }: { dayButton?: ReactNode; active: boolean; person: string | null; onPerson: (id: string | null) => void; onSalaryReports?: () => void; onOverlayChange: (open: boolean) => void }) {
   const viewer = useViewer();
   const { mutate: refresh } = useSWRConfig();
   const [panel, setPanel] = useState<Panel>(null);
@@ -50,6 +50,7 @@ export default function HrTools({ active, person, onPerson, onSalaryReports, onO
   return (
     <>
       <div data-hr-tools className="flex shrink-0 flex-wrap items-center gap-2 min-[1024px]:-mt-1 min-[1024px]:[&>button]:py-0.5 max-[639px]:grid max-[639px]:grid-cols-2">
+        {dayButton}
         {(canReports || onSalaryReports) && <button type="button" data-hr-reports onClick={() => setPanel("reports")} className={`${btn} border-brandOrange bg-brandOrange/15 text-white hover:bg-brandOrange/25`}>📑 التقارير</button>}
         <button type="button" data-hr-people onClick={() => setPanel("people")} className={btnPlain}>👥 الموظفين والأقسام</button>
         {viewer.can.hr_employees && <button type="button" data-hr-new onClick={() => setPanel("new")} className={btnGreen}>➕ موظف جديد</button>}

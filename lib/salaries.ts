@@ -267,7 +267,7 @@ async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Pro
   const daily = new Set(config.dailyStructures);
   // يوم شغل لعامل اليومية: 1 / نص يوم 0.5 / الجمعة أو الإجازة الرسمية بس لو بصم - a daily worker's worked day
   const workedOf = (d: EmployeeDay) =>
-    d.status === "present" ? (d.half ? 0.5 : 1) : (d.status === "off" || d.status === "holiday") && d.firstPunch ? 1 : 0;
+    d.status === "present" ? (d.half ? 0.5 : 1) : d.status === "off" && d.manual ? d.fridayWork ?? 0 : (d.status === "off" || d.status === "holiday") && d.firstPunch ? 1 : 0;
   const perDay = config.daysPerMonth;
 
   // القروض المفتوحة لكل موظف: بتتقري بس عشان أقساط الشهر من جدول السداد (كروت "السلف والقروض" اتشالت)

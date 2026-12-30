@@ -347,6 +347,26 @@ async function insertChecked(doctype: string, doc: Record<string, unknown>): Pro
     newDocChecked.delete(key);
   }
 }
+// ✏️ سجل حضور معتمد (Attendance) من صفحة الحضور: الخانات دي بس، وamend لسجل اتلغى بس. ومن الدالتين دول بس
+// A submitted Attendance from the attendance page: these fields only, amending only a cancelled record. Through these two only
+const ATTENDANCE_FIELDS = new Set(["employee", "company", "attendance_date", "department", "shift", "in_time", "out_time", "working_hours", "late_entry", "early_exit", "naming_series", "status", "leave_type", "half_day_status", "docstatus", "amended_from"]);
+export async function erpAttendance(doc: Record<string, unknown>): Promise<{ name: string }> {
+  if (!doc.employee || !/^\d{4}-\d{2}-\d{2}$/.test(String(doc.attendance_date)) || doc.docstatus !== 1 || !["Present", "Absent", "On Leave", "Half Day", "Work From Home"].includes(String(doc.status)) || Object.keys(doc).some((f) => !ATTENDANCE_FIELDS.has(f)))
+    throw new ErpWriteBlocked("🔒 سجل الحضور ده مش مسموح");
+  return insertChecked("Attendance", doc);
+}
+export async function erpAttendanceCancel(name: string): Promise<void> {
+  if (!/^HR-ATT-[A-Za-z0-9-]{3,50}$/.test(name)) throw new ErpWriteBlocked("🔒 اسم سجل الحضور غلط");
+  const { baseUrl } = erpSettings();
+  const path = "/api/method/frappe.client.cancel";
+  const key = `Attendance/${name}`;
+  cancelChecked.add(key);
+  try {
+    await erpAttempt(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype: "Attendance", name }) });
+  } finally {
+    cancelChecked.delete(key);
+  }
+}
 export async function erpStockDoc(doctype: "Stock Entry" | "Stock Reconciliation", doc: Record<string, unknown>, warehouses: string[]): Promise<{ name: string }> {
   const problem = stockDocProblem(doctype, doc, warehouses);
   if (problem) throw new ErpWriteBlocked(`🔒 حركة المخزن دي مش مسموحة: ${problem}`);
@@ -552,7 +572,8 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   const doctype = String(body.doctype ?? res?.[1] ?? "");
   const isTxn = TRANSACTION_DOCTYPES.includes(doctype) || TRANSACTION_DOCTYPES.includes(res?.[1] ?? "");
-  if (body.amended_from && !(!salesUser && method === "POST" && res && !res[2] && amendOk(res[1], body, init))) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
+  const attendance = !salesUser && method === "POST" && !!res && !res[2] && res[1] === "Attendance" && newDocChecked.has(`Attendance|${init.body}`); // ✏️ erpAttendance بس - through erpAttendance only
+  if (body.amended_from && !attendance && !(!salesUser && method === "POST" && res && !res[2] && amendOk(res[1], body, init))) throw new ErpWriteBlocked(`🔒 amend ممنوع (${plain})`);
   // 🔒 الخزينة الرئيسية: مفيش أي مستند من التطبيقات يلمسها، غير «⬆️ توريد» (Internal Transfer من خزنة مندوب ليها، مفتاحه
   // settle-…، من erpInternalTransfer بيوزر الداشبورد بس — والـ API بيسمح بيه لـ users.treasurers بس)
   // The main treasury: no app document may touch it, except a deposit (an Internal Transfer from a rep's box into it, key

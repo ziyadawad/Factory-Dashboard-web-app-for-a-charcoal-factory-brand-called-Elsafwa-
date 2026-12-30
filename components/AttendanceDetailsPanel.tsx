@@ -198,6 +198,7 @@ function MonthCalendar({ person, openToday }: { person: EmployeeAttendance; open
           return (
           <div
             key={day.date}
+            title={day.manual ? `اتعدّل يدوي ${day.manual}` : undefined}
             className={`h-[62px] rounded-lg border flex flex-col items-center justify-center leading-tight ${
               friday
                 ? FRIDAY_STYLE
@@ -212,6 +213,7 @@ function MonthCalendar({ person, openToday }: { person: EmployeeAttendance; open
               {Number(day.date.slice(8))}
               {day.half && <span className="text-amber-300 text-[14px]"> ½</span>}
               {day.fridayWork === 0.5 && <span className="text-sky-200 text-[14px]"> ½</span>}
+              {day.manual && <span className="text-[11px]"> ✏️</span>}
             </span>
             {friday ? (
               <span className="text-[12px] text-sky-200 font-semibold">جمعة شغل</span>

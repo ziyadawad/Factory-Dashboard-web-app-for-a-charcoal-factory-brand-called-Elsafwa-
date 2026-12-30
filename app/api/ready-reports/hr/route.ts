@@ -9,6 +9,7 @@ import { logOperation } from "@/lib/ops-log";
 import { shareScopeOf } from "@/lib/share";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { clientIp } from "@/lib/wa-send";
+import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -35,6 +36,7 @@ const failed = (e: unknown) => {
 
 // ?day= الورق الأربعة + بيانات اليوم (لايف دايما) - the four papers + the day's data (always live)
 export async function GET(request: NextRequest) {
+  await syncWrites();
   const g = await gate(request);
   if ("error" in g) return g.error;
   const day = dayOf(request.nextUrl.searchParams.get("day"));

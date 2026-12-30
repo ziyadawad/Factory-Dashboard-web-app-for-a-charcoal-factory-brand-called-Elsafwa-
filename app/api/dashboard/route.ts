@@ -11,7 +11,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { filterDashboard, filterSections, SHARE_NO_STORE, shareScopeOf, viewerAuthError } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
 import { seesAll, sectionOn, viewerSections } from "@/lib/access";
-import { withoutDebt } from "@/lib/perms";
+import { withoutDebt, stripKeys } from "@/lib/perms";
 
 export const dynamic = "force-dynamic";
 // ERPNext ممكن ياخد لحد 3 محاولات × 8 ثواني - ERPNext may take up to 3 attempts × 8s
@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
   try {
     const full = await freshData();
     const scope = shareScopeOf(request);
-    if (scope) return NextResponse.json(filterDashboard(full, scope), { headers: SHARE_NO_STORE });
+    if (scope) return NextResponse.json(stripKeys(filterDashboard(full, scope), new Set(["manual"])), { headers: SHARE_NO_STORE });
     // ?share= مسار كاش لينكات المشاركة بس: من غير لينك ميتكيّش أبدا (عشان الـ CDN ميديش رد كامل لينك)
     // ?share= is the share links' cache key only: without a link it is never cached (so the CDN can't serve a link the full response)
     // 👤 مستخدم مش ALL: أجزاء شاشاته بس، قبل أي حاجة تانية، ومن غير كاش CDN خالص. التصفية بالمستخدم نفسه (مش بالـ URL)

@@ -43,10 +43,12 @@ export const OVERTIME_PURPLE = "#A08CC0";
 
 export type HrStatus = "present" | "absent" | "leave" | "off" | ""; // "" = مش معروف (مش في البصمة) - unknown (not on the device)
 export const HR_STATUS: Record<HrStatus, string> = { present: "حضور", absent: "غياب", leave: "اجازه", off: "راحه", "": "" };
+export const statusText = (r: { status: HrStatus; half?: true }) => (r.half ? "نص يوم" : HR_STATUS[r.status]);
 export interface HrAuto {
   status: HrStatus;
   in: string | null; // HH:mm
   out: string | null;
+  half?: true; // ⏰ نص يوم (من صفحة الحضور) - a half day (from the attendance page)
 }
 export interface HrMark extends HrAuto {
   reason: string;
@@ -119,6 +121,7 @@ export interface HrRow {
   status: HrStatus;
   in: string;
   out: string;
+  half?: true;
   hours: number;
   mark: HrMark | null; // ✎ تصحيح لبصمة موجودة - a correction of a real fingerprint value
 }
@@ -150,7 +153,7 @@ export function hrModel(d: Pick<HrDayPayload, "people" | "overtime" | "daily">):
   for (const o of d.overtime) hours.set(o.person, (hours.get(o.person) ?? 0) + o.hours);
   const rowOf = (p: HrPerson, no: number): HrRow => {
     const a = effective(p);
-    return { key: String(p.id), no, name: p.name, title: p.title, status: a.status, in: clock(a.in), out: clock(a.out), hours: round2(hours.get(p.id) ?? 0), mark: corrected(p) };
+    return { key: String(p.id), no, name: p.name, title: p.title, status: a.status, ...(a.half ? { half: true as const } : {}), in: clock(a.in), out: clock(a.out), hours: round2(hours.get(p.id) ?? 0), mark: corrected(p) };
   };
   const blank = (no: number): HrRow => ({ key: `blank-${no}`, no, name: "", title: "", status: "", in: "", out: "", hours: 0, mark: null });
   const attendance = (report: "h1" | "h2"): HrAttendance => ({

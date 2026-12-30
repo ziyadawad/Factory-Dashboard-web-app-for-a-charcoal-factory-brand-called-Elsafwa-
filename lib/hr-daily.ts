@@ -11,6 +11,9 @@ import { weekdayOf } from "./attendance-details";
 import { toEnglishDigits } from "./format";
 import { setEmployeeSection } from "./employee-section";
 import { markedSection } from "./hr-sections";
+import { tagManual } from "./attendance-manual";
+import { personOf, type ManualMark } from "./attendance-marks";
+import { noCache } from "./no-cache";
 import { HR_SECTIONS, type HrAuto, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrMark, type HrOvertime, type HrPerson, type HrStatus } from "./hr-daily-types";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
@@ -81,6 +84,7 @@ interface DayRows {
   employees: Map<string, EmpRow>;
   punches: Map<string, { in: string; out: string | null }>;
   marked: Map<string, "present" | "leave" | "absent">;
+  manual: Map<string, ManualMark>;
 }
 const list = async <T,>(doctype: string, fields: string[], filters: unknown[] = []) =>
   (await erpGet<{ data: T[] }>(`/api/resource/${doctype}`, { fields: JSON.stringify(fields), filters: JSON.stringify(filters), limit_page_length: 0 })).data;
@@ -89,12 +93,13 @@ const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)
 
 const EMP_FIELDS = ["name", "employee_name", "attendance_device_id", "status", "bio", "designation", "relieving_date"];
 async function loadDay(day: string): Promise<DayRows> {
-  const [employees, checkins, attendance, leaves] = await Promise.all([
+  const [employees, checkins, records, leaves] = await Promise.all([
     list<EmpRow>("Employee", EMP_FIELDS),
     list<{ employee: string; time: string }>("Employee Checkin", ["employee", "time"], [["time", ">=", `${day} 00:00:00`], ["time", "<=", `${day} 23:59:59`]]),
-    list<{ employee: string; status: string }>("Attendance", ["employee", "status"], [["attendance_date", "=", day], ["docstatus", "=", 1]]),
+    list<{ name: string; amended_from: string | null; employee: string; status: string }>("Attendance", ["name", "amended_from", "employee", "status"], [["attendance_date", "=", day], ["docstatus", "=", 1]]),
     list<{ employee: string }>("Leave Application", ["employee"], [["from_date", "<=", day], ["to_date", ">=", day], ["status", "=", "Approved"], ["docstatus", "=", 1]]).catch(() => []),
   ]);
+  const attendance = await tagManual(records, day, day, () => day);
   const times = new Map<string, string[]>();
   for (const c of checkins) times.set(c.employee, [...(times.get(c.employee) ?? []), String(c.time).slice(11, 16)]);
   const punches = new Map<string, { in: string; out: string | null }>();
@@ -112,13 +117,13 @@ async function loadDay(day: string): Promise<DayRows> {
     marked.set(a.employee, s);
   }
   for (const l of leaves) if (marked.get(l.employee) !== "present") marked.set(l.employee, "leave");
-  return { employees: new Map(employees.map((e) => [e.name, e])), punches, marked };
+  return { employees: new Map(employees.map((e) => [e.name, e])), punches, marked, manual: new Map(attendance.flatMap((a) => (a.manual ? [[a.employee, a.manual] as const] : []))) };
 }
 // كذا طلب مع بعض = قراية واحدة (20 ثانية) - requests at the same time = one read (20 s)
 const cache = new Map<string, { at: number; rows: Promise<DayRows> }>();
 function dayRows(day: string): Promise<DayRows> {
   const have = cache.get(day);
-  if (have && Date.now() - have.at < 20_000) return have.rows;
+  if (have && !noCache(have.at) && Date.now() - have.at < 20_000) return have.rows;
   const rows = loadDay(day);
   cache.set(day, { at: Date.now(), rows });
   rows.catch(() => cache.delete(day));
@@ -137,6 +142,9 @@ function autoOf(emp: string | null, day: string, r: DayRows): { onDevice: boolea
   const punch = r.punches.get(emp);
   const mark = r.marked.get(emp);
   const onDevice = !!punch || (!!code && !cfg.excludedEmployees.includes(emp));
+  // ✏️ المتعدّل يدوي من صفحة الحضور هو النهائي - a manual change on the attendance page is final
+  const byHand = r.manual.get(emp);
+  if (byHand) return { onDevice, code, auto: { ...none, status: personOf(byHand.to), ...(personOf(byHand.to) === "present" && punch ? punch : {}), ...(byHand.to === "half" ? { half: true as const } : {}) } };
   if (punch) return { onDevice, code, auto: { status: "present", ...punch } };
   const mode = cfg.outsideBiometric[emp] ?? (bioSection(e?.bio) === "outside" ? "default_present" : null);
   const off = cfg.weeklyOff.includes(weekdayOf(day));
@@ -213,7 +221,7 @@ export async function hrDay(day: string, canEdit: boolean): Promise<HrDayPayload
   const markOf = new Map(marks.map((m): [number, HrMark] => [Number(m.person), { status: String(m.status) as HrStatus, in: (m.t_in as string) ?? null, out: (m.t_out as string) ?? null, reason: String(m.reason), was: m.was as HrAuto, by: String(m.made_by), at: new Date(m.at as string).toISOString() }]));
   const list: HrPerson[] = people.map((p) => {
     const emp = (p.emp as string) ?? null;
-    return { id: Number(p.id), section: String(p.section), name: String(p.name), title: String(p.title), emp, ...autoOf(emp, day, rows), mark: markOf.get(Number(p.id)) ?? null, rate: p.rate === null || p.rate === undefined ? null : Number(p.rate) };
+    return { id: Number(p.id), section: String(p.section), name: String(p.name), title: String(p.title), emp, ...autoOf(emp, day, rows), mark: newest(markOf.get(Number(p.id)), emp ? rows.manual.get(emp) : undefined), rate: p.rate === null || p.rate === undefined ? null : Number(p.rate) };
   });
   const linked = new Set(list.map((p) => p.emp));
   const off = new Set(ignored.map((r) => String(r.emp)));
@@ -231,6 +239,9 @@ export async function hrDay(day: string, canEdit: boolean): Promise<HrDayPayload
     dailyNames: names.map((r) => String(r.name)).filter(Boolean),
   };
 }
+
+// تصحيح الورق وتعديل صفحة الحضور: الأحدث بيكسب - the paper's correction vs the attendance page's change: the newer wins
+const newest = (paper: HrMark | undefined, page: ManualMark | undefined) => (paper && page && page.at > paper.at ? null : paper ?? null);
 
 // ===== الكتابة - writing =====
 export class HrInputError extends Error {

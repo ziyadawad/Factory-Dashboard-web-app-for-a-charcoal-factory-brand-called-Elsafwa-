@@ -10,6 +10,7 @@ const load = {
   attendance: () => import("./AttendanceSection"),
   workers: () => import("./FloorWorkersSection"),
   hr: () => import("./hr/HrTools"),
+  day: () => import("./hr/AttendanceDay"),
   account: () => import("./AccountDetailsPanel"),
   entry: () => import("./TreasuryEntry"),
   treasuries: () => import("./RepTreasuries"),
@@ -41,6 +42,7 @@ const sheetLoading = () => <SheetSkeleton />;
 export const AttendanceSection = dynamic(load.attendance, { ssr: false, loading: pageLoading });
 export const FloorWorkersSection = dynamic(load.workers, { ssr: false, loading: pageLoading });
 export const HrTools = dynamic(load.hr, { ssr: false });
+export const AttendanceDay = dynamic(load.day, { ssr: false, loading: pageLoading });
 export const AccountDetailsPanel = dynamic(load.account, { ssr: false, loading: pageLoading });
 export const TreasuryEntryButton = dynamic(load.entry, { ssr: false });
 export const RepTreasuriesLive = dynamic(() => load.treasuries().then((m) => m.RepTreasuriesLive), { ssr: false });
@@ -66,7 +68,7 @@ export const ProductionMonthPanel = dynamic(load.productionMonth, { ssr: false, 
 export const StockDetailsPanel = dynamic(load.stockPanel, { ssr: false, loading: sheetLoading });
 
 const OF_PAGE: Record<string, (keyof typeof load)[]> = {
-  main: ["attendance", "workers", "hr", "attendancePanel"], treasury: ["account", "entry", "treasuries"], production: ["production", "productionPanel", "productionMonth"],
+  main: ["attendance", "workers", "hr", "day", "attendancePanel"], treasury: ["account", "entry", "treasuries"], production: ["production", "productionPanel", "productionMonth"],
   stock: ["stock", "stockPanel"], sales: ["sales"], distributors: ["distributors"], wallets: ["wallets"], suppliers: ["suppliers", "supplierPanel"], debtors: ["debtors"],
   month: ["month"], sell: ["sell"], website: ["website"], whatsapp: ["whatsapp"], audit: ["control"], charity: ["charity", "charityPanel"],
 };

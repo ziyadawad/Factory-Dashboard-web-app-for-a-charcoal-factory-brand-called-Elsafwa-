@@ -30,7 +30,7 @@ async function load(): Promise<Record<string, RepPresence>> {
 }
 
 export async function repAttendance(): Promise<Record<string, RepPresence>> {
-  if (cache && !noCache() && Date.now() - cache.at < CACHE_MS) return cache.value;
+  if (cache && !noCache(cache.at) && Date.now() - cache.at < CACHE_MS) return cache.value;
   loading ??= load()
     .then((value) => {
       cache = { at: Date.now(), value };

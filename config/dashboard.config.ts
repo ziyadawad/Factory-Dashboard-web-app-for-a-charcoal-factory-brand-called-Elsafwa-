@@ -187,6 +187,9 @@ export const dashboardConfig = {
     // أول يوم البصمة اشتغلت فيه (أول Employee Checkin في ERPNext). الأيام اللي قبله مش بتتحسب حضور ولا غياب
     // First day of the biometric (the first Employee Checkin in ERPNext); earlier days count as neither present nor absent
     trackingStartDate: "2026-10-28",
+    // ✏️ اللي بيغيروا حالة الحضور بضغطة (غير الأدمن)، ونوع الإجازة في ERPNext - who changes a status in one tap (besides the admins), and the ERPNext leave type
+    editors: ["enas"] as string[],
+    manualLeaveType: "Leave Without Pay",
     // أيام الإجازة الأسبوعية (بالإنجليزي): مش بتتحسب غياب ولا حضور. مثال يومين: ["Friday", "Saturday"]
     // Weekly day(s) off (English day names): never counted as absent or present
     weeklyOff: ["Friday"] as string[],

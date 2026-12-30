@@ -35,7 +35,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     views: [],
     treasury: false,
     sections: ["attendance"],
-    apis: ["/api/attendance/details", "/api/reps/attendance", "/api/salaries/*", "/api/hr-reports", "/api/employees", "/api/employees/photo"],
+    apis: ["/api/attendance/details", "/api/attendance/status", "/api/reps/attendance", "/api/salaries/*", "/api/hr-reports", "/api/employees", "/api/employees/photo"],
   },
   treasury: {
     title: "الخزنة الرئيسية",
@@ -202,6 +202,8 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
     case "hr_employees":
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
+    case "attendance_edit":
+      return !viewer.legacy && dashboardConfig.attendance.editors.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
     case "debtors_edit":
@@ -387,6 +389,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 🏪 القطاعي: التعبئة للأدمن بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling is for the admins only; the stock and history also show to the control page's viewers
   if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change
+  if (path === "/api/attendance/status") return viewer.screens.includes("main") && (!isWrite(method) || (!viewer.legacy && can(viewer, "attendance_edit")));
   if (path === "/api/employees/files") return canHrFiles(viewer);
   if (path === "/api/employees" || path === "/api/employees/photo") return isWrite(method) ? canHrEmployees(viewer) : viewer.screens.includes("main");
   // ⚙️ اختيارات الأدمن الأول: جزء مستخبي أو عملية مقفولة = 403، وعملية متفتحاله = مسموحة - the admin's choices first

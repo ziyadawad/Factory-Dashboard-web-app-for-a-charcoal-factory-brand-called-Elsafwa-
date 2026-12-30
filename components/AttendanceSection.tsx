@@ -5,6 +5,7 @@ import { AttendanceGroup } from "@/lib/types";
 import { PieChart, Pie, Cell } from "recharts";
 import { Check, Palmtree, X } from "lucide-react";
 import { useCountUp } from "@/lib/useCountUp";
+import { markText, type ManualMark } from "@/lib/attendance-marks";
 import { formatNumber, formatTime12, toEnglishDigits } from "@/lib/format";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { OfflineBadge } from "./OfflineBadge";
@@ -44,7 +45,7 @@ function NameList({
 }: {
   title: string;
   icon?: ReactNode;
-  names: { id?: string; name: string }[];
+  names: { id?: string; name: string; half?: true; manual?: ManualMark }[];
   onPerson?: (id: string) => void;
   colors: { label: string; chip: string };
   chipFontSize: number;
@@ -61,9 +62,11 @@ function NameList({
       </p>
       {names.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {names.map(({ id, name }, index) => (
+          {names.map(({ id, name, half, manual }, index) => (
             <span
               key={index}
+              data-manual={manual ? "" : undefined}
+              title={manual ? markText(manual) : undefined}
               onClick={id && onPerson ? (e) => (e.stopPropagation(), onPerson(id)) : undefined}
               role={id && onPerson ? "button" : undefined}
               className={`rounded-md whitespace-nowrap max-w-full overflow-hidden text-ellipsis ${colors.chip}`}
@@ -73,6 +76,8 @@ function NameList({
               }}
             >
               {toEnglishDigits(name)}
+              {half && <span className="font-numbers"> ½</span>}
+              {manual && <span aria-label="اتعدّل يدوي" style={{ fontSize: "0.72em" }}> ✏️</span>}
             </span>
           ))}
         </div>

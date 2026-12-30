@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { clock, effective, HR_API, HR_PLACES, HR_SECTIONS, HR_STATUS, round2, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrPerson, type HrPlace, type HrStatus } from "@/lib/hr-daily-types";
+import { clock, effective, HR_API, HR_PLACES, HR_SECTIONS, HR_STATUS, statusText, round2, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrPerson, type HrPlace, type HrStatus } from "@/lib/hr-daily-types";
 import { btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, postJson } from "../control/ui";
 import { arabicDate, DayPick } from "../DatePick";
 
@@ -226,7 +226,7 @@ function AttendanceTab({ people, busy, post }: { people: HrPerson[]; busy: boole
                     <button type="button" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)} className="flex min-h-[48px] w-full flex-wrap items-center gap-x-2 px-3 py-1.5 text-start text-[15px] font-bold text-white">
                       <span className="min-w-0 flex-1">{p.name} {!p.onDevice && <span className="whitespace-nowrap text-[12px] text-brandYellow">⚠️ مش في البصمة</span>}</span>
                       {p.mark && <span title={p.mark.reason} className="text-[13px] text-purple-300">✎ {p.mark.by}</span>}
-                      <span className={TONE[a.status]}>{HR_STATUS[a.status] || "محتاج تسجيل"}</span>
+                      <span className={TONE[a.status]}>{statusText(a) || "محتاج تسجيل"}</span>
                       {(a.in || a.out) && <span dir="ltr" className="font-numbers text-gray-200">{clock(a.in) || "—"} → {clock(a.out) || "—"}</span>}
                     </button>
                     {open === p.id && <MarkForm key={p.mark?.at ?? "new"} p={p} busy={busy} post={post} onDone={() => setOpen(null)} />}

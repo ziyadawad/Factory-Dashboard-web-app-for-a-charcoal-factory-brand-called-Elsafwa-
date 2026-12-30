@@ -11,7 +11,7 @@ import { BellButton } from "@/components/NewCustomerBell";
 import SalesBell from "@/components/SalesBell";
 import type { StockPanelTarget } from "@/components/StockDetailsPanel";
 import {
-  AccountDetailsPanel, AttendanceDetailsPanel, AttendanceSection, CharityDetailsPanel, CharitySection, ControlPage, DebtorsView, DistributorsSection, FloorWorkersSection, HrReportsPanel, HrTools, MonthSummaryView, ProductionDetailsPanel, ProductionMonthPanel, ProductionPage, RepTreasuriesLive, SalesRepsSection, SellPage, StockDetailsPanel, StockSection, SupplierDetailsPanel, SuppliersPage, TreasuryEntryButton, WalletsSection, WebsitePage, WhatsAppPage, warmPage, warmPages,
+  AccountDetailsPanel, AttendanceDay, AttendanceDetailsPanel, AttendanceSection, CharityDetailsPanel, CharitySection, ControlPage, DebtorsView, DistributorsSection, FloorWorkersSection, HrReportsPanel, HrTools, MonthSummaryView, ProductionDetailsPanel, ProductionMonthPanel, ProductionPage, RepTreasuriesLive, SalesRepsSection, SellPage, StockDetailsPanel, StockSection, SupplierDetailsPanel, SuppliersPage, TreasuryEntryButton, WalletsSection, WebsitePage, WhatsAppPage, warmPage, warmPages,
 } from "./lazy-pages";
 import PageSkeleton from "./PageSkeleton";
 import WaSpotlight from "@/components/whatsapp/WaSpotlight";
@@ -323,7 +323,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 👤 ملف موظف مفتوح، ولوحات شريط الحضور - an open employee profile, and the attendance toolbar's panels
   const [person, setPerson] = useState<string | null>(null);
   const [hrToolsOpen, setHrToolsOpen] = useState(false);
-  const openPerson = share ? undefined : setPerson;
+  const [marking, setMarking] = useState(false); // ✏️ شباك تغيير الحضور مفتوح - the status popover is open
   // ?open=treasury / ?open=month-summary (من كروت /home): اللوحة بتتفتح على طول مرة واحدة، وبعدين بتتشال من اللينك
   // ?open=treasury / ?open=month-summary (from the /home tiles): opens that panel once, then drops it from the URL
   useEffect(() => {
@@ -428,7 +428,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || marking || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -925,25 +925,29 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       case "main":
         // لينك المشاركة: الكروت من غير شريط الموظفين (برّه نطاقه) - a share link: the cards without the employees toolbar (out of its scope)
         return (
+          <AttendanceDay live={data.attendance} enabled={!share} active={pageId === "main"} onReload={reloadDashboard} onProfile={setPerson} onOverlayChange={setMarking}>
+            {(attendance, onPerson, dayButton) => (
           <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto max-[1023px]:gap-3">
-            {!share && <HrTools active={pageId === "main"} person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onOverlayChange={setHrToolsOpen} />}
+            {!share && <HrTools active={pageId === "main"} person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onOverlayChange={setHrToolsOpen} dayButton={dayButton} />}
             <div data-m-stack className="grid min-h-0 flex-1 gap-4" style={{ zoom: shortLaptopZoom(fit), gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور الإدارة" />
                 ) : (
-                  <AttendanceSection data={data.attendance.management} updatedAt={data.updatedAt} offline={cards.attendance.offline} onOpen={() => setAttendanceSection("management")} onPerson={openPerson} />
+                  <AttendanceSection data={attendance.management} updatedAt={data.updatedAt} offline={cards.attendance.offline} onOpen={() => setAttendanceSection("management")} onPerson={onPerson} />
                 )}
               </div>
               <div className={flashClass("floorWorkers")}>
                 {cards.attendance.missing ? (
                   <OfflineCard title="حضور عمال" />
                 ) : (
-                  <FloorWorkersSection data={data.attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onPerson={openPerson} />
+                  <FloorWorkersSection data={attendance} offline={cards.attendance.offline} onOpenSection={setAttendanceSection} onPerson={onPerson} />
                 )}
               </div>
             </div>
           </div>
+            )}
+          </AttendanceDay>
         );
       case "treasury":
         return (

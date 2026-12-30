@@ -20,6 +20,8 @@ import {
   SectionStatus,
   RetailStock,
 } from "./types";
+import { tagManual } from "./attendance-manual";
+import { personOf, type ManualMark } from "./attendance-marks";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stockMinimums } from "@/config/stock-min";
 import { ErpError, erpBalanceOn, erpGet, erpPost, erpToday } from "./erp";
@@ -58,9 +60,10 @@ export type TodayAttendanceRows = {
     designation: string | null;
     branch: string | null;
     ctc?: number | null; // Cost to Company - لقاعدة عمال اليومية التلقائية - for the automatic daily rule
+    date_of_joining?: string | null;
     bio?: string | null; // Profile → Bio / Cover Letter - أول قاعدة للقسم - the first section rule
   }[];
-  attendance: { employee: string; employee_name: string | null; status: string }[];
+  attendance: { employee: string; employee_name: string | null; status: string; manual?: ManualMark }[];
   checkins: { employee: string; time: string; log_type: string | null }[];
 };
 
@@ -68,17 +71,17 @@ const PRESENT_STATUSES = ["Present", "Half Day", "Work From Home"];
 
 // قراية بس: الموظفين Active وحضور النهارده (Submitted) والبصمات من أول اليوم لآخره بتوقيت مصر
 // Read-only: Active employees, today's submitted Attendance and today's check-ins (Africa/Cairo day)
-export async function loadTodayAttendance(): Promise<TodayAttendanceRows> {
-  const today = erpToday();
+export async function loadTodayAttendance(day?: string): Promise<TodayAttendanceRows> {
+  const today = day ?? erpToday();
   const [employees, attendance, checkins] = await Promise.all([
     erpGet<{ data: TodayAttendanceRows["employees"] }>("/api/resource/Employee", {
       filters: JSON.stringify([["status", "=", "Active"]]),
-      fields: JSON.stringify(["name", "employee_name", "attendance_device_id", "department", "designation", "branch", "ctc", "bio"]),
+      fields: JSON.stringify(["name", "employee_name", "attendance_device_id", "department", "designation", "branch", "ctc", "bio", "date_of_joining"]),
       limit_page_length: 0,
     }),
-    erpGet<{ data: TodayAttendanceRows["attendance"] }>("/api/resource/Attendance", {
+    erpGet<{ data: (TodayAttendanceRows["attendance"][number] & { name: string; amended_from: string | null })[] }>("/api/resource/Attendance", {
       filters: JSON.stringify([["attendance_date", "=", today], ["docstatus", "=", 1]]),
-      fields: JSON.stringify(["employee", "employee_name", "status"]),
+      fields: JSON.stringify(["name", "amended_from", "employee", "employee_name", "status"]),
       limit_page_length: 0,
     }),
     erpGet<{ data: TodayAttendanceRows["checkins"] }>("/api/resource/Employee Checkin", {
@@ -87,7 +90,14 @@ export async function loadTodayAttendance(): Promise<TodayAttendanceRows> {
       limit_page_length: 0,
     }),
   ]);
-  return { employees: employees.data, attendance: attendance.data, checkins: checkins.data };
+  // قاعدة البيانات واقفة: يوم فات بيقول «مش بيرد»، والنهارده بيكمّل بالبصمة - database down: a past day fails, today goes on with the fingerprint
+  const marked = await tagManual(attendance.data, today, today, () => today).catch((e) => {
+    if (day) throw e;
+    console.error("[attendance] manual marks failed:", e instanceof Error ? e.message : e);
+    return attendance.data;
+  });
+  const people = day ? employees.data.filter((e) => !e.date_of_joining || e.date_of_joining <= day) : employees.data;
+  return { employees: people, attendance: marked, checkins: checkins.data };
 }
 
 // الكود نص في ERPNext: trim وبعدين رقم (null لو فاضي أو مش رقم) - the code is text: trim, then a number
@@ -120,6 +130,8 @@ export function employeeStatuses(rows: TodayAttendanceRows): Map<string, PersonS
     statuses.set(record.employee, status);
   }
   for (const checkin of rows.checkins) statuses.set(checkin.employee, "present");
+  // ✏️ المتعدّل يدوي بيكسب البصمة - a manual change beats the fingerprint
+  for (const record of rows.attendance) if (record.manual) statuses.set(record.employee, personOf(record.manual.to));
   return statuses;
 }
 
@@ -231,6 +243,7 @@ export function splitBySection(rows: TodayAttendanceRows): Record<AttendanceSect
   >;
   const statuses = employeeStatuses(rows);
   const marks = markedStatuses(rows);
+  const manual = new Map(rows.attendance.flatMap((r) => (r.manual ? [[r.employee, r.manual] as const] : [])));
   // المستبعدين مش بيظهروا في أي حتة - excluded employees never show anywhere
   const placed = new Set<string>(dashboardConfig.attendance.excludedEmployees);
   // من غير اسم: مش بيظهر خالص - no name: never shown
@@ -248,7 +261,8 @@ export function splitBySection(rows: TodayAttendanceRows): Record<AttendanceSect
     const mode = outsideMode(employee.name);
     if (!mode || placed.has(employee.name)) continue;
     placed.add(employee.name);
-    const status = outsideStatus(mode, marks.get(employee.name));
+    const byHand = manual.get(employee.name);
+    const status = byHand ? personOf(byHand.to) : outsideStatus(mode, marks.get(employee.name));
     result.outside.push({ id: employee.name, name: cardName(employee.name, employee.employee_name), status, source: fromBio ? "bio" : "config" });
   }
   for (const employee of rows.employees) {
@@ -267,7 +281,8 @@ export function splitBySection(rows: TodayAttendanceRows): Record<AttendanceSect
     // 1) device code 2) branch (no code: only when present) 3) present without a section -> daily
     const byCode = code === null ? undefined : keys.find((k) => sectionHasCode(sections[k], code));
     const branchKey = branchSection(employee.branch);
-    const byBranch = code !== null || status === "present" ? branchKey : undefined;
+    const known = status === "present" || manual.has(employee.name); // اتعلّم غايب يدوي: بيفضل في قسمه - marked absent by hand: stays in the section
+    const byBranch = code !== null || known ? branchKey : undefined;
     const key = byCode ?? byBranch;
     // 3+4) مالوش قسم (لا بالكود ولا بالفرع): بيروح اليومية بس لو ليه كود بصمة (حاضر، أو ctc <= dailyRateMaxCtc).
     //      الـ ctc لوحده عمره ما يكفي، واللي مالوش كود يروح اليومية بالبايو بس ("يومية")
@@ -275,12 +290,17 @@ export function splitBySection(rows: TodayAttendanceRows): Record<AttendanceSect
     //      ctc alone is never enough, and without a device ID only a bio saying "يومية" puts him there
     const hasDeviceId = String(employee.attendance_device_id ?? "").trim() !== "";
     const autoDaily = !byCode && !branchKey && (Number(employee.ctc) || 0) <= dashboardConfig.salaries.dailyRateMaxCtc;
-    const target = key ?? (hasDeviceId && (status === "present" || autoDaily) ? "daily" : undefined);
+    const target = key ?? (hasDeviceId && (known || autoDaily) ? "daily" : undefined);
     if (!target) continue;
     placed.add(employee.name);
     const source: SectionSource = byCode ? "code" : key ? "branch" : "daily";
     result[target].push({ id: employee.name, name: cardName(employee.name, employee.employee_name), status, source });
   }
+  for (const key of keys)
+    for (const p of result[key]) {
+      const m = manual.get(p.id);
+      if (m) Object.assign(p, { manual: m, ...(m.to === "half" ? { half: true } : {}) });
+    }
   // حاضر النهارده بس مش في قايمة الـ Active: مالوش كود بصمة ولا بايو نعرفهم، فمش بيظهر (بيتكتب في الكونسول بس)
   // Present today but not in the Active list: no known device ID or bio, so never shown (console only)
   const active = new Set(rows.employees.map((e) => e.name));
@@ -301,7 +321,7 @@ function toGroup(label: string, people: SectionPerson[]): AttendanceGroup {
     total: people.length,
     present: people.filter((p) => p.status === "present").length,
     leave: people.filter((p) => p.status === "leave").length,
-    people: sorted.map(({ id, name, status }) => ({ id, name, status })),
+    people: sorted.map(({ id, name, status, half, manual }) => ({ id, name, status, ...(half ? { half } : {}), ...(manual ? { manual } : {}) })),
   };
 }
 
@@ -332,6 +352,9 @@ function buildAttendance(rows: TodayAttendanceRows | null): Attendance {
     outside: group("outside"),
   };
 }
+
+// كروت الحضور ليوم معيّن - the attendance cards of a given day
+export const attendanceOn = async (day: string): Promise<Attendance> => buildAttendance(await loadTodayAttendance(day));
 
 type CharityRow = CharityRaw;
 

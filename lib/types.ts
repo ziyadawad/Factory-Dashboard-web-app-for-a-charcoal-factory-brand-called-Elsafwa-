@@ -1,3 +1,4 @@
+import type { ManualMark } from "./attendance-marks";
 export type KilnStatus = "working" | "maintenance" | "stopped";
 
 // حالة الشخص النهارده - a person's status today
@@ -7,6 +8,8 @@ export interface AttendancePerson {
   id?: string; // Employee ID (بيفتح ملفه - opens the profile)
   name: string; // أول اسمين من employee_name - first two words of employee_name
   status: PersonStatus;
+  half?: true; // ⏰ نص يوم اتسجل يدوي - a half day set by hand
+  manual?: ManualMark; // ✏️ اتعدّل يدوي (مش من البصمة) - changed by hand, not from the fingerprint
 }
 
 // قسم حضور: total = كل اللي فيه، leave = إجازة (مش داخلين في النسبة)
@@ -514,6 +517,7 @@ export interface EmployeeDay {
   // جمعة اشتغلها (بصمة أو Attendance حاضر يوم الإجازة الأسبوعية): 1 أو نص يوم 0.5 - "fixed" مالهمش
   // A worked Friday (a punch or a Present Attendance on the weekly day off): 1, or 0.5 for half - never "fixed"
   fridayWork?: 1 | 0.5;
+  manual?: string; // ✏️ «من غايب لـحاضر» - changed by hand: from → to
 }
 
 export interface EmployeeAttendance {

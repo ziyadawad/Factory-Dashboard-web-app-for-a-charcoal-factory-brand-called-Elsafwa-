@@ -1,6 +1,6 @@
 // 📊 إكسيل تقارير الـ HR: نفس جداول الورق وألوانه وترتيبه - the HR reports' Excel: the papers' tables, colours and order
 import type { Worksheet } from "exceljs";
-import { HR_PLACES, HR_REPORTS, HR_STATUS, LEAVE_BLUE, OVERTIME_PURPLE, type HrModel, type HrReportId } from "@/lib/hr-daily-types";
+import { HR_PLACES, HR_REPORTS, statusText, LEAVE_BLUE, OVERTIME_PURPLE, type HrModel, type HrReportId } from "@/lib/hr-daily-types";
 import { weekDay } from "@/lib/ready-reports-types";
 import { raster, sheetWriter } from "./export";
 import { attendanceTitle, DAILY_HEAD, OVER_HEAD, OVER_RED, SAW_HEAD, slashDate, TABLE_COLOR, TOTAL_PINK } from "./hr-papers";
@@ -33,7 +33,7 @@ export async function hrExcel(day: string, m: HrModel, ids: HrReportId[], holder
         }
         for (const x of s.rows) {
           r++;
-          [x.no, x.name || null, x.title || null, HR_STATUS[x.status] || null, x.in || null, x.out || null, x.hours ? `${x.hours} ساعه` : null].forEach((v, k) =>
+          [x.no, x.name || null, x.title || null, statusText(x) || null, x.in || null, x.out || null, x.hours ? `${x.hours} ساعه` : null].forEach((v, k) =>
             put(r, k + 1, v, { ...F, bg: k === 3 && x.status === "leave" ? LEAVE_BLUE : k === 6 && x.hours ? OVERTIME_PURPLE : undefined })
           );
           if (x.mark) ws.getCell(r, 4).note = `✎ متعدل — البصمة ${x.mark.was.in ?? "—"} / ${x.mark.was.out ?? "—"} (${x.mark.reason}) — ${x.mark.by}`;
