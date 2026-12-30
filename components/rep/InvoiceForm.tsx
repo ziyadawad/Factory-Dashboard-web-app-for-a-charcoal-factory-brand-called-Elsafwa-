@@ -18,7 +18,8 @@ import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
 import ItemArt from "../ItemArt";
 import { useItemPhotos } from "@/lib/item-photos";
-import { money } from "./api";
+import { money, repFetch } from "./api";
+import CustomerRow from "./CustomerRow";
 import NewCustomer from "./NewCustomer";
 import PrinterBar from "./PrinterBar";
 import { showActions, showMissing } from "./scrollTo";
@@ -206,6 +207,15 @@ function CustomerPicker({
 }) {
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
+  // 💳 المديونية جنب الاسم (زي التحصيل)؛ لو مجتش القايمة بتشتغل من غيرها - the debt beside the name (as in collections); the list works without it
+  const [balances, setBalances] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let live = true;
+    repFetch<{ balances: Record<string, number> }>("/api/rep/balances").then((r) => live && setBalances(r.balances ?? {}), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   const norm = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, "").toLowerCase();
   const byId = useMemo(() => new Map(options.customers.map((c) => [c.id, c])), [options.customers]);
   const recent = options.recent.map((id) => byId.get(id)).filter(Boolean) as RepCustomer[];
@@ -227,19 +237,7 @@ function CustomerPicker({
     return <NewCustomer options={options} initialName={q.trim()} onCreated={(c, warning) => onPick(c, warning)} onBack={() => setCreating(false)} onClose={onClose} />;
   }
 
-  const Row = ({ c }: { c: RepCustomer }) => (
-    <button type="button" onClick={() => onPick(c)} className="flex w-full items-center gap-3 rounded-xl border border-cardBorder bg-card/80 px-4 py-3 text-start active:bg-white/10">
-      <span className="flex-1 min-w-0">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[18px] font-bold text-white">{c.name}</span>
-          {c.distributor && <span className="shrink-0 rounded-md border border-cyan-400/60 bg-cyan-400/15 px-1.5 text-[12px] font-black leading-[20px] text-cyan-300">موزع</span>}
-        </span>
-        {/* المنطقة / العنوان تحت الاسم - the area / address under the name */}
-        {(c.address || c.area) && <span className="line-clamp-2 text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
-        {c.phone && <span dir="ltr" className="block text-[14px] font-numbers text-gray-400 text-end">{c.phone}</span>}
-      </span>
-    </button>
-  );
+  const row = (c: RepCustomer) => <CustomerRow key={c.id} c={c} owe={balances[c.id] ?? 0} onPick={onPick} />;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true">
@@ -259,21 +257,15 @@ function CustomerPicker({
         </button>
         <div className={`flex-1 min-h-0 overflow-y-auto gap-2 pb-4 ${wide ? "grid grid-cols-2 content-start [&>p]:col-span-full min-[1500px]:grid-cols-3" : "flex flex-col"}`}>
           {q.trim() ? (
-            found.length ? found.map((c) => <Row key={c.id} c={c} />) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
+            found.length ? found.map(row) : <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده</p>
           ) : (
             <>
               {recent.length > 0 && <p className="text-[14px] font-bold text-gray-400">عملائك الأخيرين</p>}
-              {recent.map((c) => (
-                <Row key={c.id} c={c} />
-              ))}
+              {recent.map(row)}
               {distributors.length > 0 && <p className="pt-2 text-[14px] font-bold text-gray-400">الموزعين</p>}
-              {distributors.map((c) => (
-                <Row key={c.id} c={c} />
-              ))}
+              {distributors.map(row)}
               {mine.length > 0 && <p className="pt-2 text-[14px] font-bold text-gray-400">عملاء المصنع</p>}
-              {mine.map((c) => (
-                <Row key={c.id} c={c} />
-              ))}
+              {mine.map(row)}
               <p className="pt-2 text-[14px] text-gray-400">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>
             </>
           )}

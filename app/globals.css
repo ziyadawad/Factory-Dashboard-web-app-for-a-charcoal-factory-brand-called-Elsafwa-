@@ -3050,6 +3050,11 @@ html:has(.m-root), html:has(.m-root) body { overscroll-behavior-x: none; }
   [role="dialog"] [role="button"] {
     min-height: 44px;
   }
+  /* ⚠️ min-height بيلغي حماية المتصفح (auto)، فالصفوف جوه عمود بيتزحلق كانت بتنضغط لـ 44px والسطور تركب فوق بعض
+     min-height replaces the browser's own floor (auto), so rows in a scrolling column were squeezed to 44px and their lines overlapped */
+  .flex-col:is(.overflow-y-auto, .overflow-auto) > :is(button, a, [role="button"]) {
+    flex-shrink: 0;
+  }
 }
 /* 📱 الجداول على الموبايل / التابلت: بتتزحلق بالعرض جوه صندوقها، وأول عمود (اليمين) ثابت - tables on mobile / tablet scroll
    sideways inside their box, with the first column (the right one) sticky */

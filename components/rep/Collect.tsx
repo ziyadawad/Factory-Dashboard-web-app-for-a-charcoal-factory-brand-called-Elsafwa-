@@ -17,6 +17,7 @@ import { newUuid } from "@/lib/rep-queue";
 import { loadPrintSettings } from "@/lib/factory-print";
 import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } from "@/lib/rep-print";
 import { money, repFetch, RepFetchError } from "./api";
+import CustomerRow from "./CustomerRow";
 import PrinterBar from "./PrinterBar";
 import { CollectionHistory } from "./MyInvoices";
 import { showActions, showMissing } from "./scrollTo";
@@ -93,24 +94,7 @@ function Picker({ options, balances, onPick, onClose }: { options: RepOptions; b
         </p>
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pb-4">
           {list.length === 0 && <p className="py-6 text-center text-gray-400">مفيش عميل بالاسم ده في قايمتك</p>}
-          {list.map((c) => {
-            const owe = balances?.[c.id] ?? 0;
-            return (
-              <button key={c.id} type="button" onClick={() => onPick(c)} className="flex w-full items-center gap-3 rounded-xl border border-cardBorder bg-card/80 px-4 py-3 text-start active:bg-white/10">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[18px] font-bold text-white">{c.name}</span>
-                  {(c.address || c.area) && <span className="line-clamp-1 text-[14px] text-gray-400">📍 {c.address ?? c.area}</span>}
-                  {c.phone && <span dir="ltr" className="block text-end font-numbers text-[14px] text-gray-400">{c.phone}</span>}
-                </span>
-                {owe > 0 && (
-                  <span className="shrink-0 text-end">
-                    <span className="block font-numbers text-[18px] font-extrabold text-statusRed">{money(owe)}</span>
-                    <span className="block text-[12px] text-gray-400">مديونية</span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {list.map((c) => <CustomerRow key={c.id} c={c} owe={balances?.[c.id] ?? 0} onPick={onPick} />)}
           {!q.trim() && options.customers.length > list.length && <p className="pt-2 text-center text-[14px] text-gray-400">اكتب في البحث عشان تلاقي باقي العملاء ({options.customers.length})</p>}
         </div>
       </div>
