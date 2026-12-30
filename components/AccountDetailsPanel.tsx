@@ -8,6 +8,7 @@ import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
 import { useIdleClose } from "@/lib/useIdleClose";
 import { monthName } from "./SalesCommon";
 import DuplicatesTab from "./DuplicatesTab";
+import WalletReviewButton from "./WalletReview";
 import { SearchPick, TreasurySearchAnalysis, TreasurySearchBox } from "./TreasurySearch";
 
 // لوحة تفاصيل حساب مشتركة: كارت الخزنة (الرئيسية) وكروت المحافظ (الخزن والمحافظ)
@@ -477,7 +478,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
         onClick={(e) => e.stopPropagation()}
       >
         {/* العنوان والرصيد - title and balance */}
-        <div className={`shrink-0 flex items-center gap-4 px-5 py-3 border-b border-cardBorder ${onClose ? "" : "max-[1023px]:flex-wrap"}`}>
+        <div className={`shrink-0 flex items-center gap-4 px-5 py-3 border-b border-cardBorder max-[1023px]:flex-wrap`}>
           <Icon size={26} className={`${months ? "text-statusGreen" : "text-brandOrange"} shrink-0`} />
           <h2 className="font-extrabold text-white text-[24px] min-[1600px]:text-[26px] leading-[1.6] whitespace-nowrap">{title}</h2>
           {months && (
@@ -505,6 +506,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
               </>
             )}
             {action}
+            {months && <WalletReviewButton wallet={accountNumber} title={title} />}
             {onClose && (
             <button
               type="button"

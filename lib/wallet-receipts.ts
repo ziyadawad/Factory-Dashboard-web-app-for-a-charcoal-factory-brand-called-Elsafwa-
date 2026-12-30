@@ -275,6 +275,30 @@ async function toReceipts(rows: PeRow[]): Promise<WalletReceipt[]> {
   });
 }
 
+// 🔍 لمراجعة الإكسل: العميل والمندوب ومبلغ كل دفعة (حتى الملغية: التأكيد بيشاور على رقمها القديم) - for the Excel review: the
+// customer, rep and amount of each payment (cancelled ones too: a confirmation may point at an old number)
+export async function paymentsInfo(names: string[]): Promise<Map<string, { customer: string; rep: string | null; amount: number }>> {
+  const rows = new Map<string, PeRow>();
+  for (let i = 0; i < names.length; i += 60)
+    for (const r of await list<PeRow>({
+      doctype: "Payment Entry",
+      filters: [["name", "in", names.slice(i, i + 60)]],
+      fields: ["name", "posting_date", "creation", "party_name", "paid_amount", "paid_to", "reference_no", "remarks", "amended_from", `${PER}.reference_name as inv`],
+    }))
+      if (!rows.has(r.name)) rows.set(r.name, r);
+  const all = Array.from(rows.values());
+  const reps = await repsOf(all);
+  return new Map(all.map((r) => [r.name, { customer: str(r.party_name), rep: reps.get(r.name)?.name ?? null, amount: r2(num(r.paid_amount)) }]));
+}
+// المستني التأكيد في محفظة (كل الأيام) - a wallet's receipts still waiting (all days)
+export async function waitingReceipts(walletNumber: string): Promise<WalletReceipt[]> {
+  const holding = holdingOf(walletNumber);
+  if (!holding) return [];
+  const rows = await holdingReceipts([holding]);
+  const conf = await confirmationsOf(rows.map((r) => r.name));
+  return toReceipts(rows.filter((r) => !conf.has(r.name)));
+}
+
 // 🔢 لسه ما اتأكدش لكل محفظة (كل الأيام) - not confirmed yet, per wallet (all days)
 export async function pendingByWallet(): Promise<Record<string, { count: number; amount: number }>> {
   const rows = await holdingReceipts(holdingAccounts());

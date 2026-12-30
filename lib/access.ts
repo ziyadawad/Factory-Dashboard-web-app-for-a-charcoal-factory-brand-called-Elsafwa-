@@ -187,6 +187,7 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
       return !viewer.legacy && (viewer.all || has("sales"));
     case "wallet_confirm":
       return !viewer.legacy && (viewer.all || has("wallets"));
+    case "wallet_review": // 🔍 زيها: الأدمن، واللي يديهاله - the same: the admins and whoever they grant it to
     case "treasury_entry": // ➕ الأدمن بس، واللي الأدمن يديهاله - the admins only, plus whoever they grant it to
       return false;
     case "tasweya":
@@ -383,6 +384,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   const path = pathname.replace(/\/+$/, "") || "/";
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
+  if (path === "/api/wallets/review") return !viewer.legacy && can(viewer, "wallet_review");
   if (path === "/api/treasury/entry") return !viewer.legacy && can(viewer, "treasury_entry");
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
   if (path === FACTORY_SELL_API) return seesFactorySell(viewer);

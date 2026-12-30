@@ -47,7 +47,7 @@ export const SECTION_IDS = SECTIONS.map((s) => s.id);
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
 export type ActionId =
   | "date_move" | "deposit" | "tasweya" | "wallet_confirm" | "invoice_edit" | "invoice_cancel" | "collection_edit" | "transfers" | "van_loads" | "debts"
-  | "debtors_edit" | "treasury_entry" | "retail_fill" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees" | "attendance_edit";
+  | "debtors_edit" | "treasury_entry" | "retail_fill" | "orders" | ReadyAction | "customer_edit" | "customer_delete" | "customer_export" | "new_customers" | "kiln_status" | "wa_send" | "hr_input" | "hr_employees" | "attendance_edit" | "wallet_review";
 export interface ActionDef {
   id: ActionId;
   title: string;
@@ -64,6 +64,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "tasweya", title: "🧾 التسوية (توريد / رجوع)", apis: ["/api/sales/treasuries/tasweya"], money: true },
   { id: "treasury_entry", title: "➕ تدخيل خزنة (وارد / صارف على الخزنة الرئيسية)", apis: ["/api/treasury/entry"], money: true },
   { id: "wallet_confirm", title: "📥 تأكيد فلوس المحافظ", apis: ["/api/wallets/receipts"], money: true },
+  { id: "wallet_review", title: "🔍 مراجعة المحفظة مع الإكسل", apis: ["/api/wallets/review"], read: true, money: false },
   { id: "invoice_edit", title: "✏️ تعديل فاتورة (خصم / مرتجع / دفع)", apis: ["/api/sales/invoice-edits", "/api/sales/invoice-payments", "/api/sales/invoice-amend", "/api/sales/pending-payments"], money: true },
   { id: "invoice_cancel", title: "🗑️ إلغاء فاتورة / طلبات الإلغاء", apis: ["/api/sales/invoice-delete", "/api/sales/cancel-requests"], money: true },
   { id: "collection_edit", title: "💵 تعديل التحصيلات", apis: ["/api/sales/collection-edits"], money: true },
