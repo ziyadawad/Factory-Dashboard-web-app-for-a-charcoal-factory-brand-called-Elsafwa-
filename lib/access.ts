@@ -194,6 +194,7 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
     case "ready_reports":
     case "ready_hr":
     case "ready_production":
+    case "ready_packing":
       return !viewer.legacy && dashboardConfig.readyReports.users.map(normalizeUser).includes(viewer.name);
     case "hr_input":
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);

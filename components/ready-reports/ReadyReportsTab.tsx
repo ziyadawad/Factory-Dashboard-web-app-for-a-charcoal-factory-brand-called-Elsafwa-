@@ -21,7 +21,7 @@ interface PanelProps {
   onOverlayChange: (open: boolean) => void;
 }
 // null = لسه هتتضاف - null = still to be added
-const PANELS: Record<ReadyDeptId, ComponentType<PanelProps> | null> = { sales: SalesReports, hr: HrReports, production: null };
+const PANELS: Record<ReadyDeptId, ComponentType<PanelProps> | null> = { sales: SalesReports, hr: HrReports, production: null, packing: null };
 
 export default function ReadyReportsTab({ active, onOverlayChange }: Pick<PanelProps, "active" | "onOverlayChange">) {
   const depts = readyDeptsOf(useViewer());
@@ -34,7 +34,7 @@ export default function ReadyReportsTab({ active, onOverlayChange }: Pick<PanelP
         <DayPick value={day} onChange={setDay} min="2026-01-01" title="يوم التقرير" />
       </div>
       {/* الشاشة الواسعة: الكروت جنب بعض والتقارير تحتهم. الموبايل: التقارير تحت الكارت نفسه - wide: cards in a row with the reports below; phones: right under the card */}
-      <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
         {depts.map((d) => {
           const on = dept === d.id;
           const Panel = PANELS[d.id];
