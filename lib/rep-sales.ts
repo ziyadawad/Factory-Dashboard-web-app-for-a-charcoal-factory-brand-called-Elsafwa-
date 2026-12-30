@@ -95,12 +95,12 @@ async function listAs<T>(body: Record<string, unknown>): Promise<T[]> {
   return message ?? [];
 }
 
-// كاش صغير في الذاكرة - a small in-memory cache
-function cached<T>(ms: number) {
+// كاش صغير في الذاكرة. lifeOf = مدة أقصر لنتيجة ناقصة - a small in-memory cache; lifeOf = a shorter life for an incomplete result
+function cached<T>(ms: number, lifeOf: (value: T) => number = () => ms) {
   const store = new Map<string, { at: number; value: T }>();
   return async (key: string, load: () => Promise<T>): Promise<T> => {
     const hit = store.get(key);
-    if (hit && !noCache() && Date.now() - hit.at < ms) return hit.value;
+    if (hit && !noCache() && Date.now() - hit.at < lifeOf(hit.value)) return hit.value;
     const value = await load();
     store.set(key, { at: Date.now(), value });
     return value;
@@ -415,7 +415,8 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
     }
   }
   // 🏪 «القطاعي لسه متعملش»: متتقالش من نسخة محفوظة، ERPNext بيتسأل كل مرة - "retail isn't set up yet" never comes from a saved copy: ERPNext is asked each time
-  if (hit?.value.retail?.problem) return loadOptions(rep).catch(() => hit!.value);
+  // 💼 ونفس الكلام لنقدي المصنع لحد ما طريقة الدفع تتعمل - and the same for the factory's cash until its mode of payment exists
+  if (hit?.value.retail?.problem || hit?.value.payTargets?.cash.problem === FACTORY_CASH_MISSING) return loadOptions(rep).catch(() => hit!.value);
   if (hit && !noCache() && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
   if (hit) {
     inBackground(loadOptions(rep));
@@ -763,7 +764,8 @@ async function addressOf(customer: string): Promise<string | null> {
 // كل Mode of Payment شغال وحسابه الافتراضي في الشركة (كاش 10 دقايق) - every enabled Mode of Payment and its company
 // default account (10 min cache)
 type ModeRow = { name: string; default_account: string | null; company: string | null };
-const modesCache = cached<{ modes: ModeRow[]; accounts: Map<string, string>; holdings: Set<string> }>(10 * 60_000);
+// طريقة دفع خزنة المصنع لسه متعملتش: 15 ثانية بس، عشان تتشاف أول ما تتعمل - the factory box's mode is missing: 15 s only, so it's seen as soon as it exists
+const modesCache = cached<{ modes: ModeRow[]; accounts: Map<string, string>; holdings: Set<string> }>(10 * 60_000, (v) => (v.modes.some((m) => m.name === FACTORY.modeOfPayment) ? 10 * 60_000 : 15_000));
 // رقم المحفظة من حسابها، أو من حساب «تحت التأكيد» بتاعها - a wallet's number from its account, or from its holding account
 export const walletNumberOf = (setup: { accounts: Map<string, string> } | null, account: string | null | undefined): string | undefined =>
   account ? (setup ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined) ?? walletOfHolding(account) ?? undefined : undefined;
