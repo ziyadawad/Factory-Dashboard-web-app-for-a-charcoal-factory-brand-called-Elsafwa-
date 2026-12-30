@@ -5,6 +5,7 @@
 // timeline; every row is checked against its actual ERPNext document (exists and submitted? cancelled? replaced by what?),
 // ending with a reconciliation: failed / cancelled / half done / missing / duplicated. Read only: nothing is written to
 // ERPNext and no copy of ERPNext's work is stored in Neon (memory / Vercel cache only)
+import { lastWrite } from "./last-write";
 import { getCache } from "@vercel/functions";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { fullNames } from "./account-details";
@@ -690,7 +691,8 @@ const cache = new Map<string, { at: number; value: Promise<Timeline> }>();
 export function timeline(from: string, to: string, fresh = false): Promise<Timeline> {
   const key = `${from}_${to}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < (fresh ? 3_000 : CACHE_MS)) return hit.value;
+  // عملية اتسجلت بعد النسخة دي: تتقرا من جديد - an operation was written after this copy: read again
+  if (hit && Date.now() - hit.at < (fresh || lastWrite() > hit.at ? 3_000 : CACHE_MS)) return hit.value;
   const value = buildTimeline(from, to);
   cache.set(key, { at: Date.now(), value });
   value.catch(() => cache.get(key)?.value === value && cache.delete(key));

@@ -561,6 +561,8 @@ function CancelDialog({ row, initial, onClose }: { row: OpRow; initial: { doctyp
   const [preview, setPreview] = useState<CancelPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
+  const [reason, setReason] = useState("");
+  const needsReason = row.action === "treasury_entry" && reason.trim().length < 3; // 🏦 تدخيل الخزنة: السبب إجباري - a treasury entry needs a reason
   const [busy, setBusy] = useState(false);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const key = `${doc.doctype}/${doc.name}`;
@@ -576,7 +578,7 @@ function CancelDialog({ row, initial, onClose }: { row: OpRow; initial: { doctyp
     setBusy(true);
     setError(null);
     try {
-      await post({ action: "cancel", doctype: doc.doctype, name: doc.name, confirm: typed, row: row.id });
+      await post({ action: "cancel", doctype: doc.doctype, name: doc.name, confirm: typed, reason, row: row.id });
       onClose(doc.name);
     } catch (e) {
       setError(e instanceof Error ? e.message : "فشل");
@@ -655,9 +657,10 @@ function CancelDialog({ row, initial, onClose }: { row: OpRow; initial: { doctyp
           )}
           {preview.canCancel && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-statusRed/50 bg-statusRed/10 p-3">
+              <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder={row.action === "treasury_entry" ? "سبب الإلغاء (لازم)" : "سبب الإلغاء (اختياري)"} aria-label="سبب الإلغاء" className="w-full rounded-lg bg-background border border-cardBorder px-2 py-1.5 text-white" />
               <span>اكتب <b className="text-white">تأكيد</b> عشان تلغي (مش بيتمسح، بيتلغي بس):</span>
               <input value={typed} onChange={(e) => setTyped(e.target.value)} className="rounded-lg bg-background border border-cardBorder px-2 py-1 text-white w-32" aria-label="اكتب تأكيد" />
-              <button type="button" disabled={busy || typed.trim() !== "تأكيد"} onClick={cancel} className="px-4 py-1.5 rounded-lg bg-statusRed text-white font-extrabold disabled:opacity-40">
+              <button type="button" disabled={busy || needsReason || typed.trim() !== "تأكيد"} onClick={cancel} className="px-4 py-1.5 rounded-lg bg-statusRed text-white font-extrabold disabled:opacity-40">
                 {busy ? "بيلغي…" : "🗑️ إلغاء في ERPNext"}
               </button>
             </div>

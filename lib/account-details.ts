@@ -473,14 +473,16 @@ async function load(accountNumber: string, month: string | null, today: string):
 
 // كاش 30 ثانية لكل (حساب، شهر) - 30 s cache per (account, month)
 const cache = new Map<string, { at: number; data: AccountDetails }>();
-const pending = new Map<string, Promise<AccountDetails>>();
+const pending = new Map<string, { at: number; request: Promise<AccountDetails> }>();
 
 export async function accountDetails(accountNumber: string, month: string | null): Promise<AccountDetails> {
   const today = erpToday();
   const key = `${accountNumber}|${month ?? "recent"}|${today}`;
   const hit = cache.get(key);
   if (hit && !noCache(hit.at) && Date.now() - hit.at < CACHE_MS) return hit.data;
-  let request = pending.get(key);
+  // طلب بقاله أكتر من 25 ثانية (السيرفر كان نايم) محدش بيستناه - nobody waits for a request older than 25 s (the server was asleep)
+  const running = pending.get(key);
+  let request = running && Date.now() - running.at < 25_000 ? running.request : undefined;
   if (!request) {
     request = load(accountNumber, month, today)
       .then((data) => {
@@ -488,8 +490,8 @@ export async function accountDetails(accountNumber: string, month: string | null
         cache.set(key, { at: Date.now(), data });
         return data;
       })
-      .finally(() => pending.delete(key));
-    pending.set(key, request);
+      .finally(() => pending.get(key)?.request === request && pending.delete(key));
+    pending.set(key, { at: Date.now(), request });
   }
   return request;
 }

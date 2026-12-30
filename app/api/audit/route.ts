@@ -65,9 +65,10 @@ export async function POST(request: NextRequest) {
   try {
     if (action === "preview") return NextResponse.json({ preview: await cancelPreview(doctype, name) }, { headers: NO_STORE });
     if (action === "cancel") {
+      const reason = String(body.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
       try {
         const preview = await adminCancel(doctype, name, body.confirm);
-        await logOperation({ ...base, action: "admin_cancel", status: "ok", http: 200, summary: `إلغاء ${doctype} ${name}${body.row ? ` (من سطر #${body.row})` : ""}`, amount: preview.amount, docs: [{ doctype, name }, ...docsIn(preview.invoices)], before: { docstatus: 1 }, after: { docstatus: 2 }, request: { doctype, name, row: body.row ?? null } });
+        await logOperation({ ...base, action: "admin_cancel", status: "ok", http: 200, summary: `إلغاء ${doctype} ${name}${body.row ? ` (من سطر #${body.row})` : ""}${reason ? ` — السبب: ${reason}` : ""}`, amount: preview.amount, docs: [{ doctype, name }, ...docsIn(preview.invoices)], before: { docstatus: 1 }, after: { docstatus: 2 }, request: { doctype, name, row: body.row ?? null } });
         return NextResponse.json({ ok: true, preview }, { headers: NO_STORE });
       } catch (error) {
         await logOperation({ ...base, action: "admin_cancel", status: "failed", http: error instanceof AdminError ? error.status : 500, summary: `إلغاء ${doctype} ${name} فشل: ${error instanceof Error ? error.message.slice(0, 200) : ""}`, docs: name ? [{ doctype, name }] : [], request: { doctype, name } });

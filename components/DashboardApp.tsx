@@ -27,6 +27,7 @@ import WalletsSection from "@/components/WalletsSection";
 import StockDetailsPanel, { StockPanelTarget } from "@/components/StockDetailsPanel";
 import WhatsAppPage from "@/components/whatsapp/WhatsAppPage";
 import WaSpotlight from "@/components/whatsapp/WaSpotlight";
+import TreasuryEntryButton from "@/components/TreasuryEntry";
 import SuppliersPage from "@/components/SuppliersPage";
 import SupplierDetailsPanel from "@/components/SupplierDetailsPanel";
 import LoadError from "@/components/LoadError";
@@ -955,7 +956,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
             <div className={`min-h-0 ${flashClass("treasury")}`}>
               {cards.treasury.missing ? <OfflineCard title="رصيد الخزنة" /> : <TreasurySection data={data.treasury} offline={cards.treasury.offline} />}
             </div>
-            <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="حركة الخزنة" mode="recent" active={pageId === "treasury"} extra={pageId === "treasury" && <RepTreasuriesLive />} />
+            <AccountDetailsPanel accountNumber={TREASURY_ACCOUNT_NUMBER} title="حركة الخزنة" mode="recent" active={pageId === "treasury"} action={<TreasuryEntryButton />} extra={pageId === "treasury" && <RepTreasuriesLive />} />
           </div>
         );
       case "production":

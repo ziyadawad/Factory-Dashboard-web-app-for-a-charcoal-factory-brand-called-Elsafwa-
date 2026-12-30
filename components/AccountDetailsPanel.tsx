@@ -16,7 +16,7 @@ import { SearchPick, TreasurySearchAnalysis, TreasurySearchBox } from "./Treasur
 // mode "recent" = last 15 days / this month with range buttons (treasury); "months" = month tabs, one month per request (wallets)
 
 const fetcher = async (url: string) => {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(35_000) }); // طلب معلّق مايفضلش «جاري التحميل» للأبد - a hung request never loads forever
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 };
@@ -364,17 +364,21 @@ export interface AccountDetailsPanelProps {
   mode: "recent" | "months";
   onClose?: () => void; // من غيرها = جزء من الصفحة (صفحة الخزنة) مش لوحة فوقها - without it: part of the page, not an overlay
   active?: boolean;
+  action?: React.ReactNode; // زرار في آخر العنوان على الشمال (➕ تدخيل خزنة) - a button at the header's left end
   extra?: React.ReactNode; // قسم زيادة فوق الحركات (💼 خزن المناديب في الخزينة الرئيسية) - an extra section above the movements
 }
 
-export default function AccountDetailsPanel({ accountNumber, title, mode, onClose, active = true, extra = null }: AccountDetailsPanelProps) {
+export default function AccountDetailsPanel({ accountNumber, title, mode, onClose, active = true, extra = null, action = null }: AccountDetailsPanelProps) {
   const months = mode === "months";
   const [month, setMonth] = useState(cairoMonth);
   const url = `/api/account/details?account=${encodeURIComponent(accountNumber)}${months ? `&month=${month}` : ""}`;
-  const { data, error, isLoading } = useSWR<AccountDetails>(active ? url : null, fetcher, {
+  const { data, error, isValidating, mutate } = useSWR<AccountDetails>(active ? url : null, fetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
-    shouldRetryOnError: false,
+    // 🔁 فشلت؟ تتعاد لوحدها كذا مرة (كانت بتستنى دقيقة) - failed? it retries by itself a few times (it used to wait a minute)
+    shouldRetryOnError: true,
+    errorRetryInterval: 3_000,
+    errorRetryCount: 4,
     refreshInterval: !onClose && active ? 60_000 : 0, // الصفحة بتفضل مفتوحة على التلفزيون - the page stays open on the TV
     keepPreviousData: true, // الشهر القديم يفضل باين لحد ما الجديد يوصل - the old month stays until the new one arrives
   });
@@ -500,6 +504,7 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
                 <span className={`${pill} bg-gray-500/20 text-gray-200`}>حركات النهارده {n(data.movesToday)}</span>
               </>
             )}
+            {action}
             {onClose && (
             <button
               type="button"
@@ -663,10 +668,18 @@ export default function AccountDetailsPanel({ accountNumber, title, mode, onClos
           {showDups ? (
             <DuplicatesTab scope="money" />
           ) : !data ? (
-            <div className="h-full flex items-center justify-center text-xl text-gray-400">
-              {error && !isLoading ? "غير متصل — جرب تاني بعد شوية" : "جاري تحميل الحركات..."}
-            </div>
-          ) : months && error && !isLoading && data.month !== month ? (
+            error ? (
+              <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-3 text-xl text-gray-300">
+                <p>⚠️ الحركات ما وصلتش من ERPNext</p>
+                <button type="button" disabled={isValidating} onClick={() => void mutate()} className="min-h-[44px] rounded-xl border border-brandOrange bg-brandOrange/15 px-5 text-[17px] font-bold text-brandOrange disabled:opacity-60">{isValidating ? "بيحاول تاني…" : "🔄 جرب تاني"}</button>
+              </div>
+            ) : (
+              // هيكل الجدول بدل كلمة لوحدها - the table's skeleton instead of a lone word
+              <div className="flex flex-col gap-2 p-4" role="status" aria-label="جاري تحميل الحركات">
+                {Array.from({ length: 9 }, (_, i) => <span key={i} className="h-10 animate-pulse rounded-xl bg-white/[0.06]" style={{ opacity: 1 - i * 0.09 }} />)}
+              </div>
+            )
+          ) : months && error && !isValidating && data.month !== month ? (
             <div className="h-full flex items-center justify-center text-xl text-gray-400">غير متصل — جرب تاني بعد شوية</div>
           ) : days.length === 0 && (months || filter !== "all") ? (
             <div className="h-full flex items-center justify-center text-xl text-gray-400">

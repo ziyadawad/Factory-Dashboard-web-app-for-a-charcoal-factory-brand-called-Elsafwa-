@@ -73,23 +73,24 @@ export function refreshAll(): Promise<Result> {
 }
 async function refreshNow(): Promise<Result> {
   lastStart = Date.now();
+  const before = errorsNow(); // خطأ قديم على شاشة اتقفلت مش بيتحسب على التحديث ده - an old error of a closed screen doesn't count against this refresh
   installFreshFetch();
   freshUntil = Math.max(freshUntil, Date.now() + WINDOW_MS);
   window.dispatchEvent(new Event(REFRESH_EVENT));
   // مِتغيّر واحد بس = إعادة طلب من غير ما الداتا تتمسح - one argument only = revalidate without clearing the data
-  const failed = await globalMutate(() => true).then(countErrors, () => 1);
+  const failed = await globalMutate(() => true).then(() => errorsNow().filter((e) => !before.includes(e)).length, () => 1);
   return { ok: failed === 0, failed };
 }
 // 🧾 كام مفتاح SWR في حالة خطأ بعد التحديث (الزرار بيدّيها كاش SWR) - SWR keys in error after the refresh (given by the button)
-let errorCounter: (() => number) | null = null;
-export function setErrorCounter(fn: (() => number) | null): void {
-  errorCounter = fn;
+let errorList: (() => unknown[]) | null = null;
+export function setErrorList(fn: (() => unknown[]) | null): void {
+  errorList = fn;
 }
-const countErrors = () => {
+const errorsNow = (): unknown[] => {
   try {
-    return errorCounter?.() ?? 0;
+    return errorList?.() ?? [];
   } catch {
-    return 0;
+    return [];
   }
 };
 

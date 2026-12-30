@@ -87,6 +87,7 @@ export const OP_LABELS: Record<string, string> = {
   control_settings: "🛠️ إعدادات النظام",
   control_order: "↕️ ترتيب المستخدمين",
   price_change: "💲 تغيير سعر بيع",
+  treasury_entry: "🏦 تدخيل خزنة",
   item_add: "➕ منتج جديد",
   item_photo: "🖼️ صورة منتج",
   item_remove: "🗑️ شيل منتج",

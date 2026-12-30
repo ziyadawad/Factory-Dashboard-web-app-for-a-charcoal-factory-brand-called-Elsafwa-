@@ -18,7 +18,8 @@ export const lastWrite = (): number => state.at;
 export async function syncWrites(): Promise<number> {
   if (Date.now() - state.read < READ_MS) return state.at;
   state.loading ??= (async () => {
-    const at = await getCache().get(KEY).catch(() => null);
+    // الكاش ما ردش في ثانية ونص = نكمل من غيره (كان بيوقف كل القرايات) - no answer from the cache in 1.5 s = go on without it (it used to hold every read)
+    const at = await Promise.race([getCache().get(KEY).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1_500))]);
     if (typeof at === "number") state.at = Math.max(state.at, at);
     state.read = Date.now();
   })().finally(() => (state.loading = null));

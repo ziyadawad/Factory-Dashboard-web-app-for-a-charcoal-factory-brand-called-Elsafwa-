@@ -207,6 +207,8 @@ function guardWrite(path: string, init: RequestInit) {
   // 💳 المدينون المتنوعون (دفع / صرف / تسوية): قيد جديد بسطرين، من erpDebtorJournal بس - sundry debtors (repay / give / settle): a
   // NEW two-line JE, through erpDebtorJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtorProblem(body) === null) return;
+  // ➕ «تدخيل خزنة»: قيد جديد من erpTreasuryJournal بس - a treasury entry: a NEW JE through erpTreasuryJournal only
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && treasuryProblem(body) === null) return;
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
@@ -556,7 +558,9 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
     // Sundry-debtor entries: new ones through erpDebtorJournal only, or the amend copy of a document on the debtors account
     const onDebtors = [String(body.paid_from ?? ""), String(body.paid_to ?? ""), ...lines].includes(dashboardConfig.home.debtors.account);
     const debtor = !salesUser && onDebtors && !!res && !res[2] && ((res[1] === "Journal Entry" && debtorProblem(body) === null) || (!!body.amended_from && amendOk(res[1], body, init)));
-    if (touches && !deposit && !debtor) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
+    // ➕ «تدخيل خزنة»: قيد جديد من erpTreasuryJournal بس (الشاشة دي بصلاحية treasury_entry) - a new entry through erpTreasuryJournal only
+    const manual = !salesUser && !!res && !res[2] && res[1] === "Journal Entry" && treasuryProblem(body) === null;
+    if (touches && !deposit && !debtor && !manual) throw new ErpWriteBlocked(`🔒 الخزينة الرئيسية (${main}) مقفولة على التطبيقات — الدخول ليها بـ «⬆️ توريد» بس`);
   }
   if (method === "DELETE" && isTxn) throw new ErpWriteBlocked(`🔒 مسح ${doctype} ممنوع`);
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
@@ -924,6 +928,48 @@ export async function erpDebtorJournal(rules: DebtorRules, doc: Record<string, u
     throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
   } finally {
     debtorRules.delete(key);
+  }
+}
+
+// ===== ➕ تدخيل خزنة: الباب الوحيد لقيد جديد على الخزينة الرئيسية غير المدينين - the only way to a new entry on the main treasury besides the debtors =====
+// سطرين بالظبط: الخزينة الرئيسية + حساب واحد متفق عليه، متوازن، من غير ربط، ومفتاحه tent-… - exactly two lines: the main treasury + one agreed account,
+// balanced, no links, keyed tent-…
+export const TREASURY_KEY = /^tent-[A-Za-z0-9-]{8,60}$/;
+export type TreasuryRules = { other: string; party: string | null };
+const treasuryRules = new Map<string, TreasuryRules>();
+function treasuryProblem(body: Record<string, unknown>): string | null {
+  const key = String(body.cheque_no ?? "");
+  const rules = treasuryRules.get(key);
+  const main = mainTreasuryAccount();
+  if (!rules || !rules.other || rules.other === main || !TREASURY_KEY.test(key)) return "مفيش قواعد";
+  if (body.amended_from || body.name) return "amend / اسم ممنوع";
+  if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
+  if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  const [box, other] = [rows.find((r) => r.account === main), rows.find((r) => r.account === rules.other)];
+  if (rows.length !== 2 || !box || !other) return "الحسابات مش مسموحة";
+  if (box.party || box.party_type || String(other.party ?? "") !== (rules.party ?? "") || !!other.party !== !!other.party_type) return "الطرف غلط";
+  if (rows.some((r) => r.reference_type || r.reference_name)) return "سطر فيه ربط";
+  const v = (r: Record<string, unknown>, k: string) => Number(r[`${k}_in_account_currency`] ?? 0);
+  const [d, c] = [v(other, "debit"), v(other, "credit")];
+  if (!(d >= 0) || !(c >= 0) || d > 0 === c > 0 || d + c > 50_000_000) return "المبلغ غلط";
+  if (Math.abs(v(box, "credit") - d) > 0.001 || Math.abs(v(box, "debit") - c) > 0.001) return "القيد مش متوازن";
+  return null;
+}
+// محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
+export async function erpTreasuryJournal(rules: TreasuryRules, doc: Record<string, unknown>): Promise<string> {
+  const key = String(doc.cheque_no ?? "");
+  treasuryRules.set(key, rules);
+  try {
+    const problem = treasuryProblem(doc);
+    if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
+    const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
+    const body = await erpAttempt<{ data: { name: string } }>(path, new URL(erpSettings().baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    return String(body.data?.name ?? "");
+  } catch (error) {
+    throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
+  } finally {
+    treasuryRules.delete(key);
   }
 }
 

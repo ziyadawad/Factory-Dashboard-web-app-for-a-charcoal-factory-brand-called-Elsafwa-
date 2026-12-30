@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSWRConfig } from "swr";
 import { RefreshCw } from "lucide-react";
-import { installAutoRefreshAfterWrites, refreshAll, REFRESH_EVENT, setErrorCounter } from "@/lib/refresh-bus";
+import { installAutoRefreshAfterWrites, refreshAll, REFRESH_EVENT, setErrorList } from "@/lib/refresh-bus";
 
 const timeAr = (d: Date) => {
   const h = d.getHours();
@@ -22,13 +22,9 @@ export default function RefreshButton({ className = "", keys = true, autoAfterWr
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
 
   useEffect(() => {
-    setErrorCounter(() => {
-      let n = 0;
-      for (const k of Array.from(cache.keys())) if ((cache.get(k) as { error?: unknown } | undefined)?.error) n++;
-      return n;
-    });
+    setErrorList(() => Array.from(cache.keys()).flatMap((k) => (cache.get(k) as { error?: unknown } | undefined)?.error ?? []));
     if (autoAfterWrites) installAutoRefreshAfterWrites((p) => NO_AUTO.test(p));
-    return () => setErrorCounter(null);
+    return () => setErrorList(null);
   }, [cache, autoAfterWrites]);
 
   const run = useCallback(async () => {
@@ -79,8 +75,8 @@ export default function RefreshButton({ className = "", keys = true, autoAfterWr
   }, [keys, run]);
 
   useEffect(() => {
-    if (!note || note.bad) return;
-    const t = setTimeout(() => setNote(null), 8000);
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), note.bad ? 12_000 : 8000); // الحمرا كمان بتروح لوحدها - the red one goes away too
     return () => clearTimeout(t);
   }, [note]);
 
