@@ -12,18 +12,12 @@ import useSWR from "swr";
 import { formatTime12 } from "@/lib/format";
 import type { DebtorsData } from "@/lib/debtors";
 import { useShareScope } from "@/lib/share-context";
+import { DEBTORS_KEY, debtorsFetcher } from "@/lib/page-keys";
 import DebtorSheet from "./DebtorSheet";
 
-export const DEBTORS_KEY = "/api/debtors";
 const REFRESH_MS = 60_000;
 const COLORS = ["#EAB308", "#38BDF8", "#22C55E", "#A78BFA", "#F97316", "#14B8A6", "#EC4899", "#3B82F6", "#84CC16", "#F43F5E"];
 const fmt = (v: number) => Math.round(v).toLocaleString("en-US");
-
-export const debtorsFetcher = async (url: string): Promise<DebtorsData> => {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
 
 // أنسب عدد أعمدة: أكبر قطر للدايرة في المساحة دي - the best column count: the biggest circle diameter in this space
 function bestLayout(n: number, w: number, h: number, gap: number): { cols: number; size: number } {

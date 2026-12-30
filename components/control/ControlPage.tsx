@@ -10,17 +10,22 @@ import type { ControlPayload } from "@/lib/control-types";
 import type { SectionId } from "@/lib/perms";
 import { useViewer } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
-import ActivityFeed from "../ActivityFeed";
-import AuditLogPage from "../audit/AuditLogPage";
 import ReadyReportsTab, { readyDeptsOf } from "../ready-reports/ReadyReportsTab";
 import { useMessages } from "./MessageBell";
 import { useCustomerChanges } from "../NewCustomerBell";
-import MessagesTab from "./MessagesTab";
-import PricesTab from "./PricesTab";
-import SettingsTab from "./SettingsTab";
-import StockTab from "./StockTab";
-import UsersTab from "./UsersTab";
 import { errorText, getJson } from "./ui";
+import dynamic from "next/dynamic";
+import PageSkeleton from "../PageSkeleton";
+
+// كل تاب كوده لوحده - each tab is its own chunk
+const loading = () => <PageSkeleton />;
+const ActivityFeed = dynamic(() => import("../ActivityFeed"), { ssr: false, loading });
+const AuditLogPage = dynamic(() => import("../audit/AuditLogPage"), { ssr: false, loading });
+const MessagesTab = dynamic(() => import("./MessagesTab"), { ssr: false, loading });
+const PricesTab = dynamic(() => import("./PricesTab"), { ssr: false, loading });
+const SettingsTab = dynamic(() => import("./SettingsTab"), { ssr: false, loading });
+const StockTab = dynamic(() => import("./StockTab"), { ssr: false, loading });
+const UsersTab = dynamic(() => import("./UsersTab"), { ssr: false, loading });
 
 type TabId = SectionId | "control.reports"; // 📑 التقارير: بصلاحية كل قسم مش بجزء مستخبي - reports: by each department's permission, not a hidden section
 const TABS: { id: TabId; icon: string; title: string; short: string }[] = [

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
+import { erpToday } from "@/lib/erp";
+import { readCopy, saveCopy } from "@/lib/shared-copy";
 import { cdnCache } from "@/lib/cdn-cache";
 import { lastWrite, syncWrites } from "@/lib/last-write";
 import { noCache } from "@/lib/no-cache";
@@ -22,6 +25,7 @@ export const maxDuration = 30;
 // 2) Instance memory: concurrent requests on the same instance share one ERPNext round
 const CACHE_SECONDS = dashboardConfig.erp.cacheSeconds;
 const CACHE_MS = CACHE_SECONDS * 1000;
+const STALE_MS = 4 * CACHE_MS;
 let cached: { data: DashboardData; at: number } | null = null;
 let inFlight: Promise<DashboardData> | null = null;
 let startedAt = 0;
@@ -31,11 +35,27 @@ function freshData(): Promise<DashboardData> {
   // from ERPNext, never from a request that started before it
   const force = noCache(cached?.at);
   if (!force && cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.data);
+  // ⚡ سيرفر لسه صاحي أو نسخته خلصت من قريب: النسخة المشتركة بترد على طول والجديدة بتيجي في الخلفية - a new instance, or a copy that
+  // just expired: the shared copy answers at once while the new one loads behind
+  if (!force && !inFlight) return quick();
+  return load(force);
+}
+async function quick(): Promise<DashboardData> {
+  const copy = cached && Date.now() - cached.at < STALE_MS ? { at: cached.at, value: cached.data } : await readCopy<DashboardData>("dashboard");
+  if (!copy || noCache(copy.at) || Date.now() - copy.at > STALE_MS || new Date(copy.value.updatedAt).toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }) !== erpToday()) return load(false);
+  if (!cached || copy.at > cached.at) cached = { data: copy.value, at: copy.at };
+  if (Date.now() - copy.at >= CACHE_MS) waitUntil(load(false).catch(() => undefined));
+  return copy.value;
+}
+function load(force: boolean): Promise<DashboardData> {
   if (!inFlight || (force && Date.now() - startedAt > 1_000) || startedAt < lastWrite()) {
     const started = (startedAt = Date.now());
     const mine: Promise<DashboardData> = getDashboardData()
       .then((data) => {
-        if (startedAt === started) cached = { data, at: Date.now() };
+        if (startedAt === started) {
+          cached = { data, at: Date.now() };
+          if (!data.erpOffline && !data.erpErrors.length) waitUntil(saveCopy("dashboard", started, data, STALE_MS / 1000));
+        }
         if (data.erpErrors.length > 0) console.error("[erp] errors this refresh:", data.erpErrors);
         return data;
       })

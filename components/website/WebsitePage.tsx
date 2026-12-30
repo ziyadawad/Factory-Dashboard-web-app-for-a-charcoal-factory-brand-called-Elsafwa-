@@ -2,15 +2,15 @@
 
 // 🌐 ويب سايت المصنع (صفحة الأسعار والطلبات اللي الـ QR بيفتحها): اللينك والـ QR، الزيارات والطلبات بالأرقام، والطلبات نفسها
 // The factory's website (the prices + orders page the QR opens): the link and QR, visit / order numbers, and the orders
+import { SITE_STATS_URL } from "@/lib/page-keys";
 import { useEffect, useRef } from "react";
 import { formatNumber } from "@/lib/format";
-import { ORDERS_URL, ordersFetcher } from "@/lib/order-alerts";
+import { ordersFetcher } from "@/lib/order-alerts";
 import type { OrderSummary, SiteStats } from "@/lib/order-requests";
 import { usePolling } from "@/lib/usePolling";
 import OrderRequestsPanel from "../OrderRequestsPanel";
 import SiteQr from "./SiteQr";
 
-export const SITE_STATS_URL = `${ORDERS_URL}?stats=1`;
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 
 export default function WebsitePage({ active, ordersOn, summary, canCancel, onChanged, focus }: {

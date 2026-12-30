@@ -3,33 +3,18 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { usePolling } from "@/lib/usePolling";
 import Header from "@/components/Header";
-import AttendanceSection from "@/components/AttendanceSection";
-import StockSection from "@/components/StockSection";
-import FloorWorkersSection from "@/components/FloorWorkersSection";
 import TreasurySection from "@/components/TreasurySection";
 import PageNav from "@/components/PageNav";
-import ProductionPage, { ProductionTarget } from "@/components/ProductionPage";
-import ProductionDetailsPanel from "@/components/ProductionDetailsPanel";
-import ProductionMonthPanel from "@/components/ProductionMonthPanel";
-import CharitySection from "@/components/CharitySection";
-import CharityDetailsPanel, { type CharityPanelTarget } from "@/components/CharityDetailsPanel";
-import SalesRepsSection from "@/components/SalesRepsSection";
-import WebsitePage from "@/components/website/WebsitePage";
+import type { ProductionTarget } from "@/components/ProductionPage";
+import type { CharityPanelTarget } from "@/components/CharityDetailsPanel";
 import { BellButton } from "@/components/NewCustomerBell";
 import SalesBell from "@/components/SalesBell";
-import AttendanceDetailsPanel from "@/components/AttendanceDetailsPanel";
-import HrReportsPanel from "@/components/HrReportsPanel";
-import HrTools from "./hr/HrTools";
-import AccountDetailsPanel from "@/components/AccountDetailsPanel";
-import { RepTreasuriesLive } from "@/components/RepTreasuries";
-import DistributorsSection from "@/components/DistributorsSection";
-import WalletsSection from "@/components/WalletsSection";
-import StockDetailsPanel, { StockPanelTarget } from "@/components/StockDetailsPanel";
-import WhatsAppPage from "@/components/whatsapp/WhatsAppPage";
+import type { StockPanelTarget } from "@/components/StockDetailsPanel";
+import {
+  AccountDetailsPanel, AttendanceDetailsPanel, AttendanceSection, CharityDetailsPanel, CharitySection, ControlPage, DebtorsView, DistributorsSection, FloorWorkersSection, HrReportsPanel, HrTools, MonthSummaryView, ProductionDetailsPanel, ProductionMonthPanel, ProductionPage, RepTreasuriesLive, SalesRepsSection, SellPage, StockDetailsPanel, StockSection, SupplierDetailsPanel, SuppliersPage, TreasuryEntryButton, WalletsSection, WebsitePage, WhatsAppPage, warmPage, warmPages,
+} from "./lazy-pages";
+import PageSkeleton from "./PageSkeleton";
 import WaSpotlight from "@/components/whatsapp/WaSpotlight";
-import TreasuryEntryButton from "@/components/TreasuryEntry";
-import SuppliersPage from "@/components/SuppliersPage";
-import SupplierDetailsPanel from "@/components/SupplierDetailsPanel";
 import LoadError from "@/components/LoadError";
 import OperatorQrButton from "@/components/OperatorQrButton";
 import { useLiveKilnExits, withLiveExits } from "@/lib/kiln-live";
@@ -50,19 +35,15 @@ import { announceGoHome } from "@/lib/go-home";
 import { useNewOrders } from "@/lib/order-alerts";
 import { requestVanLoadOpen, useVanLoadPending } from "@/lib/van-load-alerts";
 import LauncherPage from "@/components/home/LauncherPage";
-import MonthSummaryView from "@/components/home/MonthSummaryView";
-import DebtorsView from "@/components/home/DebtorsView";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
 import { useRouter } from "next/navigation";
 import { SHARE_SCOPES, shareUrl, type ShareScopeId } from "@/lib/share-scopes";
 import { ShareScopeProvider, type AccessView, type ViewerInfo } from "@/lib/share-context";
-import ControlPage from "./control/ControlPage";
 import { OPEN_PAGE_EVENT } from "./control/MessageBell";
 import type { SectionId } from "@/lib/perms";
 import { CUSTOMERS_PAGE, navPages, navTiles, pageHref, pageIdFromUrl, takeNav } from "@/lib/nav-pages";
 import { usePageSwipe } from "@/lib/usePageSwipe";
-import SellPage from "./sell/SellPage";
 import { forgetReturn, returningPlace } from "@/lib/customer-link";
 
 // لو الـ API رجّع error بنرمي عشان SWR يسيب آخر داتا سليمة - throw on an error status so SWR keeps the last good data
@@ -560,6 +541,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   }, [homeIndex, changePage, closePanels]);
   // الضغط على كارت: الضغطة بتبان الأول (~170ms) وبعدين الصفحة (أو اللوحة) بتفتح - a tap shows first, then the page opens
   const launchingRef = useRef(false);
+  const warmTile = useCallback(
+    (tile: HomeTileConfig) => {
+      const url = new URL(tile.href, window.location.origin);
+      if (url.pathname === "/") warmPage(url.searchParams.get("page") ?? "");
+      else if (!tile.newTab) router.prefetch(inShare(tile.href));
+    },
+    [router, inShare]
+  );
   const openFromLauncher = useCallback(
     (tile: HomeTileConfig) => {
       if (launchingRef.current) return;
@@ -580,7 +569,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         const open = url.searchParams.get("open");
         if (open === "month-summary") setMonthSummaryOpen(true);
         setLaunch(Date.now());
-      }, 170);
+      }, 90);
     },
     [changePage, router, PAGES, inShare]
   );
@@ -921,8 +910,14 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const flashClass = (section: string) =>
     `min-h-0 ${flashSection === section ? "animate-flash" : ""}`;
 
+  // ⚡ الصفحة بتتركّب أول ما تتفتح (مش الـ 15 مع بعض)، وبعدها بتفضل بحالتها - a page mounts when first opened (not all 15 at once), then keeps its state
+  const opened = useRef(new Set<string>());
+  if (pageId) opened.current.add(pageId);
+  useEffect(() => warmPages(PAGES.map((p) => p.id)), [PAGES]);
+
   const renderPage = (id: string, loaded: DashboardData | undefined) => {
-    if (id === HOME_PAGE_ID) return <LauncherPage active={pageId === HOME_PAGE_ID} onOpen={openFromLauncher} />;
+    if (!opened.current.has(id)) return null;
+    if (id === HOME_PAGE_ID) return <LauncherPage active={pageId === HOME_PAGE_ID} onOpen={openFromLauncher} onWarm={warmTile} />;
     // باقي الصفحات محتاجة بيانات الداشبورد - every other page needs the dashboard data
     if (!loaded && !OWN_DATA_PAGES.has(id)) return null;
     const data = loaded as DashboardData; // صفحات OWN_DATA_PAGES مش بتستخدمه - the OWN_DATA_PAGES never read it
@@ -1214,7 +1209,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
             {error ? (
               <LoadError title="مش قادرين نجيب بيانات الداشبورد" reason="السيرفر أو النت مش بيرد — بنحاول تاني لوحدنا كمان" onRetry={() => reloadDashboard()} />
             ) : (
-              <p className="text-gray-400 text-xl">جاري تحميل البيانات...</p>
+              <div className="h-full w-full"><PageSkeleton /></div>
             )}
           </div>
         )}

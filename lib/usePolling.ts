@@ -68,7 +68,18 @@ export function usePolling<T>(
   });
 
   const { mutate } = swr;
+  // المفتاح جديد والصفحة ظاهرة = SWR نفسه بيبعت الطلب: من غير السطر ده كل طلب كان بيتبعت مرتين - a new key while on screen: SWR sends
+  // the request itself; without this every request went out twice
+  const asked = useRef<string | null>(null);
   useEffect(() => {
+    if (key !== asked.current) {
+      asked.current = key;
+      if (on) {
+        lastAt.current = Date.now();
+        return;
+      }
+      lastAt.current = 0;
+    }
     if (on && key && Date.now() - lastAt.current >= everyMs) mutate();
   }, [on, key, everyMs, mutate]);
 

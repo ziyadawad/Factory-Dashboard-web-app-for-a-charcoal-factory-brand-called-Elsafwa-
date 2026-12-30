@@ -2,6 +2,8 @@
 // والملاحظات بس في Redis. كاش customers.cacheMinutes في الذاكرة، وبيتجاب بس لما الصفحة تتفتح
 // The customers page, server side: read-only from ERPNext (Customer + Address + submitted Sales Invoices + payments);
 // only the notes live in Redis. In-memory cache of customers.cacheMinutes, loaded only when the page is open
+import { waitUntil } from "@vercel/functions";
+import { readCopy, saveCopy } from "./shared-copy";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
 import { redis, redisSettings } from "./redis";
@@ -441,18 +443,42 @@ function buildModel(raw: Raw, month: string): Model {
 let rawCache: { at: number; raw: Raw } | null = null;
 let rawLoading: Promise<Raw> | null = null;
 const monthModels = new Map<string, Model>(); // بتتمسح مع كل تحميل خام جديد - cleared with every new raw load
-async function raw(): Promise<Raw> {
-  if (rawCache && !noCache(rawCache.at) && Date.now() - rawCache.at < cfg.cacheMinutes * 60_000) return rawCache.raw;
+const FRESH_MS = cfg.cacheMinutes * 60_000;
+const STALE_MS = 3 * FRESH_MS; // نسخة أقدم شوية بتظهر على طول والجديدة بتيجي في الخلفية - a slightly older copy shows at once while the new one loads behind
+function reload(): Promise<Raw> {
+  const started = Date.now();
   rawLoading ??= loadRaw()
     .then((r) => {
-      rawCache = { at: Date.now(), raw: r };
+      rawCache = { at: started, raw: r };
       monthModels.clear();
+      keepAlive(saveCopy("customers", started, r, STALE_MS / 1000));
       return r;
     })
     .finally(() => {
       rawLoading = null;
     });
   return rawLoading;
+}
+const keepAlive = (p: Promise<unknown>) => {
+  const quiet = p.catch(() => undefined);
+  try {
+    waitUntil(quiet);
+  } catch {} // برّه Vercel - outside Vercel
+};
+async function raw(): Promise<Raw> {
+  const usable = (at: number, ms: number) => !noCache(at) && Date.now() - at < ms;
+  if (rawCache && usable(rawCache.at, FRESH_MS)) return rawCache.raw;
+  if (rawLoading && !rawCache) return rawLoading;
+  const copy = await readCopy<Raw>("customers");
+  if (copy && copy.at > copyFrom && usable(copy.at, STALE_MS) && copy.value.today === erpToday() && copy.at > (rawCache?.at ?? 0)) {
+    rawCache = { at: copy.at, raw: copy.value };
+    monthModels.clear();
+  }
+  if (rawCache && usable(rawCache.at, STALE_MS) && rawCache.raw.today === erpToday()) {
+    if (!usable(rawCache.at, FRESH_MS)) keepAlive(reload());
+    return rawCache.raw;
+  }
+  return reload();
 }
 async function model(selectedMonth?: string): Promise<Model> {
   const r = await raw();
@@ -464,7 +490,9 @@ async function model(selectedMonth?: string): Promise<Model> {
   }
   return m;
 }
+let copyFrom = 0; // نسخة أقدم من آخر مسح متتستخدمش - a copy older than the last invalidation is not used
 function invalidate() {
+  copyFrom = Date.now();
   rawCache = null;
   monthModels.clear();
 }

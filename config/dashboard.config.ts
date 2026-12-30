@@ -2016,7 +2016,7 @@ export const dashboardConfig = {
       iconSize: 18, // حجم سهم الجاية/اللي فاتت - next/previous arrow size
       // التقليب: الصفحة الجاية بتطلع من تحت واللي فاتت بتنزل من فوق (مع ظهور تدريجي)
       // Page switch: the next page slides in from below, the previous one from above (with a fade)
-      slideMs: 420, // مدة الحركة بالملي ثانية - slide duration (ms)
+      slideMs: 260, // مدة الحركة بالملي ثانية - slide duration (ms)
       slideDistance: 56, // المسافة اللي الصفحة بتتحركها بالبكسل - slide distance (px)
     },
 

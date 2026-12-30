@@ -23,14 +23,13 @@ import useSWR from "swr";
 import type { MessagesPayload } from "@/lib/control-types";
 import { isUnread } from "@/components/control/Threads";
 import { useAccess, useShareHref, useShareScope, useViewer } from "@/lib/share-context";
-import { DEBTORS_KEY, debtorsFetcher } from "./DebtorsView";
+import { DEBTORS_KEY, debtorsFetcher, SITE_STATS_URL } from "@/lib/page-keys";
 import type { DebtorsData } from "@/lib/debtors";
 import { shortWhen, syncIsLate } from "@/components/whatsapp/wa-common";
 
 import { useNewOrders } from "@/lib/order-alerts";
 import type { SiteStats } from "@/lib/order-requests";
 import { SELL_URL, type SellToday } from "@/lib/sell-types";
-import { SITE_STATS_URL } from "@/components/website/WebsitePage";
 import { navTiles } from "@/lib/nav-pages";
 import { usePendingNewCustomers } from "@/components/NewCustomerBell";
 
@@ -236,6 +235,7 @@ export function PressCard({
   href,
   newTab,
   onActivate,
+  onWarm,
   className = "",
   children,
 }: {
@@ -244,6 +244,7 @@ export function PressCard({
   href: string;
   newTab?: boolean;
   onActivate: () => void;
+  onWarm?: () => void; // الماوس فوقيه: الصفحة تبدأ تنزل قبل الضغطة - hovered: the page starts loading before the tap
   className?: string;
   children: ReactNode;
 }) {
@@ -268,6 +269,7 @@ export function PressCard({
       target={newTab ? "_blank" : undefined}
       rel={newTab ? "noopener" : undefined}
       draggable={false}
+      onPointerEnter={onWarm}
       onPointerDown={down}
       onPointerUp={up}
       onPointerLeave={up}
@@ -323,7 +325,7 @@ function useFitLen(text: string) {
 }
 
 // ===== الكارت - a tile =====
-function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; index: number; metric: MetricState; badge?: { n: number; label: string }; onOpen: (tile: HomeTileConfig) => void }) {
+function Tile({ tile, index, metric, badge, onOpen, onWarm }: { tile: HomeTileConfig; index: number; metric: MetricState; badge?: { n: number; label: string }; onOpen: (tile: HomeTileConfig) => void; onWarm: (tile: HomeTileConfig) => void }) {
   const shareHref = useShareHref();
   const title = useFitLen(tile.title);
   const value = useFitLen(`${metric?.value}${metric?.unit}`);
@@ -349,7 +351,7 @@ function Tile({ tile, index, metric, badge, onOpen }: { tile: HomeTileConfig; in
   }
 
   return (
-    <PressCard color={tile.color} index={index} href={shareHref(tile.href)} newTab={tile.newTab} onActivate={() => onOpen(tile)}>
+    <PressCard color={tile.color} index={index} href={shareHref(tile.href)} newTab={tile.newTab} onActivate={() => onOpen(tile)} onWarm={() => onWarm(tile)}>
       {/* 🔴 مستني حد يفتحه - waiting to be opened */}
       {badge && badge.n > 0 && (
         <span className="lt-badge font-numbers" data-badge={tile.id} role="status" aria-label={`${badge.n} ${badge.label}`} title={`${badge.n} ${badge.label}`}>
@@ -374,7 +376,7 @@ function rowsOf(n: number): number[] {
   return Array.from({ length: rows }, (_, r) => Math.floor(n / rows) + (r >= rows - (n % rows) ? 1 : 0));
 }
 
-export default function LauncherPage({ active, onOpen }: { active: boolean; onOpen: (tile: HomeTileConfig) => void }) {
+export default function LauncherPage({ active, onOpen, onWarm }: { active: boolean; onOpen: (tile: HomeTileConfig) => void; onWarm: (tile: HomeTileConfig) => void }) {
   // كروت الصفحات المسموحة بترتيبها (لينك المشاركة: نطاقه بس) - the allowed pages' tiles in their order (a share link: its scope only)
   const access = useAccess();
   const { control, sell, hide, settings } = useViewer();
@@ -400,7 +402,7 @@ export default function LauncherPage({ active, onOpen }: { active: boolean; onOp
         return (
           <div key={r} className="lt-row" style={{ "--cols": count } as CSSProperties}>
             {row.map((tile, j) => (
-              <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} badge={badges[tile.id]} onOpen={onOpen} />
+              <Tile key={tile.id} tile={tile} index={first + j} metric={metrics[tile.metric]} badge={badges[tile.id]} onOpen={onOpen} onWarm={onWarm} />
             ))}
           </div>
         );
