@@ -1,14 +1,17 @@
 "use client";
 
-// 🏭 فاتورة / تحصيل المصنع: التفاصيل + معاينة الورقة بالظبط (A4 / 80 / 58)، 🖨️ طباعة من شباك المتصفح و⬇️ PDF / صورة و📤 مشاركة
-// The factory's invoice / collection: details + the exact paper preview (A4 / 80 / 58), print through the browser, PDF / picture, and share
+// 🏭 فاتورة / تحصيل المصنع: التفاصيل + معاينة الورقة، 🖨️ طباعة على الطابعة الحرارية على طول، و⬇️ PDF / صورة و📤 مشاركة؛ والمتصفح / A4 احتياطي
+// The factory's invoice / collection: details + the paper preview, print straight to the thermal printer, PDF / picture, and share; the browser /
+// A4 is a fallback
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { loadPrinter, printErrorText, printReceiptAsking } from "@/lib/rep-print";
-import { drawPaper, type FactoryPrintSettings, loadPrintSettings, PAPERS, paperWidthPx, printFactory, savePrintSettings } from "@/lib/factory-print";
+import { loadPaper, printErrorText } from "@/lib/rep-print";
+import { printThermal } from "@/lib/factory-thermal";
+import { drawPaper, type FactoryPrintSettings, loadPrintSettings, PAPERS, paperWidthPx, savePrintSettings } from "@/lib/factory-print";
 import type { RepReceipt } from "@/lib/rep-types";
 import { Corrections, ReceiptDetails } from "./Printing";
 import FactoryShare from "./FactoryShare";
+import { BrowserPrintButton, FactoryPrinterLine, ThermalPreview } from "./FactoryPrinter";
 import { SOURCE_TEXT } from "@/lib/retail";
 
 const btn = "h-14 rounded-2xl text-[18px] font-extrabold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50";
@@ -60,20 +63,19 @@ export function PaperPreview({ receipt, settings }: { receipt: RepReceipt; setti
   );
 }
 
-export default function FactoryReceipt({ receipt, invoice, onClose, onError }: { receipt: RepReceipt; invoice: string | null; onClose: () => void; onError: (text: string) => void }) {
+export default function FactoryReceipt({ receipt, invoice, onClose, onError, onSettings }: { receipt: RepReceipt; invoice: string | null; onClose: () => void; onError: (text: string) => void; onSettings: () => void }) {
   const [settings, setSettings] = useState<FactoryPrintSettings>(loadPrintSettings);
-  const [bluetooth, setBluetooth] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setBluetooth(!!loadPrinter()), []);
+  const [browser, setBrowser] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const viaBluetooth = async () => {
+  const print = async () => {
     setBusy(true);
     try {
-      await printReceiptAsking(receipt);
+      await printThermal(receipt);
     } catch (e) {
       onError(await printErrorText(e));
     } finally {
@@ -97,26 +99,31 @@ export default function FactoryReceipt({ receipt, invoice, onClose, onError }: {
           <ReceiptDetails receipt={receipt} />
           {invoice && <Corrections invoice={invoice} />}
           <p className="text-[14px] font-bold text-gray-400">🧾 معاينة الطباعة</p>
-          <PaperButtons
-            value={settings.paper}
-            onChange={(paper) => {
-              const next = { ...settings, paper };
-              setSettings(next);
-              savePrintSettings(next);
-            }}
-          />
-          <PaperPreview receipt={receipt} settings={settings} />
+          <ThermalPreview receipt={receipt} paper={loadPaper()} note={settings.note} />
+          <button type="button" aria-expanded={browser} onClick={() => setBrowser(!browser)} className="min-h-11 rounded-xl border border-cardBorder text-[14px] font-bold text-gray-300">
+            🖥️ طباعة المتصفح / A4 ومقاس الـ PDF {browser ? "▲" : "▼"}
+          </button>
+          {browser && (
+            <>
+              <PaperButtons
+                value={settings.paper}
+                onChange={(paper) => {
+                  const next = { ...settings, paper };
+                  setSettings(next);
+                  savePrintSettings(next);
+                }}
+              />
+              <BrowserPrintButton receipt={receipt} className="shrink-0" />
+              <PaperPreview receipt={receipt} settings={settings} />
+            </>
+          )}
         </div>
         <div className="flex flex-col gap-2">
-          <button type="button" onClick={() => printFactory(receipt, settings)} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
-            🖨️ طباعة
+          <FactoryPrinterLine onSettings={onSettings} />
+          <button type="button" data-thermal-print disabled={busy} onClick={print} className={`${btn} bg-gradient-to-l from-brandOrange to-brandDeepOrange text-white`}>
+            {busy ? "بيطبع…" : "🖨️ طباعة"}
           </button>
           <FactoryShare receipt={receipt} />
-          {bluetooth && (
-            <button type="button" disabled={busy} onClick={viaBluetooth} className={`${btn} !h-12 border border-cardBorder text-[15px] text-gray-200`}>
-              {busy ? "بيطبع…" : "🔵 طابعة البلوتوث المحفوظة"}
-            </button>
-          )}
         </div>
       </div>
     </div>

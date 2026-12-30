@@ -14,6 +14,7 @@ import { sackTotals } from "@/lib/sack-text";
 import { codeOfKey } from "@/lib/rep-item-key";
 import { bagKey, isBagKey, isWeight, kgPer, loadText, MAX_SACKS, NO_PRICE, NO_STOCK, plainKey, qtyOk, RETAIL, round6, sackWord, stockText, UNIT_LABEL, unitKey, unitOfKey, weightText, wholeBags, type SaleSource } from "@/lib/retail";
 import FactoryShare from "./FactoryShare";
+import { BrowserPrintButton, FactoryPrinterLine } from "./FactoryPrinter";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
 import ItemArt from "../ItemArt";
@@ -812,9 +813,10 @@ export default function InvoiceForm({
               ["cash", "💵 نقدي", "col-span-2"],
               ["vodafone", "📱 فودافون كاش", "col-span-2"],
               ["instapay", "🏦 انستاباي", "col-span-2"],
-              ["transfer", "⏳ تحويل آجل", "col-span-2"],
-              ["credit", "📒 آجل", "col-span-2"],
-              ["part", "✂️ تقسيم", "col-span-2"],
+              // 🏭 المصنع من غير تحويل آجل: اللي متدفعش = آجل، ولما يدفع = تحصيل - the factory has no later transfer: unpaid = credit, paid later = a collection
+              ...(factory ? [] : [["transfer", "⏳ تحويل آجل", "col-span-2"]]),
+              ["credit", "📒 آجل", factory ? "col-span-3" : "col-span-2"],
+              ["part", "✂️ تقسيم", factory ? "col-span-3" : "col-span-2"],
             ] as [PayMode, string, string][]
           ).map(([id, label, span]) => (
             <button
@@ -839,8 +841,8 @@ export default function InvoiceForm({
               <div key={i} className="flex flex-col gap-2 rounded-xl border border-cardBorder bg-background/40 p-3">
                 <div className="flex items-center gap-2">
                   <span className="text-[14px] font-extrabold text-gray-400">جزء {i + 1}</span>
-                  <div className="grid flex-1 grid-cols-2 gap-1.5">
-                    {(["cash", "vodafone", "instapay", "transfer"] as RepPartMethod[]).map((m) => (
+                  <div className={`grid flex-1 gap-1.5 ${factory ? "grid-cols-3" : "grid-cols-2"}`}>
+                    {((factory ? ["cash", "vodafone", "instapay"] : ["cash", "vodafone", "instapay", "transfer"]) as RepPartMethod[]).map((m) => (
                       <button
                         key={m}
                         type="button"
@@ -1163,7 +1165,7 @@ export default function InvoiceForm({
             </p>
           )}
           {error && <p className="text-center text-[15px] font-bold text-statusRed">{error}</p>}
-          {!factory && <PrinterBar busy={printing} onSettings={onSettings} />}
+          {factory ? <FactoryPrinterLine onSettings={onSettings} /> : <PrinterBar busy={printing} onSettings={onSettings} />}
           <button
             type="button"
             // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
@@ -1197,6 +1199,7 @@ export default function InvoiceForm({
             </button>
           </div>
           {factory && saved && <FactoryShare receipt={saved} />}
+          {factory && saved && <BrowserPrintButton receipt={saved} />}
         </div>
       </div>
 

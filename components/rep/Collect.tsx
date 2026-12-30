@@ -15,6 +15,7 @@ import Keypad from "../operator/Keypad";
 import type { RepCustomer, RepOptions, RepPayTarget, RepReceipt } from "@/lib/rep-types";
 import { newUuid } from "@/lib/rep-queue";
 import { loadPrintSettings } from "@/lib/factory-print";
+import { BrowserPrintButton, FactoryPrinterLine } from "./FactoryPrinter";
 import { printErrorText, printReceiptAsking, connectPrinterEarly, needsBluefy } from "@/lib/rep-print";
 import { money, repFetch, RepFetchError } from "./api";
 import CustomerRow from "./CustomerRow";
@@ -103,7 +104,7 @@ function Picker({ options, balances, onPick, onClose }: { options: RepOptions; b
 }
 
 export default function Collect({ options, onSaved, onSettings, onBusy, preset, onDetails, refreshKey = 0, onPrint }: {
-  onPrint?: (r: RepReceipt) => Promise<void>; // 🏭 المصنع: طباعة المتصفح بدل البلوتوث - the factory: browser printing instead of Bluetooth
+  onPrint?: (r: RepReceipt) => Promise<void>; // 🏭 المصنع: طابعته الحرارية (بلوتوث / COM / USB) - the factory: its own thermal printer (Bluetooth / COM / USB)
   options: RepOptions;
   onDetails?: (r: RepReceipt, invoice: string | null) => void; // 📜 تحصيلاتي: التفاصيل على الشاشة - my collections: details on screen
   refreshKey?: number;
@@ -248,7 +249,10 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
       setUnsure(false);
       setPad(null);
       if (onPrint) {
-        if (loadPrintSettings().auto) onPrint(r.receipt).catch((err) => setPrintError(err instanceof Error ? err.message : "الطباعة ما فتحتش"));
+        if (loadPrintSettings().auto) {
+          setPrinting(true);
+          onPrint(r.receipt).catch(async (err) => setPrintError(await printErrorText(err))).finally(() => setPrinting(false));
+        }
       } else if (!needsBluefy()) connectPrinterEarly();
       setBalances((b) => (b && customer ? { ...b, [customer.id]: Math.max(0, r2((b[customer.id] ?? 0) - r.receipt.paid - (r.receipt.settlementDiscount ?? 0))) } : b));
       onSaved();
@@ -564,7 +568,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
               </button>
             </p>
           )}
-          {!onPrint && <PrinterBar busy={printing} onSettings={onSettings} />}
+          {onPrint ? <FactoryPrinterLine onSettings={onSettings} /> : <PrinterBar busy={printing} onSettings={onSettings} />}
           <button
             type="button"
             // مقفول بس وهو بيسجل / بعد الحفظ؛ لو ناقص حاجة بيفضل باهت والضغط بيودي للخانة الناقصة
@@ -600,11 +604,12 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
               <span className="text-[12px] font-bold leading-[1.3]">من غير ورق</span>
             </button>
           </div>
+          {onPrint && saved && <BrowserPrintButton receipt={saved} />}
         </div>
       </div>
 
       {/* 📜 تحصيلاتي: الشهر متجمع باليوم - my collections: the month grouped by day */}
-      {onDetails && <CollectionHistory browser={!!onPrint} refreshKey={refreshKey} onDetails={onDetails} onSettings={onSettings} />}
+      {onDetails && <CollectionHistory factory={!!onPrint} refreshKey={refreshKey} onDetails={onDetails} onSettings={onSettings} />}
 
       {picking && (
         <Picker

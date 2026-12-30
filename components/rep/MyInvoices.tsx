@@ -7,6 +7,7 @@
 // / ⚠ a problem); tapping one = its buttons: 📄 details (on screen only) / 🖨️ print (directly) / edit / cancel. Below: 📅 this month (grouped by day).
 // One request per screen, and the last copy is kept on the phone so it shows at once
 import { printFactory } from "@/lib/factory-print";
+import { printThermal } from "@/lib/factory-thermal";
 import { useCard } from "./CustomerCard";
 import { cairoToday, lastMonths } from "@/lib/cairo-day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -32,9 +33,9 @@ type Opener = {
 };
 const OpenerContext = createContext<Opener | null>(null);
 const useOpener = () => useContext(OpenerContext)!;
-type PrintNote = { key: string; text: string; ok: boolean } | null;
-// browser = 🏭 المصنع: شباك طباعة المتصفح (من غير بلوتوث) - browser = the factory: the browser's print dialog (no Bluetooth)
-function usePrinter(details: Opener["details"], browser = false) {
+type PrintNote = { key: string; text: string; ok: boolean; receipt?: RepReceipt } | null; // receipt = 🏭 للطباعة من المتصفح لو الطابعة مش متوصلة - for the browser fallback
+// factory = 🏭 طابعة المصنع (من غير قايمة البلوتوث، والاحتياطي المتصفح) - factory = its own printer (no Bluetooth chooser; the browser is the fallback)
+function usePrinter(details: Opener["details"], factory = false) {
   const [printing, setPrinting] = useState<string | null>(null);
   const [note, setNote] = useState<PrintNote>(null);
   const busy = useRef(false);
@@ -45,27 +46,32 @@ function usePrinter(details: Opener["details"], browser = false) {
       setPrinting(key);
       setNote(null);
       // 🍏 آيفون من غير Bluefy: الإيصال بشرح Bluefy (مفيش طباعة من هنا) - an iPhone without Bluefy: the receipt with the guide
-      const bluefy = !browser && needsBluefy();
-      const link = bluefy || browser ? null : connectForPrint();
+      const bluefy = !factory && needsBluefy();
+      const link = bluefy || factory ? null : connectForPrint();
       link?.catch(() => {}); // الخطأ بيتعرض تحت - shown below
       (async () => {
+        let loaded: RepReceipt | undefined;
         try {
           const r = await load();
-          if (browser) return await printFactory(r);
+          if (factory) {
+            loaded = r;
+            await printThermal(r);
+            return setNote({ key, ok: true, text: "✓ اتطبعت" });
+          }
           if (bluefy) return details(r, null);
           await link;
           const st = await printReceipt(r);
           setNote({ key, ok: true, text: `✓ اتطبعت · ${st.seconds} ث` });
         } catch (e) {
           if (e instanceof PrintBusyError) return;
-          setNote({ key, ok: false, text: await printErrorText(e) });
+          setNote({ key, ok: false, text: await printErrorText(e), receipt: loaded });
         } finally {
           busy.current = false;
           setPrinting(null);
         }
       })();
     },
-    [details, browser],
+    [details, factory],
   );
   return { printing, note, print };
 }
@@ -83,6 +89,11 @@ function PrintNoteLine({ k }: { k: string }) {
             الإعدادات
           </button>
         </>
+      )}
+      {note.receipt && (
+        <button type="button" onClick={() => void printFactory(note.receipt!)} className="ms-2 underline underline-offset-4">
+          اطبع من المتصفح
+        </button>
       )}
     </p>
   );
@@ -655,13 +666,13 @@ function CollectionCard({ c, busy, onOpen, onPrint, showDate }: { c: RepCollecti
 
 // 📜 تحصيلاتي (تاب التحصيل): شهر بشهر، متجمعة باليوم بإجمالي كل يوم - my collections, month by month, grouped by day
 const monthLabel = (m: string) => `${["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
-export function CollectionHistory({ refreshKey, onDetails, onSettings, browser = false }: { browser?: boolean; refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
+export function CollectionHistory({ refreshKey, onDetails, onSettings, factory = false }: { factory?: boolean; refreshKey: number; onDetails: (r: RepReceipt, invoice: string | null) => void; onSettings?: () => void }) {
   const [month, setMonth] = useState(() => nowCairo().slice(0, 7));
   const [data, setData] = useState<CollectionsToday | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
-  const { printing, note, print } = usePrinter(onDetails, browser);
+  const { printing, note, print } = usePrinter(onDetails, factory);
   const opener = useMemo<Opener>(() => ({ details: onDetails, printing, print }), [onDetails, printing, print]);
   const notes = useMemo(() => ({ note, onSettings }), [note, onSettings]);
   useEffect(() => {

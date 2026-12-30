@@ -19,7 +19,8 @@ import FactoryHome from "./FactoryHome";
 import FullscreenButton from "./FullscreenButton";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
-import { loadPrintSettings, printFactory } from "@/lib/factory-print";
+import { loadPrintSettings } from "@/lib/factory-print";
+import { printThermal, useFactoryPrinter } from "@/lib/factory-thermal";
 import { bagKey, bagsPer, isWeight, plainKey, round6, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
 import { codeOfKey } from "@/lib/rep-item-key";
 import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
@@ -60,7 +61,8 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
     options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
   // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
   const cart = Object.fromEntries(r.items.map((it) => [unitKey(appKey(it.code), it.unit), it.qty]));
-  const parts = (r.payments ?? []).filter((p) => p.amount > 0);
+  // 🏭 المصنع من غير تحويل آجل: فاتورة قديمة بيه = آجل - the factory has no later transfers: an old one becomes credit
+  const parts = (r.payments ?? []).filter((p) => p.amount > 0 && !(options.rep.factory && p.method === "transfer"));
   const base = {
     ...emptyDraft(), customer, cart,
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
@@ -98,6 +100,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   const [options, setOptions] = useState<RepOptions | null>(null);
   // 🏭 المصنع بيفتح على شاشته الرئيسية (مرة واحدة أول ما نعرف مين) - the factory opens on its own home (once, as soon as we know who it is)
   const isFactoryApp = !!options?.rep.factory;
+  useFactoryPrinter(isFactoryApp); // 🏭🖨️ الطابعة المحفوظة بترجع لوحدها - the saved printer reconnects by itself
   // 🏪🏭 الصندوق المفتوح (null = الرئيسية): المخزن ثابت جواه. pick = عميل جاي من صفحته مستني يختار المخزن
   // The open box (null = home); its warehouse is fixed inside. pick = a customer from his page, waiting for the warehouse to be chosen
   const [box, setBox] = useState<SaleSource | null>(null);
@@ -238,13 +241,16 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
   // 💼 خزنتي (المناديب بس، مش المصنع): الرصيد في الهيدر والكارت في بروفايلي - my box (reps only): the header balance + the profile card
   const treasury = useRepTreasury(!!options && !options.rep.factory);
+  // 🏭 المصنع من غير تحويلات مستنية خالص - the factory has no pending transfers at all
+  const noTransfers = factoryUser || isFactoryApp;
   const loadTransfers = useCallback(async () => {
+    if (noTransfers) return;
     try {
       setTransfers((await repFetch<{ transfers: RepTransfer[] }>("/api/rep/transfers")).transfers);
     } catch {
       setTransfers((t) => t ?? []);
     }
-  }, []);
+  }, [noTransfers]);
   useEffect(() => {
     loadTransfers();
     const id = setInterval(() => document.visibilityState === "visible" && loadTransfers(), 60_000);
@@ -393,13 +399,26 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         })
       : draft.kind !== "sacks" && setOptions((o) => (o ? { ...o, products: o.products.map((p) => ({ ...p, stock: Math.max(0, p.stock - (cart[p.code] ?? 0)) })) } : o));
 
+  // 🏭 الفاتورة على طابعة المصنع؛ الشاشة بتفضل عشان لو عايز نسخة تانية - on the factory's printer; the screen stays in case of a second copy
+  const printForFactory = async (r: RepReceipt) => {
+    setPrinting(true);
+    setPrintError(null);
+    try {
+      await printThermal(r);
+      setToast({ text: "✓ الفاتورة اتطبعت", tone: "ok" });
+    } catch (e) {
+      setPrintError(await printErrorText(e));
+    } finally {
+      setPrinting(false);
+    }
+  };
   // اتحفظت: الطباعة اختياره، والطابعة بتتوصل من دلوقتي - saved: printing is his choice; the printer connects meanwhile
   const markSaved = (uuid: string, r: RepReceipt, at: RepOptions, priceDate: string) => {
     setSaved({ uuid, receipt: r, options: at, priceDate });
     setPrintError(null);
-    // 🏭 شباك طباعة المتصفح لوحده لو متفعّل في الإعدادات - the factory: the browser's dialog by itself when set
+    // 🏭 على الطابعة الحرارية على طول لو متفعّل في الإعدادات - the factory: straight to the thermal printer when set
     if (at.rep.factory) {
-      if (loadPrintSettings().auto) printFactory(r).catch((e) => setPrintError(e instanceof Error ? e.message : "الطباعة ما فتحتش"));
+      if (loadPrintSettings().auto) void printForFactory(r);
       return;
     }
     if (!needsBluefy()) connectPrinterEarly();
@@ -476,13 +495,10 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   // الطباعة بس (الفاتورة متسجلة خلاص، عمرها ما بتتحفظ تاني) - printing only (already saved, never saved again)
   const printSaved = async () => {
     if (!saved || printing) return;
+    if (isFactoryApp) return printForFactory(saved.receipt);
     setPrinting(true);
     setPrintError(null);
     try {
-      if (isFactoryApp) {
-        await printFactory(saved.receipt); // الشاشة بتفضل عشان لو عايز يطبع تاني - stays open in case he prints again
-        return;
-      }
       await printReceiptAsking(saved.receipt);
       finishInvoice();
       setToast({ text: "✓ الفاتورة اتطبعت", tone: "ok" });
@@ -747,7 +763,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
         {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
             Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}
-        <button
+        {!factory && <button
           type="button"
           onClick={() => (setCustomerQuery(null), setTile(null), setTab("transfers"))}
           className={`relative ${iconBtn} ${tab === "transfers" ? "!border-brandOrange !text-brandOrange" : ""}`}
@@ -760,7 +776,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
               {transferBadge > 9 ? "9+" : transferBadge}
             </span>
           )}
-        </button>
+        </button>}
         {/* المصنع: الإعدادات تاب تحت - the factory: settings is a bottom tab */}
         {!factory && <button type="button" onClick={() => (setCustomerQuery(null), setTile(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
@@ -877,7 +893,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         ))}
       {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
       {tab === "loads" && !factory && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
-      {tab === "transfers" && (
+      {tab === "transfers" && !factory && (
         <MyTransfers
           options={options}
           list={transfers}
@@ -951,7 +967,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
             preset={collectFor}
             onSettings={() => setTab("settings")}
             onDetails={openDetails}
-            onPrint={factory ? printFactory : undefined}
+            onPrint={factory ? printThermal : undefined}
             refreshKey={listVersion}
             onSaved={() => {
               setListVersion((v) => v + 1);
@@ -1055,7 +1071,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           </div>
         </div>
       )}
-      {receipt && factory && <FactoryReceipt receipt={receipt.r} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onError={(text) => setToast({ text, tone: "err" })} />}
+      {receipt && factory && <FactoryReceipt receipt={receipt.r} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onError={(text) => setToast({ text, tone: "err" })} onSettings={() => (setReceipt(null), setTab("settings"))} />}
       {receipt && !factory && <ReceiptSheet receipt={receipt.r} autoPrint={receipt.auto} details={!!receipt.details} invoice={receipt.invoice ?? null} onClose={() => setReceipt(null)} onSettings={() => (setReceipt(null), setTab("settings"))} />}
     </RepShell>
     </CardContext.Provider>

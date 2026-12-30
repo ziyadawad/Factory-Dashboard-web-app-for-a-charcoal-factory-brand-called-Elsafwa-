@@ -1174,7 +1174,9 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
 
   // ⏳ تحويل آجل: مش دفعة في ERPNext، بيتسجل في قاعدة بياناتنا كتحويل مستني (لازم تكون شغالة قبل الفاتورة)
   // A later transfer: no ERPNext payment; tracked as a pending transfer in our database (must be reachable before the invoice)
-  const transferWanted = money(
+  // 🏭 المصنع: مفيش تحويل آجل (اللي متدفعش = آجل)؛ فاتورة قديمة مستنية النت بيه بتتسجل آجل - the factory has no later transfers: unpaid = credit, also
+  // for an old queued invoice that still asks for one
+  const transferWanted = isFactory(rep) ? 0 : money(
     (Array.isArray(body.payments) ? body.payments : []).filter((p) => p?.method === "transfer").reduce((t, p) => t + Math.max(0, num(p?.amount)), 0)
   );
   if (transferWanted > 0 && !transferStoreAvailable()) throw new RepError("تحويل آجل مش متاح دلوقتي (قاعدة البيانات مش متوصلة) — اختار آجل");

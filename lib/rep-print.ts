@@ -14,7 +14,8 @@ import { RepReceipt } from "./rep-types";
 import { sackWord } from "./retail";
 
 export type PaperWidth = 58 | 80;
-export type PrinterKind = "bluetooth" | "usb";
+// serial = 💻 بلوتوث عادي متقرن بالجهاز (منفذ COM) — تطبيق المصنع بس - a classic Bluetooth printer paired as a COM port (the factory app only)
+export type PrinterKind = "bluetooth" | "usb" | "serial";
 export type SavedPrinter = { kind: PrinterKind; id: string; name: string; vendorId?: number; productId?: number };
 
 const SETTINGS_KEY = "elsafwa:rep:printer";
@@ -70,7 +71,16 @@ type UsbDevice = {
 };
 type Usb = { requestDevice: (o: unknown) => Promise<UsbDevice>; getDevices: () => Promise<UsbDevice[]>; addEventListener?: (type: string, run: () => void) => void };
 
-const nav = () => (typeof navigator === "undefined" ? {} : (navigator as unknown as { bluetooth?: Bluetooth; usb?: Usb }));
+// Web Serial: منفذ COM (طابعة بلوتوث عادية متقرنة) - Web Serial: a COM port (a paired classic Bluetooth printer)
+type SerialInfo = { usbVendorId?: number; usbProductId?: number; bluetoothServiceClassId?: number | string };
+type SerialPortLike = {
+  open: (o: { baudRate: number; bufferSize?: number }) => Promise<void>; close: () => Promise<void>; forget?: () => Promise<void>;
+  getInfo: () => SerialInfo; writable: WritableStream<Uint8Array> | null; addEventListener?: (type: string, run: () => void) => void;
+};
+type Serial = { requestPort: (o?: unknown) => Promise<SerialPortLike>; getPorts: () => Promise<SerialPortLike[]>; addEventListener?: (type: string, run: () => void) => void; removeEventListener?: (type: string, run: () => void) => void };
+
+const nav = () => (typeof navigator === "undefined" ? {} : (navigator as unknown as { bluetooth?: Bluetooth; usb?: Usb; serial?: Serial }));
+export const serialSupported = () => !!nav().serial;
 export const bluetoothSupported = () => !!nav().bluetooth;
 // آيفون / آيباد (الآيباد الجديد بيقول إنه ماك، فبنشوف اللمس) - iPhone / iPad (new iPads report a Mac, so check touch)
 export function isIOS(): boolean {
@@ -119,11 +129,26 @@ const PRINT_ERRORS = {
   denied: "لازم تسمح بالبلوتوث للموقع من إعدادات المتصفح",
   other: "حصلت مشكلة في الطباعة — حاول تاني",
 };
+// 🏭 تطبيق المصنع بيتفتح على لابتوب ويندوز كمان، فالكلام مش عن الموبايل بس؛ وبيفتكر جهاز الـ BLE طول ما الصفحة مفتوحة عشان يرجعله لوحده
+// The factory app also runs on a Windows laptop, so its words aren't phone-only; it also keeps the BLE device while the page is open so it can
+// reconnect by itself. Off for the reps' app
+let factoryMode = false;
+let factoryDevice: BtDevice | null = null;
+export function setFactoryPrinting(on: boolean) {
+  factoryMode = on;
+}
+const FACTORY_ERRORS: Partial<typeof PRINT_ERRORS> = {
+  off: "البلوتوث مقفول 📴 — افتحه من الجهاز وحاول تاني",
+  unsupported: "المتصفح ده مش بيدعم البلوتوث — افتح التطبيق من Chrome أو Edge",
+  cancelled: "مختارتش الطابعة — دوس تاني واختارها",
+  unreachable: "الطابعة مش بترد — اتأكد إنها مفتوحة وقريبة، ومش متوصلة بموبايل أو تاب تاني",
+  denied: "المتصفح منع الاتصال — اسمح للموقع بالطابعة من إعدادات المتصفح",
+};
 // أي غلط طباعة ← رسالة واضحة للمندوب، والغلط الأصلي في الـ console بس
 // Any print error → a clear message for the rep; the technical error goes to the console only
 // own = كلام مختلف لنفس الغلط حسب المكان (شريط الطابعة) - own = different words for the same error by place (the printer bar)
 export async function printErrorText(error: unknown, own: Partial<typeof PRINT_ERRORS> = {}): Promise<string> {
-  const PRINT_TEXT = { ...PRINT_ERRORS, ...own };
+  const PRINT_TEXT = { ...PRINT_ERRORS, ...(factoryMode ? FACTORY_ERRORS : {}), ...own };
   console.error("[print]", error);
   // رسالة عربي جاهزة (مفيش طابعة محفوظة / فيه طباعة شغالة) - already a message for the rep
   if (error instanceof NoPrinterError || error instanceof PrintBusyError) return error.message;
@@ -134,16 +159,16 @@ export async function printErrorText(error: unknown, own: Partial<typeof PRINT_E
   if (name === "NotAllowedError" || /denied|permission to scan|disabled web bluetooth|globally disabled|permissions policy/i.test(text)) return PRINT_TEXT.denied;
   if (/adapter (is )?not available|bluetooth (is )?(turned )?off/i.test(text)) return PRINT_TEXT.off;
   // الطباعة وقفت في النص: ممكن البلوتوث نفسه اتقفل - stopped midway: Bluetooth itself may have been turned off
-  if ((name === "NotFoundError" || name === "NetworkError" || error instanceof FastModeError) && loadPrinter()?.kind !== "usb" && (await bluetoothOff())) return PRINT_TEXT.off;
+  if ((name === "NotFoundError" || name === "NetworkError" || error instanceof FastModeError) && loadPrinter()?.vendorId === undefined && (await bluetoothOff())) return PRINT_TEXT.off;
   if (error instanceof FastModeError || /gatt server is disconnected|gatt operation/i.test(text)) return PRINT_TEXT.lost;
   if (name === "NotFoundError" || name === "AbortError") return PRINT_TEXT.cancelled;
   if (name === "NetworkError" || /out of range|no longer in range|connection (attempt )?failed/i.test(text)) return PRINT_TEXT.unreachable;
   return PRINT_TEXT.other;
 }
 
-type Link = { kind: "bluetooth"; ch: BtCharacteristic; server: BtServer; device: BtDevice } | { kind: "usb"; device: UsbDevice; ep: number };
+type Link = { kind: "bluetooth"; ch: BtCharacteristic; server: BtServer; device: BtDevice } | { kind: "usb"; device: UsbDevice; ep: number } | { kind: "serial"; port: SerialPortLike };
 let link: Link | null = null;
-const linkAlive = () => (link?.kind === "bluetooth" ? link.server.connected : link?.kind === "usb" ? link.device.opened : false);
+const linkAlive = () => (link?.kind === "bluetooth" ? link.server.connected : link?.kind === "usb" ? link.device.opened : link?.kind === "serial" ? !!link.port.writable : false);
 
 // ===== حالة الطابعة للشاشة (شريط فوق زرار الحفظ) - the printer's status for the screen (the bar above Save) =====
 export type PrinterStatus = { phase: "off" | "connecting" | "connected"; name: string };
@@ -235,12 +260,54 @@ async function usbLink(device: UsbDevice): Promise<Link> {
   throw new Error("مفيش مخرج طباعة في جهاز الـ USB ده");
 }
 
+// 💻 منفذ COM: الفتح نفسه بيوصّل بالطابعة (البلوتوث العادي ملوش سرعة، فالرقم شكلي) - a COM port: opening it is what connects the printer
+// (classic Bluetooth has no baud rate; the number is only a formality)
+const inTime = async <T,>(job: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([job, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new DOMException("connection attempt failed: timeout", "NetworkError")), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+const closePort = (port: SerialPortLike) => void Promise.resolve().then(() => port.close()).catch(() => {});
+async function serialLink(port: SerialPortLike): Promise<Link> {
+  if (!port.writable) {
+    const opening = port.open({ baudRate: 9600, bufferSize: 4096 });
+    await inTime(opening, CONNECT_MS).catch((error) => {
+      opening.then(() => closePort(port), () => {}); // فتح متأخر بعد ما يئسنا - opened late, after we gave up
+      throw error;
+    });
+  }
+  if (!watched.has(port)) {
+    watched.add(port);
+    port.addEventListener?.("disconnect", () => dropSerial(port));
+  }
+  return { kind: "serial", port };
+}
+function dropSerial(port: SerialPortLike) {
+  if (link?.kind === "serial" && link.port === port) link = null;
+  refreshStatus();
+}
+const portId = (i: SerialInfo) => `serial:${i.usbVendorId ?? ""}:${i.usbProductId ?? ""}:${i.bluetoothServiceClassId ?? ""}`;
+// الطابعة رجعت (USB اتركب / منفذ ظهر) - the printer came back (USB plugged in / a port appeared)
+export function watchPorts(run: () => void): () => void {
+  const { serial, usb } = nav();
+  serial?.addEventListener?.("connect", run);
+  usb?.addEventListener?.("connect", run);
+  return () => {
+    serial?.removeEventListener?.("connect", run);
+    (usb as unknown as EventTarget | undefined)?.removeEventListener?.("connect", run);
+  };
+}
+
 // اختيار طابعة جديدة (لازم بعد ضغطة) - pick a new printer (needs a tap)
 export const pickPrinter = (kind: PrinterKind): Promise<SavedPrinter> => whileConnecting(choosePrinter(kind));
 // كل اختيار جديد بيلغي نتيجة أي توصيل في الخلفية أقدم منه - a new choice cancels the result of any older background connection
 let choice = 0;
 function takeLink(next: Link) {
   if (link?.kind === "bluetooth" && !(next.kind === "bluetooth" && next.device.id === link.device.id)) link.server.disconnect();
+  if (link?.kind === "serial" && !(next.kind === "serial" && next.port === link.port)) closePort(link.port);
   link = next;
   choice++;
 }
@@ -249,7 +316,21 @@ async function choosePrinter(kind: PrinterKind): Promise<SavedPrinter> {
     const bt = await requireBluetooth(); // قبل ما قايمة الأجهزة تتفتح - before the device chooser opens
     const device = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
     takeLink(await bluetoothLink(device));
+    factoryDevice = factoryMode ? device : null;
     const saved = { kind, id: device.id, name: device.name || "طابعة Bluetooth" };
+    savePrinter(saved);
+    return saved;
+  }
+  if (kind === "serial") {
+    const serial = nav().serial;
+    if (!serial) throw new NoPrinterError("المتصفح ده مش بيدعم منافذ COM — افتح التطبيق من Chrome أو Edge");
+    const port = await serial.requestPort();
+    takeLink(await serialLink(port));
+    // منفذ واحد بس مسموح = بعد كده بنرجعله هو من غير لخبطة (المتصفح مش بيقول رقم المنفذ) - only one port stays allowed, so reconnecting can't
+    // pick the wrong one (the browser never tells the port's number)
+    for (const other of await serial.getPorts().catch(() => [])) if (other !== port) await other.forget?.().catch(() => {});
+    const info = port.getInfo();
+    const saved: SavedPrinter = { kind, id: portId(info), name: info.usbVendorId !== undefined ? "طابعة COM (كابل USB)" : "طابعة بلوتوث (COM)", ...(info.usbVendorId !== undefined ? { vendorId: info.usbVendorId, productId: info.usbProductId } : {}) };
     savePrinter(saved);
     return saved;
   }
@@ -264,7 +345,9 @@ async function choosePrinter(kind: PrinterKind): Promise<SavedPrinter> {
 
 export function forgetPrinter() {
   if (link?.kind === "bluetooth") link.server.disconnect();
+  if (link?.kind === "serial") closePort(link.port);
   link = null;
+  factoryDevice = null;
   choice++;
   savePrinter(null);
   refreshStatus();
@@ -279,6 +362,7 @@ let linking: Promise<Link> | null = null;
 async function ensureLink(): Promise<Link> {
   if (link?.kind === "bluetooth" && link.server.connected) return link;
   if (link?.kind === "usb" && link.device.opened) return link;
+  if (link?.kind === "serial" && linkAlive()) return link;
   linking ??= whileConnecting(connectLink()).finally(() => {
     linking = null;
   });
@@ -294,13 +378,14 @@ export function connectPrinterEarly() {
 async function connectLink(): Promise<Link> {
   if (link?.kind === "bluetooth" && link.server.connected) return link;
   if (link?.kind === "usb" && link.device.opened) return link;
+  if (link?.kind === "serial" && linkAlive()) return link;
   const saved = loadPrinter();
   const mine = choice;
   if (saved?.kind === "bluetooth") await requireBluetooth();
   if (!saved) throw new NoPrinterError("مفيش طابعة متوصلة — اختار طابعة من الإعدادات");
   if (saved.kind === "bluetooth") {
     const devices = (await nav().bluetooth?.getDevices?.().catch(() => [])) ?? [];
-    const device = devices.find((d) => d.id === saved.id);
+    const device = devices.find((d) => d.id === saved.id) ?? (factoryDevice?.id === saved.id ? factoryDevice : undefined);
     // Bluefy (آيفون) مش بيفتكر الطابعة بعد ما الصفحة تتقفل - Bluefy (iPhone) doesn't remember the printer after a reload
     if (!device) throw new NoPrinterError("وصّل الطابعة تاني (اضغط \"اختار طابعة\" في الإعدادات)");
     const made = await bluetoothLink(device);
@@ -308,6 +393,20 @@ async function connectLink(): Promise<Link> {
       // المندوب اختار طابعة (أو نساها) وإحنا بنوصّل - the rep picked (or forgot) a printer meanwhile
       const now = link as Link | null;
       if (made.kind === "bluetooth" && !(now?.kind === "bluetooth" && now.device.id === device.id)) made.server.disconnect();
+      if (now && linkAlive()) return now;
+      throw new NoPrinterError("مفيش طابعة متوصلة — اختار طابعة من الإعدادات");
+    }
+    link = made;
+    return link;
+  }
+  if (saved.kind === "serial") {
+    const ports = (await nav().serial?.getPorts().catch(() => [])) ?? [];
+    const port = ports.find((p) => portId(p.getInfo()) === saved.id) ?? (ports.length === 1 ? ports[0] : undefined);
+    if (!port) throw new NoPrinterError("وصّل الطابعة تاني من الإعدادات");
+    const made = await serialLink(port);
+    if (mine !== choice) {
+      const now = link as Link | null;
+      if (!(now?.kind === "serial" && now.port === port)) closePort(port);
       if (now && linkAlive()) return now;
       throw new NoPrinterError("مفيش طابعة متوصلة — اختار طابعة من الإعدادات");
     }
@@ -417,6 +516,28 @@ async function sendBytes(bytes: Uint8Array, stats: PrintStats) {
       stats.writes++;
     }
     stats.chunk = 4096;
+    return;
+  }
+  if (l.kind === "serial") {
+    stats.chunk = 1024;
+    // close = المتصفح بيستنى كل البايتات تخرج فعلا؛ والمنفذ نفسه بيفضل مفتوح - closing the writer waits until every byte is really out; the port
+    // itself stays open. طابعة اتقفلت من غير ما الويندوز يقول = مهلة - a printer switched off silently = a time limit
+    let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+    try {
+      writer = l.port.writable!.getWriter();
+      for (let i = 0; i < bytes.length; i += 1024) {
+        await inTime(writer.write(bytes.slice(i, i + 1024)), 15_000);
+        stats.writes++;
+      }
+      await inTime(writer.close(), 30_000);
+    } catch (error) {
+      // المنفذ مش بيتقفل طول ما الكاتب ماسكه - the port can't close while the writer still holds it
+      writer?.abort().catch(() => {});
+      writer?.releaseLock();
+      closePort(l.port);
+      dropSerial(l.port);
+      throw error;
+    }
     return;
   }
   const ch = l.ch;
@@ -582,7 +703,7 @@ function oneBit(img: HTMLImageElement, size: number): HTMLCanvasElement {
 // Every text row has a fixed height: max(size × 1.6, the font's real ink above + below the baseline) + a 6-dot gap; the
 // label and the number in a row share one baseline. Separators get 12 dots above and below so they never cross text.
 // Measured from the bundled Cairo itself, so the result is identical on Android and iPhone
-export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { nativeQr?: boolean } = {}): Promise<HTMLCanvasElement> {
+export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { nativeQr?: boolean; foot?: string } = {}): Promise<HTMLCanvasElement> {
   await fontsReady();
   const W = dotsFor(paper);
   const s = W / 384; // المقاس على 58mm - sizes are tuned for 58 mm
@@ -590,7 +711,7 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   const M = Math.round(10 * s);
   const big = document.createElement("canvas");
   big.width = W;
-  big.height = Math.round(1.6 * 2300 * s + r.items.length * 140 * s + (r.payments?.length ?? 0) * 200 * s + (r.customerAddress?.length ?? 0) * 3 * s);
+  big.height = Math.round(1.6 * 2300 * s + r.items.length * 140 * s + (r.payments?.length ?? 0) * 200 * s + ((r.customerAddress?.length ?? 0) + (opts.foot?.length ?? 0)) * 3 * s);
   const c = big.getContext("2d")!;
   c.fillStyle = "#fff";
   c.fillRect(0, 0, W, big.height);
@@ -854,6 +975,8 @@ export async function renderReceipt(r: RepReceipt, paper: PaperWidth, opts: { na
   y += cell * n + cell * 3;
   center("امسح وشوف منتجاتنا وأسعارنا", 20, 800);
   line();
+  // 📝 ملاحظة المصنع آخر كل فاتورة (من إعداداته) - the factory's own closing note (from its settings)
+  if (opts.foot) for (const l of wrap(opts.foot, 19, 700, W - 2 * M)) center(l, 19, 700);
   center(r.thanks, 24, 800);
   const out = finish(big, y);
   if (slot) qrSlots.set(out, slot);
@@ -1063,8 +1186,8 @@ async function printCanvas(canvas: HTMLCanvasElement): Promise<PrintStats> {
 }
 
 // QR الطابعة بيتستعمل بس لو المندوب أكد إنه بيطلع على الطابعة دي - the printer QR only once confirmed for this printer
-export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<PrintStats> {
-  return printCanvas(await renderReceipt(r, paper, { nativeQr: loadNativeQr() === "yes" }));
+export async function printReceipt(r: RepReceipt, paper: PaperWidth = loadPaper(), foot = ""): Promise<PrintStats> {
+  return printCanvas(await renderReceipt(r, paper, { nativeQr: loadNativeQr() === "yes", foot }));
 }
 
 // طباعة من ضغطة واحدة: لو الطابعة مش متوصلة بنجرب المحفوظة لحظة، ولو مردتش قايمة الأجهزة بتتفتح الأول. المهلة قصيرة
@@ -1082,7 +1205,7 @@ export async function printReceiptAsking(r: RepReceipt): Promise<PrintStats> {
 // (the browser allows the chooser only inside a tap) — the «🖨️ طباعة» button starts it while the receipt loads
 export async function connectForPrint(): Promise<void> {
   const saved = loadPrinter();
-  if (saved?.kind === "usb" || (link?.kind === "bluetooth" && link.server.connected)) return;
+  if (saved?.kind === "usb" || saved?.kind === "serial" || (link?.kind === "bluetooth" && link.server.connected)) return;
   await requireBluetooth();
   if (saved) await Promise.race([ensureLink().catch(() => {}), sleep(2500)]);
   if (!linkAlive()) {
@@ -1093,8 +1216,8 @@ export async function connectForPrint(): Promise<void> {
 }
 
 // المعاينة على الشاشة (QR صورة) - the on-screen preview (the QR as an image)
-export async function receiptPreview(r: RepReceipt, paper: PaperWidth = loadPaper()): Promise<string> {
-  return monoPreview(await renderReceipt(r, paper));
+export async function receiptPreview(r: RepReceipt, paper: PaperWidth = loadPaper(), foot = ""): Promise<string> {
+  return monoPreview(await renderReceipt(r, paper, { foot }));
 }
 
 // تحميل مسبق (الخط + اللوجو) عشان الفاتورة تترسم بسرعة بعد الحفظ - warm up so the receipt renders fast after saving

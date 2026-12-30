@@ -1,21 +1,25 @@
 "use client";
 
-// ⚙️ إعدادات طباعة المصنع: مقاس الورق، الطباعة لوحدها بعد الحفظ، سطر آخر الفاتورة، ومعاينة / طباعة تجربة
-// The factory's print settings: paper size, auto-print after saving, the invoice's last line, and a preview / test print
+// ⚙️ إعدادات طباعة المصنع: 🖨️ الطابعة الحرارية، الطباعة لوحدها بعد الحفظ، سطر آخر الفاتورة، والمعاينة؛ وطباعة المتصفح احتياطي مقفول
+// The factory's print settings: the thermal printer, auto-print after saving, the invoice's last line and the preview; browser printing is a
+// collapsed fallback
 import { useEffect, useState } from "react";
-import { type FactoryPrintSettings, loadPrintSettings, printFactory, savePrintSettings } from "@/lib/factory-print";
+import { type FactoryPrintSettings, loadPrintSettings, savePrintSettings } from "@/lib/factory-print";
 import type { RepOptions, RepReceipt } from "@/lib/rep-types";
 import { PaperButtons, PaperPreview } from "./FactoryReceipt";
-import { PrinterSettings } from "./Printing";
+import FactoryPrinter, { BrowserPrintButton, ThermalPreview } from "./FactoryPrinter";
+import { type PaperWidth, loadPaper } from "@/lib/rep-print";
 
 const card = "rounded-2xl border border-cardBorder bg-card/80 p-4 flex flex-col gap-3";
 
 export default function FactorySettings({ options }: { options: RepOptions }) {
   const [s, setS] = useState<FactoryPrintSettings | null>(null);
-  const [bluetooth, setBluetooth] = useState(false);
+  const [browser, setBrowser] = useState(false);
+  const [roll, setRoll] = useState<PaperWidth>(80);
   const [sample, setSample] = useState<RepReceipt | null>(null);
   useEffect(() => {
     setS(loadPrintSettings());
+    setRoll(loadPaper());
     const now = new Date();
     setSample({
       name: "TEST-0001", temporary: false, date: now.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }), time: now.toLocaleTimeString("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }),
@@ -33,13 +37,15 @@ export default function FactorySettings({ options }: { options: RepOptions }) {
   };
   return (
     <div className="flex flex-col gap-4">
+      {/* العرض بيتغير جوه القسم، فالمعاينة بتقراه بعد الضغطة - the width changes inside the section; the preview reads it after the tap */}
+      <div onClick={() => setTimeout(() => setRoll(loadPaper()), 0)}>
+        <FactoryPrinter sample={sample} />
+      </div>
       <section className={card}>
-        <h3 className="text-[19px] font-extrabold text-white">🖨️ مقاس الورق</h3>
-        <PaperButtons value={s.paper} onChange={(paper) => change({ paper })} />
         <button type="button" role="switch" aria-checked={s.auto} onClick={() => change({ auto: !s.auto })} className="flex min-h-14 items-center gap-3 rounded-xl border border-cardBorder bg-background/60 px-4 py-2 text-start">
           <span className="flex-1">
             <b className="block text-[17px] text-white">اطبع لوحدها بعد الحفظ</b>
-            <span className="text-[13px] text-gray-400">شباك الطباعة بيفتح أول ما الفاتورة أو التحصيل يتسجل</span>
+            <span className="text-[13px] text-gray-400">على الطابعة على طول أول ما الفاتورة أو التحصيل يتسجل</span>
           </span>
           <span className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${s.auto ? "bg-statusGreen" : "bg-white/15"}`}>
             <span className={`absolute top-1 h-6 w-6 rounded-full bg-white transition-all ${s.auto ? "start-7" : "start-1"}`} />
@@ -49,19 +55,20 @@ export default function FactorySettings({ options }: { options: RepOptions }) {
           <span className="text-[15px] font-bold text-gray-300">ملاحظة بتتطبع آخر كل فاتورة (اختياري)</span>
           <textarea value={s.note} onChange={(e) => change({ note: e.target.value.slice(0, 160) })} rows={2} placeholder="مثلا: البضاعة المباعة ترد خلال 3 أيام" className="rounded-xl border border-cardBorder bg-background/60 px-4 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
         </label>
-        <p className="rounded-xl bg-sky-400/10 px-3 py-2 text-[14px] leading-[1.7] text-sky-200">
-          ℹ️ الطباعة من شباك المتصفح على أي طابعة متوصلة بالجهاز. اختارها أول مرة والمتصفح بيفتكرها؛ ولو عايزها دايما، خليها الطابعة الافتراضية من إعدادات الجهاز. للحراري: اختار مقاس الرول نفسه و«الهوامش: بدون».
-        </p>
-        <button type="button" disabled={!sample} onClick={() => sample && printFactory(sample, s)} className="h-14 rounded-2xl bg-gradient-to-l from-brandOrange to-brandDeepOrange text-[18px] font-extrabold text-white">
-          🧪 طباعة تجربة
-        </button>
-        {sample && <PaperPreview receipt={sample} settings={s} />}
+        {sample && <ThermalPreview receipt={sample} paper={roll} note={s.note} />}
       </section>
-      {/* الطابعة البلوتوث القديمة لسه شغالة للي عنده واحدة - the Bluetooth printer still works for whoever has one */}
-      <button type="button" aria-expanded={bluetooth} onClick={() => setBluetooth(!bluetooth)} className="h-12 rounded-xl border border-cardBorder text-[16px] font-bold text-gray-300">
-        🔵 طابعة بلوتوث (اختياري) {bluetooth ? "▲" : "▼"}
+      {/* 🖥️ الاحتياطي: شباك المتصفح، ومقاسه هو مقاس الـ PDF - the fallback: the browser's dialog; its paper is also the PDF's */}
+      <button type="button" aria-expanded={browser} onClick={() => setBrowser(!browser)} className="h-12 rounded-xl border border-cardBorder text-[16px] font-bold text-gray-300">
+        🖥️ طباعة عادية من المتصفح / A4 (احتياطي) {browser ? "▲" : "▼"}
       </button>
-      {bluetooth && <PrinterSettings rep={options.rep} companyName={options.companyName} thanks={options.thanks} />}
+      {browser && (
+        <section className={card}>
+          <p className="text-[14px] text-gray-400">مقاس ورق المتصفح والـ PDF</p>
+          <PaperButtons value={s.paper} onChange={(paper) => change({ paper })} />
+          {sample && <BrowserPrintButton receipt={sample} />}
+          {sample && <PaperPreview receipt={sample} settings={s} />}
+        </section>
+      )}
     </div>
   );
 }
