@@ -89,7 +89,7 @@ export default function HrInput({ day, onDay, data, error, onData, onClose, firs
         <div className={`flex flex-wrap items-center gap-1.5 max-[1023px]:[&_button]:min-h-[44px] max-[639px]:[&>div]:flex-nowrap max-[639px]:overflow-x-auto ${busy ? "pointer-events-none opacity-60" : ""}`}>
           <DayPick value={day} onChange={(d) => leave(() => (setNote(null), onDay(d)))} min="2026-01-01" title="اليوم" showDate={false} />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto" role="tablist" aria-label="بيانات اليوم">
+        <div className="tab-bar tab-bar-blue !mb-0 flex flex-wrap items-center gap-1.5 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto" role="tablist" aria-label="بيانات اليوم">
           {tabs.map((t) => (
             <button key={t.id} type="button" role="tab" data-hr-tab={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`h-11 shrink-0 whitespace-nowrap rounded-xl border px-3 text-[15px] font-extrabold ${tab === t.id ? "border-sky-400 bg-sky-400/20 text-white" : "border-cardBorder text-gray-300 hover:text-white"}`}>
               {t.title}

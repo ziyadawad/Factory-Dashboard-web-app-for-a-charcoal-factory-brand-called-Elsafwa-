@@ -1086,7 +1086,7 @@ export function ReviewView({ issues, reviewed, reps, repId, erpBase, enabled, on
         </div>
       )}
       {/* تاب لكل مجموعة لسه فيها حاجة (اللي خلصت بتختفي) - a tab per non-empty group */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
+      <div className="tab-bar shrink-0 flex flex-wrap items-center gap-2" role="tablist">
         {live.map((g) => {
           const on = g.key === current;
           return (
@@ -1727,7 +1727,7 @@ export function RouteBasket({ rows, tabsOf, enabled, drafts, moves, onOpen, onKe
   };
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
-      <div className="shrink-0 flex flex-wrap items-center gap-2" role="tablist">
+      <div className="tab-bar shrink-0 flex flex-wrap items-center gap-2" role="tablist">
         {/* ⚠ متسجلش في السيستم (بيظهر بس لو في حاجة فشلت) - shown only when something failed */}
         {failedList.length > 0 && (
           <button

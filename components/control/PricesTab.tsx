@@ -49,7 +49,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-80`} />
         {admin && <button type="button" onClick={() => setDialog({ kind: "add" })} className={`${btnMain} ms-auto min-h-[44px] max-[639px]:w-full`}>➕ منتج جديد</button>}
       </div>
-      <div role="group" aria-label="أقسام الأسعار" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+      <div role="group" aria-label="أقسام الأسعار" className="tab-bar grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
         {tabs.map((c) => {
           const missing = c.cards.filter((x) => x.missing.length).length;
           return (

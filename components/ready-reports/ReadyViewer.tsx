@@ -232,7 +232,7 @@ export default function ReadyViewer({ day, onDay, report, downloadAll = false, o
         <div className={`flex flex-wrap items-center gap-1.5 max-[1023px]:[&_button]:min-h-[44px] max-[639px]:[&>div]:flex-nowrap max-[639px]:overflow-x-auto ${busy ? "pointer-events-none opacity-60" : ""}`}>
           <DayPick value={day} onChange={onDay} min="2026-01-01" title="يوم التقرير" showDate={false} />
         </div>
-        <div className="flex flex-wrap max-[639px]:flex-nowrap max-[639px]:overflow-x-auto items-center gap-1.5" role="tablist" aria-label="التقارير">
+        <div className="tab-bar !mb-0 flex flex-wrap max-[639px]:flex-nowrap max-[639px]:overflow-x-auto items-center gap-1.5" role="tablist" aria-label="التقارير">
           {reports.map((r) => (
             <button key={r.id} type="button" role="tab" aria-selected={r.id === report} disabled={!!busy} onClick={() => (onReport(r.id), setCell(null), setReadyFiles(null))} className={`${btn} shrink-0 border ${r.id === report ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder text-gray-300 hover:text-white"} ${hidden.has(r.id) ? "opacity-50" : ""}`}>
               {r.icon} {r.title}

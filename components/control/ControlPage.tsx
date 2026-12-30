@@ -66,7 +66,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
+      <div className="tab-bar flex shrink-0 flex-wrap items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
         {tabs.map((t) => (
           <button
             key={t.id}

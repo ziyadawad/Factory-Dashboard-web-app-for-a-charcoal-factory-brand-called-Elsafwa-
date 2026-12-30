@@ -166,7 +166,7 @@ function HrViewer({ day, onDay, data, error, report, downloadAll = false, onRepo
         <div className={`flex flex-wrap items-center gap-1.5 max-[1023px]:[&_button]:min-h-[44px] max-[639px]:[&>div]:flex-nowrap max-[639px]:overflow-x-auto ${busy ? "pointer-events-none opacity-60" : ""}`}>
           <DayPick value={day} onChange={onDay} min="2026-01-01" title="يوم التقرير" showDate={false} />
         </div>
-        <div className="flex flex-wrap max-[639px]:flex-nowrap max-[639px]:overflow-x-auto items-center gap-1.5" role="tablist" aria-label="تقارير الـ HR">
+        <div className="tab-bar tab-bar-blue !mb-0 flex flex-wrap max-[639px]:flex-nowrap max-[639px]:overflow-x-auto items-center gap-1.5" role="tablist" aria-label="تقارير الـ HR">
           {HR_REPORTS.map((r) => (
             <button key={r.id} type="button" role="tab" aria-selected={r.id === report} disabled={!!busy} onClick={() => onReport(r.id)} className={`${btn} border ${r.id === report ? "border-sky-400 bg-sky-400/20 text-white" : "border-cardBorder text-gray-300 hover:text-white"}`}>{r.icon} {r.title}</button>
           ))}
