@@ -230,6 +230,8 @@ function guardWrite(path: string, init: RequestInit) {
       return;
     // 👤 موظف: خاناته المسموحة بس، ومن erpUpdateEmployee بس - an employee: the allowed fields only, through erpUpdateEmployee only
     if (doctype === "Employee" && employeeChecked.has(String(body.name)) && fields.length && fields.every((f) => EMPLOYEE_FIELDS.has(f))) return;
+    if (doctype === "Item" && itemOffChecked.has(String(body.name)) && fields.length === 1 && fields[0] === "disabled") return;
+    if (doctype === "Item Price" && priceEditChecked.has(String(body.name)) && fields.length === 1 && fields[0] === "price_list_rate") return;
     // 🌲 اسم ووصف صنف «جازوارينا»: من erpFixCasuarinaItemText بس - a «جازوارينا» item's name and description: through erpFixCasuarinaItemText only
     if (doctype === "Item" && itemRenameChecked.has(`text:${body.name}`) && fields.length && fields.every((f) => f === "item_name" || f === "description")) return;
     // حالة الفرن (لوحة الإنتاج): Workstation.status بس - a kiln's status (production page): Workstation.status only
@@ -244,6 +246,7 @@ function guardWrite(path: string, init: RequestInit) {
   if (plain === "/api/method/frappe.client.rename_doc" && doctype === "Item" && !body.merge && itemRenameChecked.has(`${body.old_name}→${body.new_name}`)) return;
   const res = /^\/api\/resource\/([^/]+)(\/[^/]+)?$/.exec(plain);
   if (method === "POST" && res && !res[2] && INSERT_DOCTYPES.has(res[1])) return;
+  if (method === "DELETE" && res && res[1] === "Item" && res[2] && itemOffChecked.has(res[2].slice(1))) return;
   if (method === "DELETE" && res && res[2] && DELETE_DOCTYPES.has(res[1]) && deleteChecked.has(`${res[1]}/${res[2].slice(1)}`)) return;
   throw new ErpWriteBlocked(`🔒 الداشبورد مش مسموحله: ${method} ${plain}`);
 }
@@ -259,6 +262,8 @@ const KILN_EXIT_EDIT_FIELDS = new Set([
   "kiln", "exit_time", "charcoal_type", "room", "trolley", "weight_kg", "gross_kg", "وزن_الترول_الفاضي_كجم", "batch_id", "batch_size", "manual_entry",
 ]);
 const itemRenameChecked = new Set<string>();
+const itemOffChecked = new Set<string>(); // 🗑️ تعطيل صنف (أو مسح صنف عمره ما اتحرك) من «الأسعار» - disabling an item (or deleting a never-used one) from the prices tab
+const priceEditChecked = new Set<string>(); // ✏️ سعر النهارده أو جاي متسجل خلاص: الرقم بس - an existing price from today on: the number only
 
 // ⚖️ وحدة وزن (كيلو / طن) على صنف: سطر جديد، أو تصحيح معامل سطر موجود. الوحدات دي بس، وعمره ما بيمسح. item = كود ERPNext نفسه (scripts/setup-sack-units.ts)
 // A weight unit (kilo / ton) of an item: a new row, or the factor of an existing one. These units only, never a delete. item = ERPNext's own code
@@ -1058,6 +1063,40 @@ export async function erpRenameCasuarinaItem(oldName: string): Promise<string> {
     return message || newName;
   } finally {
     itemRenameChecked.delete(key);
+  }
+}
+// 🖤 «ضرس» ← «درس» في اسم الصنف بس (الكود زي ما هو). scripts/rename-dars.ts - «ضرس» → «درس» in the item's name only (the code stays)
+export async function erpFixDarsName(name: string, itemName: string): Promise<void> {
+  if (!/ضرس/.test(itemName)) return;
+  itemRenameChecked.add(`text:${name}`);
+  try {
+    await erpPost("/api/method/frappe.client.set_value", { doctype: "Item", name, fieldname: { item_name: itemName.replace(/ضرس/g, "درس") } });
+  } finally {
+    itemRenameChecked.delete(`text:${name}`);
+  }
+}
+// 🗑️ تعطيل صنف / مسح صنف مالوش ولا حركة (اللي بينادي بيتأكد، وERPNext نفسه بيرفض لو عليه حاجة) - disable an item / delete one with no transactions
+// (the caller checks, and ERPNext itself refuses a linked one)
+export async function erpRetireItem(name: string, how: "disable" | "delete"): Promise<void> {
+  itemOffChecked.add(name);
+  try {
+    if (how === "disable") await erpPost("/api/method/frappe.client.set_value", { doctype: "Item", name, fieldname: { disabled: 1 } });
+    else {
+      const path = `/api/resource/Item/${encodeURIComponent(name)}`;
+      await erpAttempt(path, new URL(erpSettings().baseUrl + path), { method: "DELETE" });
+    }
+  } finally {
+    itemOffChecked.delete(name);
+  }
+}
+// ✏️ تصحيح سعر متسجل من النهارده أو بعده - correcting a price that starts today or later
+export async function erpEditSellingPrice(p: { name: string; rate: number; from: string }): Promise<void> {
+  if (p.from < erpToday() || !(p.rate > 0) || p.rate > 100_000) throw new ErpWriteBlocked("🔒 السعر القديم مش بيتعدل");
+  priceEditChecked.add(p.name);
+  try {
+    await erpPost("/api/method/frappe.client.set_value", { doctype: "Item Price", name: p.name, fieldname: { price_list_rate: p.rate } });
+  } finally {
+    priceEditChecked.delete(p.name);
   }
 }
 export async function erpFixCasuarinaItemText(name: string, now: { item_name: string; description: string }): Promise<void> {

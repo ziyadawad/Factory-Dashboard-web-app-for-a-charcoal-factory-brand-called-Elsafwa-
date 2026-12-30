@@ -526,7 +526,7 @@ async function sackOptions(): Promise<NonNullable<RepOptions["sacks"]>> {
     warehouses: cfg.warehouses,
     quickQty: cfg.quickQty,
     products: items
-      .filter((i) => i.code !== cfg.split.from || total(i.code) > 0) // 🦷 الضرس القديم بيختفي لما يخلص - the old ضرس goes once it is finished
+      .filter((i) => i.code !== cfg.split.from || total(i.code) > 0) // 🦷 الدرس القديم بيختفي لما يخلص - the old درس goes once it is finished
       .map((i): RepProduct => {
         const stocks = stock.get(i.code) ?? {};
         const ask = cfg.askPrice.includes(i.code);
@@ -534,7 +534,7 @@ async function sackOptions(): Promise<NonNullable<RepOptions["sacks"]>> {
         return {
           code: itemKey(i.code), name: i.name, group: "sacks", image: null, rate, uom: i.uom, stock: Math.max(0, stocks[cfg.warehouses[0].id] ?? 0), stocks, packets: 0,
           ...(ask || !rate ? { askPrice: true } : {}), ...(cfg.fixedPrice.includes(i.code) ? { fixedPrice: true } : {}),
-          ...(weight?.unitsOf.has(i.code) ? { units: weight.unitsOf.get(i.code), section: /^ضرس/.test(i.code) ? 1 : 0 } : {}),
+          ...(weight?.unitsOf.has(i.code) ? { units: weight.unitsOf.get(i.code), section: 1 } : {}),
         };
       })
       .sort((a, b) => total(codeOfKey(b.code)) - total(codeOfKey(a.code)) || a.name.localeCompare(b.name, "ar"))
@@ -1084,10 +1084,19 @@ async function priceRetail(items: CleanItem[], known: Map<string, { name: string
 // ⚖️ فاتورة شكاير القطاعي، وأي فاتورة رئيسي فيها أصناف بالوزن: كل سطر بوحدته وسعرها من «الأسعار»، وممكن البايع يغيّر سعر السطر (بيتسجل). وحدة من
 // غير سعر = مش بتتباع. شكاير الرئيسي (من غير وحدة) بنفس قواعدها القديمة - a retail sacks invoice, and any main one holding by-weight items: each line in its unit
 // at that unit's price; the seller may change a line's price (logged). A unit with no price isn't sold. Main's plain sacks keep their own rules
+async function refuseWeighed(items: CleanItem[], known: Map<string, { name: string }>) {
+  const { weighedItems } = await import("./factory-retail");
+  const weighed = new Set((await weighedItems()).map((i) => i.code));
+  const bad = items.find((i) => weighed.has(i.code));
+  if (!bad) return;
+  forgetOptions(FACTORY);
+  throw new RepError(`${known.get(bad.code)!.name}: بقى بيتباع بالوزن — حدّث الصفحة واكتب الوزن`, 409, { reload: true });
+}
 async function priceUnits(items: CleanItem[], raw: RepInvoiceRequest["items"], known: Map<string, { name: string }>, list: Map<string, { rate: number }>, stock: Map<string, number>, date: string, place: string | null) {
   const { retailProblem, sellUnits, unitPrices } = await import("./factory-retail");
   const problem = place ? null : await retailProblem();
   const plain = place ? items.filter((i) => !i.unit) : [];
+  if (plain.length) await refuseWeighed(plain, known);
   const own = plain.length ? priceSacks(plain, raw.filter((i) => !i.unit), list, known) : null;
   if (problem) throw new RepError(problem);
   const codes = Array.from(new Set(items.map((i) => i.code)));
@@ -1220,6 +1229,8 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   // الشريحة وسعر كل سطر من config على السيرفر؛ أي سعر جاي من الموبايل بيتساب - every line's tier and rate from config, here; a price sent by the phone is ignored
   const unitSale = sackCfg && (retail || items.some((i) => i.unit)) ? await priceUnits(items, body.items, known, priceMap, stock, priceDate, retail ? null : sackCfg.warehouses.find((w) => w.id === warehouse)!.label) : null;
   const retailSale = unitSale ?? (retail ? await priceRetail(items, known, priceMap, priceDate) : null);
+  // ⚖️ صنف بقى بالوزن: مش بيتباع بالشيكارة (تطبيق لسه بالنسخة القديمة) - an item now sold by weight isn't sold by the sack (an app with an old copy)
+  if (sackCfg && !unitSale) await refuseWeighed(items, known);
   const sackSale = sackCfg && !retailSale ? priceSacks(items, body.items, priceMap, known) : null;
   const priced = retailSale ? { lines: [], total: retailSale.total } : sackSale ?? priceInvoice(items.map((it) => ({ key: itemKey(it.code), qty: it.qty, name: known.get(it.code)!.name, rate: priceMap.get(it.code)?.rate ?? null })), priceDate);
   const rates = new Map(priced.lines.map((l) => [l.id, l.price]));

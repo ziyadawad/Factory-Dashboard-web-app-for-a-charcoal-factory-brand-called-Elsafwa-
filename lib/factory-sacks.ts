@@ -46,6 +46,9 @@ export async function woodItems(): Promise<SackItem[]> {
   return value;
 }
 
+// صنف جديد / اتعطل / اتغير اسمه: القايمة تتقري من جديد - a new, disabled or renamed item: read the lists again
+export const forgetSacks = () => void ((memo = null), (woodMemo = null));
+
 // الصنف ← المخزن ← الرصيد - item → warehouse → stock
 export async function sackStock(codes: string[]): Promise<Map<string, Record<string, number>>> {
   const out = new Map<string, Record<string, number>>();

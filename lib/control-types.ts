@@ -1,6 +1,7 @@
 // ⚙️ أشكال بيانات صفحة «إدارة المصنع» (السيرفر والصفحة) - the control page's data shapes (server and page)
 import type { ActionId, ControlSettings, SectionId, UserControl } from "./perms";
 import type { ScreenId } from "./access";
+import type { PriceMode } from "./item-modes";
 
 export interface ControlUser {
   id: string; // username أو "rep:<id>" - a username or "rep:<id>"
@@ -71,8 +72,13 @@ export interface PriceCard {
   title: string;
   category: string;
   moved: boolean; // اتنقل من الصفحة - moved from the page
-  missing: boolean; // مالوش ولا سعر - it has no price at all
-  prices: { unit: string; target: PriceTarget }[];
+  // ⚖️ بيتباع إزاي (null = صنف بوحدة واحدة، مفيش اختيار)، والأدمن اختار ولا من أسعاره - how it is sold (null = one unit, no choice), and whether the admin chose
+  mode: PriceMode | null;
+  modes: PriceMode[];
+  missing: string[]; // ناقصه إيه بالنسبة لطريقة بيعه (فاضي = كامل) - what its mode still lacks (empty = complete)
+  code: string | null; // كود الصنف في ERPNext (null = مجموعة أو من الكونفج) - null = a group or config-only
+  // on = من طريقة بيعه، وcalc = محسوب من الوحدة التانية - on = part of its mode; calc = worked out from the other unit
+  prices: { unit: string; mode: "kg" | "ton" | "unit"; on: boolean; calc: number | null; target: PriceTarget }[];
   note?: string;
 }
 export interface PricesPayload {
@@ -81,13 +87,16 @@ export interface PricesPayload {
   list: string; // اسم قايمة ERPNext - the ERPNext list's name
   categories: { id: string; icon: string; label: string }[];
   cards: PriceCard[];
+  units: Record<string, string[]>; // القسم ← وحدات ERPNext بتاعته - category → its ERPNext units
   retailNote: string | null; // أسعار الكيس والشكاير متقرتش - the bag and sack prices couldn't be read
 }
-export interface PricePreview {
-  title: string;
-  from: string;
-  rows: { label: string; before: number; after: number }[];
-  erp: { code: string; before: number | null; after: number; state: "insert" | "same" | "conflict" }[];
-  warnings: string[];
-  problem: string | null;
+// ➕ منتج جديد: الوحدات المتاحة لكل قسم - a new product: each category's available units
+export interface NewProduct {
+  key: string;
+  name: string;
+  category: string;
+  uom: string;
+  mode: PriceMode;
+  prices: { kg?: number; ton?: number; unit?: number };
+  photo: string | null; // data URL
 }

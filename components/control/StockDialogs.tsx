@@ -7,7 +7,7 @@ import { keepFresh } from "@/lib/refresh-bus";
 import type { StockChange, StockDoc, StockInput, StockItem, StockKind, StockMove, StockPayload, StockPreview, StockRecipe, StockResult } from "@/lib/stock-admin-types";
 import { btnGreen, btnMain, btnPlain, btnRed, errorText, field, getJson, Modal, postJson } from "./ui";
 
-const TITLES: Record<StockKind, string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف / شيل من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الضرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
+const TITLES: Record<StockKind, string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف / شيل من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الدرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
 const REASONS: Partial<Record<StockKind, string[]>> = {
   receipt: ["رصيد ناقص تسجيله", "مرتجع للمخزن", "شراء من غير فاتورة"],
   issue: ["تالف", "عينات", "هدايا", "استخدام داخلي"],

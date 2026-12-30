@@ -203,7 +203,7 @@ export async function stockMoves(fromRaw?: string | null, toRaw?: string | null)
 // ===== 🧮 الخطة: قبل ← بعد - the plan: before → after =====
 interface Plan { preview: StockPreview; doctype: StockDoctype | "Item"; doc: Row; warehouses: string[] }
 const KEY = /^[a-z0-9-]{8,40}$/;
-const TITLES: Record<StockInput["kind"], string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الضرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
+const TITLES: Record<StockInput["kind"], string> = { receipt: "➕ إضافة رصيد", issue: "➖ صرف من المخزن", transfer: "🔁 تحويل بين مخازن", pack: "🏭 تعبئة إنتاج", split: "✂️ تقسيم الدرس", reco: "⚖️ تظبيط الجرد", item: "🆕 منتج جديد" };
 const TYPES = { receipt: "Material Receipt", issue: "Material Issue", transfer: "Material Transfer", pack: "Manufacture", split: "Repack" } as const;
 const cleanReason = (v: unknown) => {
   const t = s(v).replace(/[[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 200);

@@ -7,6 +7,7 @@ import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, Shopp
 import { useCountUp } from "@/lib/useCountUp";
 import { useFitFontSize } from "@/lib/useFitFontSize";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
+import { useItemPhotos } from "@/lib/item-photos";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { useFitLevel } from "./SalesCommon";
 
@@ -222,8 +223,9 @@ function VariantColumn({
 }
 
 // صورة المنتج أو أيقونة مكانها - product image, or a placeholder / icon in the same box
-function CardIcon({ image, icon, name, emojiSize }: { image?: string; icon?: ReactNode; name: string; emojiSize?: number }) {
+function CardIcon({ image: original, icon, name, emojiSize }: { image?: string; icon?: ReactNode; name: string; emojiSize?: number }) {
   const sizes = dashboardConfig.sizes.stockPage;
+  const image = useItemPhotos().swap(original);
   const [imageFailed, setImageFailed] = useState(false);
   const box = { width: `${sizes.imageWidth}px`, height: `${sizes.imageHeight}px` };
 

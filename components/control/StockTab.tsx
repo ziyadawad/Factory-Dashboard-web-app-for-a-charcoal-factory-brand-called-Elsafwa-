@@ -96,7 +96,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
       op("pack", "🏭", "تعبئة إنتاج", "المنتج يطلع والخامات تتصرف لوحدها", "#FF7A00", { kind: "pack" }),
       reco("main", "المخزن الرئيسي"), issue("main", "المخزن الرئيسي"),
       // 🦷 طول ما القديم ليه رصيد - while the old item has stock
-      ...(oldTeeth > 0 ? [op("split", "✂️", "تقسيم الضرس", `القديم ${qtyText(oldTeeth)} شيكارة ← ناعم / خشن`, "#94A3B8", { kind: "split", fixed: { title: "✂️ تقسيم الضرس: ناعم / خشن", from: [FACTORY_SPLIT.warehouse], lines: FACTORY_SPLIT.into, reasons: ["تقسيم الضرس ناعم وخشن"], note: `اكتب كام شيكارة ناعم وكام خشن، ومجموعهم بيتخصم من «${FACTORY_SPLIT.from}» (الموجود ${qtyText(oldTeeth)})` } })] : []),
+      ...(oldTeeth > 0 ? [op("split", "✂️", "تقسيم الدرس", `القديم ${qtyText(oldTeeth)} شيكارة ← ناعم / خشن`, "#94A3B8", { kind: "split", fixed: { title: "✂️ تقسيم الدرس: ناعم / خشن", from: [FACTORY_SPLIT.warehouse], lines: FACTORY_SPLIT.into, reasons: ["تقسيم الدرس ناعم وخشن"], note: `اكتب كام شيكارة ناعم وكام خشن، ومجموعهم بيتخصم من «${FACTORY_SPLIT.from}» (الموجود ${qtyText(oldTeeth)})` } })] : []),
     ],
     retail: () => [
       op("fill", "🔁", "تعبئة القطاعي", "شكاير وأكياس من المخزن الرئيسي", "#22C55E", { retail: "fill" }),

@@ -6,8 +6,8 @@ const cfg = dashboardConfig.sales.factory.retail;
 export const RETAIL = cfg;
 export const FACTORY_SPLIT = dashboardConfig.sales.factory.sacks.split;
 export type SaleSource = "retail" | "main";
-// bag = كيس من الباكت، وkg / ton = بالوزن (خشب وضرس وأي صنف ليه سعر كيلو أو طن). من غير unit = وحدة الصنف (باكت / شيكارة)
-// bag = out of a packet; kg / ton = by weight (wood, ضرس and anything with a kilo or ton price). None = the item's own unit
+// bag = كيس من الباكت، وkg / ton = بالوزن (خشب ودرس وأي صنف ليه سعر كيلو أو طن). من غير unit = وحدة الصنف (باكت / شيكارة)
+// bag = out of a packet; kg / ton = by weight (wood, درس and anything with a kilo or ton price). None = the item's own unit
 export type SaleUnit = "bag" | "kg" | "ton";
 export const UNIT_LABEL: Record<SaleUnit, string> = { bag: "كيس", kg: "كيلو", ton: "طن" };
 export const isWood = (code: string) => code.startsWith(cfg.wood.prefix);
@@ -26,6 +26,7 @@ export const sacksNote = (name: string, kg: number, sacks: number) => `${name} �
 export const sacksOf = (note: unknown): number => Number(/\[sacks:(\d{1,4})\]/.exec(String(note ?? ""))?.[1]) || 0;
 export const SOURCE_TEXT: Record<SaleSource, string> = { retail: "🏪 قطاعي", main: "🏭 المخزن الرئيسي" };
 export const NO_PRICE = "السعر لسه متحطش";
+export const MODE_LABEL = { kg: "كيلو", ton: "طن", both: "كيلو + طن", unit: "بالوحدة" } as const;
 export const NO_STOCK = "خلصان";
 
 // 🏪 أصناف القطاعي بس (الكونفج) - the only retail items (config)

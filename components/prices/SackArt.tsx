@@ -3,7 +3,8 @@
 // The charcoal sack illustration (inline SVG, shows instantly with no download): a woven sack tied at the top with
 // charcoal pieces peeking out, the Elsafwa name on the front, accent color per type
 // label = صفحات المخزن والبيع: اسم النوع كبير بلونه على الوش بدل اللوحة - the stock and sales pages: the type's name, big and in its colour, on the front in the label's place
-export default function SackArt({ accent, id, label }: { accent: string; id: string; label?: { type: string; grade: string } }) {
+// powder = درس (تراب فحم أسود) بدل الحتت - powder: black charcoal dust instead of lumps
+export default function SackArt({ accent, id, label, powder = false }: { accent: string; id: string; label?: { type: string; grade: string }; powder?: boolean }) {
   const g = (name: string) => `${name}-${id}`;
   return (
     <svg viewBox="18 22 164 194" style={{ width: "100%", height: "100%" }} role="img" aria-hidden>
@@ -43,12 +44,22 @@ export default function SackArt({ accent, id, label }: { accent: string; id: str
       <ellipse cx="100" cy="207" rx="66" ry="8" fill="rgba(0,0,0,0.45)" />
 
       {/* حتت الفحم طالعة من فوق - charcoal pieces peeking out of the top */}
+      {powder ? (
+        <g>
+          <path d="M62 64 C 70 44, 86 30, 101 27 C 117 30, 132 45, 139 64 Z" fill="#101013" />
+          <path d="M76 52 C 84 41, 94 35, 104 34" stroke="rgba(255,255,255,0.22)" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+          {[[74, 58], [82, 50], [90, 56], [97, 42], [104, 52], [112, 45], [119, 57], [127, 54], [101, 61], [86, 62], [133, 61]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="1.5" fill="#5b5b66" />)}
+          <path d="M118 207 C 126 194, 140 190, 150 192 C 164 194, 174 202, 178 209 Z" fill="#101013" />
+          {[[134, 200], [146, 197], [157, 201], [166, 205]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="1.4" fill="#5b5b66" />)}
+        </g>
+      ) : (
       <g>
         <path d="M70 52l12-14 14 6-4 16-16 2z" fill={`url(#${g("coal")})`} />
         <path d="M92 44l14-12 16 8-2 18-20 0z" fill={`url(#${g("coal")})`} />
         <path d="M116 50l14-6 10 12-8 12-14-4z" fill={`url(#${g("coal")})`} />
         <path d="M82 40l4-3M100 36l5-3M122 48l4-2" stroke="rgba(255,255,255,0.35)" strokeWidth="2" strokeLinecap="round" />
       </g>
+      )}
 
       {/* جسم الشكارة - the sack body */}
       <path

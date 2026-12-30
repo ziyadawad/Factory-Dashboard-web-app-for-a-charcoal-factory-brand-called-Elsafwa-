@@ -5,6 +5,7 @@
 // في ERPNext، مرة واحدة بس للطلب. من السجل الأدمن بس يعدّل / يلغي تحميل متسجل (VanLoadFix)، ولغيره الغلط بيتصلح بتفريغ
 // Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
 // a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
+import { useItemPhotos } from "@/lib/item-photos";
 import { useAllowed, useViewer } from "@/lib/share-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RefreshCw, X } from "lucide-react";
@@ -116,6 +117,7 @@ function LoadCard({ l, names, focus = false, children }: { l: VanLoad; names: Ma
 }
 
 export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: { repId: string; focusLoad?: number; onClose: () => void; onChanged: () => void }) {
+  const photos = useItemPhotos();
   const allowed = useAllowed("van_loads");
   const { admin } = useViewer();
   const [source, setSource] = useState<string | null>(null);
@@ -346,7 +348,7 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
                           <div className="h-12 w-12 max-[1023px]:h-14 max-[1023px]:w-14 shrink-0 rounded-lg bg-white/[0.06] flex items-center justify-center overflow-hidden">
                             {p.image ? (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={p.image} alt="" className="h-full w-full object-contain" />
+                              <img src={photos.swap(p.image)} alt="" className="h-full w-full object-contain" />
                             ) : (
                               <span className="text-[24px]">{p.icon ?? "📦"}</span>
                             )}

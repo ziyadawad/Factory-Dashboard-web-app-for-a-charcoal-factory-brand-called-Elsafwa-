@@ -6,9 +6,10 @@ import { priceVersionOn, versionPrice } from "./price-book";
 import { FACTORY } from "./rep-auth";
 import { sackItems, woodItems } from "./factory-sacks";
 import { erpPost, erpToday } from "./erp";
+import { itemMode } from "./item-modes";
 import { noCache } from "./no-cache";
 import { itemKey } from "./rep-item-key";
-import { bagsPer, isRetailBag, isWeight, isWood, NO_PRICE, RETAIL, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
+import { bagsPer, isRetailBag, isWood, NO_PRICE, RETAIL, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { RepOptions, RepProduct, RepSellUnit } from "./rep-types";
 
@@ -48,9 +49,9 @@ export function bagProblem(code: string, units: Map<string, { stock: string; fac
   return Math.abs(factor * per - 1) > 1e-6 ? "معامل «كيس» في ERPNext غلط" : null;
 }
 
-// ⚖️ كل صنف ليه سعر كيلو أو طن شغال: بيتباع بالوزن من القطاعي والرئيسي. الخشب الأول، وبعده الضرس - every item with a running kilo or ton price: sold by
-// weight from retail and main. Wood first, then ضرس
-const weighRank = (code: string) => (isWood(code) ? 0 : /^ضرس/.test(code) ? 1 : 2);
+// ⚖️ كل صنف ليه سعر كيلو أو طن شغال: بيتباع بالوزن من القطاعي والرئيسي. الخشب الأول، وبعده الدرس - every item with a running kilo or ton price: sold by
+// weight from retail and main. Wood first, then درس
+const weighRank = (code: string) => (isWood(code) ? 0 : /^(ضرس|درس)/.test(code) ? 1 : 2);
 export async function weighedItems(date = erpToday()): Promise<{ code: string; name: string; uom: string }[]> {
   const all = [...(await woodItems()), ...(await sackItems()).filter((i) => !FACTORY.sacks.askPrice.includes(i.code))];
   const priced = await unitPrices(all.map((i) => i.code), date);
@@ -85,24 +86,32 @@ export function unitFactor(code: string, unit: SaleUnit | null, units: Units): {
 // سعر كل وحدة من القايمة العادية (الأحدث اللي بدأ، ومن يوم pricesFrom) - each unit's price from the normal list (the latest started, from pricesFrom on)
 export async function unitPrices(codes: string[], date: string): Promise<Map<string, number>> {
   const out = new Map<string, number>();
+  await loadPriceVersions(); // ⚖️ طريقة بيع كل صنف (lib/item-modes) جاهزة - each item's selling mode is ready
+  const [kg, ton] = [RETAIL.units.kg, RETAIL.units.ton];
   for (const r of await unitPriceRows(codes)) {
     if (!r.valid_from || r.valid_from < RETAIL.pricesFrom || r.valid_from > date || (r.valid_upto && r.valid_upto < date)) continue;
+    // اللي الأدمن اختاره بس: «كيلو» = سعر الطن القديم مش محسوب، و«شيكارة» = ولا واحد فيهم - only what the admin chose
+    const mode = itemMode(r.item_code);
+    if (mode === "unit" || (mode === "kg" && r.uom !== kg) || (mode === "ton" && r.uom !== ton)) continue;
     if (Number(r.price_list_rate) > 0) out.set(`${r.item_code}|${r.uom}`, Number(r.price_list_rate));
+  }
+  // وحدة مالهاش سعر بتتحسب من التانية (الطن = 1000 كيلو) - a unit without a price comes from the other (a ton = 1000 kilos)
+  for (const code of codes) {
+    const [k, t] = [out.get(`${code}|${kg}`), out.get(`${code}|${ton}`)];
+    if (k && !t) out.set(`${code}|${ton}`, Math.round(k * 1000 * 100) / 100);
+    if (t && !k) out.set(`${code}|${kg}`, Math.round((t / 1000) * 100) / 100);
   }
   return out;
 }
-// الوحدات اللي الصنف بيتباع بيها: كيلو · شيكارة · طن (الخشب بالوزن بس). الشيكارة = وحدة الصنف نفسها بسعرها العادي - an item's selling units (wood by
-// weight only); a sack = the item's own unit at its normal price
-export const unitsOf = (code: string): ("kg" | "ton" | null)[] => (FACTORY.sacks.askPrice.includes(code) ? [null] : isWood(code) ? ["kg", "ton"] : ["kg", null, "ton"]);
-// اللي بيظهر في التطبيق: الوحدات اللي ليها سعر بس (مفيش ولا سعر = الشيكارة مكتوب عليها). الطن اللي سعره = الكيلو × 1000 بيتشال (نفس الحساب)
-// Shown in the app: only the priced units (none at all = the sack, saying so). A ton price equal to the kilo's × 1000 is dropped (the same money)
+// بالوزن (كيلو وطن) أو بالشيكارة، مش الاتنين - by weight (kilo and ton) or by the sack, never both
+export const weighs = (code: string, priced: Map<string, number>) => !FACTORY.sacks.askPrice.includes(code) && (isWood(code) || priced.has(`${code}|${RETAIL.units.kg}`) || priced.has(`${code}|${RETAIL.units.ton}`));
+// اللي بيظهر في التطبيق: وحدات الوزن الشغالة (ولو مفيش: أول واحدة مكتوب عليها ليه) - shown in the app: the working weight units (none: the first, saying why)
 export function shownUnits(units: RepSellUnit[]): RepSellUnit[] {
-  const kilo = units.find((u) => u.unit === "kg" && !u.problem)?.rate ?? null;
-  const by = units.filter((u) => isWeight(u.unit) && u.rate && !(u.unit === "ton" && kilo !== null && Math.abs(kilo * 1000 - u.rate) < 0.01));
-  return [...units.filter((u) => u.unit === null && (u.rate || !by.length)), ...by];
+  const ok = units.filter((u) => !u.problem);
+  return ok.length ? ok : units.slice(0, 1);
 }
 export function sellUnits(code: string, units: Units, list: Map<string, { rate: number }>, priced: Map<string, number>): RepSellUnit[] {
-  return unitsOf(code).map((unit) => {
+  return (weighs(code, priced) ? (["kg", "ton"] as const) : [null]).map((unit) => {
     const { factor, problem } = unitFactor(code, unit, units);
     const rate = unit ? priced.get(`${code}|${RETAIL.units[unit]}`) ?? null : sackRate(code, list.get(code)?.rate ?? null);
     return { unit, label: unit ? UNIT_LABEL[unit] : "شيكارة", factor, rate, problem: problem ?? (rate ? null : NO_PRICE) };
@@ -125,7 +134,7 @@ export async function retailOptions(date: string): Promise<NonNullable<RepOption
       uom: units.get(i.code)?.stock ?? "", stock: stockOf(i.code), registered: units.has(i.code), packets: 0, single: true,
     })),
     sacks: sackList.map((i): RepProduct => ({
-      section: weighRank(i.code) < 2 ? 1 : 0, units: shownUnits(sellUnits(i.code, units, list, priced)), code: itemKey(i.code), name: i.name, ...(i.erpName && i.erpName !== i.name ? { erpName: i.erpName } : {}), group: "sacks", image: null,
+      section: weighs(i.code, priced) ? 1 : 0, units: shownUnits(sellUnits(i.code, units, list, priced)), code: itemKey(i.code), name: i.name, ...(i.erpName && i.erpName !== i.name ? { erpName: i.erpName } : {}), group: "sacks", image: null,
       rate: isWood(i.code) ? null : sackRate(i.code, list.get(i.code)?.rate ?? null), uom: i.uom, stock: stockOf(i.code), packets: 0,
     })),
   };

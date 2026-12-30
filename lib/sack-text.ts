@@ -1,6 +1,8 @@
 // 🛍️ اسم الشيكارة على الشاشة والفاتورة من غير تكرار («شيكارة فحم برتقال ناعم» ← «برتقال ناعم»)، ولون نوعها
 // A sack's short name on screen (no repeated words) and its kind's colour (browser + server)
-export const sackText = (name: string) => name.replace(/\s+/g, " ").trim();
+// 🖤 «درس» مش «ضرس» (الكود القديم في ERPNext بيفضل زي ما هو) - spelled «درس»; ERPNext's old codes stay
+export const darsText = (name: string) => name.replace(/ضرس/g, "درس");
+export const sackText = (name: string) => darsText(name).replace(/\s+/g, " ").trim();
 export const sackShort = (name: string) => sackText(name).replace(/^شيكار[ةه]\s+/, "").replace(/^فحم\s+/, "").replace(/زايتون/, "زيتون").trim();
 // برتقال أخضر، مانجو برتقاني، جازوارينا أسود، بلدي رمادي، والباقي كل نوع بلونه - برتقال green, مانجو orange, جازوارينا black, بلدي gray, each other type its own
 const COLORS: [RegExp, string][] = [
@@ -10,7 +12,7 @@ const COLORS: [RegExp, string][] = [
   [/بلدي/, "#6B7280"],
   [/جواف/, "#DB2777"],
   [/زا?يتون/, "#6B7A12"],
-  [/درس|ضرس/, "#1D4ED8"],
+  [/درس|ضرس/, "#1F2937"],
   [/توت/, "#7E22CE"],
   [/فواكه/, "#B91C1C"],
 ];
@@ -18,7 +20,7 @@ export const sackColor = (name: string) => COLORS.find(([re]) => re.test(name))?
 // النوع ودرجته على الشيكارة: «برتقال» و«خشن» - the type and its grade, as written on the sack: «برتقال», «خشن»
 export function sackLabel(name: string): { type: string; grade: string } {
   const grade = /ناعم|خشن/.exec(name)?.[0] ?? "";
-  const type = sackShort(name).replace(/ناعم|خشن|مكمورة|مصنع/g, "").replace(/زايتون/, "زيتون").replace(/^درس$/, "ضرس").replace(/\s+/g, " ").trim();
+  const type = sackShort(name).replace(/ناعم|خشن|مكمورة|مصنع/g, "").replace(/زايتون/, "زيتون").replace(/\s+/g, " ").trim();
   return { type: type || "فحم", grade };
 }
 // كلام «3 شكاير» - "3 sacks" in words

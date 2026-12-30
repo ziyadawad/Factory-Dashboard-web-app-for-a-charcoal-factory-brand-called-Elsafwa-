@@ -19,7 +19,7 @@ import FactoryHome from "./FactoryHome";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
 import { loadPrintSettings, printFactory } from "@/lib/factory-print";
-import { bagKey, bagsPer, isWeight, kgPer, plainKey, round6, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
+import { bagKey, bagsPer, isWeight, plainKey, round6, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
 import { codeOfKey } from "@/lib/rep-item-key";
 import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
@@ -65,7 +65,7 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
     ...(r.source ? { source: r.source } : {}),
     // ⚖️ سطور الوزن بعدد شكايرها - the weight lines with their sacks
-    weights: Object.fromEntries(r.items.flatMap((it) => (isWeight(it.unit) ? [[appKey(it.code), { unit: it.unit, sacks: it.sacks ? String(it.sacks) : "", kg: String(round6(it.qty * kgPer(it.unit))), each: false }]] : []))),
+    weights: Object.fromEntries(r.items.flatMap((it) => (isWeight(it.unit) ? [[appKey(it.code), { unit: it.unit, sacks: it.sacks ? String(it.sacks) : "", amount: String(it.qty) }]] : []))),
     ...(r.kind ? { kind: r.kind, warehouse: r.warehouse ?? null, rates: Object.fromEntries(r.items.filter((it) => it.rate).map((it) => [unitKey(appKey(it.code), it.unit), String(it.rate)])) } : {}),
   };
   const discount = {

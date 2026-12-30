@@ -11,6 +11,7 @@ import { basketDatabaseUrl } from "./customer-store";
 import { neon, sharedCache, type NeonQueryFunction } from "./neon-db";
 import { settingsWith, type ControlSettings, type UserControl } from "./perms";
 import { setExtraVersions, type PriceVersion } from "./price-book";
+import { setItemModes, type PriceMode } from "./item-modes";
 import { oldNamesOf } from "./user-names";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
@@ -45,6 +46,8 @@ export interface ControlSnapshot {
   users: Record<string, UserControl>; // username أو "rep:<id>" - a username or "rep:<id>"
   settings: Partial<ControlSettings>;
   versions: PriceVersion[];
+  itemModes?: Record<string, PriceMode>; // ⚖️ كود الصنف ← بيتباع إزاي - the item code → how it is sold
+  itemPhotos?: Record<string, string>; // 🖼️ كود الصنف ← نسخة صورته المرفوعة - the item code → its uploaded photo's version
   order?: string[]; // ↕️ ترتيب المستخدمين (الداشبورد وبعدهم المناديب) - the users' order (dashboard users, then the app's)
 }
 const EMPTY: ControlSnapshot = { users: {}, settings: {}, versions: [] };
@@ -61,6 +64,8 @@ async function fromNeon(): Promise<ControlSnapshot> {
     if (r.key.startsWith("user:")) out.users[r.key.slice(5)] = r.value as UserControl;
     else if (r.key === "settings") out.settings = r.value as Partial<ControlSettings>;
     else if (r.key === "prices") out.versions = r.value as PriceVersion[];
+    else if (r.key === "price_modes") out.itemModes = r.value as Record<string, PriceMode>;
+    else if (r.key === "item_photos") out.itemPhotos = r.value as Record<string, string>;
     else if (r.key === "order") out.order = r.value as string[];
   }
   return out;
@@ -74,6 +79,7 @@ const remember = (raw: ControlSnapshot) => {
   const value = { ...raw, users: withDefaultRoles(raw.users) };
   mem = { at: Date.now(), value };
   setExtraVersions(value.versions);
+  setItemModes(value.itemModes);
   return value;
 };
 // null = مفيش أي مصدر رد (لا كاش ولا Neon) والسيرفر ده لسه جديد - null = nothing answered (no cache, no Neon) on a new instance

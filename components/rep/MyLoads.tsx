@@ -4,6 +4,7 @@
 // في أي وقت ومن غير موافقة، ورصيد العربية بيتحدث
 // Load: the rep enters what he loaded (same item cards and qty buttons) + a note → "load the van": posted to ERPNext at once,
 // any time, no approval, and the van stock updates
+import { useItemPhotos } from "@/lib/item-photos";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import type { RepOptions, RepProduct } from "@/lib/rep-types";
@@ -30,7 +31,8 @@ const STATUS: Record<VanLoad["status"], { label: string; cls: string }> = {
 
 function LoadProductCard({ p, qty, onQty, quick, inVan }: { p: RepProduct; qty: number; onQty: (q: number) => void; quick: number[]; inVan: number }) {
   const set = (q: number) => onQty(Math.max(0, Math.min(100_000, q)));
-  const pics = p.image ? Array.from(new Set([p.image, p.image.replace(/\.png$/i, ".jpg")])) : [];
+  const image = useItemPhotos().swap(p.image);
+  const pics = image ? Array.from(new Set([image, image.replace(/\.png$/i, ".jpg")])) : [];
   const [pic, setPic] = useState(0);
   return (
     <div className={`rounded-2xl border p-3 flex flex-col gap-2 ${qty > 0 ? "border-brandOrange bg-brandOrange/10" : "border-cardBorder bg-card/80"}`}>

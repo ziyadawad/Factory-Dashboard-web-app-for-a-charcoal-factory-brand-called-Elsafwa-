@@ -4,16 +4,21 @@
 // factory and /prices), the sacks (/prices), and the rest of the ERPNext list. A change = a new dated version + a new Item
 // Price row for every item whose base price changed
 import { dashboardConfig } from "@/config/dashboard.config";
-import { loadPriceVersions, readControl, saveControl } from "./control-store";
-import type { PriceCard, PricePreview, PricesPayload, PriceTarget } from "./control-types";
-import { erpAddSellingPrice, erpPost, erpToday } from "./erp";
+import { loadPriceVersions, patchControl, readControl, saveControl } from "./control-store";
+import type { NewProduct, PriceCard, PricesPayload, PriceTarget } from "./control-types";
+import { erpAddSellingPrice, erpCreateItem, erpEditSellingPrice, erpPost, erpRetireItem, erpToday } from "./erp";
+import { isPriceMode, itemMode, type PriceMode } from "./item-modes";
+import { saveItemPhoto } from "./item-photo-store";
+import { imageOf } from "./photo-image";
+import { darsText } from "./sack-text";
+import { planStock } from "./stock-admin";
 import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
 import { tierRange, type Tier } from "./price-tiers";
-import { retailBagItems, unitFactor, unitsOf } from "./factory-retail";
-import { sackItems, woodItems } from "./factory-sacks";
+import { retailBagItems, unitFactor } from "./factory-retail";
+import { forgetSacks, sackItems, woodItems } from "./factory-sacks";
 import { FACTORY } from "./rep-auth";
 import { erpItemUnits } from "./rep-sales";
-import { isRetailBag, RETAIL, retailItem, UNIT_LABEL } from "./retail";
+import { isRetailBag, isWood, RETAIL, retailItem, sackKg, UNIT_LABEL } from "./retail";
 
 export class PriceError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -22,21 +27,23 @@ export class PriceError extends Error {
 }
 const cfg = dashboardConfig.prices;
 const NAMES = new Map(cfg.products.map((p) => [p.itemCode, p.name]));
-const nameOf = (code: string) => NAMES.get(code) ?? code;
+const nameOf = (code: string) => NAMES.get(code) ?? darsText(code);
+// الوحدات اللي ممكن الصنف يتسعّر بيها - the units an item can be priced in
+const unitsOf = (code: string): ("kg" | "ton" | null)[] => (FACTORY.sacks.askPrice.includes(code) ? [null] : isWood(code) ? ["kg", "ton"] : ["kg", "ton", null]);
 const addDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-type ErpPrice = { item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null; owner: string; creation: string };
+type ErpPrice = { name: string; item_code: string; price_list_rate: number; uom: string | null; valid_from: string | null; owner: string; creation: string };
 type ErpItem = { name: string; stock_uom: string; item_group: string };
 async function erpPrices(): Promise<{ rows: ErpPrice[]; units: Map<string, string>; groups: Map<string, string>; sold: string[] }> {
   const get = async <T,>(body: Record<string, unknown>) => (await erpPost<{ message: T[] }>("/api/method/frappe.client.get_list", { limit_page_length: 0, ...body })).message ?? [];
-  const rows = await get<ErpPrice>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["selling", "=", 1]], fields: ["item_code", "price_list_rate", "uom", "valid_from", "owner", "creation"], order_by: "valid_from asc, creation asc" });
+  const rows = await get<ErpPrice>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["selling", "=", 1]], fields: ["name", "item_code", "price_list_rate", "uom", "valid_from", "owner", "creation"], order_by: "valid_from asc, creation asc" });
   const codes = Array.from(new Set([...rows.map((r) => r.item_code), ...cfg.products.map((p) => p.itemCode)]));
   // 🗂️ وكل أصناف البيع في مجموعات الأقسام، حتى اللي مالوش سعر - plus every selling item of the categories' groups, priced or not
   const fields = ["name", "stock_uom", "item_group"];
   const groupsOf = Array.from(new Set(cfg.categories.flatMap((c) => c.groups)));
   const [named, sale] = await Promise.all([
-    get<ErpItem>({ doctype: "Item", filters: [["name", "in", codes]], fields }),
+    get<ErpItem>({ doctype: "Item", filters: [["name", "in", codes], ["disabled", "=", 0]], fields }),
     get<ErpItem>({ doctype: "Item", filters: [["item_group", "in", groupsOf], ["disabled", "=", 0], ["is_sales_item", "=", 1]], fields }),
   ]);
   const items = [...named, ...sale];
@@ -96,10 +103,10 @@ function targetsOf(today: string, erp: Awaited<ReturnType<typeof erpPrices>>, mi
   ].filter((t): t is PriceTarget => !!t);
 }
 
-// 🏪 اللي بيتحط من هنا على قايمة البيع العادية: سعر كل كيس قطاعي (اللي مالوش سعر ثابت فوق)، وسعر كل شيكارة، وسعر الكيلو والطن للشكاير والضرس والخشب
+// 🏪 اللي بيتحط من هنا على قايمة البيع العادية: سعر كل كيس قطاعي (اللي مالوش سعر ثابت فوق)، وسعر كل شيكارة، وسعر الكيلو والطن للشكاير والدرس والخشب
 // (البيع بالوزن، القطاعي والرئيسي). سعر ناقص = 0 (مش بيتباع). اللي سعره بيتكتب في الفاتورة (askPrice) بيفضل في «باقي الأصناف»
 // What is set here on the normal selling list: each retail bag's price (those without a fixed one above), each sack's price, and the kilo / ton
-// prices of the sacks, ضرس and wood (sold by weight, retail and main). A missing price = 0 (not sold). Sacks whose price is typed on the invoice (askPrice) stay under "the rest"
+// prices of the sacks, درس and wood (sold by weight, retail and main). A missing price = 0 (not sold). Sacks whose price is typed on the invoice (askPrice) stay under "the rest"
 type RetailRow = ErpPrice & { valid_upto?: string | null };
 type RetailTarget = PriceTarget & { code: string; uom: string; rows: RetailRow[] };
 async function retailTargets(today: string): Promise<RetailTarget[]> {
@@ -110,7 +117,7 @@ async function retailTargets(today: string): Promise<RetailTarget[]> {
   const bags = retailBagItems().filter((b) => !(b.code in fixed));
   const codes = [...bags.map((b) => b.code), ...sacks.map((s) => s.code)];
   const [rows, units] = await Promise.all([
-    get<RetailRow>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["item_code", "in", codes]], fields: ["item_code", "price_list_rate", "uom", "valid_from", "valid_upto", "owner", "creation"], order_by: "valid_from asc, creation asc" }),
+    get<RetailRow>({ doctype: "Item Price", filters: [["price_list", "=", dashboardConfig.sales.priceList], ["item_code", "in", codes]], fields: ["name", "item_code", "price_list_rate", "uom", "valid_from", "valid_upto", "owner", "creation"], order_by: "valid_from asc, creation asc" }),
     erpItemUnits(codes),
   ]);
   const build = (code: string, title: string, unit: "kg" | "ton" | null): RetailTarget => {
@@ -139,27 +146,47 @@ const homeOf = (code: string, group: string | undefined) => cfg.categories.find(
 // اسم وحدة الصنف للسعر - an item's unit, as shown beside its price
 const unitName = (code: string, uom: string | undefined) =>
   /^باكت/.test(code) ? "باكت" : /^كيس/.test(code) ? "كيس" : /^كا?رتون/.test(code) ? "كرتونة" : !uom || /^(nos|unit)$/i.test(uom) ? "قطعة" : uom === RETAIL.units.kg ? "كيلو" : uom.split(/\s+/)[0];
+const nowOf = (t: PriceTarget) => t.tiers[0]?.price ?? 0;
 function cardsOf(targets: PriceTarget[], retail: RetailTarget[], erp: Awaited<ReturnType<typeof erpPrices>>, moves: Record<string, string>): PriceCard[] {
   const cards = new Map<string, PriceCard>();
-  const add = (key: string, title: string, unit: string, target: PriceTarget, home: string, note?: string) => {
+  const add = (key: string, code: string | null, title: string, unit: string, mode: "kg" | "ton" | "unit", target: PriceTarget, home: string, note?: string) => {
     const moved = cfg.categories.some((c) => c.id === moves[key]) && moves[key] !== home;
-    const card = cards.get(key) ?? { key, title, category: moved ? moves[key] : home, moved, missing: true, prices: [], ...(note ? { note } : {}) };
-    card.prices.push({ unit, target });
-    if (target.tiers.some((t) => t.price > 0)) card.missing = false;
+    const card = cards.get(key) ?? { key, code, title, category: moved ? moves[key] : home, moved, mode: null, modes: [], missing: [], prices: [], ...(note ? { note } : {}) };
+    card.prices.push({ unit, mode, on: true, calc: null, target });
     cards.set(key, card);
   };
   for (const { id, kind, title, items, tiers, since, next, history, blocked, unit, code } of retail) {
     const t: PriceTarget = { id, kind, title, items, tiers, since, next, history, blocked, unit };
     const label = retailItem(code)?.label;
-    add(code, code, t.unit!, t, homeOf(code, erp.groups.get(code)), label && label !== code ? `في القطاعي: ${label}` : undefined);
+    add(code, code, darsText(code), t.unit!, id.startsWith("retail:kg") ? "kg" : id.startsWith("retail:ton") ? "ton" : "unit", t, homeOf(code, erp.groups.get(code)), label && label !== code ? `في القطاعي: ${label}` : undefined);
   }
   for (const t of targets) {
     const one = t.items.length === 1 ? t.items[0].code : null;
-    if (one) add(one, t.title, unitName(one, erp.units.get(one)), t, homeOf(one, erp.groups.get(one)), t.id.startsWith("erp:") && FACTORY.sacks.askPrice.includes(one) ? "سعره بيتكتب في الفاتورة" : undefined);
-    else if (t.items.length) add(t.id, t.title, "باكت", t, homeOf(t.items[0].code, erp.groups.get(t.items[0].code)), t.items.map((i) => i.name).join(" · "));
-    else add(t.id, t.title, "شيكارة", t, "sacks", "صفحة أسعار العملاء بس"); // 🧺 cfg.sacks
+    if (one) add(one, one, t.title, unitName(one, erp.units.get(one)), "unit", t, homeOf(one, erp.groups.get(one)), t.id.startsWith("erp:") && FACTORY.sacks.askPrice.includes(one) ? "سعره بيتكتب في الفاتورة" : undefined);
+    else if (t.items.length) add(t.id, null, t.title, "باكت", "unit", t, homeOf(t.items[0].code, erp.groups.get(t.items[0].code)), t.items.map((i) => i.name).join(" · "));
+    else add(t.id, null, t.title, "شيكارة", "unit", t, "sacks", "صفحة أسعار العملاء بس"); // 🧺 cfg.sacks
   }
-  return Array.from(cards.values());
+  return Array.from(cards.values()).map(withMode);
+}
+// ⚖️ طريقة البيع والناقص: اللي الأدمن اختاره، وإلا من أسعاره (أي سعر كيلو أو طن = بالوزن) - the selling mode and what it lacks: the admin's choice, else from
+// its prices (any kilo or ton price = by weight)
+function withMode(card: PriceCard): PriceCard {
+  const at = (m: string) => card.prices.find((p) => p.mode === m);
+  const [kg, ton, unit] = [at("kg"), at("ton"), at("unit")];
+  const has = (p: typeof kg) => !!p && nowOf(p.target) > 0;
+  if (!kg || !ton) return { ...card, missing: has(unit) ? [] : [unit?.unit ?? "السعر"] };
+  const chosen = card.code ? itemMode(card.code) : null;
+  const mode: PriceMode = chosen ?? (has(kg) && has(ton) ? "both" : has(kg) ? "kg" : has(ton) ? "ton" : unit ? "unit" : "both");
+  const used = { kg: mode === "kg" || mode === "both", ton: mode === "ton" || mode === "both" };
+  const [k, t] = [used.kg ? nowOf(kg.target) : 0, used.ton ? nowOf(ton.target) : 0];
+  const needs = mode === "unit" ? (has(unit) ? [] : [unit?.unit ?? "السعر"]) : [...(used.kg && !k ? ["كيلو"] : []), ...(used.ton && !t ? ["طن"] : [])];
+  return {
+    ...card, mode, modes: ["kg", "ton", "both", ...(unit ? (["unit"] as const) : [])], missing: needs,
+    prices: card.prices.map((p) => ({
+      ...p, on: (p.mode === "unit") === (mode === "unit"),
+      calc: p.mode === "kg" && !k && t ? Math.round((t / 1000) * 100) / 100 : p.mode === "ton" && !t && k ? Math.round(k * 1000 * 100) / 100 : null,
+    })),
+  };
 }
 // 🗂️ نقل صنف لقسم تاني (null = يرجع لقسم مجموعته) - move an item to another category (null = back to its group's own)
 export async function moveCard(key: unknown, category: unknown, by: string): Promise<{ title: string; before: string; after: string }> {
@@ -185,18 +212,19 @@ async function planRetail(targetId: string, day: string, today: string, prices: 
   const warnings = target.next.some((n) => n.from > day) ? [`فيه سعر تاني متسجل يبدأ ${target.next.find((n) => n.from > day)!.from} وهيمشي من يومه`] : [];
   return {
     title: `${isRetailBag(target.code) ? "🏪 " : "🛍️ "}${target.title}`, from: day, warnings, version: null,
-    inserts: [{ itemCode: target.code, uom: target.uom, rate: after }],
-    erp: [{ code: target.title, before: now?.price_list_rate ?? null, after, state: "insert" }],
-    rows: [{ label: "السعر", before, after }],
-    problem: target.blocked ? target.blocked : before === after ? "السعر زي ما هو — مفيش تغيير" : now?.valid_from === day ? "فيه سعر متسجل بنفس تاريخ البداية والداشبورد مش مسموحله يعدّله — اختار يوم تاني أو عدّله من ERPNext" : null,
+    inserts: now?.valid_from === day ? [] : [{ itemCode: target.code, uom: target.uom, rate: after }],
+    edits: now?.valid_from === day ? [{ name: now.name, itemCode: target.code, rate: after }] : [],
+    rows: [{ label: target.unit ?? "السعر", before, after }],
+    same: before === after, problem: target.blocked ?? null,
   };
 }
 
 export async function pricesPayload(): Promise<PricesPayload> {
   const today = erpToday();
-  const [erp, mine, moves, retail] = await Promise.all([
+  const [erp, mine, moves, units, retail] = await Promise.all([
     erpPrices(), loadPriceVersions(),
     readControl<Record<string, string>>(MOVES).catch(() => null),
+    unitsFor().catch(() => ({})),
     retailTargets(today).catch((e) => {
       console.error("[control-prices] retail failed:", e instanceof Error ? e.message : e);
       return undefined;
@@ -204,14 +232,24 @@ export async function pricesPayload(): Promise<PricesPayload> {
   ]);
   return {
     retailNote: retail === undefined ? "أسعار الأكياس وشكاير المصنع مش متاحة دلوقتي — حدّث الصفحة" : null,
-    today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList,
+    today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, units,
     categories: cfg.categories.map(({ id, icon, label }) => ({ id, icon, label })),
     cards: cardsOf(targetsOf(today, erp, new Set(mine.map((v) => v.effectiveFrom)), new Set((retail ?? []).map((t) => t.code))), retail ?? [], erp, moves ?? {}),
   };
 }
 
-type Plan = PricePreview & { inserts: { itemCode: string; uom: string; rate: number }[]; version: PriceVersion | null };
-export async function planPrice(targetId: unknown, from: unknown, prices: unknown): Promise<Plan> {
+interface Plan {
+  title: string;
+  from: string;
+  rows: { label: string; before: number; after: number }[];
+  warnings: string[];
+  problem: string | null;
+  same: boolean; // السعر زي ما هو - nothing changes
+  inserts: { itemCode: string; uom: string; rate: number }[];
+  edits: { name: string; itemCode: string; rate: number }[]; // سعر متسجل بنفس اليوم: الرقم بيتصلح - a price already starting that day: its number is corrected
+  version: PriceVersion | null;
+}
+async function planPrice(targetId: unknown, from: unknown, prices: unknown): Promise<Plan> {
   const today = erpToday();
   const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && !Number.isNaN(Date.parse(from)) ? from : null;
   if (!day) throw new PriceError("تاريخ «يبدأ من» غلط");
@@ -228,16 +266,17 @@ export async function planPrice(targetId: unknown, from: unknown, prices: unknow
   if (list.some((p, i) => i > 0 && p > list[i - 1])) throw new PriceError("سعر الشريحة الأكبر لازم يبقى أقل من أو زي اللي قبلها");
   const tiers = old.map((t, i) => ({ from: t.from, price: list[i] }));
   const inserts: Plan["inserts"] = [];
-  const rows: PricePreview["erp"] = target.items.map(({ code }) => {
+  const edits: Plan["edits"] = [];
+  const unknown: string[] = [];
+  for (const { code } of target.items) {
     const current = erpAt(erp.rows, code, day);
     const after = tiers[0].price;
     // السعر الأساسي متغيرش: مفيش كتابة في ERPNext - the base price is unchanged: nothing to write in ERPNext
-    if (current?.price_list_rate === after || old[0].price === after) return { code, before: current?.price_list_rate ?? null, after: current?.price_list_rate ?? after, state: "same" };
-    if (current?.valid_from === day) return { code, before: current.price_list_rate, after, state: "conflict" };
-    inserts.push({ itemCode: code, uom: erp.units.get(code)!, rate: after });
-    return { code, before: current?.price_list_rate ?? null, after, state: "insert" };
-  });
-  const missing = rows.find((r) => r.state === "insert" && !erp.units.get(r.code));
+    if (current?.price_list_rate === after || old[0].price === after) continue;
+    if (current?.valid_from === day) edits.push({ name: current.name, itemCode: code, rate: after });
+    else if (!erp.units.get(code)) unknown.push(code);
+    else inserts.push({ itemCode: code, uom: erp.units.get(code)!, rate: after });
+  }
   let version: PriceVersion | null = null;
   if (!isErp) {
     const key = target.id.slice(target.id.indexOf(":") + 1);
@@ -251,17 +290,16 @@ export async function planPrice(targetId: unknown, from: unknown, prices: unknow
   const warnings: string[] = [];
   if (day === today && !target.id.startsWith("sack:")) warnings.push("هيشتغل فورًا: فاتورة اتطبعت من غير نت النهارده بالسعر القديم هتترفض لحد ما المندوب يراجعها");
   if (target.next.some((n) => n.from > day)) warnings.push(`فيه سعر تاني متسجل يبدأ ${target.next.find((n) => n.from > day)!.from} وهيمشي من يومه`);
-  const conflict = rows.filter((r) => r.state === "conflict").map((r) => nameOf(r.code));
   return {
-    title: target.title, from: day, warnings, inserts, version, erp: rows,
+    title: target.title, from: day, warnings, inserts, edits, version, same: same(old, tiers),
     rows: tiers.map((t, i) => ({ label: tiers.length > 1 ? `${tierRange(tiers, i)} باكت` : "السعر", before: old[i].price, after: t.price })),
-    problem: same(old, tiers) ? "السعر زي ما هو — مفيش تغيير" : missing ? `${missing.code}: مش موجود في ERPNext` : conflict.length ? `فيه سعر متسجل في ERPNext بنفس تاريخ البداية (${conflict.join("، ")}) والداشبورد مش مسموحله يعدّله — اختار يوم تاني` : null,
+    problem: unknown.length ? `${unknown.join("، ")}: مش موجود في ERPNext` : null,
   };
 }
 
 // الترتيب: صفوف ERPNext واحد واحد، وبعدين النسخة. لو وقف في النص: الإعادة بتكمل من مكانها (اللي اتكتب بيتشاف «زي ما هو»)
 // Order: the ERPNext rows one by one, then the version. If it stops midway a retry continues (written rows are seen as "same")
-export async function applyPrice(plan: Plan, by: string): Promise<{ docs: string[] }> {
+async function applyPrice(plan: Plan, by: string): Promise<{ docs: string[] }> {
   if (plan.problem) throw new PriceError(plan.problem, 409);
   const docs: string[] = [];
   for (const row of plan.inserts) {
@@ -272,9 +310,142 @@ export async function applyPrice(plan: Plan, by: string): Promise<{ docs: string
       throw new PriceError(`ERPNext رفض سعر ${nameOf(row.itemCode)}${docs.length ? ` (بعد ما ${docs.length} صنف اتسجلوا)` : ""} والسعر على التطبيقات متغيرش: ${why}`, 502);
     }
   }
+  for (const row of plan.edits) {
+    try {
+      await erpEditSellingPrice({ ...row, from: plan.from });
+      docs.push(row.name);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "";
+      if (!/403|permission/i.test(why)) throw new PriceError(`ERPNext رفض تعديل سعر ${nameOf(row.itemCode)}: ${why.slice(0, 200)}`, 502);
+      throw new PriceError(`${nameOf(row.itemCode)}: فيه سعر متسجل بنفس التاريخ (${row.name})، ويوزر الداشبورد في ERPNext مالوش صلاحية Write على «Item Price» — خلّي «يبدأ من» يوم تاني، أو ادّيله الصلاحية`, 409);
+    }
+  }
   if (plan.version) {
     const versions = ((await readControl<PriceVersion[]>("prices")) ?? []).filter((v) => v.effectiveFrom !== plan.from);
     await saveControl("prices", [...versions, plan.version].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)), by);
   }
   return { docs };
+}
+
+// ===== ✏️ شباك «غيّر السعر»: الطريقة + الأسعار اللي اتكتبت بس - the price sheet: the mode + only the prices typed =====
+type Saved = { title: string; from: string; before: Record<string, number | string>; after: Record<string, number | string>; docs: string[]; warnings: string[] };
+export async function setPrices(body: Record<string, unknown>, by: string): Promise<Saved> {
+  const { cards } = await pricesPayload();
+  const card = cards.find((c) => c.key === body.key);
+  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
+  const mode = body.mode === undefined || body.mode === null ? null : body.mode;
+  if (mode !== null && (!isPriceMode(mode) || !card.modes.includes(mode))) throw new PriceError("طريقة البيع دي مش للصنف ده");
+  const typed = Object.entries((body.prices as Record<string, unknown>) ?? {});
+  const allowed = (m: string) => !mode || (mode === "both" ? m !== "unit" : m === mode);
+  for (const [id] of typed) if (!card.prices.some((p) => p.target.id === id && allowed(p.mode))) throw new PriceError("السعر ده مش بتاع الصنف ده");
+  if (mode && !card.prices.some((p) => allowed(p.mode) && (nowOf(p.target) > 0 || typed.some(([id]) => id === p.target.id)))) throw new PriceError("اكتب سعر واحد على الأقل");
+  const plans: Plan[] = [];
+  for (const [id, prices] of typed) plans.push(await planPrice(id, body.from, prices));
+  const bad = plans.find((p) => p.problem);
+  if (bad) throw new PriceError(bad.problem!, 409);
+  const work = plans.filter((p) => !p.same);
+  const newMode = mode && mode !== itemMode(card.code ?? "") ? mode : null;
+  if (!work.length && !newMode) throw new PriceError("مفيش حاجة اتغيرت");
+  const out: Saved = { title: card.title, from: plans[0]?.from ?? erpToday(), before: {}, after: {}, docs: [], warnings: plans.flatMap((p) => p.warnings) };
+  for (const p of work) {
+    out.docs.push(...(await applyPrice(p, by)).docs);
+    for (const r of p.rows.filter((x) => x.before !== x.after)) {
+      out.before[r.label] = r.before;
+      out.after[r.label] = r.after;
+    }
+  }
+  // الطريقة في الآخر: لو السعر اترفض الصنف بيفضل زي ما هو - the mode last: if a price is refused the item stays as it was
+  if (newMode && card.code) {
+    await patchControl("price_modes", { [card.code]: newMode }, by);
+    out.before["بيتباع"] = MODE_TEXT[card.mode ?? "unit"];
+    out.after["بيتباع"] = MODE_TEXT[newMode];
+  }
+  return out;
+}
+const MODE_TEXT: Record<PriceMode, string> = { kg: "بالكيلو", ton: "بالطن", both: "بالكيلو والطن", unit: "بالوحدة" };
+
+// ===== ➕🗑️ منتج جديد / شيل منتج / صورته - a new product, retiring one, its photo =====
+const WEIGHED = ["sacks", "wood", "dars"]; // بيتباعوا بالوزن أو بالشيكارة - sold by weight or by the sack
+const UNIT_OF: Record<string, RegExp> = { sacks: /^شيكارة \d/, dars: /^شيكارة \d/, wood: /^طن$/, packets: /^(باكت|كرتونة)/, bags: /^كيس/ };
+const START: Record<string, string> = { sacks: "شيكارة فحم", dars: "درس", wood: "خشب", packets: "باكت", bags: "كيس" };
+// وحدات ERPNext نفسها - ERPNext's own units
+async function unitsFor(): Promise<Record<string, string[]>> {
+  const { message } = await erpPost<{ message: { name: string }[] }>("/api/method/frappe.client.get_list", { doctype: "UOM", filters: [["enabled", "=", 1]], fields: ["name"], limit_page_length: 0 });
+  const all = (message ?? []).map((u) => u.name).filter((u) => /[\u0600-\u06ff]/.test(u) && !/فارغة|^شكارة$/.test(u)).sort((a, b) => a.localeCompare(b, "ar", { numeric: true }));
+  return Object.fromEntries(cfg.categories.map((c) => [c.id, all.filter((u) => (UNIT_OF[c.id] ?? /./).test(u))]));
+}
+export async function addProduct(raw: Partial<NewProduct>, by: string): Promise<{ code: string; note: string | null }> {
+  const cat = cfg.categories.find((c) => c.id === raw.category);
+  if (!cat) throw new PriceError("اختار القسم");
+  const uom = String(raw.uom ?? "");
+  if (!(UNIT_OF[cat.id] ?? /./).test(uom)) throw new PriceError("اختار الوحدة");
+  const weighed = WEIGHED.includes(cat.id);
+  const mode: PriceMode = weighed && isPriceMode(raw.mode) ? raw.mode : cat.id === "wood" ? "both" : "unit";
+  if (cat.id === "wood" && mode === "unit") throw new PriceError("الخشب بيتباع بالوزن بس");
+  // الاسم بيبدأ بنوعه عشان يظهر في مكانه الصح - the name starts with its kind, so it lands in the right place
+  const typed = String(raw.name ?? "").replace(/\s+/g, " ").trim();
+  const start = START[cat.id];
+  const name = darsText(!start || (cat.id === "sacks" ? /^(شيكار[ةه]\s+)?فحم\s/.test(typed) : typed.startsWith(`${start} `)) ? typed : `${start} ${typed}`);
+  if (typed.length < 2) throw new PriceError("اكتب اسم المنتج");
+  const photo = raw.photo ? imageOf(raw.photo) : null;
+  if (raw.photo && !photo) throw new PriceError("الصورة مش مظبوطة أو كبيرة");
+  const warehouse = cat.id === "wood" ? RETAIL.wood.from : FACTORY.sacks.warehouses[0].id;
+  const plan = await planStock({ kind: "item", key: String(raw.key ?? ""), item: { name, group: cat.groups[0], uom, warehouse, price: null } } as unknown as Parameters<typeof planStock>[0]).catch((e) => {
+    throw new PriceError(e instanceof Error ? e.message : "بيانات المنتج غلط");
+  });
+  if (plan.preview.problem) throw new PriceError(plan.preview.problem, 409);
+  const per = uom === RETAIL.units.ton ? 1000 : sackKg(uom);
+  if (weighed && !per) throw new PriceError("وزن الوحدة دي مش معروف");
+  const uoms = weighed ? [{ uom, conversion_factor: 1 }, ...[{ uom: RETAIL.units.kg, conversion_factor: 1 / per! }, { uom: RETAIL.units.ton, conversion_factor: 1000 / per! }].filter((u) => u.uom !== uom)] : null;
+  const { name: code } = await erpCreateItem({ ...plan.doc, is_sales_item: 1, ...(uoms ? { uoms } : {}) });
+  forgetSacks();
+  // المنتج اتعمل: أي حاجة بعده تقع بتتقال، ومش بتلغيه - the item exists: anything failing after this is reported, not undone
+  const notes: string[] = [];
+  const soft = (what: string, work: Promise<unknown>) => work.catch((e) => void notes.push(`${what} (${e instanceof Error ? e.message.slice(0, 120) : ""})`));
+  await soft("طريقة البيع ما اتحفظتش", patchControl("price_modes", { [code]: mode }, by));
+  if (homeOf(code, cat.groups[0]) !== cat.id) await soft("القسم ما اتحفظش", patchControl(MOVES, { [code]: cat.id }, by));
+  if (photo) await soft("الصورة ما اتحفظتش", saveItemPhoto(code, photo, by));
+  const used = mode === "both" ? (["kg", "ton"] as const) : ([mode] as const);
+  for (const m of used) {
+    const rate = Number(raw.prices?.[m]);
+    if (rate > 0) await soft(`سعر ${m === "unit" ? uom : UNIT_LABEL[m]} ما اتسجلش`, erpAddSellingPrice({ itemCode: code, uom: m === "unit" ? uom : RETAIL.units[m], rate, from: erpToday() }));
+  }
+  return { code, note: notes.length ? `⚠️ المنتج اتعمل بس: ${notes.join("، ")}` : null };
+}
+
+// عليه إيه في ERPNext قبل ما يتشال - what ERPNext holds on it before it is removed
+export async function productUse(code: unknown): Promise<{ code: string; moves: number; stock: number }> {
+  if (typeof code !== "string" || !code) throw new PriceError("الصنف غلط");
+  const count = async (doctype: string, filters: unknown[]) => Number((await erpPost<{ message: number }>("/api/method/frappe.client.get_count", { doctype, filters })).message) || 0;
+  const [ledger, sold, bins] = await Promise.all([
+    count("Stock Ledger Entry", [["item_code", "=", code]]),
+    count("Sales Invoice", [["Sales Invoice Item", "item_code", "=", code]]),
+    erpPost<{ message: { actual_qty: number }[] }>("/api/method/frappe.client.get_list", { doctype: "Bin", filters: [["item_code", "=", code]], fields: ["actual_qty"], limit_page_length: 0 }),
+  ]);
+  return { code, moves: ledger + sold, stock: Math.round((bins.message ?? []).reduce((s, b) => s + Math.abs(Number(b.actual_qty) || 0), 0) * 1000) / 1000 };
+}
+export async function removeProduct(code: unknown, forever: boolean): Promise<{ code: string; how: "disable" | "delete" }> {
+  const { cards } = await pricesPayload();
+  const card = cards.find((c) => c.code && c.code === code);
+  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
+  const use = await productUse(card.code);
+  if (use.stock > 0) throw new PriceError(`الصنف لسه عليه رصيد (${fmt(use.stock)}) — صفّي رصيده الأول من «المخزن والإنتاج»`, 409);
+  if (forever && use.moves) throw new PriceError(`عليه ${use.moves} حركة — بيتعطل بس، مش بيتمسح`, 409);
+  const how = forever ? "delete" : "disable";
+  try {
+    await erpRetireItem(use.code, how);
+  } catch (e) {
+    throw new PriceError(`ERPNext رفض ${forever ? "المسح" : "التعطيل"}: ${e instanceof Error ? e.message.slice(0, 220) : ""}`, 502);
+  }
+  forgetSacks();
+  return { code: use.code, how };
+}
+export async function setProductPhoto(code: unknown, raw: unknown, by: string): Promise<{ title: string; removed: boolean }> {
+  const { cards } = await pricesPayload();
+  const card = cards.find((c) => c.code && c.code === code);
+  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
+  const image = raw === null ? null : imageOf(raw);
+  if (raw !== null && !image) throw new PriceError("الصورة مش مظبوطة أو كبيرة");
+  await saveItemPhoto(card.code!, image, by);
+  return { title: card.title, removed: !image };
 }

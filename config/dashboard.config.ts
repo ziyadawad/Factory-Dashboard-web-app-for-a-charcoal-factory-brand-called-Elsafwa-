@@ -1364,7 +1364,7 @@ export const dashboardConfig = {
     categories: [
       { id: "sacks", icon: "🛍️", label: "شكاير الفحم", groups: ["منتج تام"], names: ["شيكارة فحم", "شيكاره فحم", "فحم"] },
       { id: "wood", icon: "🪵", label: "الأخشاب", groups: ["خامات أخشاب"], names: [] },
-      { id: "dars", icon: "🪨", label: "الضرس", groups: ["منتج تام"], names: ["ضرس", "شيكارة درس"] },
+      { id: "dars", icon: "⚫", label: "الدرس", groups: ["منتج تام"], names: ["ضرس", "درس", "شيكارة درس"] },
       { id: "packets", icon: "📦", label: "الباكتات", groups: ["منتج تام"], names: ["باكت", "كارتون", "كرتون"] },
       { id: "bags", icon: "🧂", label: "الأكياس الفرط", groups: ["منتج تام"], names: ["كيس"] },
       { id: "other", icon: "📋", label: "تاني", groups: ["خامات فحم"], names: [] },
@@ -1598,8 +1598,8 @@ export const dashboardConfig = {
         quickQty: [5, 10, 50],
         askPrice: ["شيكارة درس"],
         fixedPrice: [],
-        // 🦷 الضرس اتقسم لصنفين: القديم بيختفي من الأبلكيشن لما رصيده يبقى صفر، والتقسيم من «المخزن والإنتاج» (نفس المخزن ونفس الوحدة)
-        // The old ضرس became two items: it leaves the app once its stock is zero; splitting it is done from "stock and production"
+        // 🦷 الدرس اتقسم لصنفين: القديم بيختفي من الأبلكيشن لما رصيده يبقى صفر، والتقسيم من «المخزن والإنتاج» (نفس المخزن ونفس الوحدة)
+        // The old درس became two items: it leaves the app once its stock is zero; splitting it is done from "stock and production"
         split: { from: "شيكارة درس", into: ["ضرس ناعم", "ضرس خشن"], warehouse: "مخزن منتج تام - انتاج" },
       },
       // 🔒 أبلكيشن البيع (الكارت والصفحة) وتطبيق المصنع نفسه: دول بس، والسيرفر بيرفض أي حد تاني - the sales app (tile and page) and the

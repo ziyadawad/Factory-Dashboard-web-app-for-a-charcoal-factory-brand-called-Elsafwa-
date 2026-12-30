@@ -7,6 +7,7 @@
 import { useId, useState } from "react";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { retailItem } from "@/lib/retail";
+import { useItemPhotos } from "@/lib/item-photos";
 import { sackColor, sackLabel } from "@/lib/sack-text";
 import SackArt from "./prices/SackArt";
 
@@ -18,14 +19,14 @@ const ICONS: [RegExp, string][] = [[/لاصق|رول/, "🧻"], [/كارتون|�
 export default function ItemArt({ code, name, image }: { code: string; name: string; image?: string | null }) {
   const id = useId().replace(/:/g, "");
   const [broken, setBroken] = useState(0);
-  const src = image ?? pictureOf(code);
+  const src = useItemPhotos().of(code) ?? image ?? pictureOf(code);
   const pics = src ? Array.from(new Set([src, src.replace(/\.png$/i, ".jpg")])) : [];
   if (broken < pics.length)
     // eslint-disable-next-line @next/next/no-img-element
     return <img data-art="photo" key={pics[broken]} src={pics[broken]} alt="" loading="lazy" style={{ width: "100%", height: "100%" }} className="object-contain" onError={() => setBroken((n) => n + 1)} />;
   if (/^خشب/.test(name)) return <WoodArt id={id} name={name.replace(/^خشب\s*/, "").replace(/زايتون/, "زيتون")} />;
   if (/فارغة/.test(name)) return <span data-art="empty-sack" style={{ width: "100%", height: "100%" }} className="block opacity-60 grayscale"><SackArt accent={sackColor(name)} id={id} label={{ type: "فاضية", grade: "" }} /></span>;
-  if (/شيكارة|فحم|ضرس/.test(name) && !/مضغوط/.test(name)) return <span data-art="sack" style={{ width: "100%", height: "100%" }} className="block"><SackArt accent={sackColor(name)} id={id} label={sackLabel(name)} /></span>;
+  if (/شيكار[ةه]|فحم|درس|ضرس/.test(name) && !/مضغوط/.test(name)) return <span data-art="sack" style={{ width: "100%", height: "100%" }} className="block"><SackArt accent={sackColor(name)} id={id} label={sackLabel(name)} powder={/درس|ضرس/.test(name)} /></span>;
   return <span data-art="icon" aria-hidden style={{ width: "100%", height: "100%" }} className="flex items-center justify-center text-[min(56px,12vw)] leading-none">{ICONS.find(([re]) => re.test(name))?.[1] ?? (/مضغوط/.test(name) ? "🧱" : "📦")}</span>;
 }
 
