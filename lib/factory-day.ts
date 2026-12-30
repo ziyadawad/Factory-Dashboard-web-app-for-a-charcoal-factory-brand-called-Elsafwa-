@@ -25,14 +25,20 @@ export async function factoryDay(dayRaw: string | null): Promise<FactoryDay> {
   const collections = (cols ?? []).map((c) => collectionRow(c)).filter((c) => c.date === day);
   const live = invoices.filter((i) => !i.cancelled);
   const sum = (f: (i: (typeof live)[number]) => number) => r2(live.reduce((s, i) => s + f(i), 0));
+  // نقدي = خزنة / «دفعة» من غير طريقة؛ غير كده محفظة أو تحويل اتأكد - cash = a box or an unnamed payment; the rest = a wallet or a confirmed transfer
+  const isCash = (text: string) => text.startsWith(METHOD_LABEL.cash) || text.startsWith("دفعة");
   const side = (source: "retail" | "main"): FactorySide => {
     const own = live.filter((i) => (i.source ?? "main") === source);
     const add = (f: (i: (typeof live)[number]) => number) => r2(own.reduce((s, i) => s + f(i), 0));
-    return { invoices: own.length, total: add((i) => i.total), packets: add((i) => i.packets), bags: add((i) => i.bags ?? 0), sacks: add((i) => i.sacks ?? 0) };
+    const paid = own.flatMap((i) => i.payments);
+    const box = r2(paid.filter((p) => isCash(p.text)).reduce((s, p) => s + p.amount, 0));
+    const money = {
+      sacks: add((i) => (i.saleKind === "sacks" ? i.total : 0)), packets: add((i) => (i.saleKind === "sacks" ? 0 : i.total)),
+      cash: box, wallets: r2(paid.reduce((s, p) => s + p.amount, 0) - box), credit: add((i) => Math.max(0, i.remaining - (i.pendingPay ?? 0))),
+    };
+    return { money, invoices: own.length, total: add((i) => i.total), packets: add((i) => i.packets), bags: add((i) => i.bags ?? 0), sacks: add((i) => i.sacks ?? 0) };
   };
   const parts = live.flatMap((i) => i.payments);
-  // نقدي = خزنة / «دفعة» من غير طريقة؛ غير كده محفظة أو تحويل اتأكد - cash = a box or an unnamed payment; the rest = a wallet or a confirmed transfer
-  const isCash = (text: string) => text.startsWith(METHOD_LABEL.cash) || text.startsWith("دفعة");
   const cash = r2(parts.filter((p) => isCash(p.text)).reduce((s, p) => s + p.amount, 0));
   return {
     day,

@@ -1623,9 +1623,9 @@ export const dashboardConfig = {
       retail: {
         warehouse: "مخزن قطاعى - انتاج - AC",
         items: [
-          { code: "شيكارة فحم برتقال خشن", label: "فحم برتقال", kind: "sack" },
-          { code: "شيكارة فحم جازوارينا خشن", label: "فحم بلدي", kind: "sack" }, // البلدي = جازوارينا خشن (نفس الرصيد في المخزن) - بلدي = the coarse جازوارينا (the same stock)
-          { code: "شيكارة فحم مانجة خشن", label: "فحم مانجو", kind: "sack" },
+          { code: "شيكارة فحم برتقال خشن", label: "فحم برتقال خشن", kind: "sack" },
+          { code: "شيكارة فحم مانجة خشن", label: "فحم مانجا خشن", kind: "sack" },
+          { code: "شيكارة فحم جازوارينا خشن", label: "فحم جازوارينا خشن", kind: "sack" }, // البلدي = جازوارينا خشن (نفس الرصيد في المخزن) - بلدي = the coarse جازوارينا (the same stock)
           { code: "كيس ربع", label: "كيس ربع", kind: "bag", image: "ربع كيلو" }, // image = المفتاح من data.stock.packaged - the key in data.stock.packaged
           { code: "كيس نص", label: "كيس نص", kind: "bag", image: "نص كيلو" },
           { code: "كيس كيلو", label: "كيس كيلو", kind: "bag", image: "كيلو" },

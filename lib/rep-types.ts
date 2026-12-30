@@ -298,7 +298,7 @@ export interface FactoryMove {
   cancelled: boolean;
   by: SaleBy;
 }
-export type FactorySide = { invoices: number; total: number; packets: number; bags: number; sacks: number };
+export type FactorySide = { invoices: number; total: number; packets: number; bags: number; sacks: number; money?: { sacks: number; packets: number; cash: number; wallets: number; credit: number } }; // money = لملخص الصندوق في تطبيق المصنع - for the box's summary in the factory app
 // 🏭 يوم المصنع: الملخص + كل العمليات (فواتير وتحصيلات) - the factory's day: the summary + every operation (invoices and collections)
 export interface FactoryDay {
   day: string;

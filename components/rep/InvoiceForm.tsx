@@ -91,7 +91,7 @@ const sackSections = (list: RepProduct[] | undefined) => ((list ?? []).some((p) 
 const unitIn = (p: RepProduct | undefined, key: string) => p?.units?.find((u) => u.unit === unitOfKey(key));
 export function formOptions(options: RepOptions, d: Draft): RepOptions {
   // 🏪 القطاعي: أصنافه ورصيده هو، بنفس أسعار المصنع - retail: its own items and stock at the factory's prices
-  if (d.source === "retail") return { ...options, products: (d.kind === "sacks" ? options.retail?.sacks : options.retail?.products) ?? [], ...(d.kind === "sacks" ? sackSections(options.retail?.sacks) : {}) };
+  if (d.source === "retail") return { ...options, products: (d.kind === "sacks" ? options.retail?.sacks : options.retail?.products) ?? [], ...(d.kind === "sacks" ? { sections: [], sectionNotes: [] } : {}) };
   if (d.kind !== "sacks" || !options.sacks) return options;
   const wh = d.warehouse ?? options.sacks.warehouses[0]?.id;
   return {

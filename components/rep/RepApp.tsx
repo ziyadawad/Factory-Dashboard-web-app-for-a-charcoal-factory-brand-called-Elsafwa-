@@ -16,6 +16,7 @@ import MyCustomers from "./MyCustomers";
 import { dropQueued, flushQueue, newUuid, purgeTestInvoices, putQueued, QueuedInvoice, queued } from "@/lib/rep-queue";
 import MyInvoices, { LIST_KEY } from "./MyInvoices";
 import FactoryHome from "./FactoryHome";
+import FullscreenButton from "./FullscreenButton";
 import FactoryReceipt from "./FactoryReceipt";
 import FactorySettings from "./FactorySettings";
 import { loadPrintSettings, printFactory } from "@/lib/factory-print";
@@ -97,6 +98,10 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   const [options, setOptions] = useState<RepOptions | null>(null);
   // 🏭 المصنع بيفتح على شاشته الرئيسية (مرة واحدة أول ما نعرف مين) - the factory opens on its own home (once, as soon as we know who it is)
   const isFactoryApp = !!options?.rep.factory;
+  // 🏪🏭 الصندوق المفتوح (null = الرئيسية): المخزن ثابت جواه. pick = عميل جاي من صفحته مستني يختار المخزن
+  // The open box (null = home); its warehouse is fixed inside. pick = a customer from his page, waiting for the warehouse to be chosen
+  const [box, setBox] = useState<SaleSource | null>(null);
+  const [pick, setPick] = useState<{ customer: RepCustomer; kind: RepSaleKind } | null>(null);
   const landed = useRef(false);
   useEffect(() => {
     if (!options || landed.current) return;
@@ -408,33 +413,37 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     setBalance(undefined);
   };
   // 🛍️ / 📦 المصنع: فاتورة جديدة بالنوع ده. نفس النوع مفتوح = بيكمّلها - the factory: a new invoice of this kind; the same kind open = carry on
-  const startKind = (kind: RepSaleKind, source: SaleSource = draft.source ?? "main", customer?: RepCustomer) => {
+  const startKind = (kind: RepSaleKind, source: SaleSource, customer?: RepCustomer) => {
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
     const same = !saved && !draft.addTo && (draft.kind ?? "packets") === kind && (draft.source ?? "main") === source;
     const items = !saved && Object.values(draft.cart).some((q) => q > 0);
     if (!same && items && !window.confirm("فيه فاتورة لسه مكملتهاش — تسيبها وتبدأ واحدة جديدة؟")) return;
+    setBox(source);
+    setPick(null);
     if (saved) finishInvoice();
     setDraft((d) => (same ? { ...d, kind, source, ...(customer ? { customer } : {}) } : { ...emptyDraft(), kind, source, customer: customer ?? null }));
     setSaveError(null);
     setTab("new");
   };
-  // 🏪🏭 تغيير المصدر من جوه الفاتورة: الأصناف بتفضى (رصيد وأسعار تانية) - changing the source inside the invoice empties the items (other stock and prices)
-  const switchSource = (source: SaleSource) => {
-    if (source === (draft.source ?? "main") || saving) return;
-    if (source === "retail" && options?.retail?.problem !== null) return setToast({ text: options?.retail?.problem ?? "القطاعي مش متاح دلوقتي", tone: "err" });
-    if (Object.values(draft.cart).some((q) => q > 0) && !window.confirm("تغيير المصدر هيفضّي الأصناف اللي اخترتها — تكمل؟")) return;
-    setDraft((d) => ({ ...d, source, cart: {}, rates: {}, weights: {}, warehouse: null }));
-    setSaveError(null);
+  // خلصت: المصنع بيرجع لقايمة نفس المخزن، والمندوب على فاتورة جديدة - done: the factory returns to that warehouse's menu, a rep gets a new invoice
+  const toBox = () => {
+    setBox(draft.source ?? "main");
+    setTab("home");
   };
-  // خلصت: المصنع بيرجع للرئيسية، والمندوب على فاتورة جديدة - done: the factory returns home, a rep gets a new invoice
   const leaveInvoice = () => {
     finishInvoice();
-    if (isFactoryApp) setTab("home");
+    if (isFactoryApp) toBox();
   };
   // 🧾 «فاتورة جديدة» من لوحة العميل: تاب الفاتورة بالعميل ده (الأصناف اللي اتختارت بتفضل) - a new invoice for him (the cart stays)
   const invoiceFor = (c: RepCustomer, kind?: RepSaleKind) => {
-    if (kind) return startKind(kind, undefined, c);
+    // 🏭 المخزن الأول، وبعده الفاتورة بتفتح بالعميل ده - the warehouse first, then the invoice opens with him
+    if (kind) {
+      setPick({ customer: c, kind });
+      setBox(null);
+      setCustomerQuery(null);
+      return setTab("home");
+    }
     if (editing) return setToast({ text: "خلّص تعديل الفاتورة المستنية الأول (أو الغيه)", tone: "err" });
     if (saving || printing) return;
     if (saved) finishInvoice();
@@ -677,7 +686,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
             type="button"
             data-tab={id}
             aria-current={tab === id ? "page" : undefined}
-            onClick={() => (setCustomerQuery(null), setTile(null), setTab(id))}
+            onClick={() => (setCustomerQuery(null), setTile(null), setBox(null), setPick(null), setTab(id))}
             className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${wide ? "rounded-xl hover:bg-white/5" : ""} ${tab === id ? "text-brandOrange" : "text-gray-400"}`}
           >
             <span className={`text-[22px] leading-none transition-transform duration-200 ${tab === id ? "scale-110" : "opacity-80"}`}>{icon}</span>
@@ -761,6 +770,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         <button type="button" onClick={refreshEverything} disabled={refreshing} className={iconBtn} aria-label="تحديث" title={refreshedAt ? `اتحدّث ✓ ${refreshedAt}` : "تحديث"}>
           <RefreshCw size={20} className={refreshing ? "animate-spin" : ""} />
         </button>
+        {factory && <FullscreenButton className={iconBtn} />}
         {/* اتفتح من الداشبورد: الرجوع = الخروج (نفس الزرار) - opened from the dashboard: going back = signing out (one button) */}
         {opener ? (
           <BackToDashboard compact={!wide} onLeave={() => void logout()} className={wide ? "max-[1279px]:px-2.5 max-[1279px]:text-[12px]" : ""} />
@@ -775,7 +785,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           🔄 فيه تحديث جاهز — هيتحمل لوحده أول ما تخلص الفاتورة
         </p>
       )}
-      {install && !installHidden && (
+      {install && !installHidden && !factory && (
         <div className="mb-3 flex items-center gap-1 rounded-full border border-brandOrange/40 bg-brandOrange/10 ps-3 pe-1 text-[13px] font-bold text-brandOrange">
           <button type="button" onClick={() => install.prompt().then(() => setInstall(null))} className="flex-1 py-1.5 text-start">
             📲 ضيف التطبيق على الشاشة الرئيسية
@@ -805,7 +815,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       {/* التاب بيظهر بهدوء (opacity بس عشان الحاجات الثابتة جواه) - the tab fades in (opacity only: fixed children) */}
       <div key={tab} className={`rep-tab-in ${wide && tab === "collect" ? "hidden" : pane(tab)}`}>
       {tab === "home" && options && (
-        <FactoryHome wide={wide} options={options} refreshKey={listVersion} waiting={queue.length} onNew={(kind, source) => startKind(kind, source)} onDetails={openDetails} onWaiting={() => setTab("today")} />
+        <FactoryHome wide={wide} options={options} refreshKey={listVersion} waiting={queue.length} box={box} pick={pick} onBox={(b) => (b && pick ? startKind(pick.kind, b, pick.customer) : (setBox(b), setPick(null)))} onNew={startKind} onDetails={openDetails} onWaiting={() => setTab("today")} />
       )}
       {tab === "customers" && factoryOptions && (
         <MyCustomers key={customerQuery ?? ""} initialQuery={customerQuery ?? ""} options={factoryOptions} setCustomers={setCustomers} onToast={(text, tone = "ok", action) => setToast({ text, tone, action })} version={people} />
@@ -815,21 +825,12 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           <>
             {factory && (
               <div className={`mb-3 flex items-center gap-2 ${wide ? "" : "flex-wrap"}`}>
-                <button type="button" onClick={() => (saved ? leaveInvoice() : setTab("home"))} aria-label="ارجع للرئيسية" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-card/80 text-gray-200">
+                <button type="button" onClick={() => (saved ? leaveInvoice() : toBox())} aria-label="ارجع لقايمة المخزن" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cardBorder bg-card/80 text-gray-200">
                   <ArrowRight size={20} />
                 </button>
                 <h1 data-kind={draft.kind ?? "packets"} className={`text-[22px] font-black ${draft.kind === "sacks" ? "text-emerald-300" : "text-brandOrange"}`}>{draft.kind === "sacks" ? "🛍️ فاتورة شكاير" : "📦 فاتورة باكتات"}</h1>
-                {/* المصدر دايما ظاهر فوق الفاتورة، وبيتغير لحد الحفظ (التعديل والإضافة: ثابت) - the source always shows on top; changeable until saved (fixed on an edit / add-on) */}
-                <div data-source={draft.source ?? "main"} role="group" aria-label="المصدر" className={`grid grid-cols-2 gap-1.5 ${wide ? "w-[330px]" : "w-full"}`}>
-                  {(["retail", "main"] as SaleSource[]).map((id) => {
-                    const on = (draft.source ?? "main") === id;
-                    return (
-                      <button key={id} type="button" aria-pressed={on} disabled={!on && (!!saved || !!editing || !!draft.addTo)} onClick={() => switchSource(id)} className={`h-11 whitespace-nowrap rounded-xl border text-[15px] font-extrabold disabled:opacity-30 ${on ? (id === "retail" ? "border-sky-400 bg-sky-400/15 text-sky-300" : "border-violet-400 bg-violet-400/15 text-violet-300") : "border-cardBorder bg-card/70 text-gray-400"}`}>
-                        {SOURCE_TEXT[id]}
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* المخزن ثابت جوه الفاتورة، والتغيير من الرئيسية - the warehouse is fixed inside an invoice; switch from home */}
+                <span data-source={draft.source ?? "main"} className={`whitespace-nowrap rounded-full border px-3 py-1 text-[14px] font-extrabold ${draft.source === "retail" ? "border-sky-400/60 bg-sky-400/10 text-sky-300" : "border-violet-400/60 bg-violet-400/10 text-violet-300"}`}>{SOURCE_TEXT[draft.source ?? "main"]}</span>
               </div>
             )}
             {editing && (

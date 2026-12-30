@@ -723,7 +723,7 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
   // 🏪🏭 المصنع: تقسيم اليوم قطاعي / رئيسي من نفس فواتير تطبيقه - the factory: the day split retail / main, from its app's own invoices
   const summary = factory ? await import("./factory-day").then((f) => f.factoryDay(date)).then((d) => d.summary).catch(() => (notes.push("تقسيم قطاعي / رئيسي مش متاح دلوقتي"), null)) : null;
   return {
-    sources: summary && summary.retail.invoices > 0 ? { retail: summary.retail, main: summary.main } : null,
+    sources: summary && summary.retail.invoices > 0 ? { retail: { ...summary.retail, money: undefined }, main: { ...summary.main, money: undefined } } : null,
     rep: {
       id: rep.id,
       name: rep.name,

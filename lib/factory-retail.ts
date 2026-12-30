@@ -9,7 +9,7 @@ import { erpPost, erpToday } from "./erp";
 import { itemMode } from "./item-modes";
 import { noCache } from "./no-cache";
 import { itemKey } from "./rep-item-key";
-import { bagsPer, isRetailBag, isWood, NO_PRICE, RETAIL, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
+import { bagsPer, isRetailBag, isWood, NO_PRICE, RETAIL, retailItem, sackKg, UNIT_LABEL, type SaleUnit } from "./retail";
 import { dashboardConfig } from "@/config/dashboard.config";
 import type { RepOptions, RepProduct, RepSellUnit } from "./rep-types";
 
@@ -122,7 +122,8 @@ export async function retailOptions(date: string): Promise<NonNullable<RepOption
   const problem = await retailProblem();
   if (problem) return { problem, products: [], sacks: [] };
   const bagList = retailBagItems();
-  const sackList = await retailSackItems();
+  // 🙈 بيظهر من الشكاير اللي في الكونفج بس؛ الخشب والدرس والباقي مستخبيين (الصنف نفسه زي ما هو) - only the config's sacks show; wood, درس and the rest are hidden (items untouched)
+  const sackList = (await retailSackItems()).filter((i) => retailItem(i.code));
   const codes = [...bagList.map((i) => i.code), ...sackList.map((i) => i.code)];
   const [list, priced, stock, units] = await Promise.all([prices(codes, true, date), unitPrices(sackList.map((i) => i.code), date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes), loadPriceVersions()]);
   const version = priceVersionOn(date);
