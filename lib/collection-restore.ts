@@ -24,10 +24,22 @@ export async function restoreCollection(id: number, by: string): Promise<{ recei
   const todo: { pe: string; at: string; doc: Doc }[] = [];
   for (const p of c.parts) {
     if (p.state !== "posted" || !p.pe) continue;
-    const at = await latestDoc("Payment Entry", p.pe);
-    const doc = await erpGetRaw<Doc>("Payment Entry", at).catch((e) => {
-      throw new RepError(/404|not found/i.test(String(e)) ? `الدفعة ${at} اتمسحت من ERPNext — مينفعش ترجع من هنا` : "ERPNext مردش — جرّب تاني بعد دقيقة", 409);
-    });
+    const read = (name: string) =>
+      erpGetRaw<Doc>("Payment Entry", name).catch((e) => {
+        if (/404|not found/i.test(String(e))) return null;
+        throw new RepError("ERPNext مردش — جرّب تاني بعد دقيقة", 409);
+      });
+    let at = await latestDoc("Payment Entry", p.pe);
+    let doc = await read(at);
+    // 🗑️ البديل (‎-1) اتمسح: الأصلية الملغية لسه فيها كل البيانات، فالرجوع منها - the amended copy was deleted: the cancelled original
+    // still holds everything, so it is restored from there
+    const base = /^(ACC-PAY-\d{4}-\d+)-\d+$/.exec(p.pe)?.[1];
+    if (!doc && base) {
+      at = await latestDoc("Payment Entry", base);
+      doc = await read(at);
+      if (doc && Number(doc.docstatus) === 2) doc.restore_day = day;
+    }
+    if (!doc) throw new RepError(`الدفعة ${p.pe} اتمسحت من ERPNext ومفيش نسخة ترجع منها`, 409);
     todo.push({ pe: p.pe, at, doc });
   }
   const dead = todo.filter((t) => Number(t.doc.docstatus) === 2);
@@ -59,8 +71,10 @@ export async function restoreCollection(id: number, by: string): Promise<{ recei
         refMap.set(old, now);
         if (take > 0) references.push({ ...r, allocated_amount: take });
       }
-      const own = String(t.doc.posting_date ?? day).slice(0, 10); // يومها الأصلي - its own day
-      const copy = copyOf({ ...t.doc, references }, own, `↩️ اترجعت بعد إلغاء من غير بديل - بواسطة ${by}`, own, refMap);
+      const { restore_day, ...doc } = t.doc;
+      const was = String(doc.posting_date ?? day).slice(0, 10);
+      const own = String(restore_day ?? was); // يومها الأصلي، أو اليوم اللي اتنقلت له - its own day, or the day it was moved to
+      const copy = copyOf({ ...doc, references }, own, `↩️ اترجعت بعد إلغاء من غير بديل - بواسطة ${by}`, was, refMap);
       const x = await amendSafely("Payment Entry", copy);
       names.set(t.pe, x.name);
       made.push({ doctype: "Payment Entry", name: x.name });

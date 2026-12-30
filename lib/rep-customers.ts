@@ -100,7 +100,7 @@ export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepC
     lastInvoices(),
   ]);
   const months = (details?.months ?? []).slice(-4).reverse(); // الشهر ده + آخر 3 - this month + the last 3
-  const pay = details?.payments?.find((p) => p.kind === "in") ?? null;
+  const pay = details?.payments?.find((p) => p.kind === "in" && !p.gone) ?? null;
   const debt = balance ?? r2(r?.debt ?? 0);
   const current = erpToday().slice(0, 7);
   return {
@@ -120,7 +120,7 @@ export async function repCustomerSheet(rep: RepConfig, id: string): Promise<RepC
       remaining: i.outstanding,
       isReturn: i.isReturn,
     })),
-    payments: details?.payments ? details.payments.slice(0, 8).map((p) => ({ date: p.date, amount: p.amount, mode: p.mode, kind: p.kind })) : details ? null : [],
+    payments: details?.payments ? details.payments.slice(0, 8).map((p) => ({ date: p.date, amount: p.amount, mode: p.mode, kind: p.kind, ...(p.gone ? { gone: true } : {}) })) : details ? null : [],
     lastCollection: pay ? { date: pay.date, amount: pay.amount, mode: pay.mode } : details?.payments === null ? undefined : null,
     gps: r?.gps ?? (fresh ? { lat: fresh.gps.lat, lng: fresh.gps.lng } : null),
     newStatus: fresh ? { status: fresh.status, reason: fresh.reason } : null,

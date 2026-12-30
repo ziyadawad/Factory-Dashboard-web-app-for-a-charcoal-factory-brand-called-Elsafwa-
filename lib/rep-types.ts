@@ -337,7 +337,10 @@ export interface RepProfileCalendarDay {
   half?: boolean;
   fridayWork?: boolean;
 }
+// 🕘 آخر عملياته: الفواتير والتحصيلات مع بعض، الأحدث الأول - his last operations: invoices and collections together, newest first
+export interface RepProfileOp { kind: "invoice" | "return" | "collection"; id: string; date: string; time: string; customer: string; amount: number; gone?: boolean }
 export interface RepProfile {
+  ops?: RepProfileOp[] | null;
   // 💰 العمولة (المندوب نفسه بس، مش المصنع) - the commission (this rep only, never the factory)
   commission?: import("./commission").Commission | null;
   rep: { id: string; name: string; van: string; route: string | null; color: string; factory?: boolean; subtitle?: string };
@@ -432,6 +435,6 @@ export interface RepCustomerSheet {
   customer: RepCustomerInfo;
   canRemove?: boolean; // 🚫 شيله من الخط (المصنع لأ) - remove from the route (never the factory)
   canEdit: boolean; // على خطه ومش المصنع - on his route, not the factory
-  payments: { date: string; amount: number; mode: string | null; kind: "in" | "out" }[] | null; // null = مقدرناش نجيبها - couldn't load
+  payments: { date: string; amount: number; mode: string | null; kind: "in" | "out"; gone?: boolean }[] | null; // null = مقدرناش نجيبها - couldn't load
   pendingRemoval: { at: string; reason: string; debt: number } | null; // طلب شيل مستني الإدارة - a removal request waiting
 }

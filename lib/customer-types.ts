@@ -161,7 +161,10 @@ export type CustomerInvoice = {
   parts?: { mode: string; amount: number }[];
 };
 
-export type CustomerPayment = { name: string; date: string; amount: number; mode: string | null; kind: "in" | "out"; url: string };
+export type CustomerPayment = { name: string; date: string; amount: number; mode: string | null; kind: "in" | "out"; url: string;
+  receipt?: string; rep?: string; // 💵 من التطبيق: رقم الإيصال والمندوب - from the app: the receipt number and the rep
+  gone?: boolean; // ⚠️ دفعته اتلغت / اتمسحت في ERPNext من غير بديل: مش مخصوم - its payment left ERPNext with no replacement: not deducted
+};
 
 export type CustomerDetails = {
   id: string;
@@ -170,6 +173,7 @@ export type CustomerDetails = {
   invoices: CustomerInvoice[];
   payments: CustomerPayment[] | null; // null = ERPNext مردش - ERPNext failed
   aging: { label: string; amount: number; invoices: number }[];
-  unlinkedCredit: number; // دفعات / مرتجعات مش متربطة اتخصمت - unlinked payments / credit notes deducted
+  unlinkedCredit: number; // اتخصم من الفواتير اللي لسه مفتوحة - taken off the invoices still open
+  noInvoice: number; // عليه من غير فاتورة (قيد / رد فلوس) - owed with no invoice (a journal / a refund)
   erpUrl: string;
 };

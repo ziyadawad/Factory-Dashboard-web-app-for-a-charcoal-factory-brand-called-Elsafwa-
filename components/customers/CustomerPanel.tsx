@@ -116,7 +116,7 @@ function Notes({ id, note, tags, enabled, onSaved }: { id: string; note: Custome
     }
   };
   if (!canEdit) return <p className="text-gray-500">{note?.text || "🔒 مشاهدة بس"}</p>;
-  if (!enabled) return <p className="text-gray-500">الملاحظات محتاجة Redis (Upstash) يتفعّل في Vercel.</p>;
+  if (!enabled) return <p className="text-gray-500">الملاحظات مش متاحة دلوقتي.</p>;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
@@ -412,7 +412,12 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
                   </div>
                   {data.unlinkedCredit > 0.5 && (
                     <p className="text-gray-500 text-[13px] mt-2">
-                      اتخصم <Money value={data.unlinkedCredit} /> دفعات مش متربطة بفواتير (على أقدم الفواتير الأول)
+                      الباقي محسوب بعد خصم <Money value={data.unlinkedCredit} /> دفعها ولسه مش متربطة بالفواتير المفتوحة دي في ERPNext
+                    </p>
+                  )}
+                  {data.noInvoice > 0.5 && (
+                    <p className="mt-2 text-[13px] text-gray-400">
+                      + <Money value={data.noInvoice} className="font-bold text-brandOrange" /> عليه من غير فاتورة (قيد أو رد فلوس في ERPNext)
                     </p>
                   )}
                 </Section>
@@ -498,18 +503,22 @@ export default function CustomerPanel({ row, reps, inactiveDays, tags, note, not
                       </thead>
                       <tbody>
                         {data.payments.map((p) => (
-                          <tr key={p.name}>
+                          <tr key={p.gone ? `gone-${p.name}` : p.name} className={p.gone ? "bg-statusRed/10" : ""}>
                             <td className={`${td} font-numbers`}>{fmtDate(p.date)}</td>
                             <td className={td}>
-                              <N value={p.amount} className={p.kind === "in" ? "text-statusGreen font-bold" : "text-statusRed font-bold"} />
+                              <N value={p.amount} className={p.gone ? "text-statusRed line-through" : p.kind === "in" ? "text-statusGreen font-bold" : "text-statusRed font-bold"} />
+                              {p.gone && <span className="block whitespace-normal text-[12px] font-bold leading-[1.5] text-statusRed">⚠️ دفعته اتلغت أو اتمسحت من ERPNext — مش مخصومة من المديونية</span>}
                               {p.kind === "out" && <span className="text-statusRed text-[12px]"> (رد للعميل)</span>}
                             </td>
-                            <td className={`${td} text-gray-300`}>{p.mode ?? "—"}</td>
+                            <td className={`${td} text-gray-300`}>
+                              {p.mode ?? "—"}
+                              {p.receipt && <span className="block text-[11px] leading-[1.5] text-gray-500">💵 تحصيل {p.rep} · <bdi dir="ltr">{p.receipt}</bdi></span>}
+                            </td>
                             <td className={`${td} font-numbers text-gray-400 text-[12px]`} dir="ltr">{p.name}</td>
                             <td className={td}>
-                              <a href={p.url} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline inline-flex items-center gap-1">
+                              {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline inline-flex items-center gap-1">
                                 <ExternalLink size={13} /> افتح
-                              </a>
+                              </a>}
                             </td>
                           </tr>
                         ))}

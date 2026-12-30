@@ -331,15 +331,15 @@ type DebtRow = {
   warehouse: string | null;
 };
 
-type UnlinkedRow = { party: string; payment_type: string; amount: number };
-
 // كل الفواتير المفتوحة (أي مخزن، عشان الدفعات تتوزع على أقدم فواتير العميل كلها): صف لكل (فاتورة × مخزن)
 // Every open invoice (any warehouse, so payments go to the customer's oldest invoices overall): a row per (invoice × warehouse)
 async function loadDebtRows(): Promise<DebtRow[]> {
   const child = "`tabSales Invoice Item`";
+  const { receivableAccount } = await import("./debt-match");
   return getList<DebtRow>({
     filters: [
       ["docstatus", "=", 1],
+      ["debit_to", "=", await receivableAccount()],
       ["outstanding_amount", "!=", 0],
     ],
     fields: [
@@ -358,41 +358,37 @@ async function loadDebtRows(): Promise<DebtRow[]> {
   });
 }
 
-// الدفعات اللي مش متربطة لكل عميل (Receive بيقلل المديونية، Pay = رد فلوس للعميل بيزودها)
-// + قيود اليومية على العميل اللي مش متربطة بفاتورة (الدائن بيقلل المديونية، المدين بيزودها)
-// Unlinked payments per customer (Receive lowers the debt, Pay = a refund to the customer raises it)
-// + Journal Entry lines on the customer not linked to an invoice (credit lowers the debt, debit raises it)
+// رصيد كل عميل على حساب العملاء من دفتر الأستاذ (الملغي برّه) - every customer's receivable balance from the ledger (cancelled excluded)
+export async function receivableBalances(): Promise<Map<string, number>> {
+  const { receivableAccount } = await import("./debt-match");
+  const rows = await getList<{ party: string; d: number | null; c: number | null }>({
+    doctype: "GL Entry",
+    filters: [["account", "=", await receivableAccount()], ["party_type", "=", "Customer"], ["is_cancelled", "=", 0]],
+    fields: ["party", "sum(debit) as d", "sum(credit) as c"],
+    group_by: "party",
+  });
+  return new Map(rows.map((r) => [r.party, money((r.d ?? 0) - (r.c ?? 0))]));
+}
+
+// 💳 المرجع = رصيد العميل في ERPNext: اللي مش متربط = المفتوح على فواتيره − رصيده. فمجموع الباقي على الفواتير بعد التوزيع = الرصيد
+// دايما (دفعة / قيد / مرتجع، أي نوع). بالسالب = عليه رصيد من غير فاتورة (قيد / رد فلوس)
+// The reference = the customer's ERPNext balance: unlinked = open on his invoices − his balance. So what is left on the invoices
+// after the allocation always adds up to the balance (payment / journal / credit note, whatever it is). Negative = he owes money
+// with no invoice behind it (a journal / a refund)
 export async function loadUnlinkedPayments(): Promise<Map<string, number>> {
-  const child = "`tabJournal Entry Account`";
-  const [payments, journals] = await Promise.all([
-    getList<UnlinkedRow>({
-      doctype: "Payment Entry",
-      filters: [
-        ["docstatus", "=", 1],
-        ["party_type", "=", "Customer"],
-        ["unallocated_amount", "!=", 0],
-      ],
-      fields: ["party", "payment_type", "sum(unallocated_amount) as amount"],
-      group_by: "party, payment_type",
+  const { receivableAccount } = await import("./debt-match");
+  const [open, balances] = await Promise.all([
+    getList<{ customer: string; amount: number }>({
+      filters: [["docstatus", "=", 1], ["outstanding_amount", "!=", 0], ["debit_to", "=", await receivableAccount()]],
+      fields: ["customer", "sum(outstanding_amount) as amount"],
+      group_by: "customer",
     }),
-    getList<{ party: string; amount: number }>({
-      doctype: "Journal Entry",
-      filters: [
-        ["docstatus", "=", 1],
-        ["Journal Entry Account", "party_type", "=", "Customer"],
-        ["Journal Entry Account", "reference_name", "is", "not set"],
-      ],
-      fields: [`${child}.party as party`, `sum(${child}.credit_in_account_currency - ${child}.debit_in_account_currency) as amount`],
-      group_by: `${child}.party`,
-    }),
+    receivableBalances(),
   ]);
   const credit = new Map<string, number>();
-  const add = (party: string, amount: number) => credit.set(party, (credit.get(party) ?? 0) + amount);
-  for (const row of payments) {
-    const sign = row.payment_type === "Receive" ? 1 : row.payment_type === "Pay" ? -1 : 0;
-    add(row.party, sign * (row.amount ?? 0));
-  }
-  for (const row of journals) if (row.party) add(row.party, row.amount ?? 0);
+  for (const r of open) credit.set(r.customer, r.amount ?? 0);
+  for (const [party, b] of Array.from(balances)) credit.set(party, (credit.get(party) ?? 0) - b);
+  for (const [party, v] of Array.from(credit)) credit.set(party, money(v));
   return credit;
 }
 
@@ -462,7 +458,6 @@ function debtsFrom(rows: DebtRow[], unlinked: Map<string, number>, today: string
         customer = { id: row.customer, customer: aliasText(row.customer_name || row.customer), amount: 0, openInvoices: 0, oldest: null, unlinkedApplied: 0, invoices: [] };
         customers.set(row.customer, customer);
       }
-      customer.unlinkedApplied += open.unlinked;
       if (outstanding === 0) continue; // اتغطت بدفعة أو مرتجع مش متربط - covered by an unlinked payment or credit note
       const daysAgo = Math.max(0, daysBetween(date, today));
       const total = money(row.rounded_total || row.grand_total || 0);
@@ -477,6 +472,7 @@ function debtsFrom(rows: DebtRow[], unlinked: Map<string, number>, today: string
         outstanding,
         url: erpDocUrl("Sales Invoice", row.name),
       };
+      customer.unlinkedApplied += open.unlinked; // على اللي لسه مفتوح بس - on the ones still open only
       customer.invoices.push(invoice);
       customer.amount += outstanding;
       if (outstanding > 0) {

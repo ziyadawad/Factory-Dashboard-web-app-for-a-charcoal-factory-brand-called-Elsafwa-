@@ -209,7 +209,7 @@ export function RestoreButton({ c, className = "" }: { c: RepCollectionRow; clas
   const can = useCan("collection_edit");
   const [state, setState] = useState<"idle" | "sure" | "busy" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
-  if (!can || !c.gone || !c.parts.some((p) => p.gone === "cancelled")) return null;
+  if (!can || !c.gone) return null;
   const run = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (state === "idle") return setState("sure");

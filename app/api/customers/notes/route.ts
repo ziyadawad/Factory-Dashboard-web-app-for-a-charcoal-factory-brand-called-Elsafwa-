@@ -6,7 +6,7 @@ import { logged } from "@/lib/ops-log";
 
 export const dynamic = "force-dynamic";
 
-// ملاحظات العميل (نص + تاجات) في Redis عندنا، مش في ERPNext - a customer's notes (text + tags) in our Redis, not ERPNext
+// ملاحظات العميل (نص + تاجات) في Neon عندنا، مش في ERPNext - a customer's notes (text + tags) in our Neon, not ERPNext
 // POST /api/customers/notes  { id, text, tags: string[] }
 async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
@@ -14,7 +14,7 @@ async function postHandler(request: NextRequest) {
   // لينك مشاركة: الكتابة بتتسجل الأول (share:<النطاق>) - a share link: the write is logged first
   const unlogged = await auditShareWrite(request);
   if (unlogged) return unlogged;
-  if (!notesEnabled()) return NextResponse.json({ error: "Redis مش متظبط" }, { status: 503, headers: NO_STORE });
+  if (!notesEnabled()) return NextResponse.json({ error: "قاعدة البيانات مش متظبطة" }, { status: 503, headers: NO_STORE });
   let body: { id?: unknown; text?: unknown; tags?: unknown };
   try {
     body = await request.json();

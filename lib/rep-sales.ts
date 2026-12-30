@@ -547,11 +547,13 @@ async function sackOptions(): Promise<NonNullable<RepOptions["sacks"]>> {
   };
 }
 
+// حساب العملاء بس («مدينون متنوعون» مش مديونية بيع) - the customers account only (sundry debtors aren't a sales debt)
+const debtAccount = async () => (await import("./debt-match")).receivableAccount();
 // رصيد العميل (مدين − دائن من GL، موجب = عليه فلوس) - the customer's balance (positive = he owes us)
 export async function customerBalance(customer: string): Promise<number> {
   const rows = await list<{ debit: number | null; credit: number | null }>({
     doctype: "GL Entry",
-    filters: [["party_type", "=", "Customer"], ["party", "=", customer], ["is_cancelled", "=", 0], ["company", "=", app.company]],
+    filters: [["party_type", "=", "Customer"], ["party", "=", customer], ["account", "=", await debtAccount()], ["is_cancelled", "=", 0], ["company", "=", app.company]],
     fields: ["sum(debit) as debit", "sum(credit) as credit"],
   });
   return money(num(rows[0]?.debit) - num(rows[0]?.credit));
@@ -2231,7 +2233,7 @@ export async function routeBalances(rep: RepConfig): Promise<Record<string, numb
     balancesCache("all", async () => {
       const rows = await list<{ party: string; debit: number | null; credit: number | null }>({
         doctype: "GL Entry",
-        filters: [["party_type", "=", "Customer"], ["is_cancelled", "=", 0], ["company", "=", app.company]],
+        filters: [["party_type", "=", "Customer"], ["account", "=", await debtAccount()], ["is_cancelled", "=", 0], ["company", "=", app.company]],
         fields: ["party", "sum(debit) as debit", "sum(credit) as credit"],
         group_by: "party",
       });
@@ -2488,6 +2490,24 @@ async function queueCollectionRow(c: RepCollection): Promise<void> {
 // listed, counting zero, marked gone (screens: "cancelled with no replacement" + a restore button). Only 🗑️ removes it.
 // No answer from ERPNext = left as is. The check is cached a minute (lib/erp-alive)
 const isLost = (c: RepCollection) => c.parts.some((p) => p.gone);
+// 💳 دفعة العميل راحت بس تحويل المحفظة بتاعها (تغيير طريقة الدفع) لسه عايش: الفلوس دي مش مخصومة من العميل، فالجزء ده راح معاها
+// (سفن ستار 27/12: 7,000 كانت باينة سليمة وهي مش على العميل) - the customer's payment is gone but the wallet transfer made from
+// it (a method change) lives on: that money isn't deducted from the customer, so the part is lost with it
+function withMoved(parts: CollectionPart[]): CollectionPart[] {
+  const out = parts.slice();
+  for (let changed = true; changed; ) {
+    changed = false;
+    out.forEach((base, b) => {
+      if (!base.gone) return;
+      out.forEach((p, i) => {
+        if (p.gone || p.edit === undefined || !base.applied?.includes(p.edit)) return;
+        out[i] = { ...p, amount: 0, was: p.amount, gone: base.gone, link: b };
+        changed = true;
+      });
+    });
+  }
+  return out;
+}
 async function checkPayments(cols: RepCollection[]): Promise<RepCollection[]> {
   const { docStates, isGone } = await import("./erp-alive");
   const open = cols.filter((c) => c.status !== "cancelled");
@@ -2499,8 +2519,8 @@ async function checkPayments(cols: RepCollection[]): Promise<RepCollection[]> {
       // 📅 بيتنقل دلوقتي (إلغاء + amend): الدفعة القديمة اتلغت والجديدة جاية - being moved: the old PE is cancelled, the new one is coming
       return !isGone(st) || c.moving ? p : { ...p, amount: 0, was: p.amount, gone: st as "cancelled" | "deleted" };
     });
-    const x = { ...c, parts };
-    return isLost(x) ? { ...x, amount: money(parts.filter((p) => p.state === "posted").reduce((t, p) => t + p.amount, 0)) } : c;
+    const x = { ...c, parts: withMoved(parts) };
+    return isLost(x) ? { ...x, amount: money(x.parts.filter((p) => p.state === "posted").reduce((t, p) => t + p.amount, 0)) } : c;
   });
 }
 export async function liveCollections(cols: RepCollection[]): Promise<RepCollection[]> {
@@ -2527,17 +2547,19 @@ async function relinked(lost: RepCollection, raw: RepCollection): Promise<RepCol
     const { latestDoc } = await import("./erp-amend-safe");
     const { erpGetRaw } = await import("./erp");
     let found = 0;
+    const back = new Set<number>(); // رجعت (وليها بديل) - came back (has a replacement)
     let day: string | null = null;
     const parts: CollectionPart[] = [];
     for (const [i, p] of Array.from(lost.parts.entries())) {
       const old = raw.parts[i];
-      const at = p.gone === "cancelled" && p.pe ? await latestDoc("Payment Entry", p.pe) : p.pe;
+      const at = p.gone === "cancelled" && p.pe && p.link === undefined ? await latestDoc("Payment Entry", p.pe) : p.pe;
       const doc = at && at !== p.pe ? await erpGetRaw<Record<string, unknown>>("Payment Entry", at) : null;
       if (!doc || Number(doc.docstatus) !== 1) {
         parts.push(p.gone ? p : old);
         continue;
       }
       found += 1;
+      back.add(i);
       day = String(doc.posting_date ?? "").slice(0, 10) || null;
       // المبلغ زي ما هو (ممكن يكون جزء منه اتحوّل)، إلا لو البديل نفسه بمبلغ تاني: بالفرق - the amount stays (part of it may have been
       // moved to another method) unless the replacement itself is for another amount: by the difference
@@ -2545,6 +2567,16 @@ async function relinked(lost: RepCollection, raw: RepCollection): Promise<RepCol
       parts.push({ ...old, pe: at, amount: money(Math.max(0, old.amount + num(doc.paid_amount) - num(was.paid_amount))) });
     }
     if (!found) return lost;
+    // اللي اتنقل من دفعة رجعت بيرجع معاها - what was moved out of a payment that came back comes back with it
+    for (let changed = true; changed; ) {
+      changed = false;
+      lost.parts.forEach((p, i) => {
+        if (p.link === undefined || back.has(i) || !back.has(p.link)) return;
+        parts[i] = raw.parts[i];
+        back.add(i);
+        changed = true;
+      });
+    }
     const own = raw.movedDay ?? cairoParts(raw.createdAt).date;
     const stored = parts.map((p, i) => (p.gone ? raw.parts[i] : p));
     const moved = day && day !== own ? day : null;

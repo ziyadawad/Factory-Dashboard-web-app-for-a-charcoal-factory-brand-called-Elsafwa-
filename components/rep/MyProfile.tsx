@@ -505,6 +505,24 @@ export default function MyProfile({ photo, onEditPhoto, customersCount, onOpenCu
               </>
             )}
           </div>
+          {/* 🕘 آخر العمليات: الفواتير والتحصيلات - the last operations: invoices and collections */}
+          {!!data.ops?.length && (
+            <div data-profile-ops className="flex flex-col gap-2 rounded-2xl border border-cardBorder bg-card/80 p-4">
+              <h3 className="text-[18px] font-extrabold text-white">🕘 آخر العمليات</h3>
+              {data.ops.map((o) => (
+                <div key={`${o.kind}-${o.id}`} className={`flex items-center gap-2 rounded-xl px-3 py-2 ${o.gone ? "bg-statusRed/10" : "bg-background/60"}`}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[16px] font-bold text-white">{o.customer}</span>
+                    <span className="block text-[13px] text-gray-400">
+                      {o.kind === "collection" ? "💵 تحصيل" : o.kind === "return" ? "↩️ مرتجع" : "🧾 فاتورة"} · <bdi dir="ltr" className="font-numbers">{Number(o.date.slice(8, 10))}/{Number(o.date.slice(5, 7))} {o.time}</bdi>
+                      {o.gone && <b className="block text-statusRed">⚠️ مش محسوب — راجع الإدارة</b>}
+                    </span>
+                  </span>
+                  <b className={`shrink-0 font-numbers text-[17px] ${o.gone ? "text-statusRed line-through" : o.kind === "collection" ? "text-statusGreen" : o.kind === "return" ? "text-statusRed" : "text-white"}`}>{money(o.amount)}</b>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

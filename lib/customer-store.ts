@@ -2,6 +2,7 @@
 // مشتركة لكل اللي فاتحين الداشبورد. من غير imports بـ @/ عشان تتجرب لوحدها
 // The customers basket and the "reviewed" flag per route: in our Postgres (DATABASE_URL, the WhatsApp database),
 // not in ERPNext. Shared by every viewer. No "@/" imports so it can be tested alone
+import type { CustomerNote } from "./customer-types";
 import { neon } from "./neon-db";
 import type { BasketState } from "./customer-basket";
 
@@ -98,6 +99,8 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customer_rep_removed (
      customer_id text PRIMARY KEY, rep_id text NOT NULL, reason text NOT NULL DEFAULT '', removed_by text NOT NULL DEFAULT '',
      removed_at timestamptz NOT NULL DEFAULT now())`,
+  // 📝 ملاحظات وتاجات العميل - the customer's notes and tags
+  `CREATE TABLE IF NOT EXISTS customer_notes (customer_id text PRIMARY KEY, note jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())`,
 ];
 export type RepRemoved = { id: string; rep: string; reason: string; by: string; at: string };
 const SHEET_STATUS = new Set(["", "taken", "kept", "new", "dismissed"]);
@@ -121,6 +124,15 @@ export function makeStore(query: Query) {
     await ready;
     return query(sql, params);
   };
+  async function notes(): Promise<Record<string, CustomerNote>> {
+    const rows = await q(`SELECT customer_id, note FROM customer_notes`);
+    return Object.fromEntries(rows.map((r) => [text(r.customer_id), obj(r.note) as CustomerNote]));
+  }
+  // null = امسح - null = remove
+  async function saveNote(id: string, note: CustomerNote | null): Promise<void> {
+    if (!note) await q(`DELETE FROM customer_notes WHERE customer_id = $1`, [id]);
+    else await q(`INSERT INTO customer_notes (customer_id, note) VALUES ($1, $2::jsonb) ON CONFLICT (customer_id) DO UPDATE SET note = EXCLUDED.note, updated_at = now()`, [id, JSON.stringify(note)]);
+  }
   // الحقول دي مبقتش "من الشيت" (اتعدّلت أو اتشالت بالإيد) - these fields are no longer "from the sheet" (edited / removed by hand)
   async function dropSheetFields(id: string, keys: string[], by = "") {
     if (keys.length === 0) return;
@@ -136,6 +148,8 @@ export function makeStore(query: Query) {
     );
   }
   return {
+    notes,
+    saveNote,
     async list(): Promise<{ basket: BasketEntry[]; reviewed: ReviewEntry[]; acks: AckEntry[]; states: BasketState[]; dupOk: string[]; dupRows: { id: string; decision: string }[] }> {
       const [b, r, a, st, dk, dr] = await Promise.all([
         q(`SELECT customer_id, route, reason, moved_by, moved_at FROM customer_basket ORDER BY moved_at DESC`),

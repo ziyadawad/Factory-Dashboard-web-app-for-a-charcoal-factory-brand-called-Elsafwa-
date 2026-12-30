@@ -6,11 +6,12 @@ import { waitUntil } from "@vercel/functions";
 import { readCopy, saveCopy } from "./shared-copy";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpDocUrl, erpPost, erpToday } from "./erp";
-import { redis, redisSettings } from "./redis";
 import { lastDayOf } from "./month";
 import { devCheckPackets, factoryKindOf, loadUnlinkedPayments, packetsOf, productOfItem } from "./sales";
 import { normalizeArabic } from "./arabic";
 import { customerStore } from "./customer-store";
+import { cairoDateOf } from "./cairo-day";
+import { receivableAccount } from "./debt-match";
 import { isSackLine } from "./factory-sacks";
 import { MOVE_DIST, MOVE_FACTORY, type Segment } from "./customer-types";
 import { govAsArea, isGovernorate, moveRow } from "./customer-insights";
@@ -21,7 +22,6 @@ import { locationOfDetails } from "./customer-location";
 
 const cfg = dashboardConfig.customers;
 const sales = dashboardConfig.sales;
-const NOTES_KEY = "elsafwa:customer-notes";
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const money = (n: number) => Math.round(n * 100) / 100;
@@ -57,6 +57,7 @@ type InvoiceDoc = {
   rounded_total: number | null;
   outstanding_amount: number;
   is_return: number;
+  debit_to: string;
 };
 type LineDoc = { name: string; item_code: string; warehouse: string | null; uom?: string | null; qty: number };
 
@@ -79,7 +80,7 @@ type Invoice = {
 type Model = {
   data: Omit<CustomersData, "notes" | "notesEnabled" | "monthSales">;
   invoicesBy: Map<string, Invoice[]>; // الأقدم الأول - oldest first
-  unlinked: Map<string, number>;
+  noInvoice: Map<string, number>; // عليه من غير فاتورة - owed with no invoice
 };
 
 // العنوان = سطر 1 + سطر 2 (لينك الـ GPS اللي التطبيق بيحطه في سطر 2 مش عنوان، والسطر المتكرر بيتكتب مرة)
@@ -134,7 +135,7 @@ type Raw = {
   customers: CustomerDoc[];
   territoryRows: { name: string; is_group: number }[];
   invoicesBy: Map<string, Invoice[]>;
-  unlinked: Map<string, number>;
+  noInvoice: Map<string, number>; // عليه من غير فاتورة - owed with no invoice
   vanToRep: Map<string, string>;
   addrByName: Map<string, AddressDoc>;
   addrByCustomer: Map<string, AddressDoc>;
@@ -168,7 +169,7 @@ async function loadRaw(): Promise<Raw> {
     list<InvoiceDoc>({
       doctype: "Sales Invoice",
       filters: [["docstatus", "=", 1]],
-      fields: ["name", "customer", "posting_date", "posting_time", "grand_total", "rounded_total", "outstanding_amount", "is_return"],
+      fields: ["name", "customer", "posting_date", "posting_time", "grand_total", "rounded_total", "outstanding_amount", "is_return", "debit_to"],
       order_by: "posting_date asc, name asc",
     }),
     // سطور الفواتير متجمعة (فاتورة × صنف × مخزن) - invoice lines grouped (invoice × item × warehouse)
@@ -178,7 +179,7 @@ async function loadRaw(): Promise<Raw> {
       fields: ["name", `${child}.item_code as item_code`, `${child}.warehouse as warehouse`, `${child}.stock_uom as uom`, `sum(${child}.stock_qty) as qty`],
       group_by: `name, ${child}.item_code, ${child}.warehouse, ${child}.stock_uom`,
     }),
-    loadUnlinkedPayments().catch(() => new Map<string, number>()),
+    loadUnlinkedPayments(), // لو فشلت = الداتا القديمة، مش مديونية من غير خصم - failed = the last good data, never a debt without them
     // المناطق الموجودة في ERPNext (لقايمة المناطق في التعديل ولملف Territory.csv) - existing territories (edit dropdown + Territory.csv)
     list<{ name: string; is_group: number }>({ doctype: "Territory", fields: ["name", "is_group"] }).catch(() => [] as { name: string; is_group: number }[]),
   ]);
@@ -186,16 +187,19 @@ async function loadRaw(): Promise<Raw> {
   // ===== الفواتير - invoices =====
   const products = productOfItem();
   const vanToRep = new Map(sales.reps.map((r) => [r.warehouse, r.id]));
+  const receivable = await receivableAccount();
   const invoices = new Map<string, Invoice>();
   for (const h of headers) {
+    // 💳 فاتورة على حساب تاني («مدينون متنوعون») مش مديونية بيع - an invoice on another account (sundry debtors) isn't a sales debt
+    const open = h.debit_to === receivable ? money(num(h.outstanding_amount)) : 0;
     invoices.set(h.name, {
       name: h.name,
       customer: h.customer,
       date: day(h.posting_date),
       time: h.posting_time ? String(h.posting_time).slice(0, 8) : null,
       total: money(num(h.rounded_total) || num(h.grand_total)),
-      outstanding: money(num(h.outstanding_amount)),
-      rawOutstanding: money(num(h.outstanding_amount)),
+      outstanding: open,
+      rawOutstanding: open,
       isReturn: !!h.is_return,
       packets: 0,
       products: sales.products.map(() => 0),
@@ -226,6 +230,10 @@ async function loadRaw(): Promise<Raw> {
 
   // ===== المديونية: الدفعات والمرتجعات المش متربطة على أقدم الفواتير الأول (زي صفحة المناديب) =====
   // Debt: unlinked payments and credit notes go to the oldest open invoices first (same as the reps page)
+  // اللي يفضل عليه بعد كل فواتيره (قيد / رد فلوس من غير فاتورة) = noInvoice، فالمديونية = رصيد ERPNext بالظبط
+  // What he owes beyond all his invoices (a journal / refund with no invoice) = noInvoice, so the debt = the ERPNext balance exactly
+  const noInvoice = new Map<string, number>();
+  for (const [customer, credit] of Array.from(unlinked)) if (credit < -0.004 && !invoicesBy.has(customer)) noInvoice.set(customer, money(-credit));
   for (const [customer, arr] of Array.from(invoicesBy.entries())) {
     let credit = unlinked.get(customer) ?? 0;
     for (const inv of arr) {
@@ -234,6 +242,7 @@ async function loadRaw(): Promise<Raw> {
         inv.outstanding = 0;
       }
     }
+    if (credit < -0.004) noInvoice.set(customer, money(-credit));
     for (const inv of arr) {
       if (credit <= 0) break;
       if (inv.outstanding <= 0) continue;
@@ -256,12 +265,12 @@ async function loadRaw(): Promise<Raw> {
     if (!phoneByCustomer.has(c.customer)) phoneByCustomer.set(c.customer, phone);
   }
 
-  return { today, loadedAt: new Date().toISOString(), customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer };
+  return { today, loadedAt: new Date().toISOString(), customers, territoryRows, invoicesBy, noInvoice, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer };
 }
 
 // شهر واحد من الداتا الخام (حساب في الذاكرة بس، من غير ERPNext) - one month from the raw data (in-memory compute, no ERPNext)
 function buildModel(raw: Raw, month: string): Model {
-  const { today, customers, territoryRows, invoicesBy, unlinked, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer } = raw;
+  const { today, customers, territoryRows, invoicesBy, noInvoice, vanToRep, addrByName, addrByCustomer, phoneByContact, phoneByCustomer } = raw;
   // ===== العملاء - customers =====
   const lookbackFrom = addDays(today, -cfg.repLookbackDays);
   const threeFrom = addDays(today, -90);
@@ -310,7 +319,7 @@ function buildModel(raw: Raw, month: string): Model {
     let firstDate: string | null = null;
     let lastDate: string | null = null;
     let lastRep: string | null = null;
-    let debt = 0;
+    let debt = noInvoice.get(c.name) ?? 0;
     let oldestUnpaid: string | null = null;
     for (const inv of arr) {
       const add = (t: Totals) => {
@@ -434,7 +443,7 @@ function buildModel(raw: Raw, month: string): Model {
       updatedAt: raw.loadedAt,
     },
     invoicesBy,
-    unlinked,
+    noInvoice,
   };
 }
 
@@ -497,20 +506,12 @@ function invalidate() {
   monthModels.clear();
 }
 
-// ===== الملاحظات (Redis) - notes =====
-export const notesEnabled = () => redisSettings() !== null;
+// ===== الملاحظات والتاجات (Neon) - notes and tags =====
+export const notesEnabled = () => customerStore() !== null;
 
 async function allNotes(): Promise<Record<string, CustomerNote>> {
-  if (!notesEnabled()) return {};
   try {
-    const flat = (await redis<string[]>(["HGETALL", NOTES_KEY])) ?? [];
-    const out: Record<string, CustomerNote> = {};
-    for (let i = 0; i + 1 < flat.length; i += 2) {
-      try {
-        out[flat[i]] = JSON.parse(flat[i + 1]) as CustomerNote;
-      } catch {}
-    }
-    return out;
+    return (await customerStore()?.notes()) ?? {};
   } catch (error) {
     console.error("[customers] notes read failed:", error instanceof Error ? error.message : error);
     return {};
@@ -520,12 +521,10 @@ async function allNotes(): Promise<Record<string, CustomerNote>> {
 export async function saveNote(id: string, text: string, tags: string[]): Promise<CustomerNote | null> {
   const cleanText = text.trim().slice(0, 2000);
   const cleanTags = Array.from(new Set(tags.map((t) => t.trim().slice(0, 40)).filter(Boolean))).slice(0, 12);
-  if (!cleanText && cleanTags.length === 0) {
-    await redis(["HDEL", NOTES_KEY, id]);
-    return null;
-  }
-  const note: CustomerNote = { text: cleanText, tags: cleanTags, updatedAt: new Date().toISOString() };
-  await redis(["HSET", NOTES_KEY, id, JSON.stringify(note)]);
+  const note: CustomerNote | null = cleanText || cleanTags.length ? { text: cleanText, tags: cleanTags, updatedAt: new Date().toISOString() } : null;
+  const store = customerStore();
+  if (!store) throw new Error("no database");
+  await store.saveNote(id, note);
   return note;
 }
 
@@ -725,7 +724,7 @@ export async function customerDetails(id: string): Promise<CustomerDetails | nul
       packets: Math.round(inv.packets),
       ...(inv.sacks ? { sacks: Math.round(inv.sacks) } : {}),
       amount: inv.total,
-      paid: money(inv.total - inv.rawOutstanding),
+      paid: money(inv.total - (inv.isReturn ? inv.rawOutstanding : inv.outstanding)), // المدفوع + الباقي = المبلغ دايما - paid + left = the amount, always
       outstanding: inv.outstanding,
       isReturn: inv.isReturn,
       repId: inv.van ? vanToRep.get(inv.van) ?? null : null,
@@ -770,6 +769,27 @@ export async function customerDetails(id: string): Promise<CustomerDetails | nul
     console.error("[customers] payments failed:", error instanceof Error ? error.message : error);
   }
 
+  // 💵 تحصيلات التطبيق: رقم الإيصال والمندوب جنب دفعته، واللي دفعته راحت من ERPNext بيبان (مش مخصوم) بدل ما يختفي
+  // The app's collections: the receipt and the rep beside the payment; one whose payment left ERPNext shows (not deducted) instead of vanishing
+  if (payments) {
+    try {
+      const [{ collectionsOf }, { liveCollections }] = await Promise.all([import("./rep-collections"), import("./rep-sales")]);
+      const byPe = new Map(payments.map((p) => [p.name, p]));
+      for (const c of await liveCollections(await collectionsOf(id))) {
+        const lost = money(c.parts.reduce((t, p) => t + (p.gone ? p.was ?? 0 : 0), 0));
+        const label = c.parts.filter((p) => p.state === "posted" && (p.was ?? p.amount) > 0).map((p) => p.targetLabel).join(" + ");
+        for (const part of c.parts) {
+          const p = part.pe ? byPe.get(part.pe) : undefined;
+          if (p) Object.assign(p, { receipt: c.receiptNo, rep: c.repName, ...(c.parts.some((x) => x.via) && label ? { mode: label } : {}) });
+        }
+        if (lost > 0) payments.push({ name: c.receiptNo, date: c.movedDay ?? cairoDateOf(c.createdAt), amount: lost, mode: label || null, kind: "in", url: "", receipt: c.receiptNo, rep: c.repName, gone: true });
+      }
+      payments.sort((a, b) => b.date.localeCompare(a.date));
+    } catch (error) {
+      console.error("[customers] app collections failed:", error instanceof Error ? error.message : error);
+    }
+  }
+
   return {
     id,
     months,
@@ -777,7 +797,9 @@ export async function customerDetails(id: string): Promise<CustomerDetails | nul
     invoices,
     payments,
     aging,
-    unlinkedCredit: money(m.unlinked.get(id) ?? 0),
+    // اللي اتخصم من فواتير لسه مفتوحة بس (اللي غطّى فواتير قديمة خلاص مالوش لازمة هنا) - taken off invoices still open only
+    unlinkedCredit: money(arr.reduce((t, i) => t + (i.outstanding > 0 ? i.rawOutstanding - i.outstanding : 0), 0)),
+    noInvoice: money(m.noInvoice.get(id) ?? 0),
     erpUrl: erpDocUrl("Customer", id),
   };
 }

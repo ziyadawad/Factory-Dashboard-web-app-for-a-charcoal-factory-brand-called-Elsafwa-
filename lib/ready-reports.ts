@@ -48,10 +48,10 @@ export async function debtsAsOf(day: string): Promise<{ invoices: OpenInvoice[];
   const after = (d: string) => d > day && d <= today;
   const account = await receivableAccount();
   const [now, later, unlinked, ledger] = await Promise.all([
-    list<InvoiceHead>({ doctype: "Sales Invoice", filters: [["docstatus", "=", 1], ["outstanding_amount", "!=", 0]], fields, group_by: `name, ${SI}.warehouse` }),
+    list<InvoiceHead>({ doctype: "Sales Invoice", filters: [["docstatus", "=", 1], ["outstanding_amount", "!=", 0], ["debit_to", "=", account]], fields, group_by: `name, ${SI}.warehouse` }),
     list<{ party: string; account: string; t: string; no: string; amount: number }>({
       doctype: "Payment Ledger Entry",
-      filters: [["delinked", "=", 0], ["party_type", "=", "Customer"], ["posting_date", ">", day], ["posting_date", "<=", today]],
+      filters: [["delinked", "=", 0], ["party_type", "=", "Customer"], ["account", "=", account], ["posting_date", ">", day], ["posting_date", "<=", today]],
       fields: ["party", "account", "against_voucher_type as t", "against_voucher_no as no", "sum(amount) as amount"],
       group_by: "party, account, against_voucher_type, against_voucher_no",
     }),
@@ -100,6 +100,12 @@ export async function debtsAsOf(day: string): Promise<{ invoices: OpenInvoice[];
       inv.left = r2(inv.open - used);
       invoices.push(inv);
     }
+  }
+  // عليه من غير فاتورة (قيد / رد فلوس): سطر من غير رقم على أقدم فاتورة مفتوحة، فمجموع العميل = رصيده في ERPNext
+  // Owed with no invoice (a journal / a refund): a line with no number, dated as his oldest open one, so his total = the ERPNext balance
+  for (const [customer, c] of Array.from(credit.entries())) {
+    const first = byCustomer.get(customer)?.[0];
+    if (c < -0.004) invoices.push({ name: "", customer, date: first?.date ?? "", van: first?.van ?? null, open: 0, left: r2(-c) });
   }
   return { invoices, balances };
 }

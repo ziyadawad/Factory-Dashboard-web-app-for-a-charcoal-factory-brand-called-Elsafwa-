@@ -275,8 +275,8 @@ export default function CustomerCard({ target, options, mode: firstMode = "view"
                       sheet.payments.map((p, i) => (
                         <div key={i} className="flex items-center gap-2 rounded-xl bg-background/60 px-3 py-2">
                           <span className="font-numbers text-[14px] font-bold text-gray-300">{dmy(p.date)}</span>
-                          <span className="min-w-0 flex-1 truncate text-[13px] text-gray-400">{p.kind === "out" ? "رد للعميل" : p.mode ?? "—"}</span>
-                          <b className={`font-numbers text-[16px] ${p.kind === "in" ? "text-statusGreen" : "text-statusRed"}`}>{money(p.amount)}</b>
+                          <span className="min-w-0 flex-1 truncate text-[13px] text-gray-400">{p.gone ? <span className="font-bold text-statusRed">⚠️ ملغي في ERPNext — مش محسوب</span> : p.kind === "out" ? "رد للعميل" : p.mode ?? "—"}</span>
+                          <b className={`font-numbers text-[16px] ${p.gone ? "text-statusRed line-through" : p.kind === "in" ? "text-statusGreen" : "text-statusRed"}`}>{money(p.amount)}</b>
                         </div>
                       ))
                     )}

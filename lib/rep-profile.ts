@@ -11,8 +11,9 @@ import { erpPost, erpToday } from "./erp";
 import { isMonth } from "./month";
 import { repAttendance } from "./rep-attendance";
 import { FACTORY, isFactory, type RepConfig } from "./rep-auth";
-import { payTargets, routeCustomers } from "./rep-sales";
-import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "./rep-types";
+import { collectionRow, listLiveCollections, payTargets, routeCustomers } from "./rep-sales";
+import type { RepCollection } from "./rep-collections";
+import type { RepProfile, RepProfileCalendarDay, RepProfileLeader, RepProfileOp } from "./rep-types";
 import { cartonLabels, regularLabels, repDetails } from "./sales";
 import { commissionOf } from "./commission";
 import { noCache } from "./no-cache";
@@ -55,7 +56,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
       today: month !== current || !d ? null : { packets: r2(day?.packets ?? 0), amount: r2(day?.amount ?? 0), invoices: day ? sold([day]) : 0 },
     };
   }
-  const [details, people, rows, route, presence, collections, leaderboard] = await Promise.all([
+  const [details, people, rows, route, presence, collections, leaderboard, taken] = await Promise.all([
     soft(repDetails(rep.warehouse, month)),
     soft(attendanceDetails("reps", month)),
     soft(customerRows(month)),
@@ -63,6 +64,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     soft(repAttendance()),
     soft(collected(rep, month, asOf)),
     soft(leaderboardOf(rep, month)),
+    soft(listLiveCollections(rep.id, `${month}-01`, asOf)),
   ]);
 
   // المبيعات - sales
@@ -125,7 +127,19 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
     attendance,
     collections,
     leaderboard,
+    ops: opsOf(details, taken),
   };
+}
+
+// 🕘 آخر 15 عملية في الشهر: كل فاتورة وكل تحصيل (اللي دفعته راحت بيبان كده) - the month's last 15: every invoice and collection
+function opsOf(details: Details, taken: RepCollection[] | null): RepProfileOp[] | null {
+  if (!details && !taken) return null;
+  const sold = [...(details?.days ?? [])].flatMap((d) =>
+    d.invoices.map((i): RepProfileOp => ({ kind: i.isReturn ? "return" : "invoice", id: i.id, date: d.date, time: i.creation.slice(11, 16), customer: i.customer, amount: r2(i.amount) })));
+  const got = (taken ?? []).map((c) => collectionRow(c)).map((c): RepProfileOp => ({
+    kind: "collection", id: c.receiptNo, date: c.date, time: c.time, customer: c.customerName, amount: r2(c.amount || c.gone || c.failed), ...(c.amount > 0 ? {} : { gone: true }),
+  }));
+  return [...sold, ...got].sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time)).slice(0, 15);
 }
 
 // 📦 جزء المبيعات (المناديب والمصنع) - the sales part (reps and the factory)

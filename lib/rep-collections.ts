@@ -25,6 +25,7 @@ export interface CollectionPart {
   edit?: number; // التعديل اللي عمل الجزء ده - the edit that made this part
   applied?: number[]; // التعديلات اللي اتطبقت عليه (عشان الإعادة متطبقهاش مرتين) - edits applied to it (a retry never applies twice)
   was?: number; // مبلغه قبل ما دفعته تروح (وقت القراية) - its amount before its payment went (on read)
+  link?: number; // جزء اتنقل من دفعة راحت (رقم الجزء الأصلي، وقت القراية) - moved out of a payment that is gone (the original part's index, on read)
   gone?: "cancelled" | "deleted"; // 🚫 الـ Payment Entry اتلغى / اتمسح في ERPNext (وقت القراية، مش متخزن) - the PE is gone in ERPNext (on read, not stored)
 }
 // cancelled = اتلغى (من 🗑️ حذف، أو الـ Payment Entry اتلغى في ERPNext): الصف بيفضل للسجل ومش بيدخل أي رقم
@@ -226,6 +227,14 @@ export async function listCollections(repId: string | null, fromDay: string, toD
      LIMIT 2000`,
     [repId, fromDay, toDay]
   )) as Record<string, unknown>[];
+  return rows.map(toCollection);
+}
+
+// كل تحصيلات عميل، الأحدث الأول - all of a customer's collections, newest first
+export async function collectionsOf(customer: string): Promise<RepCollection[]> {
+  const sql = await db();
+  if (!sql) return [];
+  const rows = (await sql.query(`SELECT * FROM rep_collections WHERE customer = $1 ORDER BY ${COL_DAY_SQL} DESC, created_at DESC LIMIT 500`, [customer])) as Record<string, unknown>[];
   return rows.map(toCollection);
 }
 
