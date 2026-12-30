@@ -12,7 +12,8 @@ import { PressCard } from "../home/LauncherPage";
 import { RetailDialog, RetailLog, type RetailAction } from "./RetailFill";
 import { StockDialog, type FixedStock } from "./StockDialogs";
 import StockLog, { KIND_TEXT, movesUrl } from "./StockLog";
-import StockView from "./StockView";
+import StockSection from "../StockSection";
+import StockDetailsPanel, { type StockPanelTarget } from "../StockDetailsPanel";
 import { GROUPS, groupSummary, moneyText, qtyText, summaryText, warehousesIn } from "./stock-shared";
 import { btnPlain, errorText, getJson } from "./ui";
 
@@ -69,6 +70,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
   const { path, go, up } = useSteps(active);
   const { data: log } = usePolling<StockMoves>(movesUrl(), getJson, 120_000, active && path.length < 2, { keepPreviousData: true });
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [item, setItem] = useState<StockPanelTarget | null>(null);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
 
   const steps = path[0] === "fill" && !admin ? [] : path; // 🔒 التعبئة للأدمن بس (والسيرفر بيرفض غيره) - filling is for admins only (the server refuses the rest)
@@ -102,6 +104,7 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
       op("fill", "🔁", "تعبئة القطاعي", "شكاير وأكياس من المخزن الرئيسي", "#22C55E", { retail: "fill" }),
       op("opening", "📋", "رصيد افتتاحي", "لأول مرة بس لكل صنف", "#38BDF8", { retail: "opening" }),
       issue("retail", "القطاعي"), reco("retail", "القطاعي"),
+      op("log", "🧾", "سجل القطاعي", "كل حركة والرصيد بعدها", "#A78BFA", { retail: "log" }),
     ],
     raw: () => [
       op("receipt", "📥", "استلام خامات", "خشب، شكاير فاضية، أكياس، كراتين…", "#22C55E", { kind: "receipt", fixed: fixedOf("raw", "📥 استلام خامات") }),
@@ -129,7 +132,6 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
             )
           )}
         </nav>
-        <a href="/?page=production" className={`${btnPlain} ms-auto min-h-[44px] !border-brandOrange/50 !text-[16px] !text-brandOrange`}>🔥 الإنتاج والأفران ↗</a>
       </div>
       {one === "fill" && missing.length > 0 && (
         <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">
@@ -157,9 +159,10 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
       ) : one === "fill" && OPS[two] ? (
         <Boxes size="op" cols={Math.max(3, OPS[two]().length)} mcols={2} boxes={OPS[two]()} />
       ) : (
-        <StockView data={data} onLog={openLog} onRetailLog={() => setDialog({ retail: "log" })} />
+        <StockSection fit={false} active={active} onOpenItem={setItem} />
       )}
 
+      {item && <StockDetailsPanel key={`${item.group}|${item.name}|${item.at ?? ""}|${item.variant ?? ""}`} target={item} onClose={() => setItem(null)} />}
       {dialog && ("retail" in dialog
         ? dialog.retail === "log" ? <RetailLog onClose={() => setDialog(null)} /> : <RetailDialog action={dialog.retail} onClose={() => setDialog(null)} />
         : <StockDialog kind={dialog.kind} data={data} fixed={dialog.fixed} onClose={() => setDialog(null)} />)}

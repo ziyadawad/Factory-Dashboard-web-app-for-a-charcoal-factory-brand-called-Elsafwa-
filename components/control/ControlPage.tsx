@@ -71,7 +71,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
-      <div className="tab-bar flex shrink-0 flex-wrap items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
+      <div className="tab-bar tab-bar-strong flex shrink-0 flex-wrap items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -79,7 +79,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => (setPicked(t.id), setTo(null))}
-            className={`relative flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-[17px] max-[1399px]:gap-1.5 max-[1399px]:px-2.5 max-[1399px]:text-[15px] font-extrabold transition-colors max-[1023px]:min-h-[56px] max-[1023px]:flex-col max-[1023px]:gap-0 max-[1023px]:px-1 max-[1023px]:py-1 max-[1023px]:text-[12px] ${tab === t.id ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-card text-gray-300 hover:bg-cardBorder"}`}
+            className={`relative flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-[17px] max-[1399px]:gap-1.5 max-[1399px]:px-2.5 max-[1399px]:text-[15px] font-extrabold transition-colors max-[1023px]:min-h-[56px] max-[1023px]:flex-col max-[1023px]:gap-0 max-[1023px]:px-1 max-[1023px]:py-1 max-[1023px]:text-[12px] ${tab === t.id ? "border-[#FFB066] bg-brandOrange text-black" : "border-[#64748B] bg-[#1E293B] text-white hover:bg-[#334155]"}`}
           >
             <span className="text-[20px] leading-none">{t.icon}</span>
             <span className="whitespace-nowrap max-[1023px]:hidden">{t.title}</span>

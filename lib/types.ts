@@ -1054,7 +1054,7 @@ export interface SectionSalaries {
 }
 
 // ===== تفاصيل صنف في أرصدة المخازن (الضغط على كارت في الصفحة 2) - stock item details (click a page 2 card) =====
-export type StockGroup = "packaged" | "sacks" | "wood" | "packaging" | "retail";
+export type StockGroup = "packaged" | "sacks" | "wood" | "packaging" | "retail" | "item"; // retail = مخزن كامل بأصنافه، item = صنف في مخزن واحد - a whole warehouse / one item in one warehouse
 export type StockCategory = "إنتاج" | "بيع" | "تحويل" | "تسوية" | "شراء";
 
 // حركة مخزن واحدة (Stock Ledger Entry) - one stock movement

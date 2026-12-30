@@ -3384,6 +3384,12 @@ html.m-pre:not(.m-hyd) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
   box-shadow: 0 0 26px -6px rgba(255, 122, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
+/* 🏭 إدارة المصنع: إطار واضح - the control page: a clearly visible frame */
+.tab-bar.tab-bar-strong {
+  border: 2px solid rgba(255, 138, 30, 0.85);
+  background: #0b1424;
+  box-shadow: 0 0 22px -4px rgba(255, 122, 0, 0.45);
+}
 .tab-bar.tab-bar-blue {
   border-color: rgba(56, 189, 248, 0.24);
   box-shadow: 0 0 26px -6px rgba(56, 189, 248, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.06);

@@ -229,8 +229,9 @@ const warehouseFilter = (whs: string[]) => (whs.length > 0 ? [["warehouse", "in"
 
 // كارت مخزن القطاعي: كل صنف اتحرك في مخازن القطاعي، والرصيد والحركة جوه المخازن دي بس
 // The retail warehouse card: every item that ever moved in the retail warehouses; balance and moves stay inside them
-async function resolveRetail() {
-  const warehouses = [dashboardConfig.sales.factory.retail.warehouse];
+// at = مخزن تاني (عربية / تحت التسوية) - another warehouse (a van / the settlement one)
+async function resolveRetail(at: string | null) {
+  const warehouses = [at ?? dashboardConfig.sales.factory.retail.warehouse];
   const items = await getList<{ item_code: string }>("Stock Ledger Entry", {
     filters: [["warehouse", "in", warehouses], ["is_cancelled", "=", 0]],
     fields: ["item_code"],
@@ -251,9 +252,15 @@ async function resolveRetail() {
   };
 }
 
-async function load(group: StockGroup, name: string, variant: string | null, month: string, today: string): Promise<StockDetails> {
+// صنف في مخزن واحد: الرصيد والحركة بتوعه بس، وباقي المخازن بتبان من غير ما تتحسب - one item in one warehouse; the others show but don't count
+function resolveOne(code: string, at: string) {
+  const mapping: StockMapping = { source: "erp", itemCodes: [code], warehouses: [at] };
+  return { variants: [] as string[], mappings: new Map([[code, mapping]]), byLabel: new Map<string, StockMapping>(), retail: [] as string[], excluded: [] as string[], decimals: 3, whs: [at] };
+}
+
+async function load(group: StockGroup, name: string, variant: string | null, month: string, today: string, at: string | null): Promise<StockDetails> {
   const { variants, mappings, byLabel, retail, excluded, decimals, whs } =
-    group === "retail" ? await resolveRetail() : { ...resolveItem(group, name, variant), whs: [] as string[] };
+    group === "retail" ? await resolveRetail(at) : group === "item" ? resolveOne(name, at!) : { ...resolveItem(group, name, variant), whs: [] as string[] };
   const codes = Array.from(mappings.keys());
   const allCodes = Array.from(new Set(Array.from(byLabel.values()).flatMap((m) => m.itemCodes)));
   const listed = (mapping: StockMapping | undefined, warehouse: string) =>
@@ -266,7 +273,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
 
   const [current, opening, rows, months] = await Promise.all([
     // الشكاير: رصيد كل أنواع الكارت للتقسيم - sacks: every variant's balance, for the split
-    lastBalances(group === "sacks" || group === "packaged" ? allCodes : codes, "<=", today, whs),
+    lastBalances(group === "sacks" || group === "packaged" ? allCodes : codes, "<=", today, group === "item" ? [] : whs),
     // الرصيد قبل أول الشهر لكل صنف ومخزن - the balance before the month per item and warehouse
     lastBalances(codes, "<", from, whs),
     from > to
@@ -382,7 +389,7 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
 
   // المبيعات (كل المخازن، العربيات معاهم): بالمندوب/العربية وبالعميل - sales (every warehouse incl. vans): by rep/van and customer
   let sales: StockDetails["sales"] = null;
-  if (group === "packaged" || group === "sacks" || group === "retail") {
+  if (group === "packaged" || group === "sacks" || group === "retail" || group === "item") {
     const byRep = new Map<string, number>();
     const byCustomer = new Map<string, number>();
     let total = 0;
@@ -513,15 +520,15 @@ async function load(group: StockGroup, name: string, variant: string | null, mon
 const cache = new Map<string, { at: number; data: StockDetails }>();
 const pending = new Map<string, Promise<StockDetails>>();
 
-export async function stockDetails(group: StockGroup, name: string, variant: string | null, month: string | null): Promise<StockDetails> {
+export async function stockDetails(group: StockGroup, name: string, variant: string | null, month: string | null, at: string | null = null): Promise<StockDetails> {
   const today = erpToday();
   const wanted = month ?? today.slice(0, 7);
-  const key = `${group}|${name}|${variant ?? ""}|${wanted}|${today}`;
+  const key = `${group}|${name}|${variant ?? ""}|${wanted}|${today}|${at ?? ""}`;
   const hit = cache.get(key);
   if (hit && !noCache(hit.at) && Date.now() - hit.at < CACHE_MS) return hit.data;
   let request = pending.get(key);
   if (!request) {
-    request = load(group, name, variant, wanted, today)
+    request = load(group, name, variant, wanted, today, at)
       .then((data) => {
         for (const [k, v] of Array.from(cache)) if (Date.now() - v.at >= CACHE_MS) cache.delete(k);
         cache.set(key, { at: Date.now(), data });

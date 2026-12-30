@@ -39,7 +39,7 @@ export const SHARE_SCOPES: Record<ShareScopeId, ShareScope> = {
     routes: [],
     views: [],
     treasury: false,
-    apis: ["/api/dashboard", "/api/production", "/api/kiln-status", "/api/suppliers", "/api/stock/details", "/api/scale/live", "/api/month-summary", "/api/duplicates"],
+    apis: ["/api/dashboard", "/api/production", "/api/kiln-status", "/api/suppliers", "/api/stock/details", "/api/stock/board", "/api/scale/live", "/api/month-summary", "/api/duplicates"],
   },
   sales: {
     id: "sales",

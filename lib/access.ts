@@ -68,9 +68,9 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     views: [],
     treasury: false,
     sections: ["kilns", "stock"],
-    apis: ["/api/production", "/api/kiln-status/*", "/api/scale/live", "/api/duplicates", "/api/stock/details"],
+    apis: ["/api/production", "/api/kiln-status/*", "/api/scale/live", "/api/duplicates", "/api/stock/details", "/api/stock/board"],
   },
-  stock: { title: "أرصدة المخازن", tiles: ["stock"], pages: ["stock"], routes: [], views: [], treasury: false, sections: ["stock"], apis: ["/api/stock/details"] },
+  stock: { title: "أرصدة المخازن", tiles: ["stock"], pages: ["stock"], routes: [], views: [], treasury: false, sections: ["stock"], apis: ["/api/stock/details", "/api/stock/board"] },
   sales: {
     title: "مبيعات المناديب",
     tiles: ["sales", "website"],
@@ -406,6 +406,8 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === DATE_MOVE_API) return canMoveDates(viewer);
   // 🧾 السجل: القراية لأصحاب صفحة 9، والكتابة للأدمن بس - the log: reading for page 9's viewers, writing for the admin only
   if (["/api/audit", "/api/audit/neon", "/api/control", "/api/control/prices", "/api/control/stock"].includes(path) && method.toUpperCase() === "GET") return seesControl(viewer);
+  // 📦 «عرض المخازن» في إدارة المصنع = نفس صفحة الأرصدة - the control page's warehouse view is the stock page itself
+  if ((path === "/api/stock/board" || path === "/api/stock/details" || path === "/api/duplicates") && !isWrite(method) && seesControl(viewer) && sectionOn(viewer, "control.stock")) return true;
   // 💬 رسايله وصورته: أي مستخدم داخل - its own messages and photos: any signed-in user
   if (path === "/api/control/messages" || path === "/api/control/photo") return !viewer.legacy || viewer.admin;
   if (isAdminApi(path)) return viewer.admin;

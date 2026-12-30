@@ -36,6 +36,7 @@ export interface StockPanelTarget {
   group: StockGroup;
   name: string; // المفتاح (للـ API) - the key (for the API)
   title?: string; // الاسم على الشاشة - the name on screen
+  at?: string; // المخزن (صنف في مخزن واحد، أو مخزن كامل) - the warehouse (one item in it, or all of it)
   variant: string | null;
   variantTitles?: Record<string, string>; // نوع ← اسمه على الشاشة - variant → its name on screen
   variants: string[]; // أنواع الكارت (فاضية = رقم واحد) - the card's variants (empty = one number)
@@ -52,7 +53,7 @@ const fetcher = async (url: string) => {
   return res.json();
 };
 
-const GROUP_ICONS: Record<StockGroup, LucideIcon> = { packaged: Package, sacks: ShoppingBag, wood: Trees, packaging: Box, retail: Store };
+const GROUP_ICONS: Record<StockGroup, LucideIcon> = { packaged: Package, sacks: ShoppingBag, wood: Trees, packaging: Box, retail: Store, item: Package };
 const PACKAGING_ICONS: Record<string, LucideIcon> = { plastic: Layers, roll: Cylinder, bag: ShoppingBag, tape: Disc3 };
 const GREEN = "#22C55E";
 const RED = "#EF4444";
@@ -263,18 +264,19 @@ function RankList({ title, rows, total, unit, color }: { title: string; rows: { 
 }
 
 export default function StockDetailsPanel({ target, onClose }: { target: StockPanelTarget; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>("warehouses");
+  const [tab, setTab] = useState<Tab>("moves");
   const [variant, setVariant] = useState<string | null>(target.variant);
   const [month, setMonth] = useState(cairoMonth);
   const [openId, setOpenId] = useState<string | null>(null);
   const isRetail = target.group === "retail";
-  const retailWarehouseNames = [dashboardConfig.sales.factory.retail.warehouse];
+  const retailWarehouseNames = [target.at ?? dashboardConfig.sales.factory.retail.warehouse];
   useIdleClose(onClose);
   const title = target.title ?? target.name;
   const variantTitle = (v: string) => toEnglishDigits(target.variantTitles?.[v] ?? v);
 
   const params = new URLSearchParams({ group: target.group, name: target.name, month });
   if (variant) params.set("variant", variant);
+  if (target.at) params.set("at", target.at);
   const { data, error, isLoading } = useSWR<StockDetails>(`/api/stock/details?${params}`, fetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
@@ -386,7 +388,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
           )}
           {data && !isRetail && (
             <p className={`flex items-baseline gap-2 whitespace-nowrap ${loadingNew ? "opacity-50" : ""}`}>
-              {data.split && <span className="text-gray-400 text-[0.9em]">المخزن الرئيسي</span>}
+              {(data.split || target.at) && <span className="text-gray-400 text-[0.9em]">{target.at ? shortWarehouse(target.at) : "المخزن الرئيسي"}</span>}
               <span
                 dir="ltr"
                 className={`font-numbers font-extrabold tabular-nums text-[32px] min-[1600px]:text-[38px] leading-tight ${
@@ -574,7 +576,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
             // كروت: الإجمالي فوق (المخازن الرئيسية بس)، وكارت لكل مخزن فيه رصيد - cards: the main total on top, one per stocked warehouse
             <div className="px-6 py-4 flex flex-col gap-4">
               <div className="rounded-xl bg-background/60 border border-brandOrange/40 px-5 py-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-                <p className="font-bold text-gray-300">الإجمالي في المخازن</p>
+                <p className="font-bold text-gray-300">{target.at ? shortWarehouse(target.at) : "الإجمالي في المخازن"}</p>
                 <p className={`font-extrabold text-[2em] leading-tight whitespace-nowrap ${mainTotal < 0 ? "text-statusRed" : "text-brandOrange"}`}>
                   {n(mainTotal)} <span className="text-gray-500 text-[0.5em] font-semibold">{unit}</span>
                 </p>
@@ -586,7 +588,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
               )}
               {excluded.length > 0 && (
                 <div className="pt-3 border-t border-cardBorder">
-                  <h3 className="font-bold text-gray-500 mb-2">العربيات (مش داخلة في الإجمالي)</h3>
+                  <h3 className="font-bold text-gray-500 mb-2">{target.at ? "نفس الصنف في مخازن تانية (مش داخل في الرقم)" : "العربيات (مش داخلة في الإجمالي)"}</h3>
                   <div className="grid grid-cols-2 md:grid-cols-3 min-[1400px]:grid-cols-4 gap-3">{excluded.map((w) => warehouseCard(w, true))}</div>
                 </div>
               )}

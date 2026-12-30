@@ -19,8 +19,8 @@ const COLORS: [RegExp, string][] = [
 export const sackColor = (name: string) => COLORS.find(([re]) => re.test(name))?.[1] ?? "#92400E";
 // النوع ودرجته على الشيكارة: «برتقال» و«خشن» - the type and its grade, as written on the sack: «برتقال», «خشن»
 export function sackLabel(name: string): { type: string; grade: string } {
-  const grade = /ناعم|خشن/.exec(name)?.[0] ?? "";
-  const type = sackShort(name).replace(/ناعم|خشن|مكمورة|مصنع/g, "").replace(/زايتون/, "زيتون").replace(/\s+/g, " ").trim();
+  const grade = /ناعم|خشن|تصدير/.exec(name)?.[0] ?? "";
+  const type = sackShort(name).replace(/ناعم|خشن|تصدير|مكمورة|مصنع/g, "").replace(/زايتون/, "زيتون").replace(/\s+/g, " ").trim();
   return { type: type || "فحم", grade };
 }
 // كلام «3 شكاير» - "3 sacks" in words

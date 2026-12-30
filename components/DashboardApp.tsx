@@ -973,7 +973,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           />
         );
       case "stock":
-        return <StockSection data={data.stock} className="h-full min-h-0" onOpenItem={setStockItem} />;
+        return <StockSection className="h-full min-h-0" active={pageId === "stock"} onOpenItem={setStockItem} />;
       case "sales": {
         // بيانات الشهر المختار (أو آخر شهر وصل وهو بيتحمّل — بيبهت شوية لحد ما يجي)
         // The picked month's data (or the last arrived month while loading — dimmed until it lands)
@@ -1239,7 +1239,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       {productionTarget && production && (
         <ProductionDetailsPanel data={production} target={productionTarget} onClose={closeProduction} />
       )}
-      {stockItem && <StockDetailsPanel key={`${stockItem.group}|${stockItem.name}|${stockItem.variant ?? ""}`} target={stockItem} onClose={closeStockItem} />}
+      {stockItem && <StockDetailsPanel key={`${stockItem.group}|${stockItem.name}|${stockItem.at ?? ""}|${stockItem.variant ?? ""}`} target={stockItem} onClose={closeStockItem} />}
       {mobile && <MobileTabBar items={mobileNav} active={mobileActive} />}
     </div>
   );

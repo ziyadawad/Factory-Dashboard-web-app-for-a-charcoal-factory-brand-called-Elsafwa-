@@ -36,6 +36,9 @@ const PRODUCTION_TYPES: ConfigBatchType[] = [
 ];
 const DEFAULT_TYPE_COLOR = "#9CA3AF"; // نوع مش معروف: نقطة رمادي - an unknown type: a gray dot
 
+// 📦 رصيد المعبأ = المخزن ده بس (من غير «تحت التسوية» ولا العربيات) - the packaged balance = this warehouse only (not the settlement one or the vans)
+const PACKING_WAREHOUSE = "مخزن منتج تام - تعبئة - AC";
+
 export const dashboardConfig = {
   // ============================================================
   // 👤 دخول الداشبورد: اسم مستخدم + باسورد لكل واحد (الباسوردات في متغير البيئة DASHBOARD_USERS على Vercel بس:
@@ -497,26 +500,26 @@ export const dashboardConfig = {
     // to whatever ERPNext holds, before or after the rename there
       packaged: {
         "ربع كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت صغير"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت ربع"], warehouses: [] }, // مفيش كرتونة ربع في ERPNext
+          عادي: { source: "erp", itemCodes: ["باكت صغير"], warehouses: [PACKING_WAREHOUSE] },
+          كامل: { source: "erp", itemCodes: ["باكت ربع"], warehouses: [PACKING_WAREHOUSE] }, // مفيش كرتونة ربع في ERPNext
         },
         "نص كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت وسط"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت نص"], warehouses: [] }, // مفيش كرتونة نص في ERPNext
+          عادي: { source: "erp", itemCodes: ["باكت وسط"], warehouses: [PACKING_WAREHOUSE] },
+          كامل: { source: "erp", itemCodes: ["باكت نص"], warehouses: [PACKING_WAREHOUSE] }, // مفيش كرتونة نص في ERPNext
         },
         كيلو: {
-          عادي: { source: "erp", itemCodes: ["باكت كبير"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت 1 كيلو"], warehouses: [] },
+          عادي: { source: "erp", itemCodes: ["باكت كبير"], warehouses: [PACKING_WAREHOUSE] },
+          كامل: { source: "erp", itemCodes: ["باكت 1 كيلو"], warehouses: [PACKING_WAREHOUSE] },
         },
         "2 كيلو": {
-          عادي: { source: "erp", itemCodes: ["باكت جامبو"], warehouses: [] },
-          كامل: { source: "erp", itemCodes: ["باكت 2 كيلو"], warehouses: [] },
+          عادي: { source: "erp", itemCodes: ["باكت جامبو"], warehouses: [PACKING_WAREHOUSE] },
+          كامل: { source: "erp", itemCodes: ["باكت 2 كيلو"], warehouses: [PACKING_WAREHOUSE] },
         },
         "3 كيلو": {
-          عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازوارينا"], warehouses: [] }, // مفيش كرتونة 3 كيلو
+          عادي: { source: "erp", itemCodes: ["كيس 3 كيلو جازوارينا"], warehouses: [PACKING_WAREHOUSE] }, // مفيش كرتونة 3 كيلو
         },
         "فحم مضغوط": {
-          كرتونة: { source: "erp", itemCodes: ["كارتونة فحم مضغوط"], warehouses: [] },
+          كرتونة: { source: "erp", itemCodes: ["كارتونة فحم مضغوط"], warehouses: [PACKING_WAREHOUSE] },
         },
       } as Record<string, ConfigErpStockMap>,
 

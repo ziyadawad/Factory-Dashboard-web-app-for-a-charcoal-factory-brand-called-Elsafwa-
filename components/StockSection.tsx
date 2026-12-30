@@ -1,14 +1,17 @@
 "use client";
 
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PackagingItem, Stock, StockGroup, StockVariant, WoodType } from "@/lib/types";
+import { PackagingItem, StockGroup, StockVariant, WoodType } from "@/lib/types";
 import type { StockPanelTarget } from "./StockDetailsPanel";
-import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, TreePine, Trees } from "lucide-react";
+import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, Store, TreePine, Trees, Truck } from "lucide-react";
 import { useCountUp } from "@/lib/useCountUp";
 import { useFitFontSize } from "@/lib/useFitFontSize";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { useItemPhotos } from "@/lib/item-photos";
 import { dashboardConfig } from "@/config/dashboard.config";
+import { usePolling } from "@/lib/usePolling";
+import { STOCK_BOARD_API, type BoardCard, type BoardSection, type BoardVan, type StockBoard } from "@/lib/stock-board-types";
+import ItemArt from "./ItemArt";
 import { useFitLevel } from "./SalesCommon";
 
 // useLayoutEffect بيطلع تحذير على السيرفر - useLayoutEffect warns during SSR
@@ -35,10 +38,11 @@ function withAlpha(hex: string, alpha: number) {
 }
 
 interface StockSectionProps {
-  data: Stock;
   className?: string;
-  // الضغط على كارت (أو رقم نوع جواه) يفتح تفاصيله - clicking a card (or a variant number in it) opens its details
-  onOpenItem?: (target: StockPanelTarget) => void;
+  active: boolean; // الصفحة على الشاشة؟ - on screen?
+  fit?: boolean; // بتصغر سنّة عشان تاخد الشاشة (الصفحة)، ولا طولها الطبيعي (جوه إدارة المصنع) - step down to fit the screen (the page), or natural height (inside the control page)
+  // الضغط على كارت يفتح حركاته - clicking a card opens its movements
+  onOpenItem: (target: StockPanelTarget) => void;
 }
 
 // الرقم ناقص لما يكون أقل من الحد الأدنى بتاعه (config/stock-min.ts) - بالحد 0 بس الرصيد السالب
@@ -491,7 +495,7 @@ function SectionCard({
 
   return (
     <div
-      className="relative bg-card border border-cardBorder rounded-2xl p-3 flex flex-col min-w-0"
+      className="relative bg-card border border-cardBorder rounded-2xl px-3 py-2 flex flex-col min-w-0"
       style={{ backgroundImage: `linear-gradient(to left, ${withAlpha(accent, 0.06)}, transparent 60%)` }}
     >
       <div
@@ -580,123 +584,116 @@ function panelTarget(
   };
 }
 
-const LAPTOP_ZOOM = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
+const FIT_ZOOM = [1, 0.95, 0.9, 0.85, 0.8];
+const SKY = "#38BDF8";
+const BLUE = "#5B9BF3";
+const qtyText = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
+const load = async (url: string): Promise<StockBoard> => {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+};
 
-export default function StockSection({ data, className, onOpenItem }: StockSectionProps) {
+// كارت صنف: صورته ورقمه في مخزن القسم، وتحته لو موجود في مخازن تانية (كل رقم باسم مخزنه)
+// An item card: its picture and its number in the section's warehouse, then other warehouses holding it, each number named
+function ItemCard({ card, accent, onOpen }: { card: BoardCard; accent: string; onOpen: () => void }) {
+  const empty = card.qty === 0 && !card.others.length;
+  return (
+    <button
+      type="button"
+      data-stock-card={card.code}
+      onClick={onOpen}
+      className={`flex min-w-0 flex-col gap-1 rounded-2xl border-2 bg-background p-2 text-start transition-colors hover:bg-white/[0.04] ${card.low ? "border-statusRed" : ""} ${empty ? "opacity-60" : ""}`}
+      style={card.low ? undefined : { borderColor: withAlpha(accent, 0.3) }}
+    >
+      <span className="flex w-full min-w-0 items-center gap-2">
+        <span className="block h-[58px] w-[52px] shrink-0"><ItemArt code={card.code} name={card.code} /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-[16px] font-bold leading-[1.3] text-white">{toEnglishDigits(card.name)}</span>
+          <span className="flex flex-wrap items-baseline gap-x-1 leading-[1.15]">
+            <b className={`font-numbers text-[31px] max-[639px]:text-[24px] font-extrabold tabular-nums ${card.qty < 0 || card.low ? "text-statusRed" : card.qty === 0 ? "text-gray-500" : "text-white"}`}>{qtyText(card.qty)}</b>
+            <span className="text-[13px] text-gray-400">{card.unit}</span>
+          </span>
+        </span>
+      </span>
+      {card.others.map((o) => (
+        <span key={o.warehouse} className="flex w-full min-w-0 gap-1 rounded-md bg-white/[0.05] px-1.5 text-[13px] leading-[1.7] text-gray-300" title={o.title}>
+          <span className="truncate">{o.title.replace(/^مخزن /, "")}:</span> <b className="shrink-0 font-numbers text-white">{qtyText(o.qty)}</b>
+        </span>
+      ))}
+    </button>
+  );
+}
+
+// 📦 أرصدة المخازن: نفس المكوّن في الصفحة وفي إدارة المصنع ← عرض المخازن، ومصدر واحد (/api/stock/board)
+// The stock board: the same component on the stock page and in the control page's view, from one source
+export default function StockSection({ className, active, fit = true, onOpenItem }: StockSectionProps) {
+  const { data, error } = usePolling<StockBoard>(STOCK_BOARD_API, load, 60_000, active, { keepPreviousData: true });
   const sizes = dashboardConfig.sizes.stockPage;
   const totalSizes = dashboardConfig.sizes.page2;
   const colors = dashboardConfig.page2.colors;
-  const rows = sizes.rowHeights;
-  const top = sizes.topColumns;
-  const rawRows = sizes.rawMaterialsRows;
-  const { wood, packaging } = data.rawMaterials;
-  const woodTotal = wood.types.reduce((sum, type) => sum + sumQuantities(woodVariants(type)), 0);
-  const { count: woodTotalCount } = useCountUp(woodTotal, 500);
-  const sackCount = data.sacks.length;
-  // 💻 لابتوب (أقل من 1600): لو الصفحة أطول من الشاشة بتصغر سنّة سنّة لحد ما آخر صف يبان، وبعد آخر درجة بتتزحلق
-  // Laptops (under 1600): when the page is taller than the screen it shrinks step by step until the last row shows; past the last step it scrolls
-  const { ref: fitRef, level } = useFitLevel(LAPTOP_ZOOM.length, `${data.packaged.length}|${sackCount}|${wood.types.length}|${packaging.length}`, (el) => !window.matchMedia("(min-width: 1024px) and (max-width: 1599px)").matches || el.scrollHeight <= el.clientHeight + 1);
+  // الصفحة أطول من الشاشة: بتصغر سنّة سنّة، وبعد آخر درجة بتتزحلق - taller than the screen: steps down, then scrolls past the last step
+  const { ref: fitRef, level } = useFitLevel(FIT_ZOOM.length, data ? `${data.sacks.cards.length}|${data.vans.length}|${data.packaged.cards.length}` : "", (el) => !fit || !window.matchMedia("(min-width: 1024px)").matches || el.scrollHeight <= el.clientHeight + 1);
+  if (!data) return <p className={`${className ?? ""} py-16 text-center text-[18px] font-bold ${error ? "text-statusRed" : "text-gray-300"}`}>{error ? "⚠️ ERPNext ما ردش — بيحاول تاني لوحده" : "⏳ بيقرا الأرصدة من ERPNext…"}</p>;
 
+  const { wood, packaging } = data.raw;
+  const woodTotal = Math.round(wood.types.reduce((sum, type) => sum + sumQuantities(woodVariants(type)), 0) * 10) / 10;
+  const from = (warehouses: string) => <span className="min-w-0 truncate text-[15px] font-semibold text-gray-300 max-[639px]:whitespace-normal max-[639px]:text-end max-[639px]:text-[13px] max-[639px]:leading-tight" title={warehouses}>📍 {warehouses}</span>;
+  const cards = (section: BoardSection, accent: string, grid: string) => (
+    <div data-m-cols className={`grid flex-1 gap-2 ${grid}`}>
+      {section.cards.map((c) => (
+        <ItemCard key={c.code} card={c} accent={accent} onOpen={() => onOpenItem({ group: "item", name: c.code, title: c.name, at: section.warehouse, variant: null, variants: [], unit: c.unit, low: { total: c.low, variants: {} } })} />
+      ))}
+    </div>
+  );
+  const parts = (v: BoardVan) => [v.packets && `${qtyText(v.packets)} باكت`, v.cartons && `${qtyText(v.cartons)} كرتونة`, v.sacks && `${qtyText(v.sacks)} شيكارة`].filter(Boolean) as string[];
   return (
-    // الصفوف عمرها ما تصغر عن محتواها (min-content) والمساحة الزيادة بتتوزع بالنسب
-    // Rows never shrink below their content (min-content); extra space is shared by the ratios
-    <div ref={fitRef} className={`${className ?? ""} min-[1024px]:max-[1599px]:overflow-y-auto`}>
-    <div
-      className="grid gap-3 h-full min-h-0"
-      style={{
-        zoom: level > 0 ? LAPTOP_ZOOM[level] : undefined,
-        gridTemplateRows: `minmax(min-content,${rows.finished}fr) minmax(min-content,${rows.rawMaterials}fr)`,
-        lineHeight: 1.6,
-      }}
-    >
-      {/* فوق: المنتجات المعبأة (يمين) والشكاير (شمال) - top: packaged products (right) + sacks (left) */}
-      <div
-        data-m-stack
-        className="grid gap-3"
-        style={{ gridTemplateColumns: `minmax(0,${top.packaged}fr) minmax(0,${top.sacks}fr)` }}
-      >
-        <SectionCard
-          title="المنتجات المعبأة"
-          icon={Package}
-          accent={colors.packaged}
-          columns={data.packaged.length}
-          // 🏪 رصيد مخزن القطاعي (مش جوه أرقام الكروت): بيبان لما يتعبى - the retail warehouse's stock (outside the cards' numbers): shows once filled
-          extra={!!data.retail?.items.length && onOpenItem && (
-            <button
-              type="button"
-              data-retail-card
-              onClick={() => onOpenItem({ ...panelTarget("retail", "القطاعي", "", [], false, false, { icon: "🏪", title: "مخزن القطاعي" }), variant: null })}
-              className="min-w-0 truncate whitespace-nowrap rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 text-[15px] font-bold leading-[1.8] text-sky-300 hover:bg-sky-400/20"
-            >
-              🏪 القطاعي: <span className="font-numbers text-white">{formatNumber(Math.floor(data.retail.packets))}</span> باكت{data.retail.sacks > 0 && <> · <span className="font-numbers text-white">{formatNumber(data.retail.sacks)}</span> شيكارة</>}
-            </button>
-          )}
-        >
-          {data.packaged.map((product) => (
-            <VariantsCard
-              key={product.id}
-              name={product.title ?? product.name}
-              wrapName
-              unit={product.unit}
-              image={product.image}
-              icon={<Package className="w-8 h-8 text-gray-500" />}
-              variants={product.variants}
-              accent={colors.packaged}
-              totalMinimum={product.minimumThreshold}
-              numberScale={sizes.packagedNumberBoost}
-              tight
-              onOpen={
-                onOpenItem &&
-                ((variant) =>
-                  onOpenItem({
-                    ...panelTarget("packaged", product.name, product.unit, product.variants, true,
-                      isBelow(sumQuantities(product.variants), product.minimumThreshold), { image: product.image, title: product.title }),
-                    variant,
-                  }))
-              }
-            />
-          ))}
+    <div ref={fitRef} data-stock-board className={`${className ?? ""} ${fit ? "min-[1024px]:overflow-y-auto" : ""}`}>
+      <div className="flex min-h-full flex-col gap-2.5" style={{ zoom: fit && level > 0 ? FIT_ZOOM[level] : undefined, lineHeight: 1.6 }}>
+        <SectionCard title="المنتجات المعبأة" icon={Package} accent={colors.packaged} extra={from(data.packaged.title)}>
+          {cards(data.packaged, colors.packaged, "min-[1024px]:grid-cols-5 min-[1600px]:grid-cols-10")}
         </SectionCard>
-
-        <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} columns={sackCount} widths={sizes.sackColumns}>
-          {data.sacks.map((sack, index) => (
-            <VariantsCard
-              key={sack.id}
-              name={sack.name}
-              unit={sack.unit}
-              icon={sack.icon}
-              variants={sack.variants}
-              accent={colors.sacks}
-              totalMinimum={sack.minimumThreshold}
-              numberScale={sizes.sackNumberBoost[index] ?? 1}
-              tight
-              onOpen={
-                onOpenItem &&
-                ((variant) =>
-                  onOpenItem({
-                    ...panelTarget("sacks", sack.name, sack.unit, sack.variants, true,
-                      isBelow(sumQuantities(sack.variants), sack.minimumThreshold)),
-                    variant,
-                  }))
-              }
-            />
-          ))}
+        <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} extra={from(data.sacks.title)}>
+          {cards(data.sacks, colors.sacks, "min-[1024px]:grid-cols-6 min-[1600px]:grid-cols-9")}
         </SectionCard>
-      </div>
-
+        <div className="grid gap-2.5 min-[1024px]:grid-cols-2">
+          <SectionCard title="القطاعي" icon={Store} accent={SKY} extra={from(data.retail.title)}>
+            {cards(data.retail, SKY, "min-[1024px]:grid-cols-3 min-[1600px]:grid-cols-4")}
+          </SectionCard>
+          <SectionCard title="العربيات" icon={Truck} accent={BLUE}>
+            <div data-m-cols className="grid flex-1 gap-2 min-[1024px]:grid-cols-3">
+              {data.vans.map((v) => (
+                <button
+                  key={v.warehouse}
+                  type="button"
+                  data-stock-van={v.warehouse}
+                  onClick={() => onOpenItem({ group: "retail", name: v.title, title: v.title, at: v.warehouse, variant: null, variants: [], unit: "", low: { total: false, variants: {} } })}
+                  className="flex min-w-0 flex-col justify-center rounded-2xl border-2 bg-background px-3 py-2 text-start transition-colors hover:bg-white/[0.04]"
+                  style={{ borderColor: withAlpha(v.van ? BLUE : "#94A3B8", 0.35) }}
+                >
+                  <span className="text-[16px] font-bold leading-[1.4] text-white">{v.van ? "🚚" : "⏳"} {toEnglishDigits(v.title)}</span>
+                  {v.person && <span className="text-[13px] leading-[1.4] text-gray-400">{v.person}</span>}
+                  {parts(v).length ? (
+                    <span className="text-[14px] text-gray-300"><b className="font-numbers text-[22px] font-extrabold text-white">{parts(v)[0].split(" ")[0]}</b> {[parts(v)[0].split(" ")[1], ...parts(v).slice(1)].join(" · ")}</span>
+                  ) : (
+                    <span className="text-[15px] font-bold text-gray-500">فاضية</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </SectionCard>
+        </div>
       {/* تحت: المواد الخام كلها في قسم واحد - bottom: all raw materials in one section */}
-      <SectionCard title="المواد الخام" icon={TreePine} accent={colors.rawMaterials}>
-        <SubGroup
-          title="الأخشاب"
-          accent={colors.rawMaterials}
-          columns={wood.types.length}
-          grow={rawRows.wood}
-          extra={
+      <SectionCard
+        title="المواد الخام — الأخشاب"
+        icon={TreePine}
+        accent={colors.rawMaterials}
+        extra={
             <p
-              className="text-gray-300 font-semibold whitespace-nowrap"
+              className="flex min-w-0 items-baseline gap-2 text-gray-300 font-semibold whitespace-nowrap"
               style={{ fontSize: `${totalSizes.totalLabelFontSize}px` }}
             >
-              إجمالي الخشب:{" "}
+              {from(data.rawAt.wood)} إجمالي الخشب:{" "}
               <span
                 className="font-numbers font-extrabold tabular-nums"
                 style={{
@@ -705,12 +702,13 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
                   color: colors.rawMaterials,
                 }}
               >
-                {formatNumber(woodTotalCount)}
+                {formatNumber(woodTotal)}
               </span>{" "}
               {wood.unit}
             </p>
-          }
-        >
+        }
+      >
+        <CardsGrid columns={wood.types.length}>
           {/* الخشب العادي رقم واحد كبير، والبلدي أنواعه جنب بعض وتحتهم الإجمالي - single types: one big number; بلدي: sub-types + total */}
           {wood.types.map((type) => (
             <VariantsCard
@@ -725,7 +723,6 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               totalMinimum={type.subTypes ? type.minimumThreshold : undefined}
               numberFontSize={type.subTypes ? sizes.subTypeNumberFontSize : undefined}
               onOpen={
-                onOpenItem &&
                 ((variant) =>
                   onOpenItem({
                     ...panelTarget("wood", type.name, wood.unit, woodVariants(type), !!type.subTypes,
@@ -736,11 +733,11 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
               }
             />
           ))}
-        </SubGroup>
+        </CardsGrid>
 
-        <div className="h-px bg-cardBorder my-2" />
+        <div className="h-px bg-cardBorder my-1.5" />
 
-        <SubGroup title="مواد التعبئة" accent={colors.rawMaterials} columns={packaging.length} grow={rawRows.packaging}>
+        <SubGroup title="مواد التعبئة" accent={colors.rawMaterials} columns={packaging.length} grow={sizes.rawMaterialsRows.packaging} extra={from(data.rawAt.packaging)}>
           {packaging.map((item) => {
             const Icon = (item.icon && PACKAGING_ICONS[item.icon]) || Box;
             return (
@@ -753,7 +750,6 @@ export default function StockSection({ data, className, onOpenItem }: StockSecti
                 accent={colors.rawMaterials}
                 showTotal={false}
                 onOpen={
-                  onOpenItem &&
                   (() =>
                     onOpenItem({
                       ...panelTarget("packaging", item.name, item.unit, packagingVariants(item), false, false, { icon: item.icon, title: item.title }),
