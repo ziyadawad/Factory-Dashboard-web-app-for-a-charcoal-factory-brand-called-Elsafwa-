@@ -491,6 +491,8 @@ const OWN_AUTH = [
   "/api/rep/version",
   "/api/wa/ingest",
   "/api/wa/outbox",
+  "/api/wa/outbox/file",
+  "/api/daily-reports/run", // 🗓️ x-it-secret
   "/api/wa/upload",
   "/api/customers/import-drafts",
   "/api/scale/pending",

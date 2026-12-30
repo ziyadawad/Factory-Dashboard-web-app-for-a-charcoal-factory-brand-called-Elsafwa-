@@ -467,6 +467,12 @@ export async function erpCreateVan(title: string, like: string): Promise<string>
   return (await insertChecked("Warehouse", doc)).name;
 }
 
+// 🏬 مخزن جديد من «المخزن والإنتاج»: تحت نفس أب المخزن الرئيسي ومن غير نوع - a new warehouse from the stock page: under the main one's parent, with no type
+export async function erpCreateWarehouse(title: string, parent: string): Promise<string> {
+  if (title.length < 3 || title.length > 80 || !parent) throw new ErpWriteBlocked("🔒 اسم المخزن غلط");
+  return (await insertChecked("Warehouse", { doctype: "Warehouse", warehouse_name: title, company: dashboardConfig.sales.repApp.company, is_group: 0, parent_warehouse: parent })).name;
+}
+
 // ===== 👤 ملفات الموظفين (صفحة الحضور) - employee profiles (the attendance page) =====
 // الخانات دي بس. الإيقاف = status Left، والمسح لللي ساب الشغل ومفيش عليه سجلات (lib/employees.ts) - these fields only. Deactivating =
 // status Left; deleting is for one who left and has no records (lib/employees.ts)

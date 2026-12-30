@@ -3,7 +3,7 @@
 // 💲 الأسعار: كارت لكل منتج بطريقة بيعه (بالوزن أو بالوحدة) وسعره والناقص منه. الأدمن: سعر جديد، منتج جديد، صورة، وشيل منتج
 // Prices: a card per product with how it is sold (by weight or unit), its price and what is missing. Admins: a new price, a new product, its photo, retiring one
 import { useMemo, useRef, useState } from "react";
-import { Camera, MoreVertical } from "lucide-react";
+import { AlertTriangle, Camera, MoreVertical } from "lucide-react";
 import { mutate as mutateAll } from "swr";
 import type { PriceCard, PricesPayload, PriceTarget } from "@/lib/control-types";
 import type { PriceMode } from "@/lib/item-modes";
@@ -14,13 +14,16 @@ import { usePolling } from "@/lib/usePolling";
 import { tierRange } from "@/lib/price-tiers";
 import ItemArt from "../ItemArt";
 import { productPhoto } from "./productPhoto";
-import { btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, getJson, Modal, postJson } from "./ui";
+import { btnMain, btnPlain, btnRed, errorText, field, getJson, Modal, postJson } from "./ui";
 
 const URL_ = "/api/control/prices";
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "");
 const ALL = "all";
+const OTHER = "other"; // «تاني»: قسم لوحده في آخر الصفحة - its own section at the very end
+// 🎨 لون كل قسم، زي أقسام أرصدة المخازن - a colour per section, like the stock page's sections
+const ACCENT = ["#FF7A00", "#38BDF8", "#FFC400", "#A16207", "#94A3B8", "#22C55E", "#C084FC", "#F472B6"];
 const plain = (t: string) => withOldCasuarina(t).toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
 const modeText = (m: PriceMode, unit: string) => (m === "unit" ? unit : MODE_LABEL[m]);
 type Dialog = { kind: "price" | "history" | "remove"; card: PriceCard } | { kind: "add" };
@@ -40,8 +43,10 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
   }, [data, q]);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
   const current = q.trim() ? ALL : tab ?? data.categories[0].id; // البحث في كل الأقسام - a search covers every category
-  const shown = data.categories.filter((c) => current === ALL || c.id === current).map((c) => ({ ...c, cards: list.filter((x) => x.category === c.id) }));
-  const tabs = [...data.categories, { id: ALL, icon: "🗂️", label: "الكل" }].map((c) => ({ ...c, cards: list.filter((x) => c.id === ALL || x.category === c.id) }));
+  const sections = data.categories.map((c, i) => ({ ...c, accent: ACCENT[i % ACCENT.length], cards: list.filter((x) => x.category === c.id) }));
+  const main = sections.filter((c) => c.id !== OTHER);
+  const shown = [...main.filter((c) => current === ALL || c.id === current), ...sections.filter((c) => c.id === OTHER)].filter((c) => c.cards.length > 0);
+  const tabs = [...main, { id: ALL, icon: "🗂️", label: "الكل" }].map((c) => ({ ...c, cards: list.filter((x) => c.id === ALL || x.category === c.id) }));
   const close = () => setDialog(null);
   return (
     <div className="flex flex-col gap-4">
@@ -49,7 +54,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-80`} />
         {admin && <button type="button" onClick={() => setDialog({ kind: "add" })} className={`${btnMain} ms-auto min-h-[44px] max-[639px]:w-full`}>➕ منتج جديد</button>}
       </div>
-      <div role="group" aria-label="أقسام الأسعار" className="tab-bar grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+      <div role="group" aria-label="أقسام الأسعار" className="tab-bar grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
         {tabs.map((c) => {
           const missing = c.cards.filter((x) => x.missing.length).length;
           return (
@@ -65,24 +70,26 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
         })}
       </div>
       {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
-      {shown.filter((c) => c.cards.length > 0).map((c) => (
-        <section key={c.id} data-price-category={c.id} className="flex flex-col gap-2">
-          {current === ALL && <h2 className="text-[18px] font-extrabold text-white">{c.icon} {c.label}</h2>}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] items-stretch gap-3">
-            {c.cards.map((x) => <Card key={x.key} c={x} data={data} admin={admin} onOpen={(kind) => setDialog({ kind, card: x })} onChanged={() => mutate()} />)}
+      {shown.map((c) => (
+        <section key={c.id} data-price-category={c.id} className="relative rounded-2xl border border-cardBorder bg-card px-3 pb-3 pt-2" style={{ backgroundImage: `linear-gradient(to left, ${c.accent}0f, transparent 60%)` }}>
+          <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1 rounded-e-none rounded-s-[15px]" style={{ backgroundColor: c.accent }} />
+          <h2 className="mb-2.5 flex items-center gap-2 text-[20px] font-bold leading-[1.6] text-white"><span aria-hidden>{c.icon}</span>{c.label}</h2>
+          <div data-m-cols className="grid grid-cols-2 items-stretch gap-x-2 gap-y-3 max-[359px]:grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
+            {c.cards.map((x) => <Card key={x.key} c={x} accent={c.accent} data={data} admin={admin} onOpen={(kind) => setDialog({ kind, card: x })} onChanged={() => mutate()} />)}
           </div>
         </section>
       ))}
-      {!shown.some((c) => c.cards.length) && <p className="py-8 text-center text-gray-400">{q.trim() ? "مفيش صنف بالاسم ده" : "مفيش أصناف في القسم ده"}</p>}
+      {!shown.length && <p className="py-8 text-center text-gray-400">{q.trim() ? "مفيش صنف بالاسم ده" : "مفيش أصناف في القسم ده"}</p>}
       {dialog?.kind === "price" && <PriceSheet c={dialog.card} data={data} onClose={close} onSaved={() => mutate()} />}
-      {dialog?.kind === "remove" && <RemoveSheet c={dialog.card} onClose={close} onDone={() => mutate()} />}
+      {dialog?.kind === "remove" && <RemoveSheet c={dialog.card} data={data} onClose={close} onDone={() => mutate()} />}
       {dialog?.kind === "add" && <AddSheet data={data} first={current === ALL ? data.categories[0].id : current} onClose={close} onDone={(category) => (setQ(""), setTab(category), void mutate(), void mutateAll(photosUrl()))} />}
       {dialog?.kind === "history" && <History c={dialog.card} onClose={close} />}
     </div>
   );
 }
 
-function Card({ c, data, admin, onOpen, onChanged }: { c: PriceCard; data: PricesPayload; admin: boolean; onOpen: (kind: "price" | "history" | "remove") => void; onChanged: () => void }) {
+// كارت بشكل أرصدة المخازن، والضغطة عليه بتفتح السعر - a card in the stock page's look; a tap opens the price
+function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; accent: string; data: PricesPayload; admin: boolean; onOpen: (kind: "price" | "history" | "remove") => void; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -113,33 +120,36 @@ function Card({ c, data, admin, onOpen, onChanged }: { c: PriceCard; data: Price
   const rows = c.prices.filter((p) => p.on);
   const locked = rows.length > 0 && rows.every((p) => p.target.blocked);
   const item = "flex min-h-[44px] w-full items-center gap-2 px-3 text-start text-[15px] font-bold hover:bg-cardBorder";
+  const tap = admin && !locked;
   return (
-    <article data-price-card={c.key} data-missing={missing || undefined} className={`${card} relative flex flex-col gap-3 p-3 ${missing ? "!border-statusRed/45 !bg-statusRed/10" : ""}`}>
-      <div className="flex items-start gap-3">
-        <button type="button" disabled={!admin || !c.code || !!busy} onClick={() => file.current?.click()} aria-label={`غيّر صورة ${c.title}`} className="group relative flex h-[72px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/[0.06] p-1">
-          <ItemArt code={c.key.startsWith("group:") ? c.prices[0].target.items[0].code : c.key} name={c.title} />
-          {admin && c.code && <span className="absolute bottom-0.5 end-0.5 grid h-6 w-6 place-items-center rounded-full bg-black/70 text-gray-200 group-hover:bg-brandOrange group-hover:text-white"><Camera size={13} /></span>}
-        </button>
-        <input ref={file} type="file" accept="image/*" hidden onChange={(e) => (void upload(e.target.files?.[0]), (e.target.value = ""))} />
-        <div className="min-w-0 flex-1">
-          <h3 className="break-words text-[17px] font-extrabold leading-snug text-white">{c.title}</h3>
-          <p className={`mt-0.5 text-[14px] font-extrabold ${missing ? "text-statusRed" : "text-statusGreen"}`} data-status>{missing ? `⚠️ ناقص: ${c.missing.join(" و")}` : <>✅ {c.mode ? (c.mode === "unit" ? `بال${rows[0]?.unit}` : "بالوزن") : ""}</>}</p>
-          {c.note && <p className="text-[13px] text-gray-400">{c.note}</p>}
-        </div>
-        <button type="button" onClick={() => setMenu((x) => !x)} aria-expanded={menu} aria-label={`خيارات ${c.title}`} className="-me-1 -mt-1 grid h-11 w-9 shrink-0 place-items-center text-gray-400 hover:text-white"><MoreVertical size={20} /></button>
+    <article
+      data-price-card={c.key} data-missing={missing || undefined} onClick={tap ? () => onOpen("price") : undefined}
+      className={`relative flex min-w-0 flex-col gap-1.5 rounded-2xl border-2 bg-background p-2.5 ${missing ? "border-statusRed" : ""} ${tap ? "cursor-pointer transition-colors hover:bg-white/[0.03]" : ""}`}
+      style={missing ? undefined : { borderColor: `${accent}4d` }}
+    >
+      {missing && <span data-status className="absolute -top-2.5 left-2 z-[1] flex max-w-[calc(100%-16px)] items-center gap-1 rounded-full border border-statusRed bg-background px-2 text-[11px] font-bold leading-[18px] text-statusRed"><AlertTriangle className="h-3 w-3 shrink-0" /><span className="truncate">ناقص: {c.missing.join(" و")}</span></span>}
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="block h-[52px] w-[46px] shrink-0 leading-none"><ItemArt code={c.key.startsWith("group:") ? c.prices[0].target.items[0].code : c.key} name={c.title} /></span>
+        <h3 className="min-w-0 flex-1 break-words text-[16px] font-bold leading-snug text-white">
+          {tap ? <button type="button" aria-label={`غيّر سعر ${c.title}`} className="text-start">{c.title}</button> : c.title}
+          {c.note && <span className="block text-[12px] font-semibold leading-tight text-gray-400">{c.note}</span>}
+        </h3>
+        <button type="button" onClick={(e) => (e.stopPropagation(), setMenu((x) => !x))} aria-expanded={menu} aria-label={`خيارات ${c.title}`} className="-me-2 grid h-11 w-8 shrink-0 place-items-center self-start text-gray-400 hover:text-white"><MoreVertical size={20} /></button>
       </div>
-      <div className="flex flex-col gap-1.5">
+      <input ref={file} type="file" accept="image/*" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => (void upload(e.target.files?.[0]), (e.target.value = ""))} />
+      <div className="flex flex-1 flex-col justify-center gap-1">
         {rows.map((p) => <PriceLine key={p.target.id} p={p} />)}
       </div>
-      {admin && !locked && <button type="button" aria-label={`غيّر سعر ${c.title}`} onClick={() => onOpen("price")} className={`${missing ? btnGreen : btnPlain} mt-auto min-h-[42px] w-full`}>{missing ? "➕ حط السعر" : "✏️ غيّر السعر"}</button>}
-      {locked && <p className="mt-auto text-[13px] font-bold text-statusAmber">⏳ {rows[0].target.blocked}</p>}
+      <span aria-hidden className="block h-1.5 rounded-full bg-gradient-to-l from-brandYellow to-brandOrange" style={{ opacity: missing ? 0.2 : 1 }} />
+      {locked && <p className="text-[13px] font-bold text-statusAmber">⏳ {rows[0].target.blocked}</p>}
       {busy && <p className="text-[14px] text-gray-400">{busy}</p>}
       {error && <p className="text-[14px] font-bold text-statusRed">{error}</p>}
       {menu && (
         <>
-          <button type="button" aria-hidden tabIndex={-1} onClick={() => setMenu(false)} className="fixed inset-0 z-10 cursor-default" />
-          <div className="absolute end-2 top-12 z-20 w-[220px] overflow-hidden rounded-xl border border-cardBorder bg-background py-1 shadow-2xl" data-card-menu>
+          <button type="button" aria-hidden tabIndex={-1} onClick={(e) => (e.stopPropagation(), setMenu(false))} className="fixed inset-0 z-10 cursor-default" />
+          <div onClick={(e) => e.stopPropagation()} className="absolute end-1 top-12 z-20 w-[210px] max-w-[calc(100vw-48px)] overflow-hidden rounded-xl border border-cardBorder bg-background py-1 shadow-2xl" data-card-menu>
             <button type="button" onClick={() => (setMenu(false), onOpen("history"))} className={`${item} text-gray-100`}>📜 تاريخ السعر</button>
+            {admin && c.code && <button type="button" onClick={() => (setMenu(false), file.current?.click())} className={`${item} text-gray-100`}>📷 غيّر الصورة</button>}
             {admin && c.code && <button type="button" onClick={() => void act("بترجع…", { action: "photo", code: c.code, image: null })} className={`${item} text-gray-100`}>🖼️ رجّع الصورة الأصلية</button>}
             {admin && (
               <label className="block px-3 py-1.5 text-[13px] text-gray-400">
@@ -151,7 +161,7 @@ function Card({ c, data, admin, onOpen, onChanged }: { c: PriceCard; data: Price
                 </select>
               </label>
             )}
-            {admin && c.code && <button type="button" onClick={() => (setMenu(false), onOpen("remove"))} className={`${item} text-statusRed`}>🗑️ شيل المنتج</button>}
+            {admin && <button type="button" onClick={() => (setMenu(false), onOpen("remove"))} className={`${item} text-statusRed`}>🗑️ حذف المنتج</button>}
           </div>
         </>
       )}
@@ -163,22 +173,28 @@ const HOME = "home";
 function PriceLine({ p }: { p: PriceCard["prices"][number] }) {
   const t = p.target;
   const price = t.tiers[0].price;
+  const next = t.next.map((n) => <span key={n.from} className="block text-center text-[12px] font-bold leading-tight text-sky-300">⏳ من {dayText(n.from)}: <span className="font-numbers">{n.tiers.map((x) => fmt(x.price)).join(" / ")}</span></span>);
   if (t.kind === "tiers")
     return (
-      <div className="flex flex-wrap gap-1.5">
-        {t.tiers.map((x, i) => (
-          <span key={x.from} className="flex-1 rounded-lg border border-cardBorder bg-background/50 px-2 py-1 text-center">
-            <span className="block whitespace-nowrap text-[12px] text-gray-400"><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</span>
-            <b className="font-numbers text-[18px] text-brandOrange">{fmt(x.price)}</b>
-          </span>
-        ))}
+      <div>
+        <div className="flex flex-wrap justify-center gap-x-3">
+          {t.tiers.map((x, i) => (
+            <span key={x.from} className="text-center">
+              <b className="block font-numbers text-[24px] font-bold leading-[1.15] text-white">{fmt(x.price)}</b>
+              <span className="block whitespace-nowrap text-[12px] font-semibold text-gray-300"><span className="font-numbers">{tierRange(t.tiers, i)}</span> باكت</span>
+            </span>
+          ))}
+        </div>
+        {next}
       </div>
     );
   return (
-    <div data-price-unit={p.unit} className="flex flex-wrap items-baseline gap-x-2 rounded-xl bg-background/50 px-3 py-1.5">
-      <b className="flex-1 text-[15px] text-gray-200">{p.unit}</b>
-      {p.calc ? <span className="text-[14px] text-gray-400">محسوب <span className="font-numbers text-[17px] font-bold">{fmt(p.calc)}</span></span> : price > 0 ? <span><b className="font-numbers text-[20px] text-brandOrange">{fmt(price)}</b> <span className="text-[12px] text-gray-400">ج</span></span> : <span className="text-[14px] text-gray-500">—</span>}
-      {t.next.map((n) => <span key={n.from} className="basis-full text-[13px] font-bold text-sky-300">⏳ من {dayText(n.from)}: <span className="font-numbers">{n.tiers.map((x) => fmt(x.price)).join(" / ")}</span></span>)}
+    <div data-price-unit={p.unit}>
+      <p className="flex flex-wrap items-baseline justify-center gap-x-1.5 text-center">
+        {p.calc ? <><span className="text-[12px] text-gray-400">محسوب</span><b className="font-numbers text-[22px] font-bold leading-[1.2] text-gray-300">{fmt(p.calc)}</b></> : <b className={`font-numbers text-[30px] font-bold leading-[1.15] ${price > 0 ? "text-white" : "text-gray-500"}`}>{price > 0 ? fmt(price) : "—"}</b>}
+        <span className="text-[13px] font-semibold text-gray-300">ج / {p.unit}</span>
+      </p>
+      {next}
     </div>
   );
 }
@@ -274,40 +290,133 @@ function PriceSheet({ c, data, onClose, onSaved }: { c: PriceCard; data: PricesP
   );
 }
 
-// 🗑️ عليه حركات = بيتعطل، مالوش = ممكن يتمسح - with transactions it is disabled; without any it may be deleted
-function RemoveSheet({ c, onClose, onDone }: { c: PriceCard; onClose: () => void; onDone: () => void }) {
-  const [use, setUse] = useState<{ moves: number; stock: number } | null>(null);
+// 🗑️ حذف المنتج: لو عليه رصيد بيتصفّى أو يتحوّل لمنتج تاني الأول. اللي عليه حركات ERPNext مش بيمسحه، فبيتعطل ويستخبى
+// Deleting a product: with stock, it is written off or converted first. ERPNext won't delete one with history, so it is disabled and hidden
+type Use = { code: string; moves: number; uom: string; stock: { warehouse: string; title: string; qty: number }[] };
+type Cleared = { lines: { code: string; warehouse: string; uom: string; before: number; after: number }[] };
+function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesPayload; onClose: () => void; onDone: () => void }) {
+  // الكارت اللي بأكتر من صنف: أنهي واحد؟ وشيكارة صفحة العملاء مش صنف في ERPNext - a card of several items asks which one; a customer-page sack isn't an ERPNext item
+  const inside = c.code ? [{ code: c.code, name: c.title }] : c.prices.flatMap((p) => p.target.items.map((i) => ({ code: i.code, name: i.name })));
+  const pageOnly = !inside.length;
+  const [code, setCode] = useState<string | null>(inside.length === 1 ? inside[0].code : null);
+  const [use, setUse] = useState<Use | null>(null);
+  const [how, setHow] = useState<"issue" | "repack" | null>(null);
+  const [reason, setReason] = useState("");
+  const [to, setTo] = useState("");
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState<Cleared | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const asked = useRef(false);
-  if (!asked.current) {
-    asked.current = true;
-    postJson<{ moves: number; stock: number }>(URL_, { action: "use", code: c.code }).then(setUse, (e) => setError(errorText(e)));
+  const newKey = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  const key = useRef(newKey());
+  const asked = useRef<string | null>(null);
+  const look = (id: string) => postJson<Use>(URL_, { action: "use", code: id }).then((u) => (setUse(u), u));
+  if (code && asked.current !== code) {
+    asked.current = code;
+    look(code).catch((e) => setError(errorText(e)));
   }
-  const go = async (forever: boolean) => {
+  const name = inside.find((i) => i.code === code)?.name ?? c.title;
+  const stock = use?.stock.filter((s) => s.qty > 0) ?? [];
+  const minus = use?.stock.filter((s) => s.qty < 0) ?? [];
+  const others = data.cards.flatMap((x) => (x.code ? [{ code: x.code, name: x.title }] : x.prices.flatMap((p) => p.target.items.map((i) => ({ code: i.code, name: i.name }))))).filter((x, i, all) => x.code !== code && all.findIndex((y) => y.code === x.code) === i);
+  const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      await postJson(URL_, { action: "remove", code: c.code, forever });
-      onDone();
-      onClose();
+      await work();
     } catch (e) {
       setError(errorText(e));
+    } finally {
       setBusy(false);
     }
   };
+  const clear = () => ({ code, how, key: key.current, reason, ...(how === "repack" ? { to, qtys: Object.fromEntries(stock.map((s) => [s.warehouse, Number(qtys[s.warehouse] ?? s.qty)])) } : {}) });
+  const remove = async (id: string) => {
+    const out = await postJson<{ how: "delete" | "disable" | "hide" }>(URL_, { action: "remove", code: id });
+    setDone(out.how === "delete" ? "اتمسح من ERPNext ✅" : out.how === "disable" ? "ERPNext مش بيمسح منتج عليه حركات قديمة، فاتعطل واستخبى من كل مكان ✅" : "اتشال من صفحة أسعار العملاء ✅");
+    onDone();
+  };
+  const confirmClear = () =>
+    run(async () => {
+      await postJson(URL_, { action: "clear", confirm: true, clear: clear() });
+      key.current = newKey();
+      setPreview(null);
+      setHow(null);
+      await look(code!); // الرصيد الجديد قبل الحذف - the new stock before the delete
+      await remove(code!);
+    });
+  const short = (w: string) => w.replace(/ - AC$/, "");
+  const choice = "min-h-[56px] rounded-xl border px-3 text-[16px] font-extrabold";
   return (
-    <Modal title={`🗑️ شيل: ${c.title}`} onClose={onClose}>
-      <div className="flex flex-col gap-3 text-[16px] text-gray-200">
-        {!use && !error && <p className="text-gray-400">بيشوف عليه حركات ولا لأ…</p>}
-        {use && use.stock > 0 && <p className="font-bold text-statusAmber">⚠️ لسه عليه رصيد <span className="font-numbers">{fmt(use.stock)}</span>. صفّي رصيده الأول من «المخزن والإنتاج».</p>}
-        {use && use.stock === 0 && (
+    <Modal title={`🗑️ حذف: ${name}`} onClose={busy ? () => {} : onClose}>
+      <div className="flex flex-col gap-3 text-[16px] text-gray-200" data-remove>
+        {done ? (
           <>
-            <p>{use.moves ? <>عليه <b className="font-numbers">{use.moves}</b> حركة في ERPNext، فهيتعطل بس: بيختفي من كل مكان والحركات القديمة زي ما هي.</> : "مالوش ولا حركة: ممكن يتعطل، أو يتمسح خالص."}</p>
-            <button type="button" disabled={busy} onClick={() => go(false)} className={`${btnRed} min-h-[48px]`}>عطّل المنتج</button>
-            {!use.moves && <button type="button" disabled={busy} onClick={() => go(true)} className={`${btnRed} min-h-[48px] !bg-statusRed !text-white`}>امسحه نهائي من ERPNext</button>}
+            <p className="font-bold text-statusGreen">{done}</p>
+            <button type="button" onClick={onClose} className={`${btnPlain} min-h-[46px]`}>تمام</button>
+          </>
+        ) : pageOnly ? (
+          <>
+            <p>الشيكارة دي على صفحة أسعار العملاء بس، ومش صنف في ERPNext. هتتشال من الصفحة.</p>
+            <button type="button" disabled={busy} onClick={() => void run(() => remove(c.key))} className={`${btnRed} min-h-[48px]`}>{busy ? "بيتحذف…" : "🗑️ أكّد الحذف"}</button>
+          </>
+        ) : !code ? (
+          <>
+            <p className="font-bold">الكارت ده فيه أكتر من صنف. تحذف أنهي؟</p>
+            {inside.map((i) => <button key={i.code} type="button" onClick={() => setCode(i.code)} className={`${btnPlain} min-h-[46px]`}>{i.name}</button>)}
+          </>
+        ) : !use ? (
+          !error && <p className="text-gray-400">بيشوف رصيده في المخازن…</p>
+        ) : preview ? (
+          <>
+            <p className="font-bold">{how === "repack" ? `🔁 هيتحوّل لـ «${others.find((x) => x.code === to)?.name}» وبعدها يتحذف:` : "🗑️ الرصيد هيتصرف وبعدها المنتج يتحذف:"}</p>
+            <ul className="flex flex-col gap-1.5">
+              {preview.lines.map((l, i) => (
+                <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl border border-cardBorder bg-background/50 px-3 py-2">
+                  <span className="min-w-0 break-words font-bold">{how === "repack" && `${l.code} · `}{short(l.warehouse)}</span>
+                  <span className="whitespace-nowrap"><span className="font-numbers">{fmt(l.before)}</span> ← <b className="font-numbers text-white">{fmt(l.after)}</b> <span className="text-[13px] text-gray-400">{l.uom}</span></span>
+                </li>
+              ))}
+            </ul>
+            <button type="button" disabled={busy} onClick={() => void confirmClear()} className={`${btnRed} min-h-[50px]`}>{busy ? "بيتسجل في ERPNext…" : "✅ أكّد وسجّل واحذف"}</button>
+            <button type="button" disabled={busy} onClick={() => setPreview(null)} className={btnPlain}>رجوع</button>
+          </>
+        ) : stock.length ? (
+          <>
+            <p className="font-bold text-statusAmber">⚠️ عليه رصيد:</p>
+            <ul className="flex flex-col gap-1.5" data-remove-stock>
+              {stock.map((s) => <li key={s.warehouse} className="flex justify-between gap-3 rounded-xl border border-cardBorder bg-background/50 px-3 py-2"><span className="font-bold">{s.title}</span><span className="whitespace-nowrap"><b className="font-numbers text-white">{fmt(s.qty)}</b> <span className="text-[13px] text-gray-400">{use.uom}</span></span></li>)}
+            </ul>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" aria-pressed={how === "issue"} onClick={() => setHow("issue")} className={`${choice} ${how === "issue" ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-background/50 text-gray-300"}`}>🗑️ تصفية</button>
+              <button type="button" aria-pressed={how === "repack"} onClick={() => setHow("repack")} className={`${choice} ${how === "repack" ? "border-brandOrange bg-brandOrange/20 text-white" : "border-cardBorder bg-background/50 text-gray-300"}`}>🔁 تحويل لمنتج تاني</button>
+            </div>
+            {how === "repack" && (
+              <>
+                <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="المنتج التاني" className={`${field} w-full`}><option value="">يتحوّل لإيه؟</option>{others.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>
+                {to && stock.map((s) => (
+                  <label key={s.warehouse} className="flex items-center gap-2 text-[15px] font-bold">
+                    <span className="min-w-0 flex-1">{s.title}: <span className="font-numbers">{fmt(s.qty)}</span> يبقوا كام؟</span>
+                    <input value={qtys[s.warehouse] ?? String(s.qty)} onChange={(e) => setQtys((q) => ({ ...q, [s.warehouse]: digits(e.target.value) }))} inputMode="decimal" dir="ltr" aria-label={`الكمية الجديدة في ${s.title}`} className={`${field} w-28 text-center font-numbers`} />
+                  </label>
+                ))}
+              </>
+            )}
+            {how && (
+              <>
+                <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب…" aria-label="السبب" maxLength={140} className={`${field} w-full`} />
+                <button type="button" disabled={busy || reason.trim().length < 3 || (how === "repack" && (!to || stock.some((s) => !(Number(qtys[s.warehouse] ?? s.qty) > 0))))} onClick={() => void run(async () => setPreview((await postJson<{ preview: Cleared }>(URL_, { action: "clear", preview: true, clear: clear() })).preview))} className={`${btnMain} min-h-[50px]`}>{busy ? "لحظة…" : "كمّل ←"}</button>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <p>{use.moves ? "رصيده صفر. عليه حركات قديمة في ERPNext، فهيتعطل ويستخبى من كل مكان والحركات زي ما هي." : "مالوش رصيد ولا حركات: هيتمسح من ERPNext."}</p>
+            <button type="button" disabled={busy} onClick={() => void run(() => remove(code))} className={`${btnRed} min-h-[50px]`}>{busy ? "بيتحذف…" : "🗑️ أكّد الحذف"}</button>
           </>
         )}
+        {!done && minus.length > 0 && <p className="text-[14px] font-bold text-statusAmber">⚠️ رصيده بالسالب في: {minus.map((s) => `${s.title} (${fmt(s.qty)})`).join("، ")}. الحذف مش بيصلّح السالب.</p>}
         {error && <p role="alert" className="font-bold text-statusRed">{error}</p>}
       </div>
     </Modal>

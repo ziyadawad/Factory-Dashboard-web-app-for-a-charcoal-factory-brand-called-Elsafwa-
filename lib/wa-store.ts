@@ -60,6 +60,8 @@ const SCHEMA = [
      reply_id text, reply_sender text, reply_text text, sender_label text NOT NULL DEFAULT '',
      status text NOT NULL DEFAULT 'pending', error text, wa_message_id text,
      created_at timestamptz NOT NULL DEFAULT now(), claimed_at timestamptz, done_at timestamptz)`,
+  // 📎 ملف مع الرسالة (التقارير اليومية) - a file with the message (the daily reports)
+  `ALTER TABLE wa_outbox ADD COLUMN IF NOT EXISTS media_id text, ADD COLUMN IF NOT EXISTS file_name text, ADD COLUMN IF NOT EXISTS mime text, ADD COLUMN IF NOT EXISTS file_size int`,
   `CREATE INDEX IF NOT EXISTS wa_outbox_status ON wa_outbox (status, created_at)`,
   `CREATE INDEX IF NOT EXISTS wa_outbox_group ON wa_outbox (group_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS wa_send_log (
@@ -468,7 +470,7 @@ export async function waStatus(): Promise<WaStatus> {
 }
 
 // ===== الملفات - files =====
-export async function saveMedia(input: { id: string; body: ArrayBuffer; mime: string; fileName: string | null }): Promise<{ id: string; size: number }> {
+export async function saveMedia(input: { id: string; body: ArrayBuffer; mime: string; fileName: string | null; own?: true }): Promise<{ id: string; size: number }> {
   if (!blobConfigured()) throw new WaError("BLOB_READ_WRITE_TOKEN مش متظبط — فعّل Vercel Blob من Vercel → Storage", 503);
   const id = str(input.id, 120);
   if (!id) throw new WaError("x-media-id is required");
@@ -494,7 +496,7 @@ export async function saveMedia(input: { id: string; body: ArrayBuffer; mime: st
   );
   // نفس الملف اتبعت تاني: القديم يتمسح - the same file sent again: the old copy is deleted
   if (old[0]?.pathname && old[0].pathname !== blob.pathname) await del(String(old[0].pathname), { token: blobToken() }).catch(() => {});
-  await touchSync();
+  if (!input.own) await touchSync(); // own = ملف من السيرفر نفسه، مش نبضة من كمبيوتر الـ IT - made by the server, not a sign of life from the IT PC
   return { id, size };
 }
 
@@ -510,6 +512,12 @@ export async function openMedia(id: string): Promise<{ stream: ReadableStream<Ui
     fileName: row.file_name ? String(row.file_name) : null,
     size: row.size === null || row.size === undefined ? null : Number(row.size),
   };
+}
+
+// الجروب لو ظاهر على صفحة الواتساب - the group, when the WhatsApp page shows it
+export async function visibleGroup(id: string): Promise<{ id: string; name: string } | null> {
+  const [g] = await q(`SELECT name FROM wa_groups WHERE id = $1`, [id]);
+  return g && !cfg.hidden.includes(id) && !cfg.hidden.includes(String(g.name)) ? { id, name: String(g.name) } : null;
 }
 
 // ===== التنضيف - retention =====

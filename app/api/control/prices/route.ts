@@ -1,13 +1,14 @@
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
-import { addProduct, moveCard, PriceError, pricesPayload, productUse, removeProduct, setPrices, setProductPhoto } from "@/lib/control-prices";
+import { addProduct, clearPreview, clearProduct, moveCard, PriceError, pricesPayload, productUse, removeProduct, setPrices, setProductPhoto } from "@/lib/control-prices";
 import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { runAsActor } from "@/lib/actor-context";
 import { syncWrites } from "@/lib/last-write";
-import { FACTORY } from "@/lib/rep-auth";
+import { appUsers } from "@/lib/rep-auth";
+import type { ClearInput } from "@/lib/stock-admin";
 import { forgetRepOptions } from "@/lib/rep-sales";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest) {
 }
 
 // POST (الأدمن بس - admins only): { action: "set", key, mode?, from, prices: { targetId: number[] } } | { action: "category", key, category | null }
-// | { action: "add", product } | { action: "photo", code, image | null } | { action: "use" | "remove", code, forever? }
+// | { action: "add", product } | { action: "photo", code, image | null } | { action: "use" | "remove", code }
+// | { action: "clear", preview?, clear: ClearInput } (الرصيد قبل الحذف - the stock before a delete)
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
   if (!viewer) return error;
@@ -51,7 +53,7 @@ export async function POST(request: NextRequest) {
     }
   };
   // أبلكيشن المصنع وصفحة الأسعار بياخدوا الجديد على طول - the factory app and /prices get it at once
-  const refresh = () => (revalidatePath("/prices"), forgetRepOptions(FACTORY));
+  const refresh = () => (revalidatePath("/prices"), appUsers().forEach((u) => forgetRepOptions(u)));
   const id = String(body.key ?? body.code ?? "").slice(0, 140);
   try {
     if (body.action === "use") return json(await run(() => productUse(body.code)));
@@ -78,9 +80,20 @@ export async function POST(request: NextRequest) {
       await logOperation({ ...entry, action: "item_photo", status: "ok", http: 200, summary: `🖼️ ${p.title} — ${p.removed ? "الصورة الأصلية رجعت" : "صورة جديدة"}` });
       return json({ ok: true });
     }
+    if (body.action === "clear") {
+      const input = (body.clear ?? {}) as ClearInput;
+      if (body.preview === true) return json({ preview: await run(() => clearPreview(input)) });
+      if (body.confirm !== true) return json({ error: "لازم تأكيد" }, 400);
+      const what = `${input.how === "repack" ? `🔁 تحويل ${String(input.code)} لـ ${String(input.to)}` : `🗑️ تصفية رصيد ${String(input.code)}`} — ${String(input.reason ?? "").slice(0, 200)}`;
+      const done = await logged("stock_clear", what, () => clearProduct(input));
+      const side = (k: "before" | "after") => Object.fromEntries(done.preview.lines.map((l) => [`${l.code} — ${l.warehouse.replace(/ - AC$/, "")}`, l[k]]));
+      await logOperation({ ...entry, action: "stock_clear", status: "ok", http: 200, summary: what, request: input, before: side("before"), after: side("after"), docs: [{ doctype: "Stock Entry", name: done.name }] });
+      refresh();
+      return json({ ok: true, name: done.name });
+    }
     if (body.action === "remove") {
-      const gone = await logged("item_remove", `شيل منتج: ${id}`, () => removeProduct(body.code, body.forever === true));
-      await logOperation({ ...entry, action: "item_remove", status: "ok", http: 200, summary: `🗑️ ${gone.code} — ${gone.how === "delete" ? "اتمسح من ERPNext" : "اتعطل في ERPNext"}`, docs: [{ doctype: "Item", name: gone.code }] });
+      const gone = await logged("item_remove", `حذف منتج: ${id}`, () => removeProduct(body.code, viewer.name));
+      await logOperation({ ...entry, action: "item_remove", status: "ok", http: 200, summary: `🗑️ ${gone.code} — ${gone.how === "delete" ? "اتمسح من ERPNext" : gone.how === "disable" ? "عليه حركات: اتعطل في ERPNext واستخبى من كل مكان" : "اتشال من صفحة أسعار العملاء"}`, docs: gone.how === "hide" ? [] : [{ doctype: "Item", name: gone.code }] });
       refresh();
       return json({ ok: true, how: gone.how });
     }

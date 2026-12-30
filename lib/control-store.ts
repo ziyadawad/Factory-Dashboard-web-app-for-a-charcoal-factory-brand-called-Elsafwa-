@@ -13,6 +13,7 @@ import { settingsWith, type ControlSettings, type UserControl } from "./perms";
 import { setExtraVersions, type PriceVersion } from "./price-book";
 import { setItemModes, type PriceMode } from "./item-modes";
 import { setAreaRoutes } from "./area-route";
+import { setRemovedProducts } from "./removed-products";
 import { oldNamesOf } from "./user-names";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
@@ -49,6 +50,7 @@ export interface ControlSnapshot {
   versions: PriceVersion[];
   itemModes?: Record<string, PriceMode>; // ⚖️ كود الصنف ← بيتباع إزاي - the item code → how it is sold
   itemPhotos?: Record<string, string>; // 🖼️ كود الصنف ← نسخة صورته المرفوعة - the item code → its uploaded photo's version
+  removed?: Record<string, true>; // 🗑️ المنتجات المحذوفة - deleted products
   areaRoutes?: Record<string, string>; // 🗺️ المنطقة (موحّدة) ← المندوب - the normalized area → the rep
   order?: string[]; // ↕️ ترتيب المستخدمين (الداشبورد وبعدهم المناديب) - the users' order (dashboard users, then the app's)
 }
@@ -68,6 +70,7 @@ async function fromNeon(): Promise<ControlSnapshot> {
     else if (r.key === "prices") out.versions = r.value as PriceVersion[];
     else if (r.key === "price_modes") out.itemModes = r.value as Record<string, PriceMode>;
     else if (r.key === "item_photos") out.itemPhotos = r.value as Record<string, string>;
+    else if (r.key === "removed_products") out.removed = r.value as Record<string, true>;
     else if (r.key === "area_routes") out.areaRoutes = r.value as Record<string, string>;
     else if (r.key === "order") out.order = r.value as string[];
   }
@@ -84,6 +87,7 @@ const remember = (raw: ControlSnapshot) => {
   setExtraVersions(value.versions);
   setItemModes(value.itemModes);
   setAreaRoutes(value.areaRoutes);
+  setRemovedProducts(value.removed);
   return value;
 };
 // null = مفيش أي مصدر رد (لا كاش ولا Neon) والسيرفر ده لسه جديد - null = nothing answered (no cache, no Neon) on a new instance

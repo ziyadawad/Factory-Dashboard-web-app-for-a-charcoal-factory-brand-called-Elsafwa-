@@ -11,7 +11,7 @@ import { addDays, isDay } from "./cairo-day";
 import { cancelPreview } from "./audit-admin";
 import { copyOf, healMoves } from "./date-move";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn, type StockNeed } from "./erp-amend-safe";
-import { erpAddSellingPrice, erpCreateItem, erpDocUrl, erpGet, erpGetRaw, erpMaterialsCost, erpOutcomeUnknown, erpPost, erpStockDoc, erpToday } from "./erp";
+import { erpAddSellingPrice, erpCreateItem, erpCreateWarehouse, erpDocUrl, erpGet, erpGetRaw, erpMaterialsCost, erpOutcomeUnknown, erpPost, erpStockDoc, erpToday, ErpWriteBlocked } from "./erp";
 import { normItem } from "./item-identity";
 import { currentName } from "./user-names";
 import type { MoveKind, MoveSource, StockChange, StockDoc, StockInput, StockMove, StockMoves, StockPayload, StockPreview, StockPreviewLine, StockRecipe, StockResult, StockWarehouse, WarehouseGroup } from "./stock-admin-types";
@@ -423,6 +423,84 @@ export async function saveStock(input: StockInput): Promise<{ plan: Plan; result
         if (made) return done(made);
       }
       throw new StockError("ERPNext مردش — ممكن يكون اتسجل. استنى دقيقة وبص على «سجل العمليات» قبل ما تعيد", 504);
+    }
+  });
+}
+
+// ===== 🗑️ تصفية رصيد منتج قبل حذفه: صرف من كل المخازن، أو تحويله لمنتج تاني بنفس التكلفة (Repack) =====
+// Emptying a product before deleting it: an issue from every warehouse, or a Repack into another product at the same cost
+export interface ClearInput { code: string; how: "issue" | "repack"; reason: string; key: string; to?: string; qtys?: Record<string, number> } // qtys = المخزن ← الكمية من المنتج التاني - warehouse → the other product's quantity
+export async function planClear(input: ClearInput): Promise<Plan> {
+  if (!KEY.test(s(input?.key)) || (input.how !== "issue" && input.how !== "repack")) throw new StockError("طلب غلط");
+  const repack = input.how === "repack";
+  const reason = cleanReason(input.reason);
+  if (repack && (!input.to || input.to === input.code)) throw new StockError("اختار المنتج اللي هيتحوّل له");
+  const [whs, its, bs] = await Promise.all([warehouses(), items(), bins([input.code, ...(repack ? [input.to!] : [])])]);
+  const byCode = new Map(its.map((i) => [i.name, i]));
+  for (const c of [input.code, ...(repack ? [input.to!] : [])]) if (!byCode.has(c)) throw new StockError(`الصنف ده مش موجود: ${c}`);
+  const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
+  const held = bs.filter((b) => b.item_code === input.code && r3(num(b.actual_qty)) > 0).flatMap((b) => { const w = whs.find((x) => x.name === b.warehouse); return w ? [{ ...b, w }] : []; });
+  if (!held.length) throw new StockError("مفيش رصيد يتصفّى", 409);
+  const line = (code: string, w: string, delta: number, role: "in" | "out" | undefined): StockPreviewLine => {
+    const before = num(bs.find((b) => b.item_code === code && b.warehouse === w)?.actual_qty);
+    return { code, warehouse: w, uom: byCode.get(code)!.stock_uom, before: r3(before), after: r3(before + delta), ...(role ? { role } : {}) };
+  };
+  const preview: StockPreview = { title: repack ? "🔁 تحويل لمنتج تاني" : "🗑️ تصفية رصيد", date: erpToday(), lines: [], facts: [{ label: "السبب", value: reason }], warnings: [], problem: null, manualBy: null };
+  const rows: Row[] = [];
+  for (const b of held) {
+    const qty = r6(num(b.actual_qty));
+    const dims = b.w.kind === "van" ? { cost_center: app.costCenter, branch: app.branch } : { cost_center: costCenter(b.w.factory) };
+    const rate = num(b.valuation_rate);
+    const zero = repack && !(rate > 0) ? { allow_zero_valuation_rate: 1 } : {};
+    rows.push({ item_code: input.code, qty, s_warehouse: b.warehouse, ...zero, ...dims });
+    preview.lines.push(line(input.code, b.warehouse, -qty, repack ? "in" : undefined));
+    if (!repack) continue;
+    const made = r3(Number(input.qtys?.[b.warehouse]));
+    if (!(made > 0 && made <= 1_000_000)) throw new StockError(`اكتب الكمية الجديدة في ${b.w.title}`);
+    rows.push({ item_code: input.to!, qty: made, t_warehouse: b.warehouse, is_finished_item: 1, basic_rate: (rate * qty) / made, set_basic_rate_manually: 1, ...zero, ...dims });
+    preview.lines.push(line(input.to!, b.warehouse, made, "out"));
+  }
+  const type = repack ? "Repack" : "Material Issue";
+  const doc: Row = { doctype: "Stock Entry", stock_entry_type: type, purpose: type, company: app.company, docstatus: 1, posting_date: preview.date, remarks: `${preview.title} قبل الحذف — ${reason} [stock:${input.key}]`, items: rows };
+  return { preview, doctype: "Stock Entry", doc, warehouses: whs.map((w) => w.name) };
+}
+export async function clearStock(input: ClearInput): Promise<{ preview: StockPreview; name: string }> {
+  if (!KEY.test(s(input?.key))) throw new StockError("طلب غلط");
+  return locked(`stock:${input.key}`, async () => {
+    // نفس الضغطة اتسجلت والرد ضاع؟ - the same press was posted and its answer lost?
+    const before = await byMarker(input.key);
+    if (before) return { preview: { title: "🗑️ تصفية رصيد", date: erpToday(), lines: [], facts: [], warnings: [], problem: null, manualBy: null }, name: before };
+    const plan = await planClear(input);
+    try {
+      return { preview: plan.preview, name: (await erpStockDoc("Stock Entry", plan.doc, plan.warehouses)).name };
+    } catch (e) {
+      if (!erpOutcomeUnknown(e)) throw e instanceof ErpWriteBlocked ? e : new StockError(`ERPNext رفض: ${arabicErpError(e)}`, 502);
+      await pause(3_000);
+      const made = await byMarker(input.key).catch(() => null);
+      if (made) return { preview: plan.preview, name: made };
+      throw new StockError("ERPNext مردش — ممكن يكون اتسجل. استنى دقيقة وبص على «سجل العمليات» قبل ما تعيد", 504);
+    }
+  });
+}
+
+// ===== 🏬 مخزن جديد - a new warehouse =====
+// ERPNext رفض (403): الخطوات بإيدك بالظبط - refused (403): the exact steps to do it by hand
+const warehouseSteps = (title: string, parent: string, user: string) =>
+  ["يوزر الداشبورد مالوش صلاحية يعمل مخزن في ERPNext (403). اعمله بإيدك:", "1. افتح ERPNext ← Stock ← Warehouse ← Add Warehouse", `2. Warehouse Name: ${title}`, `3. Parent Warehouse: ${parent}`, `4. Company: ${app.company}`, "5. سيب «Is Group» من غير علامة ← Save", `أو ادّي ${user || "يوزر الداشبورد"} صلاحية Create على Warehouse من Role Permission Manager وجرب تاني.`].join("\n");
+export async function createWarehouse(raw: unknown): Promise<{ name: string; url: string }> {
+  const title = s(raw).replace(/\s+/g, " ").replace(/\s*-\s*AC$/i, "").trim();
+  if (title.length < 3 || title.length > 80 || /[<>"'%[\]]/.test(title)) throw new StockError("اكتب اسم المخزن");
+  const all = await list<{ name: string; parent_warehouse: string | null }>("Warehouse", [], ["name", "parent_warehouse"]);
+  const same = all.find((w) => normItem(short(w.name)) === normItem(title));
+  if (same) throw new StockError(`الاسم ده موجود خلاص: ${same.name}`, 409);
+  const parent = s(all.find((w) => w.name === dashboardConfig.sales.factory.warehouse)?.parent_warehouse);
+  return locked("stock:new-warehouse", async () => {
+    try {
+      const name = await erpCreateWarehouse(title, parent);
+      return { name, url: erpDocUrl("Warehouse", name) };
+    } catch (e) {
+      if (!(e instanceof StockError) && /HTTP 403|PermissionError|not permitted/i.test(e instanceof Error ? e.message : "")) throw new StockError(warehouseSteps(title, parent, rights?.value.user ?? ""), 403);
+      throw e;
     }
   });
 }

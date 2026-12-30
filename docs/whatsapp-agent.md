@@ -138,6 +138,38 @@ The body is the **raw file** (not JSON or multipart), with headers:
 `messageId` must be the **same id** the message comes back with in `/api/wa/ingest`, so the chat shows it once with ✓.
 الرد: `{ "ok": true, "updated": 1 }` (رسالة مش `pending` بتتساب). The reply counts updated items (non-pending are skipped).
 
+### 📎 الملفات (🗓️ التقارير اليومية) — تحديث مطلوب في البرنامج · Files (the daily reports) — the program needs this update
+
+الداشبورد بيبعت تقارير PDF كل يوم لجروبات بيختارها الأدمن (إدارة المصنع ← التقارير الجاهزة ← 🗓️ التقارير اليومية). **الملفات بتتعرض بس على
+برنامج بيقول إنه بيعرف يبعتها**، فالنسخة القديمة شغالة زي ما هي ومش بيوصلها ملفات. 3 خطوات:
+The dashboard sends daily PDF reports to groups the admin picks. **Files are only offered to a program that says it can send them**, so an old version
+keeps working and never receives one. Three steps:
+
+1. زوّد `docs=1` على نفس السؤال اللي كل 5 ثواني: `GET /api/wa/outbox?limit=10&docs=1`. السؤال ده هو كمان **منبه التقارير**: من غيره مفيش تقرير بيتعمل.
+   Add `docs=1` to the same 5-second poll. That poll is also **the reports' alarm clock**: without it no report is made.
+2. لو الرسالة فيها `document`: نزّل الملف بنفس الهيدر `x-it-secret`، وابعته **document** بالاسم اللي في `fileName` ومن غير كلام (سيب `text`).
+   When an item has `document`, download it with the same `x-it-secret` header and send it as a **document** named `fileName`, with no caption (ignore `text`).
+3. ابعت الـ `PATCH` زي أي رسالة (`sent` + `messageId`، أو `failed` + `error`). `PATCH` as for any message.
+
+```jsonc
+{ "id": 51, "groupId": "120363012345678901@g.us", "text": "📄 مبيعات 31-12-2026.pdf", "reply": null,
+  "document": { "fileName": "مبيعات 31-12-2026.pdf", "mime": "application/pdf", "size": 184233, "url": "/api/wa/outbox/file?id=51" } }
+```
+
+```js
+// whatsapp-web.js
+const { MessageMedia } = require("whatsapp-web.js");
+const { items } = await (await fetch(`${BASE}/api/wa/outbox?limit=10&docs=1`, { headers: { "x-it-secret": SECRET } })).json();
+// جوه اللوب، قبل إرسال الكلام العادي - inside the loop, before the plain-text send
+if (item.document) {
+  const res = await fetch(BASE + item.document.url, { headers: { "x-it-secret": SECRET } });
+  if (!res.ok) throw new Error(`file ${res.status}`);
+  const media = new MessageMedia(item.document.mime, Buffer.from(await res.arrayBuffer()).toString("base64"), item.document.fileName);
+  sent = await client.sendMessage(item.groupId, media, { sendMediaAsDocument: true });
+}
+// Baileys:  await sock.sendMessage(item.groupId, { document: buffer, mimetype: item.document.mime, fileName: item.document.fileName })
+```
+
 الحدود والباسورد على السيرفر (`whatsapp.sendLimits`: رسالة كل 10 ثواني، 30 في الساعة). كل محاولة بتتسجل في "سجل الإرسال".
 Limits and the password are enforced on the server; every attempt is logged in "سجل الإرسال".
 

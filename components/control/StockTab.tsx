@@ -5,20 +5,24 @@
 // Stock and production: a step-by-step menu — fill the warehouses (admins only), view them, the operations log. Every step is a history entry, so
 // the phone's / browser's Back goes one step up. The kilns stay on the production page
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { ArrowRight } from "lucide-react";
+import { dashboardConfig } from "@/config/dashboard.config";
+import { useViewer } from "@/lib/share-context";
 import { usePolling } from "@/lib/usePolling";
 import type { StockKind, StockMoves, StockPayload, WarehouseGroup } from "@/lib/stock-admin-types";
-import { FACTORY_SPLIT, RETAIL } from "@/lib/retail";
+import { RETAIL } from "@/lib/retail";
 import { PressCard } from "../home/LauncherPage";
-import { RetailDialog, RetailLog, type RetailAction } from "./RetailFill";
-import { StockDialog, type FixedStock } from "./StockDialogs";
+import { RetailDialog, RetailPull } from "./RetailFill";
+import { StockDialog, TransferDialog, WarehouseDialog, type FixedStock } from "./StockDialogs";
 import StockLog, { KIND_TEXT, movesUrl } from "./StockLog";
 import StockSection from "../StockSection";
+import VanLoadPanel from "../VanLoadPanel";
 import StockDetailsPanel, { type StockPanelTarget } from "../StockDetailsPanel";
-import { GROUPS, groupSummary, moneyText, qtyText, summaryText, warehousesIn } from "./stock-shared";
+import { GROUPS, groupSummary, moneyText, summaryText, warehousesIn } from "./stock-shared";
 import { btnPlain, errorText, getJson } from "./ui";
 
 type Box = { key: string; icon: string; title: string; line?: string; color: string; onOpen: () => void };
-function Boxes({ size, cols, mcols, boxes }: { size: "big" | "op" | "small"; cols: number; mcols: number; boxes: Box[] }) {
+function Boxes({ size, cols, mcols, boxes }: { size: "big" | "mid" | "op"; cols: number; mcols: number; boxes: Box[] }) {
   return (
     <div className={`sx-boxes sx-${size}`} style={{ "--cols": cols, "--mcols": mcols } as CSSProperties}>
       {boxes.map((b, i) => (
@@ -34,7 +38,7 @@ function Boxes({ size, cols, mcols, boxes }: { size: "big" | "op" | "small"; col
 
 // ===== المستويات - the levels =====
 const NAMES: Record<string, string> = {
-  fill: "📥 تعبئة المخازن", view: "👁️ عرض المخازن", log: "🧾 سجل العمليات", any: "⚙️ أي مخزن تاني",
+  fill: "📥 تعبئة المخازن", view: "👁️ عرض المخازن", log: "🧾 سجل العمليات", new: "➕ جديد", vans: "🚚 تعبئة العربيات",
   ...Object.fromEntries(GROUPS.map((g) => [g.id, `${g.icon} ${g.title}`])),
 };
 const stepsOf = (state: unknown): string[] => {
@@ -64,12 +68,13 @@ function useSteps(active: boolean) {
   return { path, go, up };
 }
 
-type Dialog = { kind: StockKind; fixed?: FixedStock } | { retail: RetailAction | "log" };
+type Dialog = { kind: StockKind; fixed?: FixedStock } | { open: "fill" | "pull" | "transfer" | "warehouse" } | { van: string };
 export default function StockTab({ admin, active }: { admin: boolean; active: boolean }) {
-  const { data, error } = usePolling<StockPayload>("/api/control/stock", getJson, 60_000, active, { keepPreviousData: true });
+  const { data, error, mutate } = usePolling<StockPayload>("/api/control/stock", getJson, 60_000, active, { keepPreviousData: true });
   const { path, go, up } = useSteps(active);
   const { data: log } = usePolling<StockMoves>(movesUrl(), getJson, 120_000, active && path.length < 2, { keepPreviousData: true });
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const { repNames } = useViewer();
   const [item, setItem] = useState<StockPanelTarget | null>(null);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
 
@@ -83,46 +88,41 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
 
   // شباك العملية على مخازن المجموعة بس - an operation's dialog, limited to the group's own warehouses
   const op = (key: string, icon: string, title: string, line: string, color: string, d: Dialog): Box => ({ key, icon, title, line, color, onOpen: () => setDialog(d) });
-  const fixedOf = (g: "main" | "retail" | "raw", title: string, note?: string): FixedStock => {
-    const whs = warehousesIn(data, g).map((w) => w.name);
-    const from = g === "retail" ? [RETAIL.warehouse] : whs;
+  const fixedOf = (g: "main" | "raw", title: string, note?: string): FixedStock => {
+    const from = warehousesIn(data, g).map((w) => w.name);
     const kinds = from.length === 2 ? (g === "main" ? ["📦 التعبئة (باكتات)", "🛍️ الإنتاج (شكاير)"] : ["📦 خامات التعبئة (أكياس وكراتين)", "🪵 خامات الإنتاج (خشب)"]) : undefined;
     return { title, from, note, ...(kinds ? { kinds } : {}), groups: (x) => (g === "raw" ? /^خامات/.test(x) : x === "منتج تام") };
   };
-  const issue = (g: "main" | "retail" | "raw", name: string) => op("issue", "➖", "صرف / شيل", "تالف، عينات، هدايا، استخدام داخلي", "#EF4444", { kind: "issue", fixed: fixedOf(g, `➖ صرف / شيل من ${name}`) });
-  const reco = (g: "main" | "retail" | "raw", name: string) => op("reco", "⚖️", "تظبيط الجرد", "اكتب العدد الفعلي والفرق بيتظبط", "#FACC15", { kind: "reco", fixed: fixedOf(g, `⚖️ تظبيط جرد ${name}`) });
-  const oldTeeth = data.bins.find((b) => b.code === FACTORY_SPLIT.from && b.warehouse === FACTORY_SPLIT.warehouse)?.qty ?? 0;
   const OPS: Record<string, () => Box[]> = {
     main: () => [
-      op("receipt", "➕", "إضافة رصيد", "باكتات أو شكاير دخلت المخزن", "#22C55E", { kind: "receipt", fixed: fixedOf("main", "➕ إضافة رصيد للمخزن الرئيسي") }),
       op("pack", "🏭", "تعبئة إنتاج", "المنتج يطلع والخامات تتصرف لوحدها", "#FF7A00", { kind: "pack" }),
-      reco("main", "المخزن الرئيسي"), issue("main", "المخزن الرئيسي"),
-      // 🦷 طول ما القديم ليه رصيد - while the old item has stock
-      ...(oldTeeth > 0 ? [op("split", "✂️", "تقسيم الدرس", `القديم ${qtyText(oldTeeth)} شيكارة ← ناعم / خشن`, "#94A3B8", { kind: "split", fixed: { title: "✂️ تقسيم الدرس: ناعم / خشن", from: [FACTORY_SPLIT.warehouse], lines: FACTORY_SPLIT.into, reasons: ["تقسيم الدرس ناعم وخشن"], note: `اكتب كام شيكارة ناعم وكام خشن، ومجموعهم بيتخصم من «${FACTORY_SPLIT.from}» (الموجود ${qtyText(oldTeeth)})` } })] : []),
+      op("receipt", "➕", "إضافة رصيد", "من برّه الإنتاج: افتتاحي أو من أي مكان", "#22C55E", { kind: "receipt", fixed: { ...fixedOf("main", "➕ إضافة رصيد للمخزن الرئيسي"), reasons: ["رصيد افتتاحي", "مرتجع للمخزن", "شراء من غير فاتورة"] } }),
+      op("issue", "➖", "صرف / شيل", "تالف، عينات، هدايا، استخدام داخلي", "#EF4444", { kind: "issue", fixed: fixedOf("main", "➖ صرف / شيل من المخزن الرئيسي") }),
     ],
     retail: () => [
-      op("fill", "🔁", "تعبئة القطاعي", "شكاير وأكياس من المخزن الرئيسي", "#22C55E", { retail: "fill" }),
-      op("opening", "📋", "رصيد افتتاحي", "لأول مرة بس لكل صنف", "#38BDF8", { retail: "opening" }),
-      issue("retail", "القطاعي"), reco("retail", "القطاعي"),
-      op("log", "🧾", "سجل القطاعي", "كل حركة والرصيد بعدها", "#A78BFA", { retail: "log" }),
+      op("fill", "➕", "زوّد منتج", "بيتحول من المخزن الرئيسي", "#22C55E", { open: "fill" }),
+      op("pull", "➖", "اسحب منتج", "هدية · تالف / إهلاك · عينة · بيع", "#EF4444", { open: "pull" }),
     ],
     raw: () => [
-      op("receipt", "📥", "استلام خامات", "خشب، شكاير فاضية، أكياس، كراتين…", "#22C55E", { kind: "receipt", fixed: fixedOf("raw", "📥 استلام خامات") }),
-      issue("raw", "الخامات"), reco("raw", "الخامات"),
+      op("receipt", "➕", "إضافة", "خشب، شكاير فاضية، أكياس، كراتين…", "#22C55E", { kind: "receipt", fixed: fixedOf("raw", "➕ إضافة خامات") }),
+      op("issue", "➖", "صرف", "تالف، استخدام داخلي…", "#EF4444", { kind: "issue", fixed: fixedOf("raw", "➖ صرف خامات") }),
     ],
-    any: () => [
-      op("receipt", "➕", "إضافة رصيد", "لأي مخزن", "#22C55E", { kind: "receipt" }),
-      op("issue", "➖", "صرف / شيل", "من أي مخزن", "#EF4444", { kind: "issue" }),
-      op("reco", "⚖️", "تظبيط الجرد", "في أي مخزن", "#FACC15", { kind: "reco" }),
+    new: () => [
+      op("item", "🆕", "منتج جديد", "صنف جديد في ERPNext", "#F472B6", { kind: "item" }),
+      op("warehouse", "🏬", "مخزن جديد", "مخزن جديد في ERPNext", "#38BDF8", { open: "warehouse" }),
     ],
+    // 🚚 نفس شباك تحميل العربية بتاع مبيعات المناديب، بنفس قواعده - the reps page's own van loading window, with its rules
+    vans: () => dashboardConfig.sales.reps.map((r) => op(`van-${r.id}`, "🚚", repNames[r.id] ?? r.name, `${r.van} · ${summaryText(groupSummary(data, data.warehouses.filter((w) => w.name === r.warehouse)))}`, (dashboardConfig.customers.repColors as Record<string, string>)[r.id] ?? "#2F80ED", { van: r.id })),
   };
-  const missing = [!data.can.reco && "تظبيط الجرد (دور Stock Manager)", !data.can.item && "منتج جديد (دور Item Manager)"].filter(Boolean);
+  // 🧾 سجل المخزن اللي احنا فيه - the log of the warehouse on screen
+  const logOf: Record<string, string> = { main: "group:main", raw: "group:raw", retail: RETAIL.warehouse };
+  const close = () => setDialog(null);
   const openLog = (wh?: string) => go([...steps, wh ? `log:${wh}` : "log"]);
 
   return (
     <div className="flex flex-col gap-4" data-stock-steps={steps.join("/")}>
       <div className="flex min-h-[46px] flex-wrap items-center gap-2">
-        {steps.length > 0 && <button type="button" onClick={() => up(steps.length - 1)} className={`${btnPlain} min-h-[44px] !text-[16px]`}>↩️ رجوع</button>}
+        {steps.length > 0 && <button type="button" onClick={() => up(steps.length - 1)} className={`${btnPlain} min-h-[44px] !text-[16px]`}><ArrowRight aria-hidden strokeWidth={3} className="h-5 w-5" />رجوع</button>}
         <nav aria-label="المكان" className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[16px] font-extrabold max-[1023px]:order-last max-[1023px]:w-full max-[1023px]:text-[15px]">
           {["📦 المخزن والإنتاج", ...steps.map((s) => NAMES[s.replace(/^log:.*/, "log")])].map((name, i, list) =>
             i === list.length - 1 ? (
@@ -132,10 +132,11 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
             )
           )}
         </nav>
+        {one === "fill" && logOf[last] && <button type="button" data-box-log onClick={() => openLog(logOf[last])} className={`${btnPlain} ms-auto !text-[14px]`}>🧾 سجل العمليات</button>}
       </div>
-      {one === "fill" && missing.length > 0 && (
+      {last === "new" && !data.can.item && (
         <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] text-statusAmber">
-          🔑 مستني صلاحية في ERPNext ليوزر <bdi className="font-bold">{data.erpUser}</bdi>: {missing.join("، ")}. أول ما تتدّي الزرار بيشتغل لوحده.
+          🔑 مستني صلاحية في ERPNext ليوزر <bdi className="font-bold">{data.erpUser}</bdi>: منتج جديد (دور Item Manager). أول ما تتدّي الزرار بيشتغل لوحده.
         </p>
       )}
 
@@ -148,24 +149,32 @@ export default function StockTab({ admin, active }: { admin: boolean; active: bo
           { key: "log", icon: "🧾", title: "سجل العمليات", color: "#A78BFA", onOpen: () => openLog(), line: log ? `${todays.length.toLocaleString("en-US")} حركة النهارده${todays[0] ? ` · آخرها ${todays[0].time}` : ""}` : "…" },
         ]} />
       ) : one === "fill" && !two ? (
-        <>
-          <Boxes size="big" cols={3} mcols={1} boxes={GROUPS.slice(0, 3).map((g) => ({ key: g.id, icon: g.icon, title: g.title, color: g.color, line: summary(g.id), onOpen: () => go(["fill", g.id]) }))} />
-          <Boxes size="small" cols={3} mcols={2} boxes={[
-            op("transfer", "🔁", "تحويل بين مخازن", "من أي مخزن لأي مخزن", "#FF7A00", { kind: "transfer" }),
-            op("item", "🆕", "منتج جديد", "صنف جديد في ERPNext", "#F472B6", { kind: "item" }),
-            { key: "any", icon: "⚙️", title: "أي مخزن تاني", line: "إضافة / صرف / جرد للعربيات والباقي", color: "#94A3B8", onOpen: () => go(["fill", "any"]) },
-          ]} />
-        </>
+        <Boxes size="mid" cols={3} mcols={2} boxes={[
+          ...GROUPS.slice(0, 3).map((g) => ({ key: g.id, icon: g.icon, title: g.title, color: g.color, line: summary(g.id), onOpen: () => go(["fill", g.id]) })),
+          op("transfer", "🔁", "تحويل بين مخازن", "من أي مخزن لأي مخزن", "#FF7A00", { open: "transfer" }),
+          { key: "new", icon: "➕", title: "جديد", line: "منتج جديد / مخزن جديد", color: "#F472B6", onOpen: () => go(["fill", "new"]) },
+          { key: "vans", icon: "🚚", title: "تعبئة العربيات", line: summary("van"), color: "#2F80ED", onOpen: () => go(["fill", "vans"]) },
+        ]} />
       ) : one === "fill" && OPS[two] ? (
-        <Boxes size="op" cols={Math.max(3, OPS[two]().length)} mcols={2} boxes={OPS[two]()} />
+        <Boxes size="op" cols={OPS[two]().length} mcols={2} boxes={OPS[two]()} />
       ) : (
         <StockSection fit={false} active={active} onOpenItem={setItem} />
       )}
 
       {item && <StockDetailsPanel key={`${item.group}|${item.name}|${item.at ?? ""}|${item.variant ?? ""}`} target={item} onClose={() => setItem(null)} />}
-      {dialog && ("retail" in dialog
-        ? dialog.retail === "log" ? <RetailLog onClose={() => setDialog(null)} /> : <RetailDialog action={dialog.retail} onClose={() => setDialog(null)} />
-        : <StockDialog kind={dialog.kind} data={data} fixed={dialog.fixed} onClose={() => setDialog(null)} />)}
+      {dialog && ("van" in dialog ? (
+        <VanLoadPanel key={dialog.van} repId={dialog.van} onClose={close} onChanged={() => void mutate()} />
+      ) : "kind" in dialog ? (
+        <StockDialog kind={dialog.kind} data={data} fixed={dialog.fixed} onClose={close} />
+      ) : dialog.open === "fill" ? (
+        <RetailDialog onClose={close} />
+      ) : dialog.open === "pull" ? (
+        <RetailPull data={data} onClose={close} />
+      ) : dialog.open === "transfer" ? (
+        <TransferDialog data={data} onClose={close} />
+      ) : (
+        <WarehouseDialog onClose={close} onDone={() => void mutate()} />
+      ))}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 // 🏪 مخزن القطاعي (سيرفر): موجود ولا لأ، وأصنافه (الكونفج) بأسعار المصنع العادية ورصيدها. قراية بس
 // The retail warehouse (server): whether it exists, and its items (config) at the factory's normal prices with their stock. Read only
+import { isRemoved } from "./removed-products";
 import { loadPriceVersions } from "./control-store";
 import { bagPriceRows, erpItemUnits, prices, unitPriceRows, vanStock } from "./rep-sales";
 import { priceVersionOn, versionPrice } from "./price-book";
@@ -68,7 +69,7 @@ export async function retailSackItems(): Promise<{ code: string; name: string; u
 }
 // 🛍️ «أكياس» القطاعي: كل كيس صنف لوحده - retail's bags: each one its own item
 const PICTURE = new Map(dashboardConfig.data.stock.packaged.map((p) => [p.name, p.image ?? null]));
-export const retailBagItems = () => RETAIL.items.filter((i) => isRetailBag(i.code)).map((i) => ({ code: i.code, name: i.label, image: PICTURE.get(i.image ?? "") ?? null }));
+export const retailBagItems = () => RETAIL.items.filter((i) => isRetailBag(i.code) && !isRemoved(i.code)).map((i) => ({ code: i.code, name: i.label, image: PICTURE.get(i.image ?? "") ?? null }));
 type Units = Map<string, { stock: string; factors: Record<string, number> }>;
 // معامل الوحدة لازم يبقى مظبوط في ERPNext، غير كده الرصيد هيغلط - the unit's ERPNext factor must be right, or the stock would drift
 export function unitFactor(code: string, unit: SaleUnit | null, units: Units): { factor: number; problem: string | null } {

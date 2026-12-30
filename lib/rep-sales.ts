@@ -4,6 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
+import { isRemoved } from "./removed-products";
 import { isCollectionPayment } from "./leftover-money";
 import { cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
@@ -124,7 +125,7 @@ export function catalog(): CatalogItem[] {
     if (sec.publicOnly) return; // قسم لـ /prices بس - a /prices-only section
     for (const code of sec.itemCodes) {
       const p = byCode.get(code);
-      if (!p || seen.has(code)) continue;
+      if (!p || seen.has(code) || isRemoved(code)) continue;
       seen.add(code);
       // الصورة: صورة المقاس، وإلا photo من الكونفج (نفس ملف /prices)، والأيقونة لو الملف مش موجود
       // The picture: the size's picture, else the config photo (the /prices file), and the icon if that file is missing
@@ -447,6 +448,7 @@ function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
 }
 
 async function buildOptions(rep: RepConfig): Promise<RepOptions> {
+  await loadPriceVersions(); // 🗑️ المنتجات المحذوفة ونسخ الأسعار جاهزة - the deleted products and price versions are ready
   const items = catalog();
   const packetItems = productOfItem();
   const codes = items.map((i) => i.code);
@@ -1950,7 +1952,7 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
   const entries = Object.entries(dashboardConfig.erp.stock.packaged).map(([name, variants]) => {
     const codes = Object.entries(variants)
       .map(([variant, map]) => ({ variant, code: ("itemCodes" in map ? (map.itemCodes as string[]) : [])[0] }))
-      .filter((v): v is { variant: string; code: string } => !!v.code && !configured.has(v.code));
+      .filter((v): v is { variant: string; code: string } => !!v.code && !configured.has(v.code) && !isRemoved(v.code));
     return { name, codes };
   });
   const priceMap = await prices(entries.flatMap((e) => e.codes.map((c) => c.code)));

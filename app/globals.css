@@ -1626,11 +1626,13 @@ main .bg-card.rounded-2xl:not([class*="shadow-"]):hover {
   white-space: normal;
 }
 .sx-big { --box: clamp(210px, calc(36 * var(--vh, 1vh)), 340px); --icon: 76px; --name: 27px; }
+.sx-mid { --box: clamp(170px, calc(27 * var(--vh, 1vh)), 270px); --icon: 62px; --name: 24px; }
 .sx-op { --box: 150px; --icon: 46px; --name: 21px; }
 .sx-small { --box: 92px; --icon: 28px; --name: 17px; }
 @media (max-width: 1023px) {
   .sx-boxes { gap: 12px; grid-template-columns: repeat(var(--mcols), minmax(0, 1fr)); }
   .sx-big { --box: 160px; --icon: 58px; --name: 23px; }
+  .sx-mid { --box: 140px; --icon: 44px; --name: 19px; }
   .sx-op { --box: 124px; --icon: 38px; --name: 18px; }
   .sx-small { --box: 88px; --icon: 26px; --name: 15px; }
 }

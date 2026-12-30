@@ -6,12 +6,13 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { loadPriceVersions, patchControl, readControl, saveControl } from "./control-store";
 import type { NewProduct, PriceCard, PricesPayload, PriceTarget } from "./control-types";
-import { erpAddSellingPrice, erpCreateItem, erpEditSellingPrice, erpPost, erpRetireItem, erpToday } from "./erp";
+import { erpAddSellingPrice, erpCreateItem, erpEditSellingPrice, erpOutcomeUnknown, erpPost, erpRetireItem, erpToday } from "./erp";
 import { isPriceMode, itemMode, type PriceMode } from "./item-modes";
 import { saveItemPhoto } from "./item-photo-store";
 import { imageOf } from "./photo-image";
 import { darsText } from "./sack-text";
-import { planStock } from "./stock-admin";
+import { clearStock, planClear, planStock, StockError, type ClearInput } from "./stock-admin";
+import { isRemoved, removedCodes } from "./removed-products";
 import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
 import { tierRange, type Tier } from "./price-tiers";
 import { retailBagItems, unitFactor } from "./factory-retail";
@@ -70,7 +71,11 @@ const priceText = (t: Tier[]) => (t.length === 1 ? fmt(t[0].price) : t.map((x, i
 function targetsOf(today: string, erp: Awaited<ReturnType<typeof erpPrices>>, mine: Set<string>, elsewhere = new Set<string>()): PriceTarget[] {
   const versions = allPriceVersions();
   const now = publicPriceVersion(today);
-  const build = (id: string, title: string, codes: string[]): PriceTarget | null => {
+  // 🗑️ المحذوف بيختفي (إلا لو اترجّع في ERPNext) - deleted ones are gone (unless ERPNext has them enabled again)
+  const gone = (code: string) => isRemoved(code) && !erp.units.has(code);
+  const build = (id: string, title: string, all: string[]): PriceTarget | null => {
+    const codes = all.filter((c) => !gone(c));
+    if (all.length ? !codes.length : isRemoved(id)) return null;
     const tiers = tiersIn(now, id);
     if (!tiers) return null;
     const changes = versions.map((v) => ({ from: v.effectiveFrom, tiers: tiersIn(v, id) })).filter((v, i, all): v is { from: string; tiers: Tier[] } => !!v.tiers && (i === 0 || !same(v.tiers, all[i - 1].tiers)));
@@ -230,6 +235,9 @@ export async function pricesPayload(): Promise<PricesPayload> {
       return undefined;
     }),
   ]);
+  // ↩️ منتج محذوف اترجّع (Enabled) في ERPNext: بيرجع يظهر في كل مكان - a deleted product enabled again in ERPNext shows everywhere again
+  const back = removedCodes().filter((c) => erp.units.has(c));
+  if (back.length) await patchControl(REMOVED, Object.fromEntries(back.map((c) => [c, null])), "erpnext").catch(() => undefined);
   return {
     retailNote: retail === undefined ? "أسعار الأكياس وشكاير المصنع مش متاحة دلوقتي — حدّث الصفحة" : null,
     today, tomorrow: addDay(today), list: dashboardConfig.sales.priceList, units,
@@ -413,30 +421,67 @@ export async function addProduct(raw: Partial<NewProduct>, by: string): Promise<
   return { code, note: notes.length ? `⚠️ المنتج اتعمل بس: ${notes.join("، ")}` : null };
 }
 
-// عليه إيه في ERPNext قبل ما يتشال - what ERPNext holds on it before it is removed
-export async function productUse(code: unknown): Promise<{ code: string; moves: number; stock: number }> {
+// ===== 🗑️ حذف منتج: الرصيد بيتصفّى أو بيتحوّل الأول، وبعدها مسح — ولو ERPNext رفض (عليه حركات) بيتعطل ويستخبى من كل مكان =====
+// Deleting a product: its stock is written off or converted first, then it is deleted — or, when ERPNext refuses (it has history), disabled and
+// hidden everywhere
+const REMOVED = "removed_products";
+// الكروت اللي بأكتر من صنف: أي صنف من جوه الكارت - a card holding several items: any item inside it
+async function itemToRemove(code: unknown): Promise<string> {
   if (typeof code !== "string" || !code) throw new PriceError("الصنف غلط");
+  const { cards } = await pricesPayload();
+  if (!cards.some((c) => c.code === code || c.prices.some((p) => p.target.items.some((i) => i.code === code)))) throw new PriceError("الصنف ده مش في القايمة", 404);
+  return code;
+}
+export interface ProductUse { code: string; moves: number; uom: string; stock: { warehouse: string; title: string; qty: number }[] }
+export async function productUse(raw: unknown): Promise<ProductUse> {
+  const code = await itemToRemove(raw);
   const count = async (doctype: string, filters: unknown[]) => Number((await erpPost<{ message: number }>("/api/method/frappe.client.get_count", { doctype, filters })).message) || 0;
-  const [ledger, sold, bins] = await Promise.all([
+  const [ledger, sold, bins, item] = await Promise.all([
     count("Stock Ledger Entry", [["item_code", "=", code]]),
     count("Sales Invoice", [["Sales Invoice Item", "item_code", "=", code]]),
-    erpPost<{ message: { actual_qty: number }[] }>("/api/method/frappe.client.get_list", { doctype: "Bin", filters: [["item_code", "=", code]], fields: ["actual_qty"], limit_page_length: 0 }),
+    erpPost<{ message: { warehouse: string; actual_qty: number }[] }>("/api/method/frappe.client.get_list", { doctype: "Bin", filters: [["item_code", "=", code], ["actual_qty", "!=", 0]], fields: ["warehouse", "actual_qty"], order_by: "actual_qty desc", limit_page_length: 0 }),
+    erpPost<{ message: { stock_uom: string }[] }>("/api/method/frappe.client.get_list", { doctype: "Item", filters: [["name", "=", code]], fields: ["stock_uom"], limit_page_length: 1 }),
   ]);
-  return { code, moves: ledger + sold, stock: Math.round((bins.message ?? []).reduce((s, b) => s + Math.abs(Number(b.actual_qty) || 0), 0) * 1000) / 1000 };
+  const stock = (bins.message ?? []).map((b) => ({ warehouse: b.warehouse, title: b.warehouse.replace(/ - AC$/, ""), qty: Math.round((Number(b.actual_qty) || 0) * 1000) / 1000 }));
+  return { code, moves: ledger + sold, uom: item.message?.[0]?.stock_uom ?? "", stock: stock.filter((s) => s.qty !== 0) };
 }
-export async function removeProduct(code: unknown, forever: boolean): Promise<{ code: string; how: "disable" | "delete" }> {
-  const { cards } = await pricesPayload();
-  const card = cards.find((c) => c.code && c.code === code);
-  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
-  const use = await productUse(card.code);
-  if (use.stock > 0) throw new PriceError(`الصنف لسه عليه رصيد (${fmt(use.stock)}) — صفّي رصيده الأول من «المخزن والإنتاج»`, 409);
-  if (forever && use.moves) throw new PriceError(`عليه ${use.moves} حركة — بيتعطل بس، مش بيتمسح`, 409);
-  const how = forever ? "delete" : "disable";
-  try {
-    await erpRetireItem(use.code, how);
-  } catch (e) {
-    throw new PriceError(`ERPNext رفض ${forever ? "المسح" : "التعطيل"}: ${e instanceof Error ? e.message.slice(0, 220) : ""}`, 502);
+const stockSaid = <T,>(work: Promise<T>) => work.catch((e) => { throw e instanceof StockError ? new PriceError(e.message, e.status) : e; });
+export async function clearPreview(raw: ClearInput) {
+  await itemToRemove(raw?.code);
+  return (await stockSaid(planClear(raw))).preview;
+}
+export async function clearProduct(raw: ClearInput) {
+  await itemToRemove(raw?.code);
+  return stockSaid(clearStock(raw));
+}
+export async function removeProduct(raw: unknown, by: string): Promise<{ code: string; how: "disable" | "delete" | "hide" }> {
+  // 🧺 شيكارة من صفحة أسعار العملاء بس (مش صنف في ERPNext) - a customer-page sack only (not an ERPNext item)
+  if (typeof raw === "string" && cfg.sacks.some((s) => raw === `sack:${s.name}`)) {
+    await patchControl(REMOVED, { [raw]: true }, by);
+    return { code: raw.slice(5), how: "hide" };
   }
+  const use = await productUse(raw);
+  const left = use.stock.filter((s) => s.qty > 0);
+  if (left.length) throw new PriceError(`لسه عليه رصيد: ${left.map((s) => `${s.title} ${fmt(s.qty)}`).join("، ")} — صفّيه أو حوّله الأول`, 409);
+  const disable = async () => {
+    try {
+      await erpRetireItem(use.code, "disable");
+    } catch (e) {
+      throw new PriceError(`ERPNext رفض التعطيل: ${e instanceof Error ? e.message.slice(0, 220) : ""}`, 502);
+    }
+    return "disable" as const;
+  };
+  let how: "disable" | "delete" = "delete";
+  if (use.moves) how = await disable();
+  else
+    try {
+      await erpRetireItem(use.code, "delete");
+    } catch (e) {
+      // مفيش رد ≠ رفض: ممكن يكون اتمسح - no answer isn't a refusal: it may be gone
+      if (erpOutcomeUnknown(e)) throw new PriceError("ERPNext مردش — حدّث الصفحة وشوف المنتج اتحذف ولا لأ", 504);
+      how = await disable();
+    }
+  await patchControl(REMOVED, { [use.code]: true }, by);
   forgetSacks();
   return { code: use.code, how };
 }

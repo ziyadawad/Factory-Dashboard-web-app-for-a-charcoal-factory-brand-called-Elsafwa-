@@ -23,11 +23,13 @@ const nextConfig = {
   },
   // exceljs (كشوف Excel) بيتحمّل من node_modules على السيرفر من غير bundling - loaded from node_modules, not bundled
   experimental: {
-    serverComponentsExternalPackages: ["exceljs"],
+    serverComponentsExternalPackages: ["exceljs", "playwright-core", "@sparticuz/chromium"],
     // لوجوهات الكشوف لازم تتشحن مع السيرفر (public مش بيتحط في الـ function) - ship the sheet logos with the server
     outputFileTracingIncludes: {
       "/api/salaries/export": ["./public/brand/**"],
       "/api/salaries/export-daily": ["./public/brand/**"],
+      // 🗓️ كروم اللي بيعمل PDF التقارير اليومية - the Chrome that makes the daily reports' PDF
+      "/api/daily-reports/run": ["./node_modules/@sparticuz/chromium/**", "./node_modules/playwright-core/**"],
     },
   },
 };

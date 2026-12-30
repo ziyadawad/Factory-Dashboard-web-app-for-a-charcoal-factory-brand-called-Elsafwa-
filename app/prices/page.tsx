@@ -11,6 +11,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { orderAreas } from "@/lib/order-areas";
 import { cardId, cardPrice, erpId, orderProducts, sackId, sackPrices, tierGroupOf, tierGroups } from "@/lib/order-catalog";
 import { publicPriceList, type PublicProduct } from "@/lib/rep-sales";
+import { isRemoved } from "@/lib/removed-products";
 import { PRICE_IMAGES } from "@/lib/prices-images";
 import OrderCart, { CardPrice, OrderEntry, PriceLadder, QtyStepper } from "@/components/prices/OrderCart";
 import SackArt from "@/components/prices/SackArt";
@@ -119,7 +120,7 @@ export default async function PricesPage() {
           The sections from config, each titled like "🛍️ شكاير"; a product card = picture, name, 📦 bags per packet, price.
           A withErp section ends with what's left from the ERPNext price list (3 كيلو) as before */}
       {SECTIONS.map((sec, k) => {
-        const cards = sec.itemCodes.map((code) => BY_CODE.get(code)).filter((p): p is (typeof PRODUCTS)[number] => !!p);
+        const cards = sec.itemCodes.map((code) => BY_CODE.get(code)).filter((p): p is (typeof PRODUCTS)[number] => !!p && !isRemoved(p.itemCode));
         const rest = sec.withErp ? products ?? [] : [];
         if (cards.length + rest.length === 0) return null;
         const before = SECTIONS.slice(0, k).reduce((n, x) => n + x.itemCodes.length, 0);
@@ -129,7 +130,7 @@ export default async function PricesPage() {
               {sec.title}
               {sec.note && <span className="pr-section-note"> {sec.note}</span>}
             </h2>
-            {tierGroups().filter((g) => sec.itemCodes.some((c) => tierGroupOf(c)?.id === g.id)).map((g) => (
+            {tierGroups().filter((g) => cards.some((p) => tierGroupOf(p.itemCode)?.id === g.id)).map((g) => (
               <PriceLadder key={g.id} id={g.id} />
             ))}
             <section className="pr-grid">

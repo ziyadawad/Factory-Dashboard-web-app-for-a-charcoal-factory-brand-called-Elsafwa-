@@ -265,6 +265,111 @@ export function StockDialog({ kind, data, onClose, fixed }: { kind: StockKind; d
   );
 }
 
+// 🔁 تحويل بين مخازن: من · لـ · الصنف · العدد ← تأكيد ← تم - a transfer: from, to, item, quantity → confirm → done
+export function TransferDialog({ data, onClose }: { data: StockPayload; onClose: () => void }) {
+  const key = useRef(newKey());
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [code, setCode] = useState("");
+  const [qty, setQty] = useState("");
+  const [preview, setPreview] = useState<StockPreview | null>(null);
+  const [result, setResult] = useState<StockResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const has = (c: string) => data.bins.find((b) => b.code === c && b.warehouse === from)?.qty ?? 0;
+  const item = data.items.find((i) => i.code === code);
+  const run = async (save: boolean) => {
+    setBusy(true);
+    setError(null);
+    const input: StockInput = { kind: "transfer", key: key.current, date: data.today, reason: "تحويل بين مخازن", warehouse: from, to, items: [{ code, qty: Number(qty) }] };
+    try {
+      if (save) {
+        setResult((await postJson<{ result: StockResult }>("/api/control/stock", { confirm: true, input })).result);
+        keepFresh();
+      } else setPreview((await postJson<{ preview: StockPreview }>("/api/control/stock/preview", { input })).preview);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ready = from && to && from !== to && item && Number(qty) > 0;
+  return (
+    <Modal title={TITLES.transfer} onClose={busy ? () => {} : onClose}>
+      <div data-transfer className="flex flex-col gap-4">
+        {result ? (
+          <Done result={result} onClose={onClose} text="اتحوّل" />
+        ) : preview ? (
+          <>
+            <Review p={preview} data={data} />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => run(true)} disabled={busy || !!preview.problem} className={`${btnGreen} min-h-[48px] flex-1`}>{busy ? "بيتسجل…" : "✅ أكّد التحويل"}</button>
+              <button type="button" onClick={() => (setPreview(null), setError(null))} disabled={busy} className={`${btnPlain} min-h-[48px]`}>رجوع</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Warehouses data={data} label="من مخزن" value={from} onChange={(v) => (setFrom(v), setCode(""))} />
+            <Warehouses data={data} label="لمخزن" value={to} onChange={setTo} />
+            {from && from === to && <Problem text="المخزنين زي بعض" />}
+            <div className="flex flex-col gap-1 text-[14px] font-bold text-gray-300">
+              الصنف
+              {item ? (
+                <button type="button" onClick={() => setCode("")} className={`${btnPlain} !justify-start text-start`}>{item.name}<span className="ms-auto shrink-0 text-[13px] text-gray-400">موجود <b className="font-numbers text-gray-100">{fmt(has(code))}</b> {item.uom}</span></button>
+              ) : from ? (
+                <ItemPicker items={data.items.filter((i) => has(i.code) > 0)} onPick={(i) => setCode(i.code)} stock={has} placeholder="🔎 اختار الصنف…" />
+              ) : (
+                <p className={`${field} text-gray-500`}>اختار المخزن الأول</p>
+              )}
+            </div>
+            <Label text="العدد"><input value={qty} onChange={(e) => setQty(digits(e.target.value))} inputMode="decimal" className={`${field} font-numbers !text-[20px] ${item && Number(qty) > has(code) ? "!border-statusRed" : ""}`} /></Label>
+            <button type="button" onClick={() => run(false)} disabled={busy || !ready} className={`${btnMain} min-h-[50px] !text-[18px]`}>{busy ? "لحظة…" : "🔁 حوّل"}</button>
+          </>
+        )}
+        {error && !result && <Problem text={error} />}
+      </div>
+    </Modal>
+  );
+}
+
+// 🏬 مخزن جديد. لو ERPNext رفض: خطوات عمله بالإيد - a new warehouse; when ERPNext refuses, the steps to make it by hand
+export function WarehouseDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [sure, setSure] = useState(false);
+  const [result, setResult] = useState<StockResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult((await postJson<{ result: StockResult }>("/api/control/stock", { confirm: true, newWarehouse: name })).result);
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+      setSure(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="🏬 مخزن جديد" onClose={busy ? () => {} : onClose}>
+      <form data-new-warehouse onSubmit={(e) => (e.preventDefault(), sure ? void save() : setSure(true))} className="flex flex-col gap-4">
+        {result ? (
+          <Done result={result} onClose={onClose} text="المخزن اتعمل" />
+        ) : (
+          <>
+            <Label text="اسم المخزن"><input value={name} autoFocus disabled={busy} onChange={(e) => (setName(e.target.value), setSure(false))} placeholder="مثلا: مخزن الفرع" maxLength={80} className={`${field} !text-[18px]`} /></Label>
+            {sure && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[16px] font-bold text-statusAmber">هيتعمل مخزن «{name.trim()}» في ERPNext. متأكد؟</p>}
+            <button type="submit" disabled={busy || name.trim().length < 3} className={`${sure ? btnGreen : btnMain} min-h-[50px] !text-[18px]`}>{busy ? "بيتعمل…" : sure ? "✅ أكّد واعمله" : "➕ اعمل المخزن"}</button>
+          </>
+        )}
+        {error && <div className="whitespace-pre-line"><Problem text={error} /></div>}
+      </form>
+    </Modal>
+  );
+}
+
 export function ChangeDialog({ action, move, data, onClose }: { action: "edit" | "cancel"; move: StockMove; data: StockPayload; onClose: () => void }) {
   const key = useRef(newKey());
   const [doc, setDoc] = useState<StockDoc | null>(null);

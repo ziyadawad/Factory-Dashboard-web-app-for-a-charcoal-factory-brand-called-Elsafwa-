@@ -9,7 +9,7 @@ import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
 import { FACTORY } from "@/lib/rep-auth";
 import { forgetRepOptions, RepError } from "@/lib/rep-sales";
-import { fillInput, retailMoves, retailPayload } from "@/lib/retail-fill";
+import { fillInput, retailPayload } from "@/lib/retail-fill";
 import { shareScopeOf } from "@/lib/share";
 import { saveStock, StockError } from "@/lib/stock-admin";
 import { viewerOf } from "@/lib/viewer";
@@ -25,16 +25,15 @@ const failed = (e: unknown) => {
   return json({ error: e instanceof ErpError ? arabicErpError(e) : "حصل خطأ — جرب تاني" }, 502);
 };
 
-// 🏪 GET = رصيد القطاعي والرئيسي | ?moves=1&from=&to= = السجل (صاحب «تعبئة القطاعي» + اللي بيشوف إدارة المصنع)
-// The retail and main stock | the history (the admins + the control page's viewers)
+// 🏪 GET = رصيد القطاعي والرئيسي (صاحب «تعبئة القطاعي» + اللي بيشوف إدارة المصنع)
+// The retail and main stock (the admins + the control page's viewers)
 export async function GET(request: NextRequest) {
   await syncWrites();
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer) return json({ error: "login required" }, 401);
   if (!can(viewer, "retail_fill") && !seesControl(viewer)) return json({ error: "🔒 مش مسموح" }, 403);
-  const p = request.nextUrl.searchParams;
   try {
-    return json(await withErpTimeout<unknown>(20_000, () => (p.get("moves") ? retailMoves(p.get("from"), p.get("to")) : retailPayload())));
+    return json(await withErpTimeout<unknown>(20_000, () => retailPayload()));
   } catch (e) {
     return failed(e);
   }

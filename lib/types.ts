@@ -1420,6 +1420,8 @@ export interface WaOutboxItem {
   groupId: string;
   groupName: string;
   text: string;
+  // 📎 ملف بدل الكلام (الإيجنت بينزّله من url) - a file instead of the text (the agent downloads it from url)
+  document?: { fileName: string; mime: string; size: number; url: string };
   reply: { id: string; sender: string; text: string } | null;
   senderLabel: string; // "لوحة الإدارة"
   status: "pending" | "sent" | "failed";

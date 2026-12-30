@@ -2,9 +2,11 @@
 // The stock board from ERPNext's Bin (read only): packaged, every sack, retail and raw materials. Quantities as ERPNext holds them; only the display rounds
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stockMinimums } from "@/config/stock-min";
+import { loadPriceVersions } from "./control-store";
 import { erpPost } from "./erp";
 import { itemShortName } from "./item-identity";
 import { noCache } from "./no-cache";
+import { isRemoved } from "./removed-products";
 import { shortUnit } from "./retail-names";
 import { sackShort } from "./sack-text";
 import type { BoardCard, BoardSection, StockBoard } from "./stock-board-types";
@@ -36,6 +38,7 @@ async function load(): Promise<StockBoard> {
     list<Bin>("Bin", [["actual_qty", "!=", 0]], ["item_code", "warehouse", "actual_qty"]),
     list<Item>("Item", [["item_group", "=", cfg.itemGroup], ["is_stock_item", "=", 1], ["has_variants", "=", 0]], ["name", "item_name", "stock_uom", "disabled"]),
     list<Item>("Item", [["item_group", "like", "خامات%"]], ["name", "stock_uom"]),
+    loadPriceVersions().catch(() => null), // 🗑️ المحذوف - the deleted products
   ]);
   const at = new Map<string, Map<string, number>>(); // الصنف ← المخزن ← الكمية - item → warehouse → quantity
   for (const b of bins) at.set(b.item_code, (at.get(b.item_code) ?? new Map()).set(b.warehouse, Number(b.actual_qty) || 0));
@@ -57,10 +60,12 @@ async function load(): Promise<StockBoard> {
   const isSack = (i: Item) => i.stock_uom.startsWith(cfg.uomPrefix);
   const stocked = (code: string) => Array.from(at.get(code)?.values() ?? []).some((q) => r3(q) !== 0);
   const main = factory.warehouse;
+  // 🗑️ محذوف ومفيهوش رصيد = مش بيبان - deleted and empty = not shown
+  const live = (code: string) => (!isRemoved(code) && !items.get(code)?.disabled) || stocked(code);
   const mapped = Object.values(erp.packaged).flatMap((variants) => Object.values(variants).flatMap(codesOf));
   // أي منتج تاني اتحط في مخزن التعبئة بيبان لوحده - any other product kept in the packing warehouse shows on its own
   const extra = finished.filter((i) => !isSack(i) && !mapped.includes(i.name) && qty(i.name, main) !== 0).map((i) => i.name);
-  const packaged = [...mapped, ...extra].map((code) => ({ ...card(code, itemShortName(code) ?? items.get(code)?.item_name ?? code, main), unit: /مضغوط|كارتون/.test(code) ? "كرتونة" : /^كيس/.test(code) ? "كيس" : "باكت" }));
+  const packaged = [...mapped.filter(live), ...extra].map((code) => ({ ...card(code, itemShortName(code) ?? items.get(code)?.item_name ?? code, main), unit: /مضغوط|كارتون/.test(code) ? "كرتونة" : /^كيس/.test(code) ? "كيس" : "باكت" }));
   // كل أصناف الشكاير في ERPNext. الموقوف والدرس القديم بيبانوا طول ما ليهم رصيد بس - every sack item; disabled ones and the old درس only while in stock
   const sacks = finished
     .filter((i) => isSack(i) && ((!i.disabled && i.name !== cfg.split.from) || stocked(i.name)))
@@ -93,7 +98,7 @@ async function load(): Promise<StockBoard> {
   const rawMaterials: StockBoard["raw"] = {
     wood: {
       unit: unitOf(Object.values(erp.wood).find((f) => f.source === "erp"), m.wood.unit),
-      types: m.wood.types.map((t, i) => ({
+      types: m.wood.types.filter((t) => !codesOf(erp.wood[t.name]).length || codesOf(erp.wood[t.name]).some(live)).map((t, i) => ({
         id: `wood-${i + 1}`,
         name: t.name,
         minimumThreshold: minOf(t.name),
@@ -115,7 +120,7 @@ async function load(): Promise<StockBoard> {
   return {
     packaged: section(main, packaged),
     sacks: section(cfg.warehouses[0].id, sacks),
-    retail: section(factory.retail.warehouse, factory.retail.items.map((i) => ({ ...card(i.code, i.label, factory.retail.warehouse), unit: i.kind === "bag" ? "كيس" : "شيكارة" }))),
+    retail: section(factory.retail.warehouse, factory.retail.items.filter((i) => live(i.code)).map((i) => ({ ...card(i.code, i.label, factory.retail.warehouse), unit: i.kind === "bag" ? "كيس" : "شيكارة" }))),
     raw: rawMaterials,
   };
 }

@@ -6,7 +6,7 @@ import { ErpError, ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
-import { applyChange, recipeOf, saveStock, StockError, stockDoc, stockMoves, stockPayload } from "@/lib/stock-admin";
+import { applyChange, createWarehouse, recipeOf, saveStock, StockError, stockDoc, stockMoves, stockPayload } from "@/lib/stock-admin";
 import type { StockChange, StockInput, StockPreview } from "@/lib/stock-admin-types";
 import { syncWrites } from "@/lib/last-write";
 import { FACTORY, warehousesOf } from "@/lib/rep-auth";
@@ -37,13 +37,27 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { confirm: true, input } | { confirm: "تأكيد", change } — الأدمن بس - the admin only
+// POST { confirm: true, newWarehouse } | { confirm: true, input } | { confirm: "تأكيد", change } — الأدمن بس - the admin only
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
   if (!viewer) return error;
-  const body = (await request.json().catch(() => null)) as { confirm?: unknown; input?: StockInput; change?: StockChange } | null;
+  const body = (await request.json().catch(() => null)) as { confirm?: unknown; input?: StockInput; change?: StockChange; newWarehouse?: unknown } | null;
   const input = body?.input;
   const change = body?.change;
+  // 🏬 مخزن جديد - a new warehouse
+  if (typeof body?.newWarehouse === "string") {
+    if (body.confirm !== true) return json({ error: "لازم تأكيد" }, 400);
+    const entry = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/control/stock", ip: clientIp(request), action: "stock_warehouse", request: { newWarehouse: body.newWarehouse } };
+    try {
+      const made = await runAsActor({ user: viewer.name, kind: "user" }, () => withErpTimeout(25_000, () => createWarehouse(body.newWarehouse)));
+      await logOperation({ ...entry, status: "ok", http: 200, docs: [{ doctype: "Warehouse", name: made.name }], summary: `🏬 مخزن جديد: ${made.name}` });
+      return json({ ok: true, result: { doctype: "Warehouse", ...made } });
+    } catch (e) {
+      const response = failed(e);
+      await logOperation({ ...entry, status: "failed", http: response.status, summary: `🏬 مخزن جديد ⚠ ${e instanceof Error ? e.message.slice(0, 250) : ""}` });
+      return response;
+    }
+  }
   if (!input === !change) return json({ error: "طلب غلط" }, 400);
   if (input ? body?.confirm !== true : String(body?.confirm ?? "").trim() !== "تأكيد") return json({ error: "لازم تأكيد" }, 400);
   const base = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/control/stock", ip: clientIp(request), action: input ? `stock_${input.kind}` : `stock_${change!.action}`, request: input ?? change };

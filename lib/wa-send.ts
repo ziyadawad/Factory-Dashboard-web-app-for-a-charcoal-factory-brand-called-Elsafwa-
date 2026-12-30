@@ -9,11 +9,11 @@
 // Wrong: passwordTries per IP = locked for passwordLockMinutes (in Postgres so every instance sees it).
 // Limits: one message per minSecondsBetween and perHour per hour (for the whole dashboard together)
 
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { viewAsNow } from "./view-as-server";
-import { WaError, waQuery as q } from "./wa-store";
+import { saveMedia, visibleGroup, WaError, waQuery as q } from "./wa-store";
 import { WaOutboxItem, WaSendLogEntry, WaSendSession } from "./types";
 
 const cfg = dashboardConfig.whatsapp;
@@ -111,6 +111,7 @@ const outboxItem = (r: Record<string, unknown>): WaOutboxItem => ({
   groupId: String(r.group_id),
   groupName: String(r.group_name ?? ""),
   text: String(r.body ?? ""),
+  ...(r.media_id ? { document: { fileName: String(r.file_name ?? "file"), mime: String(r.mime ?? "application/octet-stream"), size: Number(r.file_size ?? 0), url: `/api/wa/outbox/file?id=${Number(r.id)}` } } : {}),
   reply: r.reply_id ? { id: String(r.reply_id), sender: String(r.reply_sender ?? ""), text: String(r.reply_text ?? "") } : null,
   senderLabel: String(r.sender_label ?? ""),
   status: r.status === "sent" || r.status === "failed" ? r.status : "pending",
@@ -161,6 +162,27 @@ export async function queueMessage(input: { groupId: unknown; text: unknown; rep
   return item;
 }
 
+// 📎 ملف من السيرفر (التقارير اليومية، اللي الأدمن ظبطها): بيتحفظ private ويتحط في الطابور - a file from the server (the admin's daily reports): stored privately and queued
+export async function queueDocument(input: { groupId: string; fileName: string; mime: string; body: Buffer }): Promise<number> {
+  const group = await visibleGroup(input.groupId);
+  if (!group) throw new WaError("الجروب مش موجود", 404);
+  const media = `out-${randomUUID()}`;
+  const bytes = input.body.buffer.slice(input.body.byteOffset, input.body.byteOffset + input.body.byteLength) as ArrayBuffer;
+  const { size } = await saveMedia({ id: media, body: bytes, mime: input.mime, fileName: input.fileName, own: true });
+  const text = `📄 ${input.fileName}`;
+  const [row] = await q(
+    `INSERT INTO wa_outbox (group_id, group_name, body, sender_label, media_id, file_name, mime, file_size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [group.id, group.name, text, cfg.sendLabel, media, input.fileName, input.mime, size]
+  );
+  await log({ groupId: group.id, groupName: group.name, text, result: "queued", outboxId: Number(row.id) });
+  return Number(row.id);
+}
+export async function outboxMedia(id: number): Promise<string | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const [row] = await q(`SELECT media_id FROM wa_outbox WHERE id = $1`, [id]);
+  return row?.media_id ? String(row.media_id) : null;
+}
+
 // رسايل الداشبورد لجروب (آخر 24 ساعة) عشان الفقاعة تبين ⏳ / ✓ / ⚠ - the dashboard's messages to a group (last 24 h)
 export async function outboxForGroup(groupId: string): Promise<WaOutboxItem[]> {
   const rows = await q(`SELECT * FROM wa_outbox WHERE group_id = $1 AND created_at > now() - interval '24 hours' ORDER BY created_at ASC LIMIT 100`, [groupId]);
@@ -197,7 +219,8 @@ let lastCleanup = 0;
 // اللي مستني: اللي اتاخد من أكتر من دقيقة ولسه مخلصش بيرجع تاني (الإيجنت وقع في النص)، والقديم أوي بيتلغي
 // Pending items: one claimed over a minute ago and not finished is offered again (the agent died midway);
 // very old ones are cancelled so they are never sent late
-export async function claimOutbox(limit = 10): Promise<WaOutboxItem[]> {
+// docs = الإيجنت قال إنه بيعرف يبعت ملفات (?docs=1)، وإلا الملفات مبتتعرضش عليه - the agent said it can send files; otherwise it is never offered one
+export async function claimOutbox(limit = 10, docs = false): Promise<WaOutboxItem[]> {
   const [waiting] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending'`);
   if (!Number(waiting?.n ?? 0)) return [];
   await q(
@@ -215,10 +238,10 @@ export async function claimOutbox(limit = 10): Promise<WaOutboxItem[]> {
   const rows = await q(
     `UPDATE wa_outbox SET claimed_at = now()
      WHERE id IN (
-       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds')
+       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds') AND ($2::boolean OR media_id IS NULL)
        ORDER BY created_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED)
      RETURNING *`,
-    [Math.min(Math.max(limit, 1), 50)]
+    [Math.min(Math.max(limit, 1), 50), docs]
   );
   return rows.map(outboxItem).sort((a, b) => a.id - b.id);
 }
