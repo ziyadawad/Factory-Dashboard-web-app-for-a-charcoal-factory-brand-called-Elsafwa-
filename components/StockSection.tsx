@@ -3,14 +3,14 @@
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PackagingItem, StockGroup, StockVariant, WoodType } from "@/lib/types";
 import type { StockPanelTarget } from "./StockDetailsPanel";
-import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, Store, TreePine, Trees, Truck } from "lucide-react";
+import { AlertTriangle, Box, Cylinder, Disc3, Layers, LucideIcon, Package, ShoppingBag, Store, TreePine, Trees, Warehouse } from "lucide-react";
 import { useCountUp } from "@/lib/useCountUp";
 import { useFitFontSize } from "@/lib/useFitFontSize";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import { useItemPhotos } from "@/lib/item-photos";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { usePolling } from "@/lib/usePolling";
-import { STOCK_BOARD_API, type BoardCard, type BoardSection, type BoardVan, type StockBoard } from "@/lib/stock-board-types";
+import { countUp, STOCK_BOARD_API, type BoardCard, type BoardSection, type StockBoard } from "@/lib/stock-board-types";
 import ItemArt from "./ItemArt";
 import { useFitLevel } from "./SalesCommon";
 
@@ -143,7 +143,7 @@ function ProgressBar({ variant }: { variant: StockVariant }) {
     <div>
       <div className="relative h-1.5 bg-cardBorder rounded-full overflow-hidden">
         <div
-          className={`absolute top-0 right-0 h-full rounded-full transition-all duration-500 ${
+          className={`absolute inset-y-0 right-0 rounded-full transition-all duration-500 ${
             low ? "bg-statusRed" : "bg-gradient-to-r from-brandYellow to-brandOrange"
           }`}
           style={{ width: `${progressPercentage}%` }}
@@ -278,6 +278,7 @@ function VariantsCard({
   numberScale = 1,
   tight = false,
   wrapName = false,
+  code,
 }: {
   wrapName?: boolean; // الاسم ينزل سطرين لو الكارت ضيق (بدل ما يصغر أوي) - the name takes two lines on a narrow card
   numberScale?: number; // تعويض أرقام الأنواع عن تضييق الكارت - variant-number boost for a narrower card
@@ -294,6 +295,7 @@ function VariantsCard({
   showTotalUnit?: boolean;
   // الحد الأدنى للإجمالي - minimum for the card total
   totalMinimum?: number;
+  code?: string; // كود الصنف (للاختبارات) - the item code (for tests)
 }) {
   const sizes = dashboardConfig.sizes.stockPage;
   const totalSizes = dashboardConfig.sizes.page2;
@@ -359,6 +361,7 @@ function VariantsCard({
   return (
     // ناقص: إطار أحمر ولمعة حمرا خفيفة بتنبض بهدوء - low: red border with a soft, slowly pulsing red glow
     <div
+      data-stock-card={code}
       onClick={onOpen ? () => onOpen(null) : undefined}
       className={`relative bg-background border-2 rounded-2xl p-2.5 min-w-0 grid gap-1.5 ${anyLow ? "border-statusRed animate-low-stock" : ""} ${
         onOpen ? "cursor-pointer transition-colors hover:bg-white/[0.03]" : ""
@@ -586,42 +589,27 @@ function panelTarget(
 
 const FIT_ZOOM = [1, 0.95, 0.9, 0.85, 0.8];
 const SKY = "#38BDF8";
-const BLUE = "#5B9BF3";
-const qtyText = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
 const load = async (url: string): Promise<StockBoard> => {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 };
 
-// كارت صنف: صورته ورقمه في مخزن القسم، وتحته لو موجود في مخازن تانية (كل رقم باسم مخزنه)
-// An item card: its picture and its number in the section's warehouse, then other warehouses holding it, each number named
+// كارت صنف بنفس شكل كروت الخشب: الصورة والاسم، رقم كبير بوحدته، والشريط. الرقم في مخزن القسم بس
+// An item card in the wood cards' look: picture and name, one big number with its unit, and the bar. The section's warehouse only
 function ItemCard({ card, accent, onOpen }: { card: BoardCard; accent: string; onOpen: () => void }) {
-  const empty = card.qty === 0 && !card.others.length;
   return (
-    <button
-      type="button"
-      data-stock-card={card.code}
-      onClick={onOpen}
-      className={`flex min-w-0 flex-col gap-1 rounded-2xl border-2 bg-background p-2 text-start transition-colors hover:bg-white/[0.04] ${card.low ? "border-statusRed" : ""} ${empty ? "opacity-60" : ""}`}
-      style={card.low ? undefined : { borderColor: withAlpha(accent, 0.3) }}
-    >
-      <span className="flex w-full min-w-0 items-center gap-2">
-        <span className="block h-[58px] w-[52px] shrink-0"><ItemArt code={card.code} name={card.code} /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block break-words text-[16px] font-bold leading-[1.3] text-white">{toEnglishDigits(card.name)}</span>
-          <span className="flex flex-wrap items-baseline gap-x-1 leading-[1.15]">
-            <b className={`font-numbers text-[31px] max-[639px]:text-[24px] font-extrabold tabular-nums ${card.qty < 0 || card.low ? "text-statusRed" : card.qty === 0 ? "text-gray-500" : "text-white"}`}>{qtyText(card.qty)}</b>
-            <span className="text-[13px] text-gray-400">{card.unit}</span>
-          </span>
-        </span>
-      </span>
-      {card.others.map((o) => (
-        <span key={o.warehouse} className="flex w-full min-w-0 gap-1 rounded-md bg-white/[0.05] px-1.5 text-[13px] leading-[1.7] text-gray-300" title={o.title}>
-          <span className="truncate">{o.title.replace(/^مخزن /, "")}:</span> <b className="shrink-0 font-numbers text-white">{qtyText(o.qty)}</b>
-        </span>
-      ))}
-    </button>
+    <VariantsCard
+      code={card.code}
+      name={card.name}
+      unit={card.unit}
+      icon={<span className="block h-[44px] w-[40px] leading-none"><ItemArt code={card.code} name={card.code} /></span>}
+      variants={[{ label: "", quantity: countUp(card.qty, card.unit), minimumThreshold: card.min }]}
+      accent={accent}
+      showTotal={false}
+      wrapName
+      onOpen={onOpen}
+    />
   );
 }
 
@@ -633,7 +621,7 @@ export default function StockSection({ className, active, fit = true, onOpenItem
   const totalSizes = dashboardConfig.sizes.page2;
   const colors = dashboardConfig.page2.colors;
   // الصفحة أطول من الشاشة: بتصغر سنّة سنّة، وبعد آخر درجة بتتزحلق - taller than the screen: steps down, then scrolls past the last step
-  const { ref: fitRef, level } = useFitLevel(FIT_ZOOM.length, data ? `${data.sacks.cards.length}|${data.vans.length}|${data.packaged.cards.length}` : "", (el) => !fit || !window.matchMedia("(min-width: 1024px)").matches || el.scrollHeight <= el.clientHeight + 1);
+  const { ref: fitRef, level } = useFitLevel(FIT_ZOOM.length, data ? `${data.sacks.cards.length}|${data.packaged.cards.length}` : "", (el) => !fit || !window.matchMedia("(min-width: 1024px)").matches || el.scrollHeight <= el.clientHeight + 1);
   if (!data) return <p className={`${className ?? ""} py-16 text-center text-[18px] font-bold ${error ? "text-statusRed" : "text-gray-300"}`}>{error ? "⚠️ ERPNext ما ردش — بيحاول تاني لوحده" : "⏳ بيقرا الأرصدة من ERPNext…"}</p>;
 
   const { wood, packaging } = data.raw;
@@ -642,47 +630,30 @@ export default function StockSection({ className, active, fit = true, onOpenItem
   const cards = (section: BoardSection, accent: string, grid: string) => (
     <div data-m-cols className={`grid flex-1 gap-2 ${grid}`}>
       {section.cards.map((c) => (
-        <ItemCard key={c.code} card={c} accent={accent} onOpen={() => onOpenItem({ group: "item", name: c.code, title: c.name, at: section.warehouse, variant: null, variants: [], unit: c.unit, low: { total: c.low, variants: {} } })} />
+        <ItemCard key={c.code} card={c} accent={accent} onOpen={() => onOpenItem({ group: "item", name: c.code, title: c.name, at: section.warehouse, variant: null, variants: [], unit: c.unit, low: { total: c.qty < c.min, variants: {} } })} />
       ))}
     </div>
   );
-  const parts = (v: BoardVan) => [v.packets && `${qtyText(v.packets)} باكت`, v.cartons && `${qtyText(v.cartons)} كرتونة`, v.sacks && `${qtyText(v.sacks)} شيكارة`].filter(Boolean) as string[];
+  const group = (title: string, section: BoardSection, accent: string, grid: string) => (
+    <div className="flex flex-col">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <h3 className="whitespace-nowrap font-bold" style={{ fontSize: `${sizes.subGroupTitleFontSize}px`, color: accent, lineHeight: BOLD_LINE_HEIGHT }}>{title}</h3>
+        {from(section.title)}
+      </div>
+      {cards(section, accent, grid)}
+    </div>
+  );
   return (
     <div ref={fitRef} data-stock-board className={`${className ?? ""} ${fit ? "min-[1024px]:overflow-y-auto" : ""}`}>
       <div className="flex min-h-full flex-col gap-2.5" style={{ zoom: fit && level > 0 ? FIT_ZOOM[level] : undefined, lineHeight: 1.6 }}>
-        <SectionCard title="المنتجات المعبأة" icon={Package} accent={colors.packaged} extra={from(data.packaged.title)}>
-          {cards(data.packaged, colors.packaged, "min-[1024px]:grid-cols-5 min-[1600px]:grid-cols-10")}
+        <SectionCard title="المخزن الرئيسي" icon={Warehouse} accent={colors.packaged}>
+          {group("المنتجات المعبأة", data.packaged, colors.packaged, "min-[1024px]:grid-cols-5 min-[1400px]:grid-cols-10")}
+          <div className="h-px bg-cardBorder my-1.5" />
+          {group("الشكاير", data.sacks, colors.sacks, "min-[1024px]:grid-cols-6 min-[1400px]:grid-cols-9")}
         </SectionCard>
-        <SectionCard title="الشكاير" icon={ShoppingBag} accent={colors.sacks} extra={from(data.sacks.title)}>
-          {cards(data.sacks, colors.sacks, "min-[1024px]:grid-cols-6 min-[1600px]:grid-cols-9")}
+        <SectionCard title="القطاعي" icon={Store} accent={SKY} extra={from(data.retail.title)}>
+          {cards(data.retail, SKY, "min-[1024px]:grid-cols-4 min-[1400px]:grid-cols-8")}
         </SectionCard>
-        <div className="grid gap-2.5 min-[1024px]:grid-cols-2">
-          <SectionCard title="القطاعي" icon={Store} accent={SKY} extra={from(data.retail.title)}>
-            {cards(data.retail, SKY, "min-[1024px]:grid-cols-3 min-[1600px]:grid-cols-4")}
-          </SectionCard>
-          <SectionCard title="العربيات" icon={Truck} accent={BLUE}>
-            <div data-m-cols className="grid flex-1 gap-2 min-[1024px]:grid-cols-3">
-              {data.vans.map((v) => (
-                <button
-                  key={v.warehouse}
-                  type="button"
-                  data-stock-van={v.warehouse}
-                  onClick={() => onOpenItem({ group: "retail", name: v.title, title: v.title, at: v.warehouse, variant: null, variants: [], unit: "", low: { total: false, variants: {} } })}
-                  className="flex min-w-0 flex-col justify-center rounded-2xl border-2 bg-background px-3 py-2 text-start transition-colors hover:bg-white/[0.04]"
-                  style={{ borderColor: withAlpha(v.van ? BLUE : "#94A3B8", 0.35) }}
-                >
-                  <span className="text-[16px] font-bold leading-[1.4] text-white">{v.van ? "🚚" : "⏳"} {toEnglishDigits(v.title)}</span>
-                  {v.person && <span className="text-[13px] leading-[1.4] text-gray-400">{v.person}</span>}
-                  {parts(v).length ? (
-                    <span className="text-[14px] text-gray-300"><b className="font-numbers text-[22px] font-extrabold text-white">{parts(v)[0].split(" ")[0]}</b> {[parts(v)[0].split(" ")[1], ...parts(v).slice(1)].join(" · ")}</span>
-                  ) : (
-                    <span className="text-[15px] font-bold text-gray-500">فاضية</span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </SectionCard>
-        </div>
       {/* تحت: المواد الخام كلها في قسم واحد - bottom: all raw materials in one section */}
       <SectionCard
         title="المواد الخام — الأخشاب"
@@ -693,7 +664,7 @@ export default function StockSection({ className, active, fit = true, onOpenItem
               className="flex min-w-0 items-baseline gap-2 text-gray-300 font-semibold whitespace-nowrap"
               style={{ fontSize: `${totalSizes.totalLabelFontSize}px` }}
             >
-              {from(data.rawAt.wood)} إجمالي الخشب:{" "}
+              إجمالي الخشب:{" "}
               <span
                 className="font-numbers font-extrabold tabular-nums"
                 style={{
@@ -737,7 +708,7 @@ export default function StockSection({ className, active, fit = true, onOpenItem
 
         <div className="h-px bg-cardBorder my-1.5" />
 
-        <SubGroup title="مواد التعبئة" accent={colors.rawMaterials} columns={packaging.length} grow={sizes.rawMaterialsRows.packaging} extra={from(data.rawAt.packaging)}>
+        <SubGroup title="مواد التعبئة" accent={colors.rawMaterials} columns={packaging.length} grow={sizes.rawMaterialsRows.packaging}>
           {packaging.map((item) => {
             const Icon = (item.icon && PACKAGING_ICONS[item.icon]) || Box;
             return (

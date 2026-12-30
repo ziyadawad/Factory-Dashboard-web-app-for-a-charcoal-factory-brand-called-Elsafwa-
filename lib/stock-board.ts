@@ -1,13 +1,13 @@
-// 📦 أرصدة المخازن من Bin في ERPNext (قراية بس): المعبأ، كل الشكاير، القطاعي، العربيات، والخامات. الكمية زي ما هي في ERPNext من غير تقريب
-// The stock board from ERPNext's Bin (read only): packaged, every sack, retail, vans and raw materials. Quantities as ERPNext holds them
+// 📦 أرصدة المخازن من Bin في ERPNext (قراية بس): المعبأ، كل الشكاير، القطاعي، والخامات. الكمية زي ما هي في ERPNext، والتقريب في العرض بس
+// The stock board from ERPNext's Bin (read only): packaged, every sack, retail and raw materials. Quantities as ERPNext holds them; only the display rounds
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stockMinimums } from "@/config/stock-min";
 import { erpPost } from "./erp";
 import { itemShortName } from "./item-identity";
 import { noCache } from "./no-cache";
-import { packetsOf, shortUnit } from "./retail-names";
+import { shortUnit } from "./retail-names";
 import { sackShort } from "./sack-text";
-import type { BoardCard, BoardSection, BoardVan, StockBoard } from "./stock-board-types";
+import type { BoardCard, BoardSection, StockBoard } from "./stock-board-types";
 import type { ConfigErpStockItem } from "./types";
 
 type Bin = { item_code: string; warehouse: string; actual_qty: number };
@@ -40,7 +40,6 @@ async function load(): Promise<StockBoard> {
   const at = new Map<string, Map<string, number>>(); // الصنف ← المخزن ← الكمية - item → warehouse → quantity
   for (const b of bins) at.set(b.item_code, (at.get(b.item_code) ?? new Map()).set(b.warehouse, Number(b.actual_qty) || 0));
   const qty = (code: string, warehouse: string) => r3(at.get(code)?.get(warehouse) ?? 0);
-  const vans = new Set([...erp.excludedWarehouses, ...dashboardConfig.sales.reps.map((r) => r.warehouse)]);
   const retail = new Set([factory.retail.warehouse, ...erp.retailWarehouses]);
   const mins = new Map<string, number>();
   for (const [group, cards] of [["packaged", erp.packaged], ["sacks", erp.sacks]] as const)
@@ -50,13 +49,9 @@ async function load(): Promise<StockBoard> {
         for (const code of codesOf(field)) mins.set(code, tree[card]?.variants?.[label] ?? 0);
       }
   const items = new Map(finished.map((i) => [i.name, i]));
-  const card = (code: string, name: string, warehouse: string, elsewhere = true): BoardCard => {
-    const here = qty(code, warehouse);
-    const others = elsewhere
-      ? Array.from(at.get(code) ?? []).filter(([w, q]) => w !== warehouse && !vans.has(w) && !retail.has(w) && r3(q) !== 0).map(([w, q]) => ({ warehouse: w, title: warehouseTitle(w), qty: r3(q) }))
-      : [];
-    return { code, name, unit: shortUnit(items.get(code)?.stock_uom ?? ""), qty: here, others: others.sort((a, b) => b.qty - a.qty), low: here < (elsewhere ? mins.get(code) ?? 0 : 0) };
-  };
+  const card = (code: string, name: string, warehouse: string): BoardCard => ({
+    code, name, unit: shortUnit(items.get(code)?.stock_uom ?? ""), qty: qty(code, warehouse), min: warehouse === factory.retail.warehouse ? 0 : mins.get(code) ?? 0,
+  });
   const section = (warehouse: string, cards: BoardCard[]): BoardSection => ({ warehouse, title: warehouseTitle(warehouse), cards });
 
   const isSack = (i: Item) => i.stock_uom.startsWith(cfg.uomPrefix);
@@ -72,34 +67,13 @@ async function load(): Promise<StockBoard> {
     .map((i) => ({ ...card(i.name, i.name === cfg.split.from ? "درس (القديم)" : sackShort(i.name).replace(/مانجة/, "مانجو"), cfg.warehouses[0].id), unit: "شيكارة" }))
     .sort((a, b) => rank(a.code) - rank(b.code) || a.name.localeCompare(b.name, "ar"));
 
-  const cartons = new Set(dashboardConfig.data.stock.packaged.filter((p) => p.unit !== "باكت").flatMap((p) => Object.values(erp.packaged[p.name] ?? {}).flatMap(codesOf)));
-  const loadOf = (warehouse: string): BoardVan => {
-    const rep = dashboardConfig.sales.reps.find((r) => r.warehouse === warehouse);
-    const out: BoardVan = { warehouse, title: warehouseTitle(warehouse).replace(/^مخزن /, ""), person: rep?.name ?? "", packets: 0, cartons: 0, sacks: 0, van: vans.has(warehouse) };
-    for (const code of Array.from(at.keys())) {
-      const q = qty(code, warehouse);
-      if (!q) continue;
-      const item = items.get(code);
-      if (cartons.has(code)) out.cartons += q;
-      else if (item && isSack(item)) out.sacks += q;
-      else out.packets += packetsOf(code, q);
-    }
-    return { ...out, packets: r3(out.packets), cartons: r3(out.cartons), sacks: r3(out.sacks) };
-  };
-  // «تحت التسوية» جنب العربيات: بضاعة خرجت من عربية ولسه ما رجعتش المخزن - the settlement warehouse sits with the vans: goods off a van, not back in store yet
-  const settling = Array.from(new Set(bins.map((b) => b.warehouse))).filter((w) => /تحت التسوية/.test(w));
-
   // 🪵 الخامات: كل المخازن ما عدا القطاعي (زي ما كانت) - raw materials: every warehouse but retail (as before)
-  const used = { wood: new Set<string>(), packaging: new Set<string>() };
-  const raw = (field: ConfigErpStockItem | undefined, manual: number, kind: "wood" | "packaging", decimals: number) => {
+  const raw = (field: ConfigErpStockItem | undefined, manual: number, decimals: number) => {
     if (field?.source !== "erp") return manual;
     let total = 0;
     for (const code of field.itemCodes)
       for (const [w, q] of Array.from(at.get(code) ?? []))
-        if (!retail.has(w) && r3(q) !== 0) {
-          total += q;
-          used[kind].add(warehouseTitle(w));
-        }
+        if (!retail.has(w)) total += q;
     return Math.round(total * 10 ** decimals) / 10 ** decimals;
   };
   const unitOf = (field: ConfigErpStockItem | undefined, manual: string) => {
@@ -124,8 +98,8 @@ async function load(): Promise<StockBoard> {
         name: t.name,
         minimumThreshold: minOf(t.name),
         ...(t.subTypes
-          ? { subTypes: t.subTypes.map((s) => ({ name: s.name, quantity: raw(erp.wood[s.name], s.quantity, "wood", 1), minimumThreshold: subMin(t.name, s.name) })) }
-          : { quantity: raw(erp.wood[t.name], t.quantity ?? 0, "wood", 1) }),
+          ? { subTypes: t.subTypes.map((s) => ({ name: s.name, quantity: raw(erp.wood[s.name], s.quantity, 1), minimumThreshold: subMin(t.name, s.name) })) }
+          : { quantity: raw(erp.wood[t.name], t.quantity ?? 0, 1) }),
       })),
     },
     packaging: m.packaging.map((p, i) => ({
@@ -134,17 +108,15 @@ async function load(): Promise<StockBoard> {
       title: p.title,
       icon: p.icon,
       unit: unitOf(erp.packaging[p.name], p.unit),
-      quantity: raw(erp.packaging[p.name], p.quantity, "packaging", 0),
+      quantity: raw(erp.packaging[p.name], p.quantity, 0),
       minimumThreshold: (stockMinimums.packaging as Record<string, number>)[p.name] ?? 0,
     })),
   };
   return {
     packaged: section(main, packaged),
     sacks: section(cfg.warehouses[0].id, sacks),
-    retail: section(factory.retail.warehouse, factory.retail.items.map((i) => ({ ...card(i.code, i.label, factory.retail.warehouse, false), unit: i.kind === "bag" ? "كيس" : "شيكارة" }))),
-    vans: [...Array.from(vans).map(loadOf), ...settling.map(loadOf)],
+    retail: section(factory.retail.warehouse, factory.retail.items.map((i) => ({ ...card(i.code, i.label, factory.retail.warehouse), unit: i.kind === "bag" ? "كيس" : "شيكارة" }))),
     raw: rawMaterials,
-    rawAt: { wood: Array.from(used.wood).join(" + "), packaging: Array.from(used.packaging).join(" + ") },
   };
 }
 
@@ -159,5 +131,5 @@ export async function stockBoard(): Promise<StockBoard> {
 export async function onBoard(warehouse: string, code: string | null): Promise<boolean> {
   const b = await stockBoard();
   const sections = [b.packaged, b.sacks, b.retail];
-  return [...sections, ...b.vans].some((x) => x.warehouse === warehouse) && (code === null || sections.some((s) => s.cards.some((c) => c.code === code)));
+  return sections.some((x) => x.warehouse === warehouse) && (code === null || sections.some((s) => s.cards.some((c) => c.code === code)));
 }

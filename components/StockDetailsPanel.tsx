@@ -25,6 +25,7 @@ import { useIdleClose } from "@/lib/useIdleClose";
 import { monthName } from "./SalesCommon";
 import DuplicatesTab from "./DuplicatesTab";
 import { packetsOf, retailItemName } from "@/lib/retail-names";
+import { countUp } from "@/lib/stock-board-types";
 import type { RetailKind } from "@/lib/types";
 import { dashboardConfig } from "@/config/dashboard.config";
 
@@ -332,7 +333,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
         {toEnglishDigits(shortWarehouse(w.warehouse))}
       </p>
       <p className={`font-extrabold text-[1.6em] leading-tight whitespace-nowrap ${van ? "text-gray-400" : w.qty < 0 ? "text-statusRed" : "text-white"}`}>
-        {n(w.qty)} <span className="text-gray-500 text-[0.5em] font-semibold">{unit}</span>
+        {n(countUp(w.qty, unit))} <span className="text-gray-500 text-[0.5em] font-semibold">{unit}</span>
       </p>
       {!van && (
         <p className="text-gray-500 text-[0.85em]">
@@ -380,7 +381,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                 <span key={group.label} className="flex items-baseline gap-2">
                   <span className="text-gray-400">{group.label}</span>
                   <span dir="ltr" className="font-numbers font-extrabold tabular-nums text-[30px] min-[1600px]:text-[34px] leading-tight text-teal-300">
-                    {formatNumber(group.value)}
+                    {formatNumber(Math.ceil(group.value))}
                   </span>
                 </span>
               ))}
@@ -395,7 +396,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                   low ? "text-statusRed" : "bg-gradient-to-r from-brandYellow via-brandOrange to-brandDeepOrange bg-clip-text text-transparent"
                 }`}
               >
-                {formatNumber(data.balance)}
+                {formatNumber(countUp(data.balance, unit))}
               </span>
               <span className="text-gray-400">{unit}</span>
             </p>
@@ -468,7 +469,7 @@ export default function StockDetailsPanel({ target, onClose }: { target: StockPa
                   </span>
                   {/* كل جزء ما بيتكسرش، والسطر بيلف بين الأجزاء لو الخانة ضيقة - each part stays whole; the line wraps between parts */}
                   <span className="flex flex-wrap gap-x-1.5 text-gray-300">
-                    <span className="whitespace-nowrap"><span className="text-gray-400">المخزن الرئيسي</span> <span className="font-extrabold text-white text-[1.1em]">{n(row.main)}</span></span>
+                    <span className="whitespace-nowrap"><span className="text-gray-400">المخزن الرئيسي</span> <span className="font-extrabold text-white text-[1.1em]">{n(countUp(row.main, unit))}</span></span>
                   </span>
                 </Cell>
               );

@@ -8,16 +8,15 @@ export interface BoardCard {
   name: string;
   unit: string;
   qty: number; // في مخزن القسم بس - in the section's warehouse only
-  others: { warehouse: string; title: string; qty: number }[]; // نفس الصنف في مخازن تانية (من غير القطاعي والعربيات) - the same item elsewhere (retail and vans have their own sections)
-  low: boolean;
+  min: number; // أقل منه = «محتاج نزوّد» - below it the card asks for more
 }
 export interface BoardSection { warehouse: string; title: string; cards: BoardCard[] }
-export interface BoardVan { warehouse: string; title: string; person: string; packets: number; cartons: number; sacks: number; van: boolean }
 export interface StockBoard {
   packaged: BoardSection;
   sacks: BoardSection;
   retail: BoardSection;
-  vans: BoardVan[];
   raw: RawMaterials;
-  rawAt: { wood: string; packaging: string }; // المخازن اللي أرقام الخامات منها - the warehouses the raw numbers come from
 }
+// الباكت والشيكارة والكيس والكرتونة بيبانوا عدد صحيح لفوق (37.8 ← 38). الطن والكيلو زي ما هم
+// Packets, sacks, bags and cartons show as a whole number rounded up (37.8 → 38); tons and kilos stay as they are
+export const countUp = (n: number, unit: string) => (/باكت|شيكار|كيس|كرتون/.test(unit) ? Math.ceil(Math.round(n * 1000) / 1000) || 0 : n);
