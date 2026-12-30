@@ -111,4 +111,5 @@ function roleTag(viewer: Viewer, stored: UserControl | undefined): RoleTag | nul
   const user = { screens: base.screens, manager: isManager(base.name), actions: Object.fromEntries(ACTIONS.map((a) => [a.id, actionDefault(base, a.id)])) as Record<ActionId, boolean> };
   return { id: roleOf(user, draftOf(user, stored ?? {})), all: base.all };
 }
-export const photoUrl = (who: string, version: string) => `/api/control/photo?u=${encodeURIComponent(who)}&v=${version}`;
+// v = نسخة الصورة، r=2 = المتصفحات كانت محتفظة بصور قديمة تحت أرقام جديدة (كاش Next) - v = the photo's version; r=2: browsers had kept old photos under new versions
+export const photoUrl = (who: string, version: string) => `/api/control/photo?u=${encodeURIComponent(who)}&r=2&v=${version}`;

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRefreshSignal } from "@/lib/refresh-bus";
 import { RefreshCw } from "lucide-react";
 import type { RepProfile, RepProfileCalendarDay, RepProfileLeader } from "@/lib/rep-types";
+import { Camera } from "lucide-react";
 import RepAvatar, { repInitials } from "../RepAvatar";
 import { cachedProfile, fetchProfile, money } from "./api";
 import { useCard } from "./CustomerCard";
@@ -187,7 +188,7 @@ const CAL: Record<RepProfileCalendarDay["status"], string> = {
 
 // customersCount = عدد عملاء القايمة اللي على الموبايل (null = لسه)؛ onOpenCustomers(اسم) = يفتح 👥 عملائي (متدوّر لو فيه اسم)
 // customersCount = the phone's customer list size (null = not yet); onOpenCustomers(name) = opens My customers (searched)
-export default function MyProfile({ customersCount, onOpenCustomers, onOpenTile, version = 0, treasury = null }: { customersCount: number | null; onOpenCustomers: (name?: string) => void; onOpenTile: (tile: TileId, month: string, monthLabel: string) => void; version?: number; treasury?: React.ReactNode }) {
+export default function MyProfile({ photo, onEditPhoto, customersCount, onOpenCustomers, onOpenTile, version = 0, treasury = null }: { photo: string | null; onEditPhoto?: () => void; customersCount: number | null; onOpenCustomers: (name?: string) => void; onOpenTile: (tile: TileId, month: string, monthLabel: string) => void; version?: number; treasury?: React.ReactNode }) {
   const card = useCard();
   const [month, setMonth] = useState<string | null>(null);
   // ⚡ آخر نسخة على الموبايل على طول، والجديدة بتيجي في الخلفية من غير ما الصفحة ترمش
@@ -246,13 +247,21 @@ export default function MyProfile({ customersCount, onOpenCustomers, onOpenTile,
     <div className="flex flex-col gap-3 pb-6">
       {/* الهيدر - the header */}
       <div className={`${card} flex items-center gap-2.5`} style={{ borderTopColor: rep.color, borderTopWidth: 3 }}>
-        {factory ? (
-          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[34px]" aria-hidden>
-            🏭
-          </span>
-        ) : (
-          <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} />
-        )}
+        <button type="button" data-edit-photo disabled={!onEditPhoto} onClick={onEditPhoto} aria-label="غيّر صورتي" className="relative shrink-0 rounded-full">
+          {factory ? (
+            <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[34px]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {photo ? <img src={photo} alt="" className="h-full w-full bg-white object-contain p-1" /> : "🏭"}
+            </span>
+          ) : (
+            <RepAvatar id={rep.id} name={rep.name} color={rep.color} size={64} photo={photo} />
+          )}
+          {onEditPhoto && (
+            <span className="absolute -bottom-1 -start-1 grid h-7 w-7 place-items-center rounded-full border-2 border-card bg-brandOrange text-white">
+              <Camera size={14} />
+            </span>
+          )}
+        </button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[21px] font-extrabold text-white">{rep.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-gray-400">

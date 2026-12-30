@@ -4,6 +4,7 @@
 // بس (والسيرفر بيرفض أي كتابة منهم)
 // Page 9, "Factory management": users, messages, prices, the operations log (as it was) and settings. The admin edits,
 // the others only view (and the server refuses their writes)
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ControlPayload } from "@/lib/control-types";
 import type { SectionId } from "@/lib/perms";
@@ -34,6 +35,7 @@ const TABS: { id: TabId; icon: string; title: string; short: string }[] = [
 
 export default function ControlPage({ active, onOverlayChange }: { active: boolean; onOverlayChange: (open: boolean) => void }) {
   const viewer = useViewer();
+  const router = useRouter();
   const [picked, setPicked] = useState<TabId | null>(null);
   const [reportsOn, setReportsOn] = useState(viewer.settings.readyReports); // ⚙️ من الإعدادات - from the settings
   const tabs = TABS.filter((t) => (t.id === "control.reports" ? reportsOn && readyDeptsOf(viewer).length > 0 : !viewer.hide.includes(t.id)));
@@ -88,7 +90,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ) : needs && !data ? (
           <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>
         ) : tab === "control.users" ? (
-          <UsersTab key={user ?? ""} first={user} data={data!} onChanged={() => mutate()} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
+          <UsersTab key={user ?? ""} first={user} data={data!} onChanged={() => mutate().then(() => router.refresh())} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
         ) : tab === "control.messages" ? (
           <MessagesTab admin={viewer.admin} users={data?.users ?? []} to={to} />
         ) : tab === "control.prices" ? (

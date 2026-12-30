@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { photoResponse } from "@/lib/control-photo";
 import { controlSnapshot } from "@/lib/control-store";
-import { isAdminUser } from "@/lib/control-users";
+import { isAdminUser, knownUser } from "@/lib/control-users";
 import { repJson } from "@/lib/rep-http";
 import { repAuth } from "@/lib/rep-auth";
 
@@ -13,6 +13,8 @@ export async function GET(request: NextRequest) {
   if (!rep) return error;
   const u = request.nextUrl.searchParams.get("u");
   if (!u || u === `rep:${rep.id}`) return photoResponse(`rep:${rep.id}`);
+  // 🏆 زمايله في الترتيب - his colleagues on the ranking
+  if (/^rep:/.test(u)) return knownUser(u) ? photoResponse(u) : repJson({ error: "not found" }, 404);
   const admin = isAdminUser(u) || (await controlSnapshot()).users[u]?.role === "admin";
   return admin ? photoResponse(u) : repJson({ error: "not found" }, 404);
 }

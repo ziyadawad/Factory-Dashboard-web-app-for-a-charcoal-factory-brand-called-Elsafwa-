@@ -168,7 +168,10 @@ export async function forgetReads(url: string, tables: string[]): Promise<void> 
 }
 
 export function neon(url: string): Raw {
-  const raw = rawNeon(url);
+  // ⚠️ Next بيغلّف fetch وبيخزّن أي POST لوحده (نفس السؤال = نفس الرد القديم للأبد) لو الـ route ملمسش headers/cookies قبله. الكاش بتاعنا تحت
+  // هو الوحيد. Next patches fetch and silently keeps a POST's answer forever (same query = the same old answer) when the route
+  // touched no headers/cookies before it. The cache below is the only one
+  const raw = rawNeon(url, { fetchOptions: { cache: "no-store" } });
   // الأصلي قبل ما نبدّله (وإلا direct بينادي نفسه) - the original, captured before the override (else direct calls itself)
   const original = raw.query.bind(raw);
   const direct: QueryFn = (text, params, opts) => original(text, (params ?? []) as never[], opts as never) as unknown as Promise<unknown>;

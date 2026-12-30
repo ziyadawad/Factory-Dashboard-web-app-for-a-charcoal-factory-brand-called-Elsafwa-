@@ -3,6 +3,7 @@
 // My profile (the rep app): the month's sales, customers, debt, attendance (the dashboard's rules) and collections — for
 // this rep only, never salaries. One request, 60 s cache per rep × month. A failing part comes back null; the rest shows
 import { dashboardConfig } from "@/config/dashboard.config";
+import { controlSnapshot } from "./control-store";
 import { attendanceDetails } from "./attendance-details";
 import { customerRows } from "./customers";
 import { tileFlags } from "./rep-customers";
@@ -184,10 +185,13 @@ function salesOnly(rep: RepConfig, month: string, current: string, details: Deta
 async function leaderboardOf(rep: RepConfig, month: string): Promise<RepProfileLeader[] | null> {
   const all = await Promise.all(sales.reps.map((r) => repDetails(r.warehouse, month)));
   if (all.some((d) => !d)) return null;
+  const users = (await controlSnapshot()).users;
+  // 🖼️ الصورة اللي اختارها قبل الأصلية - the photo each one chose comes before the built-in one
+  const photoOf = (id: string) => (users[`rep:${id}`]?.photo ? `/api/rep/photo?u=rep:${id}&r=2&v=${users[`rep:${id}`].photo}` : `/reps/${id}.jpg`);
   const packets = all.map((d) => r2(d!.total.packets));
   if (packets.every((p) => p <= 0)) return null;
   return sales.reps
-    .map((r, i) => ({ position: 1 + packets.filter((p) => p > packets[i]).length, repName: r.name, photo: `/reps/${r.id}.jpg`, isMe: r.id === rep.id }))
+    .map((r, i) => ({ position: 1 + packets.filter((p) => p > packets[i]).length, repName: r.name, photo: photoOf(r.id), isMe: r.id === rep.id }))
     .sort((a, b) => a.position - b.position);
 }
 

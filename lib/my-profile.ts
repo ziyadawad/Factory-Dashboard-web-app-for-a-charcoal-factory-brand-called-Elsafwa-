@@ -39,7 +39,7 @@ function phoneOf(raw: unknown): string | null {
 }
 
 // body: { name?, phone?, photo?: data URL | null } — اللي مش مبعوت مبيتغيرش - whatever isn't sent doesn't change
-export async function saveProfile(id: string, body: Record<string, unknown> | null, log: Pick<OpInput, "actor" | "actorKind" | "source" | "path" | "ip">): Promise<MyProfileData> {
+export async function saveProfile(id: string, body: Record<string, unknown> | null, log: Pick<OpInput, "actor" | "actorKind" | "source" | "path" | "ip" | "by">): Promise<MyProfileData> {
   if (!body) throw new ProfileError("طلب غلط");
   const old = (await controlSnapshot()).users[id] ?? {};
   const login = userNames()[id] ?? id;

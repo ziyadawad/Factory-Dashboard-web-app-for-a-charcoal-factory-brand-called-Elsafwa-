@@ -15,12 +15,13 @@ export function repInitials(name: string): string {
     .join("‌");
 }
 
-export default function RepAvatar({ id, name, color, size, photo }: { id: string; name: string; color: string; size: number; photo?: string | null }) {
+export default function RepAvatar({ id, name, color, size, photo, waiting = false }: { id: string; name: string; color: string; size: number; photo?: string | null; waiting?: boolean }) {
   // المرفوعة من «إدارة المصنع» الأول، وإلا public/reps - the one uploaded on the control page first, else public/reps
   const uploaded = useViewer().repPhotos[id];
   const src = photo ?? uploaded ?? `/reps/${id}.jpg`;
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const failed = failedSrc === src;
+  // waiting = لسه مش عارفين فيه صورة مرفوعة ولا لأ: الحروف، مش الصورة القديمة - not known yet whether one was uploaded: initials, never the old photo
+  const failed = waiting || failedSrc === src;
   const ring = Math.max(2, Math.round(size / 18));
   return (
     <span

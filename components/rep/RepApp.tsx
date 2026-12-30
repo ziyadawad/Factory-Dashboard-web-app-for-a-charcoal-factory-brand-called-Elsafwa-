@@ -93,7 +93,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   const [tab, setTab] = useState<Tab>("new");
   // 💬 رسايل الإدارة + صورته المرفوعة - the management's messages + his uploaded photo
   const messages = useRepMessages(true);
-  const repPhoto = messages.data?.photo ? `/api/rep/photo?v=${messages.data.photo}` : null;
+  const repPhoto = messages.data?.photo ? `/api/rep/photo?r=2&v=${messages.data.photo}` : null;
   const [options, setOptions] = useState<RepOptions | null>(null);
   // 🏭 المصنع بيفتح على شاشته الرئيسية (مرة واحدة أول ما نعرف مين) - the factory opens on its own home (once, as soon as we know who it is)
   const isFactoryApp = !!options?.rep.factory;
@@ -700,7 +700,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/rep/logo-round.png" alt="" className="h-9 w-9 shrink-0 rounded-full max-[479px]:hidden" />
         {/* الاسم والصورة بيفتحوا شيت البروفايل، واللي فاتحها من الداشبورد بيروح لصفحة الأرقام - the name and photo open the profile sheet; opened from the dashboard: the figures page */}
-        <button type="button" data-user-pill onClick={() => options && (opener ? openFigures() : setSheet(true))} className={`flex min-w-0 items-center gap-2 text-start ${wide ? "w-[190px] shrink-0 min-[1280px]:w-[260px]" : "flex-1"}`} aria-label="بروفايلي">
+        <button type="button" data-user-pill onClick={() => options && (opener && !factory ? openFigures() : setSheet(true))} className={`flex min-w-0 items-center gap-2 text-start ${wide ? "w-[190px] shrink-0 min-[1280px]:w-[260px]" : "flex-1"}`} aria-label="بروفايلي">
           {options &&
             (factory ? (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-brandOrange/70 bg-brandOrange/15 text-[24px]" data-factory-avatar aria-hidden>
@@ -708,7 +708,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
                 {repPhoto ? <img src={repPhoto} alt="" className="h-full w-full bg-white object-contain p-1" /> : "🏭"}
               </span>
             ) : (
-              <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} photo={repPhoto} />
+              <RepAvatar id={options.rep.id} name={options.rep.name} color={options.rep.color ?? "#FF7A00"} size={44} photo={repPhoto} waiting={!messages.data && !messages.error} />
             ))}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[18px] font-extrabold leading-tight text-white">{shownName ?? "فواتير مصنع الصفوة"}</span>
@@ -927,6 +927,8 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       {tab === "profile" && (
         <div className={customerQuery !== null || tile ? "hidden" : ""}>
           <MyProfile
+            photo={repPhoto}
+            onEditPhoto={opener && !factory ? undefined : () => setSheet(true)}
             customersCount={options?.customers.length ?? null}
             onOpenCustomers={(name = "") => (setCustomerQuery(name), factory && setTab("customers"))}
             onOpenTile={(id, month, monthLabel) => (setTile({ id, month, monthLabel }), window.scrollTo(0, 0))}
