@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
-import { downloadBackups, leftReport, wipeLeft } from "@/lib/employee-delete";
+import { downloadBackups, holdLeft, leftReport, wipeLeft } from "@/lib/employee-delete";
 import { profile, roster, writeEmployee } from "@/lib/employees";
 import { employeeFailed, employeeGate, refuse, runWrite } from "@/lib/employees-gate";
 import { withErpTimeout } from "@/lib/erp";
@@ -29,12 +29,16 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { action: create | edit | move | leave | back | docs | wipe, … }
+// POST { action: create | edit | move | leave | back | docs | wipe | hold, … }
 export async function POST(request: NextRequest) {
   const g = employeeGate(request);
   if ("error" in g) return g.error;
   if (!g.rights.edit) return refuse("🔒 تعديل الموظفين مش مسموح", 403);
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  if (body.action === "hold") {
+    if (!g.rights.wipe) return refuse("🔒 المسح النهائي للأدمن بس", 403);
+    return runWrite(request, "/api/employees", "employee", { action: "hold", id: body.id, on: body.on }, () => withErpTimeout(20_000, () => holdLeft(body.id, body.on, actorName(request))));
+  }
   if (body.action === "wipe") {
     if (!g.rights.wipe) return refuse("🔒 المسح النهائي للأدمن بس", 403);
     return runWrite(request, "/api/employees", "employee", { action: "wipe", ids: body.ids }, () => withErpTimeout(55_000, () => wipeLeft(body.ids, actorName(request))));

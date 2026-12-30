@@ -63,12 +63,15 @@ export interface EmployeeForm {
 
 // 🗑️ اللي سابوا الشغل: اللي هيتمسح لكل واحد، والمستندات المحاسبية اللي بتمنعه، وصلاحيات الـ API الناقصة (needs)
 // Those who left: what would be deleted, the accounting documents that keep them, and the API permissions missing (needs)
-export interface LinkedDoc { doctype: string; name: string; status: string; url: string | null; account: string; amount: number }
-export interface LeftPerson { id: string; name: string; attendance: number; checkins: number; other: number; files: number; linked: LinkedDoc[]; needs: string[] }
+export interface LinkedDoc { doctype: string; name: string; status: string; url: string | null; account: string; amount: number; cash: string } // cash = حساب الخزنة/الكاش/البنك/1350 اللي المستند لمسه - the cash / bank / 1350 account it touched
+export interface LeftPerson { id: string; name: string; attendance: number; checkins: number; other: number; files: number; linked: LinkedDoc[]; needs: string[]; keep: KeepWhy | null; run: { others: number; active: number } | null; held: boolean }
+// ليه بيفضل: cash = فلوس من خزنة/كاش/بنك/1350 · run = اسمه في مسيّر مرتبات مع ناس تانية (ERPNext بيرفض مسحه) · other = مستند تاني ماسكه
+// Why they stay: cash = money through cash / bank / 1350 · run = named in a payroll run shared with others (ERPNext refuses the delete) · other = another document
+export type KeepWhy = "cash" | "run" | "other"
 export interface LeftReport { people: LeftPerson[] }
-export interface Wiped { deleted: string[]; ids: string[]; linked: string[]; blocked: string[]; failed: { name: string; reason: string }[]; rest: string[] }
-export const wipedText = (r: Pick<Wiped, "deleted" | "linked" | "blocked" | "failed">) =>
-  [`اتمسح ${r.deleted.length}`, r.linked.length && `مستني قرارك ${r.linked.length}`, r.blocked.length && `ناقص صلاحية ${r.blocked.length}`, r.failed.length && `ما اتمسحش ${r.failed.length} (${r.failed[0].reason})`].filter(Boolean).join(" · ");
+export interface Wiped { deleted: string[]; ids: string[]; linked: string[]; shared: string[]; held: string[]; blocked: string[]; failed: { name: string; reason: string }[]; rest: string[] }
+export const wipedText = (r: Pick<Wiped, "deleted" | "linked" | "shared" | "held" | "blocked" | "failed">) =>
+  [`اتمسح ${r.deleted.length}`, r.linked.length && `اتساب ${r.linked.length} (خزنة/كاش/مدينين)`, r.shared.length && `مسيّر مرتبات مشترك ${r.shared.length}`, r.held.length && `سايبهم بإيدك ${r.held.length}`, r.blocked.length && `ناقص صلاحية ${r.blocked.length}`, r.failed.length && `ما اتمسحش ${r.failed.length} (${r.failed[0].reason})`].filter(Boolean).join(" · ");
 
 // ===== الرقم القومي - the national ID =====
 // 14 رقم: القرن + YYMMDD + المحافظة + المسلسل (الرقم 13: فردي = ذكر) - century + YYMMDD + governorate + serial (digit 13: odd = male)

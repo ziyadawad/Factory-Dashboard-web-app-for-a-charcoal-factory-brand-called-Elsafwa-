@@ -1,13 +1,16 @@
 // 🗑️ مسح اللي سابوا الشغل نهائي من ERPNext (الأدمن بس): نسخة احتياطية الأول، وبعدين حضوره وبصماته وإجازاته وورديّاته وملفاته،
-// وبعدين الموظف نفسه. أي حاجة لمست الحسابات (قسيمة مترحّلة، مصروف، دفعة، قيد، سلفة…) أو نوع مش معروف = بيفضل زي ما هو كله ومش بيتلمس منه حاجة
+// وبعدين الموظف نفسه. بيفضل زي ما هو كله: (1) أي مستند نزل على 1110 / كاش / بنك / محفظة / 1350، (2) اسمه في مسيّر مرتبات مع ناس تانية:
+// ERPNext بيرفض مسحه، وإلغاء المسيّر بيلغي مرتبات اللي شغالين، (3) مستند تاني مش معروف
 // Deleting those who left from ERPNext for good (admins only): a backup first, then the attendance, check-ins, leave / shift
-// documents and files, then the employee. Anything that touched the accounts (a posted salary slip, expense, payment, journal, advance…) = they stay whole and nothing of theirs is touched
+// documents and files, then the employee. They stay whole when: (1) any document posted to 1110 / cash / bank / a
+// wallet / 1350, (2) they are named in a payroll run with others: ERPNext refuses the delete, and cancelling the run would cancel working people's pay, (3) any unknown document
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
-import { backupsOf, saveBackup, saveRequired } from "./employee-extras";
+import { backupsOf, heldEmployees, holdEmployee, saveBackup, saveRequired } from "./employee-extras";
 import { EmployeeError, type Written } from "./employees";
 import { wipedText, type LeftPerson, type LeftReport, type Wiped } from "./employees-types";
 import { erpDeleteHrRecord, erpDelete, erpDocUrl, erpFileContent, erpGet, erpGetRaw, erpPost } from "./erp";
+import { holdingAccounts, mainTreasuryAccount } from "./wallet-holding";
 
 type Doc = Record<string, unknown> & { name: string };
 // بالترتيب ده: البصمات الأول (مربوطة بالحضور) - in this order: the check-ins first (they link to the attendance)
@@ -20,6 +23,17 @@ const PAUSE_MS = 120; // واحد واحد - one by one
 const list = async (doctype: string, filters: unknown[], fields: string[]): Promise<Doc[]> =>
   (await erpPost<{ message: Doc[] | null }>("/api/method/frappe.client.get_list", { doctype, filters, fields, limit_page_length: 0 })).message ?? [];
 const text = (v: unknown) => String(v ?? "").trim();
+// 💰 الخزنة وكل حسابات الكاش والبنك والمحافظ، و1350 واللي تحته - the treasury, every cash / bank / wallet account, and 1350 with what's under it
+async function moneyAccounts(): Promise<string[]> {
+  const all = await list("Account", [], ["name", "account_type", "account_number", "parent_account"]);
+  const debtors = new Set(all.filter((a) => text(a.account_number) === "1350" || /^1350\b/.test(a.name)).map((a) => a.name));
+  for (let n = -1; n !== debtors.size; ) {
+    n = debtors.size;
+    for (const a of all) if (debtors.has(text(a.parent_account))) debtors.add(a.name);
+  }
+  if (!debtors.size || !all.some((a) => a.name === mainTreasuryAccount())) throw new EmployeeError("حساب 1110 أو 1350 مش باين في ERPNext — مفيش مسح", 502);
+  return Array.from(new Set([mainTreasuryAccount(), ...holdingAccounts(), ...Array.from(debtors), ...all.filter((a) => a.account_type === "Cash" || a.account_type === "Bank").map((a) => a.name)]));
+}
 const STATUS = ["مسودة", "معتمد", "ملغي"];
 
 // 🔍 كل اللي سابوا الشغل (أو ids بس): اللي هيتمسح لكل واحد، والمستندات اللي بتمنع مسحه - everyone who left (or only ids): what
@@ -27,8 +41,10 @@ const STATUS = ["مسودة", "معتمد", "ملغي"];
 export async function leftReport(only?: string[]): Promise<LeftReport> {
   const people = await list("Employee", [["status", "=", "Left"], ...(only ? [["name", "in", only]] : [])], ["name", "employee_name"]);
   const ids = people.map((p) => p.name);
-  const out = new Map<string, LeftPerson>(people.map((p) => [p.name, { id: p.name, name: text(p.employee_name) || p.name, attendance: 0, checkins: 0, other: 0, files: 0, linked: [], needs: [] }]));
+  const out = new Map<string, LeftPerson>(people.map((p) => [p.name, { id: p.name, name: text(p.employee_name) || p.name, attendance: 0, checkins: 0, other: 0, files: 0, linked: [], needs: [], keep: null, run: null, held: false }]));
   if (!ids.length) return { people: [] };
+  const journalOf = new Map<string, string>(); // قسيمة ← قيدها - a slip → its journal
+  const runsOf = new Map<string, Set<string>>(); // موظف ← مسيّراته - an employee → their payroll runs
   const seen = new Map<string, LeftPerson["linked"][number]>();
   // account = الحساب (والمقابل)، amount = المبلغ. سطرين لنفس المستند والحساب بيتجمعوا - the account (and its counterpart) and the amount; lines of one document and account add up
   const link = (emp: unknown, doctype: string, name: string, status: unknown, account = "", amount = 0) => {
@@ -41,7 +57,7 @@ export async function leftReport(only?: string[]): Promise<LeftReport> {
     try {
       url = erpDocUrl(doctype, name);
     } catch {}
-    const row = { doctype, name, status: STATUS[Number(status)] ?? "", url, account, amount };
+    const row = { doctype, name, status: STATUS[Number(status)] ?? "", url, account, amount, cash: "" };
     seen.set(key, row);
     p.linked.push(row);
   };
@@ -71,6 +87,8 @@ export async function leftReport(only?: string[]): Promise<LeftReport> {
       for (const x of slips) {
         const journal = live.has(text(x.journal_entry)) ? text(x.journal_entry) : run.get(x.name) ?? run.get(text(x.payroll_entry));
         const p = out.get(text(x.employee));
+        if (journal) journalOf.set(x.name, journal);
+        if (x.payroll_entry) runsOf.set(text(x.employee), (runsOf.get(text(x.employee)) ?? new Set()).add(text(x.payroll_entry)));
         if (Number(x.docstatus) !== 2 && journal) link(x.employee, "Salary Slip", x.name, x.docstatus, `${paidFrom.get(journal) ?? ""} · قيد ${journal}`, Number(x.net_pay) || 0);
         else if (p) {
           p.other++;
@@ -118,12 +136,9 @@ export async function leftReport(only?: string[]): Promise<LeftReport> {
   const dead: Doc[] = [];
   for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map((j) => j()));
   for (const v of vouchers) if (!inGl.has(`${text(v.emp)}|${v.doctype}|${v.name}`)) link(v.emp, v.doctype, v.name, v.status, "من غير قيد", v.amount);
-  // قيود ملغية بس (سلفة اتلغت): مش فلوس، بس مستندها لسه ماسك الموظف - only cancelled entries (a cancelled loan): not money, but the document still holds the employee
-  for (const r of dead) {
-    const p = out.get(text(r.party));
-    const need = `سلفة / مستند ملغي (${text(r.voucher_type)}) لازم يتمسح من ERPNext بالإيد`;
-    if (p && !p.linked.length && !p.needs.includes(need)) p.needs.push(need);
-  }
+  // قيود ملغية (سلفة اتلغت): الرصيد صفر، بس سطورها لسه في دفتر الأستاذ وERPNext بيرفض مسح صاحبها - cancelled entries (a cancelled loan): they net to
+  // zero, but the rows stay in the ledger and ERPNext refuses to delete their party
+  for (const r of dead) if (Number(r.debit) > 0) link(r.party, text(r.voucher_type), text(r.voucher_no), 2, `${text(r.account)} ↔ ${text(r.against)}`, Number(r.debit));
   // 🔒 اللي شكله فاضي بيتراجع من ERPNext نفسه: كل اللينكات عليه من أي نوع - those who look clear are checked with ERPNext's own link lists (every type)
   const clear = Array.from(out.values()).filter((p) => !p.linked.length);
   for (let i = 0; i < clear.length; i += 4)
@@ -138,6 +153,32 @@ export async function leftReport(only?: string[]): Promise<LeftReport> {
         for (const x of Array.isArray(docs) ? docs : []) if (!OWN.has(x.doctype)) link(p.id, x.doctype, x.name, x.docstatus, "من غير قيد");
       })
     );
+  // 💰 أنهي مستند لمس الخزنة / كاش / بنك / 1350: من سطور قيده نفسها - which documents touched cash / bank / 1350: from their own ledger rows
+  const rows = Array.from(out.values()).flatMap((p) => p.linked);
+  const voucher = (d: LeftPerson["linked"][number]) => (d.doctype === "Salary Slip" ? journalOf.get(d.name) ?? d.name : d.name);
+  const nos = Array.from(new Set(rows.map(voucher)));
+  const accounts = await moneyAccounts();
+  const touched = new Map<string, string>();
+  for (let i = 0; i < nos.length; i += 500) for (const r of await list("GL Entry", [["voucher_no", "in", nos.slice(i, i + 500)], ["account", "in", accounts]], ["name", "voucher_no", "account"])) touched.set(text(r.voucher_no), text(r.account));
+  for (const d of rows) d.cash = touched.get(voucher(d)) ?? "";
+  // 👥 مين تاني في نفس المسيّرات - who else is in the same payroll runs
+  const runs = Array.from(new Set(Array.from(runsOf.values()).flatMap((s) => Array.from(s))));
+  const [slips, active, held] = await Promise.all([
+    runs.length ? list("Salary Slip", [["payroll_entry", "in", runs]], ["name", "employee", "payroll_entry"]) : [],
+    list("Employee", [["status", "=", "Active"]], ["name"]),
+    heldEmployees(),
+  ]);
+  const working = new Set(active.map((e) => e.name));
+  for (const p of Array.from(out.values())) {
+    p.held = held.has(p.id);
+    const own = runsOf.get(p.id);
+    if (own) {
+      const others = new Set(slips.filter((x) => own.has(text(x.payroll_entry)) && x.employee !== p.id).map((x) => text(x.employee)));
+      p.run = { others: others.size, active: Array.from(others).filter((e) => working.has(e)).length };
+    }
+    // أي مسيّر بيمنع المسح في ERPNext، حتى لو قسايمه مش مترحّلة - any payroll run stops the delete in ERPNext, even with unposted slips
+    p.keep = p.linked.some((d) => d.cash) ? "cash" : own || p.linked.some((d) => d.doctype === "Payroll Entry") ? "run" : p.linked.length ? "other" : null;
+  }
   const lacks = new Map(await Promise.all(Array.from(samples).map(async ([d, rows]): Promise<[string, string[]]> => [d, await missing(d, rows)])));
   for (const p of Array.from(out.values())) p.needs = [...p.needs, ...Array.from(mine.get(p.id) ?? []).flatMap((d) => lacks.get(d) ?? [])];
   return { people: Array.from(out.values()).sort((a, b) => a.name.localeCompare(b.name, "ar")) };
@@ -198,10 +239,11 @@ export async function wipeLeft(raw: unknown, by: string): Promise<Written> {
   if (!ids.length || ids.length > 1000) throw new EmployeeError("اختار الموظفين");
   const deadline = Date.now() + BUDGET_MS;
   const { people } = await leftReport(ids); // اتمسح قبل كده = مش في القايمة - already gone = not in the list
-  const linked = people.filter((p) => p.linked.length);
-  const blocked = people.filter((p) => !p.linked.length && p.needs.length);
-  const clear = people.filter((p) => !p.linked.length && !p.needs.length);
-  const out: Wiped = { deleted: [], ids: [], linked: linked.map((p) => p.name), blocked: blocked.map((p) => p.name), failed: [], rest: [] };
+  const names = (list: LeftPerson[]) => list.map((p) => p.name);
+  const free = people.filter((p) => !p.keep && !p.held);
+  const blocked = free.filter((p) => p.needs.length);
+  const clear = free.filter((p) => !p.needs.length);
+  const out: Wiped = { deleted: [], ids: [], linked: names(people.filter((p) => p.keep === "cash")), shared: names(people.filter((p) => p.keep && p.keep !== "cash")), held: names(people.filter((p) => !p.keep && p.held)), blocked: names(blocked), failed: [], rest: [] };
   for (const [i, p] of Array.from(clear.entries())) {
     if (Date.now() > deadline) {
       out.rest.push(...clear.slice(i).map((x) => x.id));
@@ -222,9 +264,18 @@ export async function wipeLeft(raw: unknown, by: string): Promise<Written> {
   return {
     id: ids.length === 1 ? ids[0] : "",
     summary: `🗑️ مسح نهائي من ERPNext — ${people.length === 1 ? `${people[0].name}: ` : ""}${wipedText(out)}${out.rest.length ? ` · لسه ${out.rest.length}` : ""}`,
-    before: { deleted: docs, linked: out.linked, blocked: out.blocked, failed: out.failed },
+    before: { deleted: docs, linked: out.linked, shared: out.shared, held: out.held, blocked: out.blocked, failed: out.failed },
     data: { ...out },
   };
 }
 
 export const downloadBackups = async (ids: string[]) => ({ at: new Date().toISOString(), employees: await backupsOf(ids) });
+
+// ✋ «سيبه» أو رجوع فيها - keep them, or undo it
+export async function holdLeft(id: unknown, on: unknown, by: string): Promise<Written> {
+  const employee = await erpGetRaw<Doc>("Employee", text(id));
+  if (employee.status !== "Left") throw new EmployeeError("الموظف ده لسه شغال", 409);
+  await holdEmployee(employee.name, on === true, by);
+  const name = text(employee.employee_name) || employee.name;
+  return { id: employee.name, summary: on === true ? `✋ ${name}: اتساب، مش هيتمسح` : `↩️ ${name}: رجع لقايمة المسح`, data: { held: on === true } };
+}
