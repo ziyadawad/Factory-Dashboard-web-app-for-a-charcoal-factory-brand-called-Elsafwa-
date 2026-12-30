@@ -15,13 +15,16 @@ export interface RosterPerson {
   active: boolean;
   photo: string | null; // نسخة الصورة - the photo's version
   today: string | null; // أول بصمة - the first punch
-  missing?: DocType[]; // ملفات ناقصة (admin + enas) - missing legal files
+  required?: string[]; // الملفات المطلوبة منه (admin + enas) - the papers this person needs
+  ownDocs?: boolean; // قايمته لوحده مش بتاعة القسم - their own list, not the section's
+  missing?: string[]; // المطلوب اللي لسه ما اترفعش - required and not uploaded yet
 }
 export interface RosterPayload {
   canEdit: boolean;
   canFiles: boolean;
   people: RosterPerson[];
   titles: string[];
+  sectionDocs?: Record<string, string[]>; // المطلوب من كل قسم - the papers each section needs
 }
 export interface EmployeeProfile {
   id: string;
@@ -38,6 +41,7 @@ export interface EmployeeProfile {
   month: { month: string; present: number; absent: number; leave: number; absentDates: string[] } | null;
   // null = مش مسموح يشوفها - null = not allowed to see
   salary: { kind: "monthly" | "daily" | "none"; amount: number; fromStructure: boolean } | null;
+  required: string[] | null; // null = مش مسموح - null = not allowed
   private: { phone: string | null; nationalId: string | null; birth: string | null; gender: string | null } | null;
   canEdit: boolean;
   canFiles: boolean;
@@ -55,6 +59,11 @@ export interface EmployeeForm {
   gender: "Male" | "Female" | "";
   code: string;
 }
+
+// نتيجة المسح في سطر - the delete's result in one line
+export interface Removed { deleted: number; hidden: number; failed: number; reason: string; rest: string[] }
+export const removedText = (r: Omit<Removed, "rest">) =>
+  [r.deleted && `اتمسح ${r.deleted}`, r.hidden && `اتخبى ${r.hidden} عليهم سجلات`, r.failed && `${r.failed} ما اتمسحوش (${r.reason})`].filter(Boolean).join(" · ") || "مفيش حد يتمسح";
 
 // ===== الرقم القومي - the national ID =====
 // 14 رقم: القرن + YYMMDD + المحافظة + المسلسل (الرقم 13: فردي = ذكر) - century + YYMMDD + governorate + serial (digit 13: odd = male)
@@ -98,5 +107,20 @@ export function readFileName(name: string): { type: DocType; expires: string | n
   if (!type || note === undefined) return { type: "other", expires: null, note: name }; // مرفوع من ERPNext - uploaded in ERPNext
   return { type, expires: /^\d{4}-\d{2}-\d{2}$/.test(expires) ? expires : null, note: note === "-" ? "" : note };
 }
-export const missingDocs = (have: DocType[], gender: string | null | undefined): DocType[] =>
-  DOC_TYPES.filter((d) => d.required && !have.includes(d.id) && !(d.id === "army" && gender === "Female")).map((d) => d.id);
+// ⚙️ الملفات المطلوبة: نوع من فوق، أو اسم مكتوب بإيد (بيترفع «ملف تاني» والملاحظة = الاسم) - required papers: a type above, or a typed
+// name (uploaded as "other" with the name as its note)
+export const DEFAULT_DOCS: string[] = DOC_TYPES.filter((d) => d.required).map((d) => d.id);
+const fold = (s: string) => clean(s).replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").toLowerCase();
+export const docName = (key: string) => DOC_TYPES.find((d) => d.id === key)?.title ?? key;
+export function docKey(raw: unknown): string | null {
+  const text = clean(String(raw ?? "")).slice(0, 40).trim();
+  if (!text || text === "other") return null;
+  return DOC_TYPES.find((d) => d.id !== "other" && (d.id === text || fold(d.title) === fold(text)))?.id ?? text;
+}
+export const uniqueDocs = (raw: unknown[]): string[] => raw.map(docKey).filter((k, i, all): k is string => !!k && all.findIndex((x) => !!x && fold(x) === fold(k)) === i);
+// قايمة الموظف نفسه، أو قسمه، أو العادي (الجيش للرجالة بس في القوايم العامة) - the person's own list, else the section's, else the usual
+// one (army service: men only in the shared lists)
+export const requiredDocs = (own: string[] | undefined, section: string[] | undefined, gender: string | null | undefined): string[] =>
+  own ?? (section ?? DEFAULT_DOCS).filter((d) => !(d === "army" && gender === "Female"));
+export const missingDocs = (required: string[], have: Pick<EmployeeFile, "type" | "note">[]): string[] =>
+  required.filter((key) => !have.some((f) => f.type === key || (f.type === "other" && fold(f.note) === fold(docName(key)))));

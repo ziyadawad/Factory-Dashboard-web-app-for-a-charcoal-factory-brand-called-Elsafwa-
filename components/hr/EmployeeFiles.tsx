@@ -4,13 +4,13 @@
 import { useRef, useState } from "react";
 import useSWR from "swr";
 import { cairoToday } from "@/lib/cairo-day";
-import { DOC_TYPES, EMPLOYEE_FILES_API, docTitle, missingDocs, type DocType, type EmployeeFile } from "@/lib/employees-types";
+import { DOC_TYPES, docName, EMPLOYEE_FILES_API, docTitle, missingDocs, type DocType, type EmployeeFile } from "@/lib/employees-types";
 import { btnMain, btnPlain, errorText, field, getJson } from "../control/ui";
 import { shrink, upload } from "./upload";
 
 const soon = (day: string) => (Date.parse(day) - Date.parse(cairoToday())) / 86_400_000;
 
-export default function EmployeeFiles({ id, gender, onChanged }: { id: string; gender: string | null; onChanged: () => void }) {
+export default function EmployeeFiles({ id, required, onRequired, onChanged }: { id: string; required: string[]; onRequired?: () => void; onChanged: () => void }) {
   const { data, error, mutate } = useSWR<{ files: EmployeeFile[] }>(`${EMPLOYEE_FILES_API}?emp=${encodeURIComponent(id)}`, getJson, { revalidateOnFocus: false });
   const [type, setType] = useState<DocType>("id");
   const [note, setNote] = useState("");
@@ -44,20 +44,24 @@ export default function EmployeeFiles({ id, gender, onChanged }: { id: string; g
     }
   };
   const files = data?.files ?? [];
-  const missing = data ? missingDocs(files.map((f) => f.type), gender) : [];
+  const missing = data ? missingDocs(required, files) : [];
   return (
     <section data-emp-files className="flex flex-col gap-3">
-      <h4 className="text-[18px] font-extrabold text-white">📁 الملفات القانونية</h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-[18px] font-extrabold text-white">📁 الملفات القانونية</h4>
+        {onRequired && <button type="button" data-docs-open onClick={onRequired} className={btnPlain}>⚙️ الملفات المطلوبة</button>}
+      </div>
       {!data ? (
         <p className={error ? "text-statusRed" : "text-gray-400"}>{error ? `⚠️ ${errorText(error)}` : "جاري التحميل…"}</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-1.5" aria-label="المطلوب">
-            {DOC_TYPES.filter((d) => d.required && !(d.id === "army" && gender === "Female")).map((d) => {
-              const off = missing.includes(d.id);
+            {required.map((key) => {
+              const off = missing.includes(key);
+              const known = DOC_TYPES.find((d) => d.id === key)?.id;
               return (
-                <button key={d.id} type="button" onClick={() => setType(d.id)} className={`rounded-full border px-3 py-1 text-[14px] font-bold max-[1023px]:min-h-[44px] ${off ? "border-statusRed/60 bg-statusRed/10 text-statusRed" : "border-statusGreen/50 bg-statusGreen/10 text-statusGreen"}`}>
-                  {off ? "✕" : "✓"} {d.title}
+                <button key={key} type="button" onClick={() => (setType(known ?? "other"), setNote(known ? "" : key))} className={`rounded-full border px-3 py-1 text-[14px] font-bold max-[1023px]:min-h-[44px] ${off ? "border-statusRed/60 bg-statusRed/10 text-statusRed" : "border-statusGreen/50 bg-statusGreen/10 text-statusGreen"}`}>
+                  {off ? "✕" : "✓"} {docName(key)}
                 </button>
               );
             })}

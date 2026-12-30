@@ -21,8 +21,8 @@ const Label = ({ text, children, className = "" }: { text: string; children: Rea
   <label className={`flex min-w-0 flex-col gap-1 text-[13px] font-bold text-gray-300 ${className}`}>{text}{children}</label>
 );
 
-export default function HrInput({ day, onDay, data, error, onData, onClose, first = "over" }: { first?: Tab; day: string; onDay: (d: string) => void; data: HrDayPayload | null; error: string | null; onData: (d: HrDayPayload) => void; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>(first);
+export default function HrInput({ day, onDay, data, error, onData, onClose }: { day: string; onDay: (d: string) => void; data: HrDayPayload | null; error: string | null; onData: (d: HrDayPayload) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<Tab>("over");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [over, setOver] = useState<OverDraft[]>([]);

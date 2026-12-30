@@ -33,7 +33,7 @@ export async function runWrite(request: NextRequest, path: string, action: strin
   try {
     const done = await work();
     await logOperation({ ...base, status: "ok", http: 200, summary: done.summary, before: done.before, after: done.after, docs: done.id ? [{ doctype: "Employee", name: done.id }] : [] });
-    return NextResponse.json({ ok: true, id: done.id, summary: done.summary }, { headers: NO_STORE });
+    return NextResponse.json({ ok: true, id: done.id, summary: done.summary, ...done.data }, { headers: NO_STORE });
   } catch (e) {
     const res = employeeFailed(e);
     await logOperation({ ...base, status: "failed", http: res.status, summary: `فشل: ${e instanceof EmployeeError ? e.message : "ERPNext"}` });

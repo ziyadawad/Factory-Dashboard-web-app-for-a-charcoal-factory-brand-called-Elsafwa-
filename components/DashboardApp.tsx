@@ -318,8 +318,8 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const [attendanceSection, setAttendanceSection] = useState<string | null>(null);
   const closeAttendance = useCallback(() => setAttendanceSection(null), []);
   // لوحة "📥 تقارير الحضور والمرتبات" (من عنوان كارت حضور عمال) - the reports panel (from the workers card title)
-  const [hrReportsOpen, setHrReportsOpen] = useState(false);
-  const closeHrReports = useCallback(() => setHrReportsOpen(false), []);
+  const [hrReportsOpen, setHrReportsOpen] = useState<string | null>(null); // يوم التقرير - the report's day
+  const closeHrReports = useCallback(() => setHrReportsOpen(null), []);
   // 👤 ملف موظف مفتوح، ولوحات شريط الحضور - an open employee profile, and the attendance toolbar's panels
   const [person, setPerson] = useState<string | null>(null);
   const [hrToolsOpen, setHrToolsOpen] = useState(false);
@@ -428,7 +428,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   // 🔕 على الرئيسية: ولا حاجة خالص - muted on the launcher: nothing at all
   const silentHere = onLauncher && launcherMuted;
   const paused =
-    salesDetailsOpen || attendanceSection !== null || hrReportsOpen || hrToolsOpen || marking || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || monthSummaryOpen || kilnEditing;
+    salesDetailsOpen || attendanceSection !== null || hrReportsOpen !== null || hrToolsOpen || marking || wallet !== null || stockItem !== null || productionTarget !== null || charityTarget !== null || waChatOpen || supplierName !== null || operatorQrOpen || monthSummaryOpen || kilnEditing;
 
   // تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned
   const [toasts, setToasts] = useState<AlertToast[]>([]);
@@ -497,7 +497,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const closePanels = useCallback(() => {
     setMonthSummaryOpen(false);
     setAttendanceSection(null);
-    setHrReportsOpen(false);
+    setHrReportsOpen(null);
     setPerson(null);
     setWallet(null);
     setCharityTarget(null);
@@ -928,7 +928,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
           <AttendanceDay live={data.attendance} enabled={!share} active={pageId === "main"} onReload={reloadDashboard} onProfile={setPerson} onOverlayChange={setMarking}>
             {(attendance, onPerson, dayButton) => (
           <div className="flex h-full min-h-0 flex-col gap-2 max-[1023px]:h-auto max-[1023px]:gap-3">
-            {!share && <HrTools active={pageId === "main"} person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? () => setHrReportsOpen(true) : undefined} onOverlayChange={setHrToolsOpen} dayButton={dayButton} />}
+            {!share && <HrTools person={person} onPerson={setPerson} onSalaryReports={shown("main.reports") ? setHrReportsOpen : undefined} onOverlayChange={setHrToolsOpen} dayButton={dayButton} />}
             <div data-m-stack className="grid min-h-0 flex-1 gap-4" style={{ zoom: shortLaptopZoom(fit), gridTemplateColumns: `minmax(0,${cols.management}fr) minmax(0,${cols.workers}fr)`, gridTemplateRows: "minmax(0,1fr)" }}>
               <div className={flashClass("attendance")}>
                 {cards.attendance.missing ? (
@@ -1231,7 +1231,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       {/* تنبيهات صغيرة في الركن وقت ما الصفحة متثبتة (📌) - corner toasts while page is pinned */}
       <AlertToasts toasts={toasts} onClose={removeToast} />
       {attendanceSection && <AttendanceDetailsPanel section={attendanceSection} onClose={closeAttendance} />}
-      {hrReportsOpen && <HrReportsPanel onClose={closeHrReports} />}
+      {hrReportsOpen && <HrReportsPanel day={hrReportsOpen} onClose={closeHrReports} />}
       {wallet && <AccountDetailsPanel accountNumber={wallet.accountNumber} title={wallet.title} mode="months" onClose={closeWallet} />}
       {charityTarget && <CharityDetailsPanel target={charityTarget} onClose={closeCharity} />}
       {supplierName && <SupplierDetailsPanel key={supplierName} name={supplierName} onClose={closeSupplier} />}

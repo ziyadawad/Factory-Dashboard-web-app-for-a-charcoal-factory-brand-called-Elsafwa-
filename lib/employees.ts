@@ -1,13 +1,16 @@
-// 👤 الموظفين: ERPNext Employee هو المصدر الوحيد (صفحة الحضور + ورق الـ HR). القراية لايف، والكتابة بخانات محددة، ومفيش مسح
-// Employees: the ERPNext Employee is the single source (the attendance page + the HR papers). Live reads, allow-listed writes, no deletes
+// 👤 الموظفين: ERPNext Employee هو المصدر الوحيد (صفحة الحضور + ورق الـ HR). القراية لايف، والكتابة بخانات محددة، والمسح لللي ساب الشغل ومفيش عليه سجلات بس
+// Employees: the ERPNext Employee is the single source (the attendance page + the HR papers). Live reads, allow-listed
+// writes, and a delete only for one who left and has no records
 import { dashboardConfig } from "@/config/dashboard.config";
 import { attendanceDetails } from "./attendance-details";
 import { cairoToday, isDay } from "./cairo-day";
 import { loadTodayAttendance, normalizeArabic, splitBySection } from "./data-source";
 import { sectionValues, setEmployeeSection } from "./employee-section";
-import { erpCreateEmployee, ErpError, erpFileContent, erpGet, erpUpdateEmployee, erpUploadEmployeeFile } from "./erp";
-import { DOC_TYPES, docTitle, fileNameOf, MAX_FILE, missingDocs, readFileName, readNationalId, type DocType, type EmployeeFile, type EmployeeForm, type EmployeeProfile, type RosterPayload } from "./employees-types";
+import { hiddenEmployees, hideEmployees, requiredLists, saveRequired, sectionKey, showEmployee } from "./employee-extras";
+import { erpCreateEmployee, erpDelete, ErpError, erpFileContent, erpGet, erpPost, ErpUnavailableError, erpUpdateEmployee, erpUploadEmployeeFile } from "./erp";
+import { DEFAULT_DOCS, DOC_TYPES, docName, docTitle, fileNameOf, MAX_FILE, missingDocs, readFileName, readNationalId, requiredDocs, removedText, uniqueDocs, type EmployeeFile, type EmployeeForm, type EmployeeProfile, type RosterPayload } from "./employees-types";
 import { toEnglishDigits } from "./format";
+import { HR_SECTIONS } from "./hr-daily-types";
 import { renameInSheet, reopenInSheet, sheetSections, syncSheet } from "./hr-daily";
 import { isSection, markedSection, sectionFromPage, sectionLabel } from "./hr-sections";
 
@@ -69,12 +72,14 @@ const legalFiles = async (emp?: string) =>
   (await list<FileRow>("File", FILE_FIELDS, [["attached_to_doctype", "=", "Employee"], ["is_private", "=", 1], ...(emp ? [["attached_to_name", "=", emp]] : [])])).filter((f) => f.attached_to_field !== "image" && f.file_url?.startsWith("/private/files/"));
 
 export async function roster(rights: Rights): Promise<RosterPayload> {
-  const [employees, today, sheet, files, titles] = await Promise.all([
+  const [employees, today, sheet, files, titles, hidden, required] = await Promise.all([
     list<Emp>("Employee", ["name", "employee_name", "status", "designation", "branch", "attendance_device_id", "bio", "image", "gender"]),
     loadTodayAttendance(),
     sheetSections(),
     rights.files ? legalFiles() : null,
     rights.edit ? list<{ name: string }>("Designation", ["name"]).catch(() => []) : [],
+    hiddenEmployees(),
+    rights.files ? requiredLists() : null,
   ]);
   const page = new Map<string, string>();
   for (const [key, people] of Object.entries(splitBySection(today))) for (const p of people) page.set(p.id, key);
@@ -83,21 +88,25 @@ export async function roster(rights: Rights): Promise<RosterPayload> {
     const t = String(c.time).slice(11, 16);
     if (!first.has(c.employee) || t < first.get(c.employee)!) first.set(c.employee, t);
   }
-  const docs = new Map<string, DocType[]>();
-  for (const f of files ?? []) docs.set(f.attached_to_name, [...(docs.get(f.attached_to_name) ?? []), readFileName(f.file_name).type]);
+  const docs = new Map<string, ReturnType<typeof readFileName>[]>();
+  for (const f of files ?? []) docs.set(f.attached_to_name, [...(docs.get(f.attached_to_name) ?? []), readFileName(f.file_name)]);
   const excluded = new Set<string>(dashboardConfig.attendance.excludedEmployees);
-  const people = employees.filter((e) => !excluded.has(e.name)).map((e) => {
+  const people = employees.filter((e) => !excluded.has(e.name) && (e.status === "Active" || !hidden.has(e.name))).map((e) => {
     const marked = markedSection(e.bio);
     const active = e.status === "Active";
+    const section = marked ?? sheet.get(e.name) ?? (active ? sectionFromPage(page.get(e.name), e.branch) : null);
+    const own = required?.get(e.name);
+    const needs = required && active ? requiredDocs(own, section ? required.get(sectionKey(section)) : undefined, e.gender) : null;
     return {
       id: e.name, name: nameOf(e), title: clean(e.designation), active, pinned: !!marked, inSheet: sheet.has(e.name),
-      section: marked ?? sheet.get(e.name) ?? (active ? sectionFromPage(page.get(e.name), e.branch) : null),
+      section,
       code: clean(e.attendance_device_id) || null, photo: photoVersion(e.image), today: first.get(e.name) ?? null,
-      ...(files && active ? { missing: missingDocs(docs.get(e.name) ?? [], e.gender) } : {}),
+      ...(needs ? { required: needs, ownDocs: !!own, missing: missingDocs(needs, docs.get(e.name) ?? []) } : {}),
     };
   });
   people.sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  return { canEdit: rights.edit, canFiles: rights.files, people, titles: titles.map((t) => t.name).sort((a, b) => a.localeCompare(b, "ar")) };
+  const sectionDocs = required && Object.fromEntries(HR_SECTIONS.map((s) => [s.id, required.get(sectionKey(s.id)) ?? DEFAULT_DOCS]));
+  return { canEdit: rights.edit, canFiles: rights.files, people, titles: titles.map((t) => t.name).sort((a, b) => a.localeCompare(b, "ar")), ...(sectionDocs ? { sectionDocs } : {}) };
 }
 
 // ===== الملف - the profile =====
@@ -115,19 +124,21 @@ export async function profile(id: unknown, rights: Rights): Promise<EmployeeProf
   const e = await employee(id);
   const today = cairoToday();
   const active = e.status === "Active";
-  const [punches, sheet, rows, salary] = await Promise.all([
+  const [punches, sheet, rows, salary, required] = await Promise.all([
     list<{ time: string }>("Employee Checkin", ["time"], [["employee", "=", e.name], ["time", ">=", `${today} 00:00:00`], ["time", "<=", `${today} 23:59:59`]]),
     sheetSections(),
     active ? loadTodayAttendance() : null,
     rights.salary ? salaryOf(e) : null,
+    rights.files ? requiredLists() : null,
   ]);
   const key = rows && Object.entries(splitBySection(rows)).find(([, people]) => people.some((p) => p.id === e.name))?.[0];
   const m = key ? (await attendanceDetails(key as Parameters<typeof attendanceDetails>[0]).catch(() => null)) : null;
   const mine = m?.people.find((p) => p.id === e.name);
   const marked = markedSection(e.bio);
+  const section = marked ?? sheet.get(e.name) ?? sectionFromPage(key || undefined, e.branch);
   return {
-    id: e.name, name: nameOf(e), title: clean(e.designation), active, pinned: !!marked,
-    section: marked ?? sheet.get(e.name) ?? sectionFromPage(key || undefined, e.branch),
+    id: e.name, name: nameOf(e), title: clean(e.designation), active, pinned: !!marked, section,
+    required: required && requiredDocs(required.get(e.name), section ? required.get(sectionKey(section)) : undefined, e.gender),
     leftOn: active ? null : e.relieving_date, code: clean(e.attendance_device_id) || null, joined: e.date_of_joining, photo: photoVersion(e.image),
     punches: punches.map((p) => String(p.time).slice(11, 16)).sort(),
     month: m && mine ? { month: m.month, present: mine.presentDays, absent: mine.absentDays, leave: mine.leaveDays, absentDates: mine.absentDates } : null,
@@ -189,14 +200,20 @@ const same = (a: unknown, b: unknown) => (typeof a === "number" ? a === (Number(
 async function checkFree(values: Record<string, unknown>, except: string | null, fresh: boolean) {
   const all = await list<Emp>("Employee", ["name", "employee_name", "status", "attendance_device_id", "passport_number"]);
   const others = all.filter((e) => e.name !== except);
+  // متسجل على حد ساب الشغل ومستخبي؟ بيرجع لقايمة «سابوا الشغل» عشان يتفتح - held by someone who left and is hidden? back to the list, so
+  // the profile can be opened
+  const reveal = async (e: Emp) => void (e.status !== "Active" && (await showEmployee(e.name)));
   const code = clean(values.attendance_device_id);
   const byCode = code && others.find((e) => clean(e.attendance_device_id).replace(/^0+(?=\d)/, "") === code);
+  if (byCode) await reveal(byCode);
   if (byCode) throw new EmployeeError(`كود البصمة ${code} مستخدم مع ${nameOf(byCode)}${byCode.status === "Active" ? "" : " (ساب الشغل — امسح الكود من ملفه الأول)"}`, 409);
   const nid = clean(values.passport_number);
   const byNid = nid && others.find((e) => clean(e.passport_number) === nid);
+  if (byNid) await reveal(byNid);
   if (byNid) throw new EmployeeError(`الرقم القومي ده متسجل لـ ${nameOf(byNid)}`, 409);
   const name = normalizeArabic(String(values.first_name));
   const byName = fresh && others.find((e) => normalizeArabic(nameOf(e)) === name);
+  if (byName) await reveal(byName);
   if (byName) throw new EmployeeError(`${nameOf(byName)} متسجل قبل كده${byName.status === "Active" ? "" : " (موقوف — رجّعه من ملفه)"} — لو حد تاني زوّد اسم`, 409);
 }
 async function checkTitle(title: unknown, now: Emp | null) {
@@ -208,7 +225,7 @@ async function checkTitle(title: unknown, now: Emp | null) {
 // The papers' row follows ERPNext; if the database is down it is fixed by itself the next time the papers open
 const settle = (work: () => Promise<unknown>) => work().catch((e) => console.error("[employees] sheet sync:", e instanceof Error ? e.message : e));
 
-export interface Written { id: string; summary: string; before?: unknown; after?: unknown }
+export interface Written { id: string; summary: string; before?: unknown; after?: unknown; data?: object }
 export async function writeEmployee(body: Record<string, unknown>, rights: Rights, by: string): Promise<Written> {
   const form = (body.form && typeof body.form === "object" ? body.form : {}) as Partial<EmployeeForm>;
   switch (body.action) {
@@ -245,21 +262,6 @@ export async function writeEmployee(body: Record<string, unknown>, rights: Right
       await settle(() => syncSheet(by));
       return { id: now.name, summary: `🔀 ${nameOf(now)}: ${from ? sectionLabel(from) : "من غير قسم"} ← ${sectionLabel(body.section)}`, before: { section: from }, after: { section: body.section } };
     }
-    // 📌 تثبيت الأقسام الحالية: دفعة صغيرة كل مرة وواحد واحد - pin the current sections: a small batch at a time, one by one
-    case "pin": {
-      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 10) as { id: string; section: string }[];
-      if (!items.length || items.some((i) => !isSection(i?.section))) throw new EmployeeError("الطلب ناقص");
-      const done: string[] = [];
-      for (const i of items) {
-        const e = await employee(i.id);
-        if (e.status !== "Active" || markedSection(e.bio)) continue;
-        await erpUpdateEmployee(e.name, sectionValues(i.section, e));
-        done.push(`${nameOf(e)} (${sectionLabel(i.section)})`);
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      await settle(() => syncSheet(by));
-      return { id: "", summary: `📌 تثبيت أقسام ${done.length}: ${done.join("، ")}` };
-    }
     case "leave": {
       const now = await employee(body.id);
       if (now.status !== "Active") throw new EmployeeError("الموظف ده موقوف قبل كده", 409);
@@ -274,11 +276,99 @@ export async function writeEmployee(body: Record<string, unknown>, rights: Right
       if (now.status === "Active") throw new EmployeeError("الموظف ده شغال", 409);
       await erpUpdateEmployee(now.name, { status: "Active", relieving_date: null });
       await settle(async () => (await reopenInSheet(now.name), await syncSheet(by)));
+      await showEmployee(now.name);
       return { id: now.name, summary: `✅ رجوع ${nameOf(now)} للشغل`, before: { status: now.status }, after: { status: "Active" } };
+    }
+    // ⚙️ الملفات المطلوبة من موظف أو من قسم. docs = null: يرجع للعادي - the papers a person or a section needs; docs = null: back to the usual
+    case "docs": {
+      if (!rights.files) throw new EmployeeError("🔒 الملفات القانونية مش مسموحة", 403);
+      const forSection = isSection(body.section) ? body.section : null;
+      const now = forSection ? null : await employee(body.id);
+      if (body.docs !== null && (!Array.isArray(body.docs) || body.docs.length > 25)) throw new EmployeeError("القايمة غلط");
+      const docs = body.docs === null ? null : uniqueDocs(body.docs as unknown[]);
+      const key = forSection ? sectionKey(forSection) : now!.name;
+      const was = (await requiredLists()).get(key) ?? null;
+      await saveRequired(key, docs, by);
+      const who = forSection ? `قسم ${sectionLabel(forSection)}` : nameOf(now!);
+      return { id: now?.name ?? "", summary: `⚙️ الملفات المطلوبة — ${who}: ${docs ? docs.map(docName).join("، ") || "ولا ملف" : forSection ? "القايمة العادية" : "زي القسم"}`, before: { docs: was }, after: { docs } };
+    }
+    case "remove":
+      return removeLeft(body.ids, by);
+    // ↩️ رجوع اللي اتخبى لقايمة «سابوا الشغل» - bring a hidden one back to the "left" list
+    case "show": {
+      const now = await employee(body.id);
+      if (!(await showEmployee(now.name)).length) throw new EmployeeError("الموظف ده مش مستخبي", 409);
+      return { id: now.name, summary: `↩️ ${nameOf(now)} رجع لقايمة «سابوا الشغل»` };
     }
     default:
       throw new EmployeeError("الطلب مش معروف");
   }
+}
+
+// ===== 🗑️ مسح اللي سابوا الشغل - removing those who left =====
+// مفيش عليه ولا سجل = بيتمسح من ERPNext. عليه سجلات (حتى الملغية) أو ملفات، أو ERPNext رفض = بيفضل Left هناك وبيستخبى من الداشبورد بس
+// No record at all = deleted from ERPNext. Has records (even cancelled) or files, or ERPNext refuses = stays Left there, hidden here only
+const RECORDS: [doctype: string, field: string, extra?: unknown[]][] = [
+  ...["Attendance", "Employee Checkin", "Salary Slip", "Salary Structure Assignment", "Additional Salary", "Expense Claim", "Leave Application", "Attendance Request", "Shift Assignment", "Timesheet", "Sales Person", "Driver"].map((d): [string, string] => [d, "employee"]),
+  ["Payment Entry", "party", ["party_type", "=", "Employee"]],
+  ["GL Entry", "party", ["party_type", "=", "Employee"]],
+  ["File", "attached_to_name", ["attached_to_doctype", "=", "Employee"]],
+];
+async function withRecords(ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < RECORDS.length; i += 5)
+    await Promise.all(
+      RECORDS.slice(i, i + 5).map(async ([doctype, field, extra]) => {
+        // POST: القايمة ممكن تبقى أطول من اللينك - POST: the ids may be longer than a URL allows
+        const { message } = await erpPost<{ message: Record<string, string>[] }>("/api/method/frappe.client.get_list", { doctype, fields: [field], filters: [[field, "in", ids], ...(extra ? [extra] : [])], group_by: field, limit_page_length: 0 });
+        for (const row of message ?? []) found.add(row[field]);
+      })
+    );
+  return found;
+}
+const REMOVE_MS = 25_000; // الباقي في طلب تاني - the rest goes in another request
+async function removeLeft(raw: unknown, by: string): Promise<Written> {
+  const ids = Array.from(new Set((Array.isArray(raw) ? raw : []).map((x) => clean(x)).filter(Boolean)));
+  if (!ids.length || ids.length > 1000) throw new EmployeeError("اختار الموظفين");
+  const started = Date.now();
+  const all = new Map((await list<Emp>("Employee", ["name", "employee_name", "status"])).map((e) => [e.name, e]));
+  const people = ids.map((id) => all.get(id)).filter((e): e is Emp => !!e); // اتمسح قبل كده = خلاص - already gone = done
+  const working = people.find((e) => e.status !== "Left");
+  if (working) throw new EmployeeError(`${nameOf(working)} لسه شغال — المسح لللي سابوا الشغل بس`, 409);
+  const recorded = people.length ? await withRecords(people.map((e) => e.name)) : new Set<string>();
+  const hidden = people.filter((e) => recorded.has(e.name));
+  if (hidden.length) await hideEmployees(hidden.map((e) => e.name), by);
+  const clear = people.filter((e) => !recorded.has(e.name));
+  const deleted: Emp[] = [];
+  const failed: Emp[] = [];
+  const rest: string[] = [];
+  let reason = "";
+  for (const [i, e] of Array.from(clear.entries())) {
+    if (Date.now() - started > REMOVE_MS) {
+      rest.push(...clear.slice(i).map((x) => x.name));
+      break;
+    }
+    if (i) await new Promise((r) => setTimeout(r, 400)); // واحد واحد - one by one
+    try {
+      await erpDelete("Employee", e.name);
+      await saveRequired(e.name, null, by);
+      deleted.push(e);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      console.error("[employees] delete refused:", e.name, text);
+      // 417 / 409 = عليه حاجة مربوطة (ERPNext LinkExistsError) - something is linked to it
+      if (!(error instanceof ErpUnavailableError) && /HTTP (409|417)/.test(text)) {
+        await hideEmployees([e.name], by);
+        hidden.push(e);
+      } else {
+        failed.push(e);
+        reason = /HTTP 403/.test(text) ? "ERPNext مش سامح لليوزر يمسح" : "ERPNext ما ردش";
+      }
+    }
+  }
+  const counts = { deleted: deleted.length, hidden: hidden.length, failed: failed.length, reason, rest };
+  const names = (list: Emp[]) => list.map(nameOf);
+  return { id: people.length === 1 ? people[0].name : "", summary: `🗑️ ${people.length === 1 ? `${nameOf(people[0])}: ` : ""}${removedText(counts)}`, before: { deleted: names(deleted), hidden: names(hidden), failed: names(failed) }, data: counts };
 }
 
 // ===== 📁 الملفات - the files =====

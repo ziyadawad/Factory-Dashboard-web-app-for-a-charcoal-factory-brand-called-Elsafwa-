@@ -9,7 +9,7 @@ import { X } from "lucide-react";
 import { dayTotals, letterOf, type HrMonth, type HrMonthCell, type HrMonthPerson } from "@/lib/hr-month-types";
 import { btn, btnMain, btnPlain, errorText, field, getJson } from "../control/ui";
 import MonthPicker from "../customers/MonthPicker";
-import { cairoToday } from "../DatePick";
+import { cairoToday, shiftDay } from "../DatePick";
 import { saveBlob } from "../ExportPreview";
 import { printShots, sheetWriter, shootPapers } from "../ready-reports/export";
 
@@ -19,15 +19,52 @@ const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "ماي�
 const nameOf = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const sum = (list: HrMonthPerson[], k: "present" | "absent") => list.reduce((s, p) => s + p[k], 0);
 
-export default function MonthSheet({ onClose }: { onClose: () => void }) {
-  const [month, setMonth] = useState(() => cairoToday().slice(0, 7));
+// الأيام المختارة من شهر أو شهرين: نفس الشبكة، والمجاميع بتاعة الأيام دي بس - the chosen days of one or two months: the same grid, totals of
+// those days only
+function daysOf(months: HrMonth[], from: string, to: string): HrMonth {
+  const keep = months.map((m) => m.days.map((d, i) => ({ d, i })).filter((x) => x.d >= from && x.d <= to));
+  const width = keep.map((k) => k.length);
+  const sections = new Map<string, Map<string, HrMonthPerson>>();
+  months.forEach((m, n) => {
+    const before = width.slice(0, n).reduce((s, x) => s + x, 0);
+    const after = width.slice(n + 1).reduce((s, x) => s + x, 0);
+    for (const s of m.sections) {
+      const people = sections.get(s.label) ?? new Map<string, HrMonthPerson>();
+      sections.set(s.label, people);
+      for (const p of s.people) {
+        const cells = keep[n].map((x) => p.cells[x.i]);
+        const had = people.get(p.id);
+        people.set(p.id, { ...p, cells: had ? [...had.cells.slice(0, before), ...cells, ...had.cells.slice(before + cells.length)] : [...Array<HrMonthCell>(before).fill(""), ...cells, ...Array<HrMonthCell>(after).fill("")] });
+      }
+    }
+  });
+  const count = (p: HrMonthPerson) => ({ ...p, present: p.cells.reduce((s, c) => s + (c === "p" ? 1 : c === "h" ? 0.5 : 0), 0), absent: p.cells.filter((c) => c === "a").length });
+  return {
+    month: from.slice(0, 7), today: months[0].today, start: months[0].start, days: keep.flatMap((k) => k.map((x) => x.d)),
+    sections: Array.from(sections, ([label, people]) => ({ label, people: Array.from(people.values()).filter((p) => p.cells.some(Boolean)).map(count) })).filter((s) => s.people.length),
+  };
+}
+const endOf = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
+const dmy = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
+// شهر كامل باسمه، وغير كده من / إلى - a whole month by its name, otherwise from / to
+const whole = (from: string, to: string) => from !== to && from.endsWith("-01") && from.slice(0, 7) === to.slice(0, 7) && (to === endOf(to.slice(0, 7)) || to === cairoToday());
+const periodName = (from: string, to: string) => (whole(from, to) ? `شهر ${nameOf(from.slice(0, 7))}` : from === to ? `يوم ${dmy(from)}` : `من ${dmy(from)} إلى ${dmy(to)}`);
+
+export default function MonthSheet({ from, to, onClose }: { from: string; to: string; onClose: () => void }) {
+  const [range, setRange] = useState({ from, to });
+  const month = range.from.slice(0, 7);
+  const setMonth = (m: string) => setRange({ from: `${m}-01`, to: endOf(m) });
+  const file = `حضور-وغياب-${whole(range.from, range.to) ? month : range.from === range.to ? range.from : `${range.from}-${range.to}`}`;
+  const title = periodName(range.from, range.to);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [papers, setPapers] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
-  const { data, error, isValidating, mutate } = useSWR<HrMonth>(`/api/hr-reports?kind=month&month=${month}`, getJson, { keepPreviousData: true, revalidateOnFocus: false });
-  const ready = data?.month === month ? data : null;
+  const months: string[] = [];
+  for (let m = month; m <= range.to.slice(0, 7); m = shiftDay(endOf(m), 1).slice(0, 7)) months.push(m);
+  const { data, error, isValidating, mutate } = useSWR<HrMonth[]>(["hr-month", ...months], () => Promise.all(months.map((m) => getJson<HrMonth>(`/api/hr-reports?kind=month&month=${m}`))), { revalidateOnFocus: false });
+  const ready = useMemo(() => (data ? daysOf(data, range.from, range.to) : null), [data, range]);
   const sections = useMemo(() => {
     const words = q.trim().split(/\s+/).filter(Boolean);
     return (ready?.sections ?? []).map((s) => ({ ...s, people: s.people.filter((p) => words.every((w) => p.name.includes(w) || p.code === w)) })).filter((s) => s.people.length);
@@ -51,15 +88,15 @@ export default function MonthSheet({ onClose }: { onClose: () => void }) {
       setPapers(true);
       await new Promise((r) => setTimeout(r, 120)); // الورق بيترسم الأول - the papers render first
       const nodes = Array.from(holder.current?.querySelectorAll<HTMLElement>("[data-month-paper]") ?? []);
-      await printShots(await shootPapers(nodes, (i) => setBusy(`صفحة ${i} من ${nodes.length}…`)), `حضور-وغياب-${month}`);
+      await printShots(await shootPapers(nodes, (i) => setBusy(`صفحة ${i} من ${nodes.length}…`)), file);
     });
-  const excel = () => run("بيجهز الإكسيل…", async () => saveBlob(await workbook(ready!, sections), `حضور-وغياب-${month}.xlsx`));
+  const excel = () => run("بيجهز الإكسيل…", async () => saveBlob(await workbook(ready!, sections, title), `${file}.xlsx`));
   const th = "sticky top-0 z-20 border-b border-cardBorder bg-card px-1 py-1.5 text-center font-bold text-gray-300";
   const total = "border-t border-cardBorder bg-background px-1 py-1 text-center font-numbers font-bold";
   return createPortal(
     <div data-hr-month className="m-keep fixed inset-0 below-hdr z-[95] flex flex-col bg-[#05070c]" dir="rtl" role="dialog" aria-modal="true" aria-label="حضور وغياب الشهر">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-cardBorder bg-card px-3 py-2">
-        <h3 className="min-w-0 flex-1 text-[20px] font-extrabold text-white max-[639px]:basis-[calc(100%-60px)] max-[639px]:text-[17px]">📅 حضور وغياب الشهر</h3>
+        <h3 className="min-w-0 flex-1 text-[20px] font-extrabold text-white max-[639px]:basis-[calc(100%-60px)] max-[639px]:text-[17px]">📅 حضور وغياب {title}</h3>
         <MonthPicker className="max-[639px]:order-2" value={month} onChange={setMonth} loading={isValidating && !ready} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 موظف…" aria-label="بحث عن موظف" className={`${field} w-[170px] max-[639px]:order-2 max-[639px]:w-0 max-[639px]:flex-1`} />
         <button type="button" disabled={!ready || !!busy} onClick={print} className={`${btnMain} max-[639px]:order-3 max-[639px]:flex-1`}>🖨️ طباعة</button>
@@ -116,7 +153,7 @@ export default function MonthSheet({ onClose }: { onClose: () => void }) {
           </table>
         )}
       </div>
-      {papers && ready && <div ref={holder} aria-hidden style={{ position: "fixed", left: -20000, top: 0 }}><Papers m={ready} sections={sections} /></div>}
+      {papers && ready && <div ref={holder} aria-hidden style={{ position: "fixed", left: -20000, top: 0 }}><Papers m={ready} sections={sections} title={title} /></div>}
     </div>,
     document.body
   );
@@ -125,7 +162,7 @@ export default function MonthSheet({ onClose }: { onClose: () => void }) {
 // 🖨️ ورق A4 بالعرض: 30 سطر في الصفحة، والقسم بيكمّل بعنوانه - A4 landscape: 30 rows a page, a section continues under its title
 const ROWS = 30;
 type Row = { section: string } | { person: HrMonthPerson; n: number };
-function Papers({ m, sections }: { m: HrMonth; sections: HrMonth["sections"] }) {
+function Papers({ m, sections, title }: { title: string; m: HrMonth; sections: HrMonth["sections"] }) {
   const everyone = sections.flatMap((s) => s.people);
   const pages: Row[][] = [[]];
   for (const s of sections)
@@ -141,7 +178,7 @@ function Papers({ m, sections }: { m: HrMonth; sections: HrMonth["sections"] }) 
   return pages.map((rows, i) => (
     <div key={i} data-month-paper dir="rtl" style={{ width: 1123, height: 794, background: "#fff", color: "#111", padding: "22px 24px 0", fontFamily: "Cairo, sans-serif", boxSizing: "border-box" }}>
       <div style={{ display: "flex", alignItems: "baseline", marginBottom: 8 }}>
-        <b style={{ fontSize: 20, flex: 1 }}>حضور وغياب شهر {nameOf(m.month)}</b>
+        <b style={{ fontSize: 20, flex: 1 }}>حضور وغياب {title}</b>
         <span style={{ fontSize: 12 }}>✓ حضر · ½ نص يوم · ✗ غاب · — إجازة / جمعة</span>
         <span style={{ fontSize: 12, marginInlineStart: 20 }}>صفحة {i + 1} من {pages.length}</span>
       </div>
@@ -180,7 +217,7 @@ function Papers({ m, sections }: { m: HrMonth; sections: HrMonth["sections"] }) 
   ));
 }
 
-async function workbook(m: HrMonth, sections: HrMonth["sections"]): Promise<Blob> {
+async function workbook(m: HrMonth, sections: HrMonth["sections"], title: string): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "EL SAFWA";
@@ -188,7 +225,7 @@ async function workbook(m: HrMonth, sections: HrMonth["sections"]): Promise<Blob
   const put = sheetWriter(ws);
   const last = m.days.length + 5;
   [5, 28, 8, ...m.days.map(() => 4.2), 8, 8].forEach((w, i) => (ws.getColumn(i + 1).width = w));
-  put(1, 1, `حضور وغياب شهر ${nameOf(m.month)}`, { size: 16, bg: "#FFEDD5" }, [1, last]);
+  put(1, 1, `حضور وغياب ${title}`, { size: 16, bg: "#FFEDD5" }, [1, last]);
   const head = { bg: "#1F2937", color: "#FFFFFF", size: 11 };
   ["م", "الاسم", "الكود", ...m.days.map((d) => `${Number(d.slice(8))}\n${letterOf(d)}`), "حضور", "غياب"].forEach((t, i) => put(2, i + 1, t, head));
   ws.getRow(2).height = 32;

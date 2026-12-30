@@ -228,11 +228,11 @@ function Tile({
   );
 }
 
-export default function HrReportsPanel({ onClose }: { onClose: () => void }) {
-  const [date, setDate] = useState(cairoToday);
-  const [week, setWeek] = useState(defaultWeek);
-  const [salaryMonth, setSalaryMonth] = useState(() => cairoToday().slice(0, 7));
-  const [employeeMonth, setEmployeeMonth] = useState(() => cairoToday().slice(0, 7));
+export default function HrReportsPanel({ day, onClose }: { day: string; onClose: () => void }) {
+  const [date, setDate] = useState(day);
+  const [week, setWeek] = useState(() => (day === cairoToday() ? defaultWeek() : weekStartOf(day)));
+  const [salaryMonth, setSalaryMonth] = useState(day.slice(0, 7));
+  const [employeeMonth, setEmployeeMonth] = useState(day.slice(0, 7));
   const [employee, setEmployee] = useState<ReportEmployee | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [errors, setErrors] = useState<Partial<Record<ReportKind, string>>>({});

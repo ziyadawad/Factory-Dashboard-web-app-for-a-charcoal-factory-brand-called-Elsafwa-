@@ -20,13 +20,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { action: create | edit | move | pin | leave | back, … }
+// POST { action: create | edit | move | leave | back | docs | remove | show, … }
 export async function POST(request: NextRequest) {
   const g = employeeGate(request);
   if ("error" in g) return g.error;
   if (!g.rights.edit) return refuse("🔒 تعديل الموظفين مش مسموح", 403);
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const form = body.form as { name?: string; section?: string } | undefined;
-  const logged = { action: body.action, id: body.id, section: body.section ?? form?.section, name: form?.name, day: body.day, count: Array.isArray(body.items) ? body.items.length : undefined };
+  const logged = { action: body.action, id: body.id, section: body.section ?? form?.section, name: form?.name, day: body.day, docs: body.docs, ids: body.ids };
   return runWrite(request, "/api/employees", "employee", logged, () => withErpTimeout(40_000, () => writeEmployee(body, g.rights, actorName(request))));
 }

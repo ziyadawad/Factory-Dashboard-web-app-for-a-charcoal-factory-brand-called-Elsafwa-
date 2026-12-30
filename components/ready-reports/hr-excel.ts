@@ -7,14 +7,17 @@ import { attendanceTitle, DAILY_HEAD, OVER_HEAD, OVER_RED, SAW_HEAD, slashDate, 
 
 // رقم لو رقم (الإجماليات تتجمع في الإكسيل) - a number when numeric, so Excel can sum it
 const value = (v: string) => (v !== "" && !Number.isNaN(Number(v)) ? Number(v) : v || null);
-export async function hrExcel(day: string, m: HrModel, ids: HrReportId[], holder: HTMLElement, logo: string): Promise<Blob> {
+// يوم أو أكتر: شيت لكل تقرير في كل يوم. draw = ورق اليوم ده يترسم في holder (رسمة الإضافي) - one or more days: a sheet per report per day;
+// draw = render that day's papers in the holder (the overtime chart)
+export async function hrExcel(days: { day: string; m: HrModel }[], ids: HrReportId[], holder: HTMLElement, logo: string, draw: (i: number) => Promise<void>): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "EL SAFWA";
   const F = { font: "Calibri", bold: false };
-  for (const id of ids) {
+  for (const [i, { day, m }] of Array.from(days.entries())) for (const id of ids) {
+    if (id === "h4") await draw(i);
     const def = HR_REPORTS.find((r) => r.id === id)!;
-    const ws: Worksheet = wb.addWorksheet(def.title.slice(0, 31), {
+    const ws: Worksheet = wb.addWorksheet(`${def.title}${days.length > 1 ? ` ${day.slice(8, 10)}-${day.slice(5, 7)}` : ""}`.slice(0, 31), {
       views: [{ rightToLeft: true, showGridLines: false }],
       pageSetup: { paperSize: 9, orientation: def.landscape ? "landscape" : "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true },
     });

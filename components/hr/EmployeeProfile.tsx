@@ -10,6 +10,7 @@ import { clock } from "@/lib/hr-daily-types";
 import { sectionLabel } from "@/lib/hr-sections";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, getJson, Modal, postJson } from "../control/ui";
 import EmployeeFiles from "./EmployeeFiles";
+import RequiredDocs from "./RequiredDocs";
 import EmployeeForm, { SectionOptions } from "./EmployeeForm";
 
 export const photoSrc = (id: string, version: string | null) => (version ? `${EMPLOYEE_PHOTO_API}?id=${encodeURIComponent(id)}&v=${version}` : null);
@@ -25,6 +26,8 @@ const Info = ({ label, children }: { label: string; children: ReactNode }) => (
 export default function EmployeeProfile({ id, roster, onClose, onChanged }: { id: string; roster: RosterPayload | undefined; onClose: () => void; onChanged: () => void }) {
   const { data: p, error, mutate } = useSWR<Profile>(`${EMPLOYEES_API}?id=${encodeURIComponent(id)}`, getJson, { revalidateOnFocus: false });
   const [edit, setEdit] = useState(false);
+  const [docs, setDocs] = useState(false);
+  const person = roster?.people.find((x) => x.id === id);
   const [moving, setMoving] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [lastDay, setLastDay] = useState(cairoToday);
@@ -105,7 +108,8 @@ export default function EmployeeProfile({ id, roster, onClose, onChanged }: { id
               </Info>
             </div>
           )}
-          {p.canFiles && <EmployeeFiles id={p.id} gender={p.private?.gender ?? null} onChanged={onChanged} />}
+          {p.canFiles && <EmployeeFiles id={p.id} required={p.required ?? []} onRequired={p.active && person ? () => setDocs(true) : undefined} onChanged={onChanged} />}
+          {docs && person && <RequiredDocs target={{ title: p.name, id: p.id, docs: p.required ?? [], own: !!person.ownDocs }} onClose={() => setDocs(false)} onDone={(summary) => (setDocs(false), setMsg({ ok: true, text: `✅ ${summary}` }), void mutate(), onChanged())} />}
         </div>
       )}
     </Modal>

@@ -107,6 +107,7 @@ export async function erpDelete(doctype: string, name: string): Promise<void> {
     const linked = await customerTransactions(name);
     if (Object.keys(linked).length) throw new ErpWriteBlocked(`🔒 مينفعش يتمسح — عليه ${Object.entries(linked).map(([d, n]) => `${n} ${d}`).join("، ")}`);
   }
+  if (doctype === "Employee" && (await erpGetRaw("Employee", name)).status !== "Left") throw new ErpWriteBlocked("🔒 الموظف لازم يكون ساب الشغل الأول");
   const { baseUrl } = erpSettings();
   const path = `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
   const key = `${doctype}/${name}`;
@@ -160,7 +161,8 @@ const SET_VALUE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
 const FORBIDDEN_FIELDS = new Set(["docstatus", "name", "amended_from", "is_cancelled", "customer_group"]);
 // Customer جديد (من «➕ عميل جديد»: عميل جديد مفيش عليه حركات) - a new Customer (from «➕ عميل جديد»: no transactions yet)
 const INSERT_DOCTYPES = new Set(["Address", "Contact", "Territory", "Kiln Exit", "Trolley", "Customer"]);
-const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact"]);
+// Employee: اللي ساب الشغل بس (erpDelete بيتأكد) - only one who left (erpDelete checks)
+const DELETE_DOCTYPES = new Set(["Customer", "Address", "Contact", "Employee"]);
 // الطرق اللي بتقرا بس (POST عشان الطلب طويل) - read-only methods (POST because the request is long)
 // get_submitted_linked_docs: قراية بس (المستندات المعتمدة المربوطة، لمعاينة الإلغاء) - read only (linked submitted docs, for the cancel preview)
 const READ_METHODS = /^\/api\/method\/(frappe\.client\.(get_list|get|get_count|get_value|has_permission)|frappe\.desk\.form\.load\.getdoctype|frappe\.auth\.get_logged_user|frappe\.desk\.reportview\.get|frappe\.desk\.form\.linked_with\.get_submitted_linked_docs)$/;
@@ -409,7 +411,8 @@ export async function erpCreateVan(title: string, like: string): Promise<string>
 }
 
 // ===== 👤 ملفات الموظفين (صفحة الحضور) - employee profiles (the attendance page) =====
-// الخانات دي بس، وعمره ما بيمسح موظف: الإيقاف = status Left - these fields only, and an employee is never deleted: deactivating = status Left
+// الخانات دي بس. الإيقاف = status Left، والمسح لللي ساب الشغل ومفيش عليه سجلات (lib/employees.ts) - these fields only. Deactivating =
+// status Left; deleting is for one who left and has no records (lib/employees.ts)
 const EMPLOYEE_FIELDS = new Set(["first_name", "middle_name", "last_name", "designation", "branch", "attendance_device_id", "date_of_joining", "date_of_birth", "gender", "cell_number", "passport_number", "ctc", dashboardConfig.salaries.dailyRateField, "bio", "image", "status", "relieving_date"]);
 const employeeChecked = new Set<string>();
 const uploadChecked = new WeakSet<object>();
