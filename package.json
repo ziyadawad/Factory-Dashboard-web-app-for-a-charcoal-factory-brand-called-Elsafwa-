@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/extra-reps.cjs && next build",
     "start": "next start",
     "lint": "next lint",
     "check:days": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-day-ranges.ts",

@@ -10,6 +10,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { normalizeArabic } from "./arabic";
 import { customerStore, type DraftEntry, type DraftFields, type SheetItem } from "./customer-store";
+import { controlSnapshot } from "./control-store";
 import { customerRows, invalidateCustomers, patchCustomer, type CustomerPatch } from "./customers";
 import { routeForArea } from "./area-route";
 import { isGovernorate, isMisfit } from "./customer-insights";
@@ -79,6 +80,7 @@ type Ctx = {
   country: string;
 };
 async function loadCtx(): Promise<Ctx> {
+  await controlSnapshot(); // 🗺️ المناطق المنقولة - the moved areas
   const [territories, persons, groups] = await Promise.all([
     list<{ name: string }>("Territory", { fields: ["name"] }),
     list<{ name: string; enabled: number; is_group: number }>("Sales Person", { fields: ["name", "enabled", "is_group"] }),

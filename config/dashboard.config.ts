@@ -2,6 +2,7 @@
 // Dashboard settings file - edit the numbers here to change the dashboard appearance
 
 import { CASUARINA_OLD } from "../lib/casuarina";
+import { EXTRA_REPS } from "./extra-reps";
 import type {
   ConfigKiln,
   ConfigPackagedProduct,
@@ -475,6 +476,7 @@ export const dashboardConfig = {
         "مخزن سوزوكي 3 - AC",
         "مخزن سوزوكي 4 - AC",
         "مخزن الدبابة - AC",
+        ...EXTRA_REPS.map((r) => r.warehouse),
       ] as string[],
 
       // مخازن القطاعي (الشكاير بس): نفس أصناف الشكاير بالظبط، بس متخزنة في مخزن القطاعي
@@ -1001,7 +1003,7 @@ export const dashboardConfig = {
     // مندوب العميل = اللي عمل له أكتر فواتير آخر repLookbackDays يوم (بمخزن العربية) - the rep with most invoices lately
     repLookbackDays: 90,
     // لون كل مندوب (بالـ id بتاعه في sales.reps) - each rep's color (by his id in sales.reps)
-    repColors: { ibrahim: "#EE7000", karim: "#2F80ED", islam: "#16A34A", mostafa: "#A855F7" } as Record<string, string>,
+    repColors: { ibrahim: "#EE7000", karim: "#2F80ED", islam: "#16A34A", mostafa: "#A855F7", ...Object.fromEntries(EXTRA_REPS.map((r) => [r.id, r.color])) } as Record<string, string>,
     // ===== الخطوط (صفحة العملاء الرئيسية): كارت لكل مندوب بالترتيب ده، وname = اسم الخط اللي بيظهر (غيّره براحتك) =====
     // الترتيب: الأقدم الأول (كل العربيات بدأت في ERPNext يوم 2025-09-01، فمبدئيا بترتيب رقم العربية - رتّبهم زي ما تحب)
     // Routes (the customers landing page): a card per rep in this order; name = the route label shown (rename freely).
@@ -1011,6 +1013,7 @@ export const dashboardConfig = {
       { repId: "karim", name: "خط 2" }, // كريم عوض - سوزوكي 2
       { repId: "islam", name: "خط 3" }, // اسلام عوض - سوزوكي 3
       { repId: "ibrahim", name: "خط 4" }, // ابراهيم وصفى - سوزوكي 4
+      ...EXTRA_REPS.map((r) => ({ repId: r.id, name: `خط ${r.line}` })),
     ] as { repId: string; name: string }[],
     // تثبيت مندوب لعميل بالإيد: "كود العميل في ERPNext": "id المندوب" (مثلا "CUST-0012": "karim")
     // Pin a customer to a rep by hand: "ERPNext customer id": "rep id"
@@ -1546,6 +1549,8 @@ export const dashboardConfig = {
       { id: "mostafa", name: "مصطفى اليمنى", employee: "مصطفى خالد اليمني", van: "سوزوكي 1", warehouse: "مخزن سوزوكي 1 - AC", salesPerson: "", modeOfPayment: "خزنة مصطفي اليمني", cashAccount: "" },
       // employee = كود الموظف في ERPNext (Employee ID) للحضور: العربية بتتحرك على صفحة العملاء والمناديب لما يبصم
     // employee = the ERPNext Employee ID for attendance: the van animates on the customers / reps pages once he punches
+      // ➕ اللي اتضافوا من «المستخدمين» - added from the users tab
+      ...EXTRA_REPS.map((r) => ({ id: r.id, name: r.name, employee: r.employee || undefined, van: r.van, warehouse: r.warehouse, salesPerson: "", modeOfPayment: r.modeOfPayment || `خزنة ${r.name}`, cashAccount: "" })),
     // تارجت شهر معين لمندوب: monthTargets: { "2026-10": 1200 } - a month-specific target for a rep
     ] as {
       id: string;

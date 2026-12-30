@@ -199,12 +199,17 @@ export function reportModel(s: ReadySnapshot, overrides: ReadyOverride[]) {
   const pair = (id: string) => ({ count: at(`${id}.count`), value: at(`${id}.value`) });
   return {
     coal: s.coal ? { day: pair("coal.day"), month: pair("coal.month") } : null,
-    r1: s.r1 ? daily("r1", ["karim", "islam", "mostafa", "ibrahim"].map((k) => s.names.reps.find((r) => r.key === k)).filter((x): x is Named => !!x)) : null,
+    r1: s.r1 ? daily("r1", [...s.names.reps].sort((a, b) => rank(a.key) - rank(b.key))) : null,
     r2: s.r2 ? daily("r2", s.names.r2) : null,
     r3: s.r3 ? (() => { const x = debt("r3", s.names.reps, s.r3!.months); return { ...x, rows: [...x.rows].sort((a, b) => b.total.v - a.total.v) }; })() : null,
     r4: s.r4 ? (() => { const x = debt("r4", s.names.r4, s.r4!.months); return { ...x, rows: x.rows.map((y) => { const raw = s.r4!.rows[y.key]; return { ...y, lastDate: text(`r4.rows.${y.key}.lastDate`, raw.lastDate ? dmyDash(raw.lastDate) : ""), lastAmount: raw.lastAmount === null && !map.has(`r4.rows.${y.key}.lastAmount`) ? null : at(`r4.rows.${y.key}.lastAmount`) }; }) }; })() : null,
     r5: s.r5 ? r5() : null,
   };
+}
+// ترتيب ورقة المناديب، والجديد في الآخر - the reps' order on the paper, new ones last
+function rank(id: string): number {
+  const i = ["karim", "islam", "mostafa", "ibrahim"].indexOf(id);
+  return i < 0 ? 99 : i;
 }
 export type ReportModel = ReturnType<typeof reportModel>;
 

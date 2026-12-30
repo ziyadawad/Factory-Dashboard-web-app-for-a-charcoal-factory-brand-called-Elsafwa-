@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { routeOfArea } from "./area-route";
 import { normalizeArabic } from "./arabic";
 import { isGovernorate } from "./customer-insights";
+import { controlSnapshot } from "./control-store";
 import { customerRows } from "./customers";
 import { AREA_ALIASES, EGYPT_AREAS } from "./egypt-areas";
 import { EGYPT_GOVERNORATES, exactGovernorate, type Governorate } from "./governorates";
@@ -44,6 +45,7 @@ const STREET = /^(ش|شارع|الشارع|طريق|بجوار|يجوار|كوب
 
 // ===== الحساب من العملاء - worked out from the customers =====
 async function compute(): Promise<Geo> {
+  await controlSnapshot(); // 🗺️ المناطق المنقولة - the moved areas
   const { rows } = await customerRows();
   const total = new Map<Governorate, number>();
   const byRep = new Map<Governorate, Map<string, number>>();

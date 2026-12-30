@@ -855,7 +855,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
       <div
         ref={setGrid}
         data-rep-grid
-        className={mobile ? "m-rep-grid grid grid-cols-1 gap-3 min-[700px]:grid-cols-2" : "flex-1 min-h-0 grid grid-cols-2 gap-4 [@media(max-height:700px)]:gap-3 overflow-y-auto overflow-x-hidden"}
+        className={mobile ? "m-rep-grid grid grid-cols-1 gap-3 min-[700px]:grid-cols-2" : `flex-1 min-h-0 grid grid-cols-2 gap-4 [@media(max-height:700px)]:gap-3 overflow-y-auto overflow-x-hidden ${data.reps.length > 4 ? "auto-rows-[minmax(230px,1fr)]" : ""}`}
         style={mobile ? undefined : { gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}
       >
         {data.reps.map((rep) => (

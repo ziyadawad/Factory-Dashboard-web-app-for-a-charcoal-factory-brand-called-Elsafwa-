@@ -2195,7 +2195,7 @@ export default function CustomersPage() {
           {/* الخطوط الأربعة: صف واحد على 1920 و2×2 تحت 1600، من غير سكرول. خط 1 على اليمين (ترتيب customers.routes)
               The 4 routes: one row at 1920 and 2×2 under 1600, no scrolling. خط 1 on the right (customers.routes order) */}
           <div className="flex-1 min-w-0 min-h-0">
-            <div className="h-full grid gap-3 grid-cols-4 max-[1599px]:grid-cols-2 max-[1599px]:grid-rows-2 max-[639px]:!grid-cols-1 max-[1023px]:[&>*]:min-h-[300px]">
+            <div className={`h-full grid gap-3 grid-cols-4 max-[1599px]:grid-cols-2 max-[639px]:!grid-cols-1 max-[1023px]:[&>*]:min-h-[300px] ${data.routes.length > 4 ? "auto-rows-[minmax(300px,1fr)] overflow-y-auto" : "max-[1599px]:grid-rows-2"}`}>
               {data.routes.map((route) => {
                 const rep = reps.get(route.repId);
                 if (!rep) return null;

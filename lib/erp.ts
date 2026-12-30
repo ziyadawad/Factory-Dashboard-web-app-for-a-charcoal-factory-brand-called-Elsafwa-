@@ -380,6 +380,14 @@ export async function erpCreateItem(doc: Record<string, unknown>): Promise<{ nam
   return insertChecked("Item", doc);
 }
 
+// 🚚 مخزن عربية جديد جنب مخازن العربيات (نفس الأب والنوع). بيرجع اسمه الكامل - a new van warehouse next to the others (same parent and type)
+export async function erpCreateVan(title: string, like: string): Promise<string> {
+  if (title.length < 6 || title.length > 80) throw new ErpWriteBlocked("🔒 اسم المخزن غلط");
+  const same = await erpGetRaw("Warehouse", like);
+  const doc = { warehouse_name: title, company: dashboardConfig.sales.repApp.company, is_group: 0, parent_warehouse: same.parent_warehouse, ...(same.warehouse_type ? { warehouse_type: same.warehouse_type } : {}) };
+  return (await insertChecked("Warehouse", doc)).name;
+}
+
 // ===== 👤 ملفات الموظفين (صفحة الحضور) - employee profiles (the attendance page) =====
 // الخانات دي بس، وعمره ما بيمسح موظف: الإيقاف = status Left - these fields only, and an employee is never deleted: deactivating = status Left
 const EMPLOYEE_FIELDS = new Set(["first_name", "middle_name", "last_name", "designation", "branch", "attendance_device_id", "date_of_joining", "date_of_birth", "gender", "cell_number", "passport_number", "ctc", dashboardConfig.salaries.dailyRateField, "bio", "image", "status", "relieving_date"]);

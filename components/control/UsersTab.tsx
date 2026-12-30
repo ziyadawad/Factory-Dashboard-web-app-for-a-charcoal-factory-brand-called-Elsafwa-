@@ -9,6 +9,7 @@ import { SCREENS, SCREEN_IDS, type ScreenId } from "@/lib/access";
 import type { ControlPayload, ControlUser } from "@/lib/control-types";
 import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
+import RepTools from "./RepTools";
 import RolePill from "./RolePill";
 import PhotoPicker from "../profile/PhotoPicker";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
@@ -32,6 +33,7 @@ export default function UsersTab({ data, first, onChanged, onMessage }: { first:
         </div>
       )}
       <Group id="users" title="🖥️ مستخدمين الداشبورد" list={data.users.filter((u) => u.kind !== "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
+      {data.admin && <RepTools onChanged={onChanged} />}
       <Group id="reps" title="📱 تطبيق المناديب" list={data.users.filter((u) => u.kind === "rep")} canOrder={data.primary && sorting} onOpen={setOpenId} onChanged={onChanged} />
       {opened && <UserPanel key={opened.id} u={opened} admin={data.admin} me={opened.id === data.me} onClose={() => setOpenId(null)} onChanged={onChanged} onMessage={onMessage && opened.id !== data.me ? () => onMessage(opened.id) : null} />}
     </div>
