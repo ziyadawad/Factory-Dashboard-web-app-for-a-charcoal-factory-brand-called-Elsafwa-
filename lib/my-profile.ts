@@ -4,7 +4,7 @@
 // role and permissions never change here: the server reads just these 3 keys from the request
 import { randomBytes } from "node:crypto";
 import { controlSnapshot, patchControl, saveControl } from "./control-store";
-import { people, userNames } from "./control-users";
+import { isAdminUser, people, userNames } from "./control-users";
 import { logOperation, type OpInput } from "./ops-log";
 import { imageOf } from "./photo-image";
 import type { MyProfileData } from "./profile-types";
@@ -17,7 +17,7 @@ export class ProfileError extends Error {
 export async function readProfile(id: string): Promise<MyProfileData> {
   const [snap, all] = [await controlSnapshot(), await people()];
   const mine = snap.users[id] ?? {};
-  return { id, login: userNames()[id] ?? id, name: mine.name ?? "", phone: mine.phone ?? "", job: mine.job ?? "", photo: all[id]?.photo ?? null, uploaded: !!mine.photo };
+  return { id, login: userNames()[id] ?? id, name: mine.name ?? "", phone: mine.phone ?? "", job: mine.job ?? "", photo: all[id]?.photo ?? null, uploaded: !!mine.photo, games: mine.games ?? isAdminUser(id) };
 }
 
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));

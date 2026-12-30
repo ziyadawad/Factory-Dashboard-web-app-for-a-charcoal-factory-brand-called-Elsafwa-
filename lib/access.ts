@@ -128,7 +128,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
 };
 
 // كل مستخدم داخل: الداشبورد (متصفّي) + الدخول / الخروج - every signed-in user: the (filtered) dashboard + sign in / out
-const COMMON_APIS = ["/api/dashboard", "/api/auth/*", "/api/profile", "/api/item-photos"];
+const COMMON_APIS = ["/api/dashboard", "/api/auth/*", "/api/profile", "/api/item-photos", "/api/games"];
 // صفحة الأدمن بس - the admin page only
 const ADMIN_APIS = ["/api/customers/changes", "/api/activity", "/api/audit/*", "/api/control/*", "/api/sales/collection-delete"];
 

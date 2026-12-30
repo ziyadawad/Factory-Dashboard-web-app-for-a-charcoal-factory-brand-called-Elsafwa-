@@ -109,6 +109,14 @@ export async function POST(request: NextRequest) {
       await log({ action: "control_user", status: "ok", summary: `المستخدم ${name} — الوظيفة: ${job || "اتشالت"}`, before: { "الوظيفة": old.job ?? "—" }, after: { "الوظيفة": job || "—" } });
       return json({ ok: true });
     }
+    // 🎮 الألعاب: تفتح / تقفل لأي حد، والأدمن الأساسي كمان - the games: on / off for anyone, the primary admin too
+    if (body.action === "games") {
+      const [was, on] = [old.games ?? isAdminUser(id), body.on === true];
+      if (was === on) return json({ ok: true });
+      await patchControl(`user:${id}`, { games: on }, viewer.name);
+      await log({ action: "control_user", status: "ok", summary: `المستخدم ${name} — 🎮 الألعاب: ${on ? "مفتوحة" : "مقفولة"}`, before: { "الألعاب": was ? "مفتوحة" : "مقفولة" }, after: { "الألعاب": on ? "مفتوحة" : "مقفولة" } });
+      return json({ ok: true });
+    }
     if (body.action === "user") {
       // 🔒 الأدمن الأساسي: محدش يغير دوره ولا يوقفه، حتى الأدمن التاني - the primary admin: nobody changes the role or stops it, second admins included
       if (isAdminUser(id)) {

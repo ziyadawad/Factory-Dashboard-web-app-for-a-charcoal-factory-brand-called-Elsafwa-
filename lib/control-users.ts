@@ -124,6 +124,7 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
     if (Object.keys(actions).length) out.actions = actions;
   }
   for (const k of ["photo", "name", "phone", "job"] as const) if (old[k]) out[k] = old[k]; // 👤 بتوع «بروفايلي» - "my profile"'s own
+  if (typeof old.games === "boolean") out.games = old.games;
   return out;
 }
 

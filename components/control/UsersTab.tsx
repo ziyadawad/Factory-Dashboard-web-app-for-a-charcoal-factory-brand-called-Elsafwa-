@@ -228,6 +228,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
             {job.trim() !== (u.control.job ?? "") && <button type="submit" disabled={busy} className={`${btnGreen} min-h-[44px]`}>احفظ الوظيفة</button>}
           </form>
         ) : u.control.job && <p className="text-[16px] font-bold text-sky-200">💼 {u.control.job}</p>}
+        {admin && <div data-games-toggle><Toggle on={u.control.games ?? u.primary} label="🎮 الألعاب (في بروفايله)" texts={["مفتوحة", "مقفولة"]} readOnly={busy} onChange={(on) => void run({ action: "games", on }, on ? "🎮 الألعاب اتفتحتله" : "الألعاب اتقفلت")} /></div>}
         {picking && <Modal title={`🖼️ صورة ${u.name}`} onClose={() => setPicking(false)}><PhotoPicker onPick={upload} disabled={busy} /></Modal>}
         {note && <p role="status" className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${note.ok ? "border-statusGreen/50 text-statusGreen" : "border-statusRed/50 text-statusRed"}`}>{note.text}</p>}
         {u.primary && <p className="text-[15px] text-gray-400">🔒 الأدمن الأساسي بيشوف وبيعمل كل حاجة — محدش بيقدر يغير دوره أو صلاحياته، ولا حتى الأدمن التاني.</p>}

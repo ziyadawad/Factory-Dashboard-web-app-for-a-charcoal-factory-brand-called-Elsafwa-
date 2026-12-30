@@ -6,5 +6,6 @@ export interface MyProfileData {
   phone: string;
   job: string; // 💼 الوظيفة (الأدمن بيكتبها) - the job title (written by an admin)
   photo: string | null;
+  games: boolean; // 🎮 الألعاب مفتوحاله - the games are open for them
   uploaded: boolean; // صورة أو أفاتار مختار (مش الأصلية) - a chosen photo or avatar (not the original one)
 }
