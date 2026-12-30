@@ -1,16 +1,15 @@
 // 🖨️ تقرير يوم المندوب (قراية بس من ERPNext و Neon، مفيش أي كتابة). صفحة واحدة بالترتيب ده بالظبط:
 // 1) الهيدر  2) 💰 الفلوس: نقدي معاه (بيع + تحصيل) / فودافون كاش (وكل محفظة) / انستاباي / آجل النهارده
-// 3) 📦 الباكتات والجرد لكل صنف: الحمولة (رصيد العربية أول اليوم + التحميل) | المباع | (التفريغ) | الجرد
+// 3) 📦 الباكتات والجرد لكل صنف: (من امبارح) | الحمولة (تحويلات اليوم الداخلة بس) | (التفريغ) | المباع | الجرد
 // 4) 👥 العملاء: كل بيعة سطر، وتحتها التحصيلات "💵 تحصيل" في نفس الجدول، بمديونية العميل بعد كل سطر
 // الفواتير من نفس repDetails بتاع لوحة التفاصيل (الملغية مش داخلة)، الدفع من Payment Entries يوم الفاتورة (المعتمدة بس)،
 // التحصيلات من سجل التحصيل بعد فحص ERPNext (الملغي مش داخل)، والعربية من Stock Ledger Entries
 // A rep's daily report (read only from ERPNext and Neon, no writes). One page, exactly this order: header; money (cash on
 // him = sales + collections / Vodafone Cash with each wallet / InstaPay / today's credit); packets and stock count per type
-// (load = the van's stock at the start of the day + loads | sold | (unloads) | count); customers (one row per sale, then the
+// ((left from the day before) | load = only the day's transfers in | (unloads) | sold | count); customers (one row per sale, then the
 // collections in the same table, with the customer's debt after each row). Invoices from the details panel's repDetails
 // (cancelled excluded), payments = submitted invoice-day PEs, collections = the log after the ERPNext check (gone ones
 // excluded), the truck = Stock Ledger Entries
-import { carriedOf, eveningNet, type EveningRow } from "./evening-load";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpPost, erpToday } from "./erp";
 import { findRep, packetsOf, productOfItem, cartonOfItem, regularLabels, cartonLabels, repDetails } from "./sales";
@@ -140,21 +139,22 @@ async function countAt(warehouse: string, date: string): Promise<Map<string, num
 
 // حركات اليوم في العربية لكل صنف (بيع / مرتجع / تحميل / تفريغ) - the day's moves per item (sale / return / load / unload)
 async function dayFlows(warehouse: string, date: string) {
-  const rows = await list<EveningRow>({
+  const rows = await list<{ item_code: string; voucher_type: string; actual_qty: number }>({
     doctype: "Stock Ledger Entry",
     filters: [["warehouse", "=", warehouse], ["is_cancelled", "=", 0], ["posting_date", "=", date]],
-    fields: ["item_code", "voucher_type", "posting_date", "posting_time", "actual_qty"],
+    fields: ["item_code", "voucher_type", "actual_qty"],
   });
   const out = new Map<string, { load: number; unload: number; sold: number }>();
   for (const r of rows) {
     const f = out.get(r.item_code) ?? { load: 0, unload: 0, sold: 0 };
     const q = num(r.actual_qty);
     if (r.voucher_type === "Sales Invoice" || r.voucher_type === "Delivery Note") f.sold -= q; // المرتجع بيقلل المباع - a return lowers sold
+    else if (r.voucher_type !== "Stock Entry") continue; // تسوية جرد مش تحميل: بتبان في «من امبارح» - a reconciliation is no load: it shows in "prev"
     else if (q > 0) f.load += q;
     else f.unload -= q;
     out.set(r.item_code, f);
   }
-  return { items: out, evening: eveningNet(rows, date) };
+  return out;
 }
 
 // الصنف ← اسم العمود (نفس أعمدة لوحة التفاصيل، والأصناف التانية باسمها) - item → column label (the panel's columns; others by name)
@@ -680,21 +680,22 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
     else {
       const lab = labeler();
       const byLabel = new Map<string, DayReportStockRow>();
-      const codes = new Set([...Array.from(closing.keys()), ...Array.from(flows.items.keys())]);
+      const codes = new Set([...Array.from(closing.keys()), ...Array.from(flows.keys())]);
       for (const code of Array.from(codes)) {
-        const f = flows.items.get(code) ?? { load: 0, unload: 0, sold: 0 };
+        const f = flows.get(code) ?? { load: 0, unload: 0, sold: 0 };
         const end = closing.get(code) ?? 0;
         const start = end - f.load + f.unload + f.sold;
         const conv = (q: number) => lab.of(code, q).value;
         const { label } = lab.of(code, 0);
-        // 🌙 تحميل الليلة دي لشغل بكرة: بيتشال من الحمولة ومن الجرد. وتحميل الليلة اللي قبلها جوه أول اليوم أصلا - this evening's load is
-        // tomorrow's: out of both the load and the count. The previous evening's is already in the day's start
-        const next = carriedOf(flows.evening.get(code) ?? 0, end);
-        const row = byLabel.get(label) ?? { label, load: 0, sold: 0, count: 0 };
-        // 📦 الحمولة = صافي اليوم (أول اليوم + التحميل − التفريغ)، فالجرد = الحمولة − المباع - the net load, so count = load − sold
-        row.load = qty(row.load + conv(start + f.load - f.unload - next));
+        const row = byLabel.get(label) ?? { label, prev: 0, load: 0, unload: 0, sold: 0, count: 0 };
+        // 📦 الحمولة = التحويلات الداخلة اليوم ده بس. التفريغ بيتشال من باقي امبارح الأول، والزيادة عنه لوحدها. الجرد = رصيد العربية آخر اليوم
+        // The load = only the day's transfers in. An unload first takes the day before's leftover; anything beyond it is on its own
+        const left = Math.max(0, start);
+        row.prev = qty(row.prev + conv(start - Math.min(f.unload, left)));
+        row.load = qty(row.load + conv(f.load));
+        row.unload = qty(row.unload + conv(f.unload - Math.min(f.unload, left)));
         row.sold = qty(row.sold + conv(f.sold));
-        row.count = qty(row.count + conv(end - next));
+        row.count = qty(row.count + conv(end));
         byLabel.set(label, row);
       }
       const byOrder = (a: { label: string }, b: { label: string }) => {
@@ -703,10 +704,10 @@ export async function repDayReport(repRaw: string, date: string): Promise<DayRep
         return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.label.localeCompare(b.label, "ar");
       };
       const rows = Array.from(byLabel.values())
-        .filter((r) => r.load || r.sold || r.count)
+        .filter((r) => r.prev || r.load || r.unload || r.sold || r.count)
         .sort(byOrder);
       const sum = (k: keyof Omit<DayReportStockRow, "label">) => qty(rows.reduce((s, r) => s + r[k], 0));
-      stock = { rows, total: { load: sum("load"), sold: sum("sold"), count: sum("count") } };
+      stock = { rows, total: { prev: sum("prev"), load: sum("load"), unload: sum("unload"), sold: sum("sold"), count: sum("count") } };
       // البيع في العربية لازم يساوي باكتات الفواتير (لو لأ: فواتير من غير تحديث مخزن) - the van's sold must equal the invoices' packets
       const invoicePackets = qty((day?.invoices ?? []).reduce((s, r) => s + (r.packets ?? 0), 0));
       // مرتجع الأداة بيتحسب على يوم فاتورته، فالمخزن الفعلي ممكن يختلف عن الفواتير يومها - a tool return counts on its invoice's day

@@ -119,6 +119,9 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
     ),
   ];
   // 💼 النقدي اللي المفروض يسلّمه (كبير ومتعلّم) + 💰 إجمالي الفلوس اللي دخلت - the cash he should hold (big) + all money in
+  // 📦 «من امبارح» و«التفريغ» بيظهروا لما يبقى فيهم رقم بس - the leftover and unload columns show only when not 0
+  const prevCol = !!r.stock?.rows.some((x) => x.prev);
+  const unloadCol = !!r.stock?.rows.some((x) => x.unload);
   const held = (
     <div key="held" style={{ border: `2.5px solid ${C.orange}`, background: "#fff4ea", borderRadius: f(12), padding: `${f(7)} ${f(14)}` }}>
       <div style={{ fontSize: f(15), color: C.text, fontWeight: 900, whiteSpace: "nowrap" }}>{r.rep.factory ? "💼 النقدي اللي دخل" : "💼 النقدي اللي المفروض يسلّمه"}</div>
@@ -220,14 +223,14 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
       {/* 3. 📦 الباكتات والجرد - packets & stock count */}
       {r.stock && (
         <>
-          {section("📦 الباكتات والجرد", `حمولة ${n(r.stock.total.load)} · مباع ${n(r.stock.total.sold)} · الجرد ${n(r.stock.total.count)}`)}
+          {section("📦 الباكتات والجرد", `${prevCol ? `من امبارح ${n(r.stock.total.prev)} · ` : ""}حمولة ${n(r.stock.total.load)} · مباع ${n(r.stock.total.sold)} · الجرد ${n(r.stock.total.count)}`)}
           {r.stock.rows.length === 0 ? (
             <p style={{ fontSize: f(12), color: C.muted, margin: 0 }}>العربية فاضية ومفيش حركة</p>
           ) : (
             <table data-repeat style={{ ...table, width: "62%" }}>
               <thead>
                 <tr>
-                  {["الصنف", "الحمولة", "المباع", "الجرد"].map((h) => (
+                  {["الصنف", ...(prevCol ? ["من امبارح"] : []), "الحمولة", ...(unloadCol ? ["التفريغ"] : []), "المباع", "الجرد"].map((h) => (
                     <th key={h} style={th}>
                       {h}
                     </th>
@@ -238,14 +241,18 @@ function Page({ r, density, pageRef, onCollection }: { r: Report; density: numbe
                 {r.stock.rows.map((x, i) => (
                   <tr key={x.label} style={{ background: i % 2 ? C.zebra : "#fff" }} data-row>
                     <td style={{ ...tdStart, fontWeight: 800 }}>{x.label}</td>
+                    {prevCol && <td style={{ ...td, fontWeight: 700 }}>{n(x.prev)}</td>}
                     <td style={{ ...td, fontWeight: 700 }}>{n(x.load)}</td>
+                    {unloadCol && <td style={{ ...td, fontWeight: 700 }}>{n(x.unload)}</td>}
                     <td style={{ ...td, color: x.sold ? C.green : C.muted, fontWeight: 700 }}>{n(x.sold)}</td>
                     <td style={{ ...td, fontWeight: 900 }}>{n(x.count)}</td>
                   </tr>
                 ))}
                 <tr style={totalRow} data-row>
                   <td style={{ ...sum, textAlign: "start" }}>الإجمالي</td>
+                  {prevCol && <td style={sum}>{n(r.stock.total.prev)}</td>}
                   <td style={sum}>{n(r.stock.total.load)}</td>
+                  {unloadCol && <td style={sum}>{n(r.stock.total.unload)}</td>}
                   <td style={{ ...sum, color: C.green }}>{n(r.stock.total.sold)}</td>
                   <td style={{ ...sum, color: C.orange }}>{n(r.stock.total.count)}</td>
                 </tr>

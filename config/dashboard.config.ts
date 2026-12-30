@@ -1680,10 +1680,6 @@ export const dashboardConfig = {
       // المخازن اللي ينفع التحميل يطلع منها / التفريغ يرجعلها - warehouses a load may come from / an unload may go to
       sources: ["مخزن منتج تام - تعبئة - AC", "مخزن منتج تام - انتاج", "مخزن قطاعى - انتاج - AC"] as string[],
       stockEntryType: "Material Transfer",
-      // 📋 التقرير اليومي: تحميل من الساعة دي (القاهرة) لحد 12 بالليل محسوب في حمولة اليوم اللي بعده، من يوم nextDayFrom (الأيام اللي
-      // قبله بأرقامها) - the daily report: a load from this hour (Cairo) until midnight counts in the next day's load, from nextDayFrom on
-      nextDayFromHour: 16,
-      nextDayFrom: "2026-12-29",
       bellFrom: "2026-12-29", // 🔔 اللي ما فتحش الجرس قبل كده: التحميلات الجديدة من اليوم ده - who never opened the bell: loads from this day on are new
       alertEveryMinutes: 2, // صوت كل دقيقتين طول ما فيه طلب مستني - a chime every 2 min while a request waits
       historyDays: 14, // السجل (المعتمد / المرفوض) آخر 14 يوم - the history (approved / rejected): last 14 days

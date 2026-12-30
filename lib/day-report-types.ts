@@ -20,12 +20,15 @@ export interface DayReportMoney {
   debt: { total: number; customers: number; credit: number } | null;
 }
 
-// 📦 صنف: الحمولة (صافي اليوم: أول اليوم + التحميل − التفريغ) | المباع | الجرد (= الحمولة − المباع، اللي لازم يفضل في العربية)
-// A product type: load (the day's net: start + loads − unloads) | sold | count (= load − sold, what must remain in the truck)
-// تحميل الليل (من vanLoading.nextDayFromHour) في حمولة اليوم اللي بعده، من غير سطر لوحده - an evening load is in the next day's load, with no line of its own
+// 📦 صنف: من امبارح (الباقي من اليوم اللي قبله بعد التفريغ) + الحمولة (التحويلات اللي دخلت العربية اليوم ده بس) − المباع = الجرد.
+// تفريغ = اللي اتفرّغ أكتر من باقي امبارح (يعني من حمولة اليوم نفسه). العمودين prev وunload بيظهروا لما يبقى فيهم رقم بس
+// A product type: prev (what was left from the day before, after unloading) + load (only the transfers into the van that day) − sold
+// = count. unload = what was unloaded beyond that leftover (so out of the day's own load). prev and unload show only when not 0
 export interface DayReportStockRow {
   label: string;
+  prev: number;
   load: number;
+  unload: number;
   sold: number;
   count: number;
 }
