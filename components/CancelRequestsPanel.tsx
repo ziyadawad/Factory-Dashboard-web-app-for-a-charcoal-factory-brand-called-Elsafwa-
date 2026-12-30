@@ -9,10 +9,12 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { toEnglishDigits } from "@/lib/format";
 import type { CancelRequest } from "@/lib/cancel-requests";
+import { dmyOf, oddText } from "@/lib/doc-dates";
+import type { InvoiceOrigin, OddDoc } from "@/lib/odd-dates";
 import { DeleteDialog } from "./InvoiceAmend";
 
-export type CancelRequestRow = CancelRequest & { erpUrl: string | null };
-export type CancelRequestsData = { available: boolean; requests: CancelRequestRow[] };
+export type CancelRequestRow = CancelRequest & { erpUrl: string | null; origin?: InvoiceOrigin | null };
+export type CancelRequestsData = { available: boolean; requests: CancelRequestRow[]; odd?: OddDoc[] };
 
 const money = (n: number) => Math.round(n).toLocaleString("en-US");
 const cairoTime = (iso: string) =>
@@ -79,11 +81,18 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
         )}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2 text-[15px]">
-        <Info label="وقت الفاتورة" value={<span dir="ltr" className="font-numbers">{r.postedAt}</span>} />
+        <Info label="تاريخ الفاتورة" value={<b dir="ltr" className={`font-numbers ${r.origin?.odd ? "text-statusRed" : ""}`}>{r.origin ? dmyOf(r.origin.date) : r.postedAt}</b>} />
+        {r.origin && <Info label="اتسجلت" value={<span dir="ltr" className="font-numbers">{dmyOf(r.origin.created)} {r.origin.created.slice(11)}</span>} />}
+        {r.origin && <Info label="سجّلها" value={<span dir="auto">{r.origin.by}</span>} />}
         <Info label="الباكتات" value={<b className="font-numbers text-brandOrange">{r.packets}</b>} />
         <Info label="المبلغ" value={<b className="font-numbers text-white">{money(r.amount)} ج.م</b>} />
         <Info label={r.self ? "اتحذفت" : "الطلب اتبعت"} value={<span className="font-numbers">{cairoTime(r.createdAt)}</span>} />
       </div>
+      {r.origin?.odd && (
+        <p data-odd-date className="rounded-xl border border-statusAmber/60 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold leading-snug text-statusAmber">
+          ⚠️ {oddText(r.origin.odd)}. ممكن تكون بيعة حقيقية بتاريخ غلط{r.payments.length > 0 ? " ومدفوعة" : ""} — راجعها قبل ما تلغيها
+        </p>
+      )}
       {/* تقسيم الدفع - the payment split */}
       <div className="flex flex-wrap gap-2 text-[14px]">
         {r.payments.map((p, i) => (
@@ -138,6 +147,33 @@ function Row({ r, onDone }: { r: CancelRequestRow; onDone: () => void }) {
   );
 }
 
+// 📅 مستندات تاريخها غريب (بعد يوم التسجيل، أو قبله بكتير) - documents with an odd date (after the entry day, or long before it)
+const KIND_NAME: Record<string, string> = { "Sales Invoice": "فاتورة", "Payment Entry": "دفعة", "Stock Entry": "حركة مخزن" };
+function OddRow({ d, onDone }: { d: OddDoc; onDone: () => void }) {
+  const allowed = useAllowed("invoice_cancel");
+  const [state, setState] = useState<"" | "busy" | "error">("");
+  const ok = async () => {
+    setState("busy");
+    const res = await fetch("/api/sales/cancel-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "date_ok", name: d.name }) }).catch(() => null);
+    if (res?.ok) onDone();
+    else setState("error");
+  };
+  return (
+    <li data-odd-doc={d.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-statusAmber/50 bg-statusAmber/[0.06] p-3 text-[15px]">
+      <span className="min-w-0 flex-1 basis-[260px]">
+        <b className="text-white">{KIND_NAME[d.doctype] ?? d.doctype}{d.party ? ` — ${d.party}` : ""}{d.amount !== null ? ` · ${money(d.amount)} ج` : ""}</b>
+        <span dir="ltr" className="block text-end font-numbers text-[14px] text-brandOrange">{d.name}</span>
+        <span className="block font-bold text-statusAmber">⚠️ {oddText(d)}</span>
+        <span className="block text-gray-300">التاريخ <b dir="ltr" className="font-numbers text-statusRed">{dmyOf(d.date)}</b> · اتسجل <span dir="ltr" className="font-numbers">{dmyOf(d.created)} {d.created.slice(11)}</span> · <span dir="auto">{d.by}</span></span>
+      </span>
+      <span className="flex gap-2">
+        {d.url && <a href={d.url} target="_blank" rel="noopener noreferrer" className="flex min-h-[44px] items-center rounded-xl border border-brandBlue/60 bg-brandBlue/10 px-4 font-extrabold text-sky-300">↗ ERPNext</a>}
+        {allowed && <button type="button" data-date-ok disabled={state === "busy"} onClick={ok} className="min-h-[44px] rounded-xl border border-cardBorder px-4 font-extrabold text-gray-200 disabled:opacity-50">{state === "error" ? "جرب تاني" : "✅ التاريخ صح"}</button>}
+      </span>
+    </li>
+  );
+}
+
 function Info({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <span className="flex flex-col rounded-xl bg-background/60 border border-cardBorder px-3 py-1.5">
@@ -180,6 +216,12 @@ export default function CancelRequestsPanel({ data, repId, repName, onClose, onC
         </p>
         <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
           {data && !data.available && <p className="text-center text-statusAmber text-lg py-6">قاعدة البيانات مش متوصلة (DATABASE_URL)</p>}
+          {repId === null && (data?.odd?.length ?? 0) > 0 && (
+            <section data-odd-dates className="flex flex-col gap-2">
+              <h3 className="text-[17px] font-extrabold text-statusAmber">📅 تواريخ محتاجة مراجعة <span className="font-numbers">({data!.odd!.length})</span></h3>
+              <ul className="flex flex-col gap-2">{data!.odd!.map((d) => <OddRow key={d.name} d={d} onDone={onChanged} />)}</ul>
+            </section>
+          )}
           {pending.length === 0 && data?.available && <p className="text-center text-gray-400 text-lg py-6">مفيش طلبات إلغاء مستنية 👌</p>}
           <ul className="flex flex-col gap-3">
             {pending.map((r) => (

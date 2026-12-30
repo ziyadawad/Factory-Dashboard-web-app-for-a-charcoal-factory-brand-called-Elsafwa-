@@ -746,7 +746,7 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
   );
   const { ref: gridRef, level: cardsLevel } = useFitLevel(
     CARD_SIZES.length,
-    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(review.data?.counts)}`,
+    `${month}|${JSON.stringify(data?.reps)}|${data?.offline}|${JSON.stringify(cancels.data?.requests?.map((r) => r.status))}|${cancels.data?.odd?.length ?? 0}|${JSON.stringify(transfers.data?.transfers?.map((t) => t.status))}|${JSON.stringify(vanPending.data?.byRep)}|${JSON.stringify(collections.data?.byRep)}|${JSON.stringify(review.data?.counts)}`,
     allCardsFit,
     sizes === NORMAL ? 0 : LAPTOP_LEVEL
   );
@@ -818,6 +818,11 @@ export default function SalesRepsSection({ data, month, stale, onDetailsChange, 
             <Num value={Math.round(collections.data.total.month)} className="font-extrabold text-statusGreen" style={{ fontSize: stripNumber * 0.75 }} />
             <span className="text-gray-400"> ج.م</span>
           </p>
+        )}
+        {show.cancels && (cancels.data?.odd?.length ?? 0) > 0 && (
+          <button type="button" data-odd-badge onClick={() => setCancelsFor(null)} title="مستندات تاريخها غريب في ERPNext" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-statusAmber/70 bg-statusAmber/15 px-3 font-extrabold leading-[1.75] text-statusAmber hover:bg-statusAmber/25" style={{ fontSize: strip >= 4 ? 15 : 17 }}>
+            📅 <span className="font-numbers">{cancels.data!.odd!.length}</span> <span className={strip >= 3 ? "sr-only" : ""}>تواريخ غريبة</span>
+          </button>
         )}
         {show.cancels && <CancelBadge count={pendingOf(undefined)} onClick={() => setCancelsFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}
         {show.transfers && <TransfersBadge count={confirmOf(undefined)} onClick={() => setTransfersFor(null)} size={strip >= 4 ? 15 : 17} short={strip >= 3} />}

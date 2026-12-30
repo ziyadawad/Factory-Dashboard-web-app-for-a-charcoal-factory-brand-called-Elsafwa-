@@ -3,6 +3,9 @@ import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
 import { decideCancelRequest, getCancelRequest, listCancelRequests } from "@/lib/cancel-requests";
 import { erpDocUrl } from "@/lib/erp";
+import { dateIsRight, invoiceOrigins, oddDocs, type InvoiceOrigin } from "@/lib/odd-dates";
+import { viewerOf } from "@/lib/viewer";
+import { shareScopeOf } from "@/lib/share";
 import { logged } from "@/lib/ops-log";
 import { viewAsNow } from "@/lib/view-as-server";
 import { syncWrites } from "@/lib/last-write";
@@ -29,14 +32,22 @@ export async function GET(request: NextRequest) {
       erpDocUrl("Sales Invoice", "x");
       erpUrl = (name) => erpDocUrl("Sales Invoice", name);
     } catch {}
-    return NextResponse.json({ available: true, requests: list.map((r) => ({ ...r, erpUrl: erpUrl(r.invoice) })) }, { headers: NO_STORE });
+    // 📅 تاريخ الفاتورة ومين سجّلها + المستندات اللي تاريخها غريب. ERPNext واقع = الطلبات بتظهر من غيرهم
+    // The invoice's date and who entered it + documents with odd dates. ERPNext down = the requests still show without them
+    const failed = (what: string) => (e: unknown) => (console.error(`[cancel-requests] ${what} failed:`, e instanceof Error ? e.message : e), null);
+    const [origins, odd] = await Promise.all([
+      invoiceOrigins(list.map((r) => r.invoice)).catch(failed("origins")),
+      shareScopeOf(request) ? null : oddDocs().catch(failed("odd dates")),
+    ]);
+    const originOf = (name: string): InvoiceOrigin | null => origins?.get(name) ?? null;
+    return NextResponse.json({ available: true, requests: list.map((r) => ({ ...r, erpUrl: erpUrl(r.invoice), origin: originOf(r.invoice) })), odd: odd ?? [] }, { headers: NO_STORE });
   } catch (e) {
     console.error("[cancel-requests] list failed:", e instanceof Error ? e.message : e);
     return NextResponse.json({ error: "قاعدة البيانات مش بترد دلوقتي" }, { status: 503, headers: NO_STORE });
   }
 }
 
-// POST { id, action: "approve" | "reject" }
+// POST { id, action: "approve" | "reject" } | { action: "date_ok", name } («التاريخ صح»: التنبيه بيختفي - the warning goes away)
 async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -44,7 +55,13 @@ async function postHandler(request: NextRequest) {
   const unlogged = await auditShareWrite(request);
   if (unlogged) return unlogged;
   try {
-    const body = (await request.json()) as { id?: unknown; action?: unknown };
+    const body = (await request.json()) as { id?: unknown; action?: unknown; name?: unknown };
+    if (body.action === "date_ok") {
+      const viewer = viewerOf(request);
+      if (!viewer || shareScopeOf(request) || typeof body.name !== "string" || !/^[\w-]{5,60}$/.test(body.name)) return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
+      await dateIsRight(body.name, viewer.name);
+      return NextResponse.json({ ok: true }, { headers: NO_STORE });
+    }
     const id = Number(body.id);
     if (!Number.isInteger(id) || (body.action !== "approve" && body.action !== "reject")) {
       return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });

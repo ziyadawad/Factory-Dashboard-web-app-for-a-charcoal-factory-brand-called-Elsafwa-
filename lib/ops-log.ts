@@ -280,6 +280,7 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
     case "/api/sales/transfers":
       return method === "DELETE" ? "transfer_delete" : "transfer_decision";
     case "/api/sales/cancel-requests":
+      if (body?.action === "date_ok") return "date_ok";
       return "cancel_request_decision";
     case "/api/sales/van-loads":
       return "van_load_decision";
