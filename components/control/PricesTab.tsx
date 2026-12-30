@@ -74,7 +74,7 @@ export default function PricesTab({ admin, active }: { admin: boolean; active: b
         <section key={c.id} data-price-category={c.id} className="relative rounded-2xl border border-cardBorder bg-card px-3 pb-3 pt-2" style={{ backgroundImage: `linear-gradient(to left, ${c.accent}0f, transparent 60%)` }}>
           <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1 rounded-e-none rounded-s-[15px]" style={{ backgroundColor: c.accent }} />
           <h2 className="mb-2.5 flex items-center gap-2 text-[20px] font-bold leading-[1.6] text-white"><span aria-hidden>{c.icon}</span>{c.label}</h2>
-          <div data-m-cols className="grid grid-cols-2 items-stretch gap-x-2 gap-y-3 max-[359px]:grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
+          <div data-m-cols className="grid grid-cols-2 items-stretch gap-x-2 gap-y-3 max-[359px]:grid-cols-1 sm:grid-cols-[repeat(auto-fill,_minmax(200px,1fr))]">
             {c.cards.map((x) => <Card key={x.key} c={x} accent={c.accent} data={data} admin={admin} onOpen={(kind) => setDialog({ kind, card: x })} onChanged={() => mutate()} />)}
           </div>
         </section>
@@ -147,7 +147,7 @@ function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; acc
       {menu && (
         <>
           <button type="button" aria-hidden tabIndex={-1} onClick={(e) => (e.stopPropagation(), setMenu(false))} className="fixed inset-0 z-10 cursor-default" />
-          <div onClick={(e) => e.stopPropagation()} className="absolute end-1 top-12 z-20 w-[210px] max-w-[calc(100vw-48px)] overflow-hidden rounded-xl border border-cardBorder bg-background py-1 shadow-2xl" data-card-menu>
+          <div onClick={(e) => e.stopPropagation()} className="absolute end-1 top-12 z-20 w-[210px] max-[639px]:start-1 max-[639px]:w-auto overflow-hidden rounded-xl border border-cardBorder bg-background py-1 shadow-2xl" data-card-menu>
             <button type="button" onClick={() => (setMenu(false), onOpen("history"))} className={`${item} text-gray-100`}>📜 تاريخ السعر</button>
             {admin && c.code && <button type="button" onClick={() => (setMenu(false), file.current?.click())} className={`${item} text-gray-100`}>📷 غيّر الصورة</button>}
             {admin && c.code && <button type="button" onClick={() => void act("بترجع…", { action: "photo", code: c.code, image: null })} className={`${item} text-gray-100`}>🖼️ رجّع الصورة الأصلية</button>}
