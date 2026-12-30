@@ -124,7 +124,8 @@ export async function erpDelete(doctype: string, name: string): Promise<void> {
 // 🗑️ سجل HR لموظف ساب الشغل: إلغاء (لو معتمد) وبعدين مسح. الأنواع دي بس، ومتسجل على الموظف ده بالظبط. المستندات المحاسبية مش هنا خالص
 // An HR record of an employee who left: cancel (when submitted), then delete. These types only, and really theirs. Never an accounting document
 // بند المرتب وهيكله: إعدادات HR من غير قيود، وبيتمسحوا بس لو مفيش عليه حاجة محاسبية - salary items / structure: HR settings with no ledger entries
-const HR_RECORDS = new Set(["Additional Salary", "Salary Structure Assignment", "Attendance", "Employee Checkin", "Attendance Request", "Leave Application", "Compensatory Leave Request", "Leave Allocation", "Shift Request", "Shift Assignment", "File"]);
+// قسيمة المرتب: اللي مش مترحّلة على الحسابات بس (بتتفحص تحت) - a salary slip: only one not posted to the accounts (checked below)
+const HR_RECORDS = new Set(["Salary Slip", "Additional Salary", "Salary Structure Assignment", "Attendance", "Employee Checkin", "Attendance Request", "Leave Application", "Compensatory Leave Request", "Leave Allocation", "Shift Request", "Shift Assignment", "File"]);
 const leftSeen = new Map<string, number>(); // اتأكدنا إنه ساب الشغل من أقل من 20 ثانية - seen as Left under 20 s ago
 export async function erpDeleteHrRecord(employee: string, doctype: string, name: string): Promise<void> {
   if (!HR_RECORDS.has(doctype)) throw new ErpWriteBlocked(`🔒 مسح ${doctype} مش مسموح`);
@@ -134,6 +135,8 @@ export async function erpDeleteHrRecord(employee: string, doctype: string, name:
   }
   const doc = await erpGetRaw(doctype, name);
   if (doctype === "File" ? doc.attached_to_doctype !== "Employee" || doc.attached_to_name !== employee : doc.employee !== employee) throw new ErpWriteBlocked(`🔒 ${doctype} ${name} مش بتاع الموظف ده`);
+  if (doctype === "Salary Slip" && (doc.journal_entry || Number((await erpPost<{ message: number }>("/api/method/frappe.client.get_count", { doctype: "Journal Entry", filters: [["docstatus", "=", 1], ["Journal Entry Account", "reference_name", "in", [name, String(doc.payroll_entry || name)]]] })).message) > 0))
+    throw new ErpWriteBlocked(`🔒 القسيمة ${name} مترحّلة على الحسابات`);
   const { baseUrl } = erpSettings();
   const key = `${doctype}/${name}`;
   hrDeleteChecked.add(key);

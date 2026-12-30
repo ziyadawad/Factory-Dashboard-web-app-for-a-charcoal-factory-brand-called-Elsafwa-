@@ -11,12 +11,22 @@ const sum = (list: LeftPerson[], key: "attendance" | "checkins" | "other" | "fil
 async function download(ids: string[]) {
   const employees: unknown[] = [];
   for (let i = 0; i < ids.length; i += 10) employees.push(...(await getJson<{ employees: unknown[] }>(`${EMPLOYEES_API}?${ids.slice(i, i + 10).map((id) => `backup=${encodeURIComponent(id)}`).join("&")}`)).employees);
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ at: new Date().toISOString(), employees }, null, 1)], { type: "application/json" }));
+  save(new Blob([JSON.stringify({ at: new Date().toISOString(), employees }, null, 1)], { type: "application/json" }), `employees-backup-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`);
+}
+function save(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `employees-backup-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// القايمة: موظف · مستند · حساب · مبلغ - the list: employee · document · account · amount
+function saveCsv(list: LeftPerson[]) {
+  const cell = (v: string | number) => `"${String(v).replace(/^([=+@-])/, "'$1").replace(/"/g, '""')}"`;
+  const rows = [["الموظف", "النوع", "المستند", "الحالة", "الحساب", "المبلغ"], ...list.flatMap((p) => p.linked.map((d) => [p.name, d.doctype, d.name, d.status, d.account, Math.abs(d.amount)]))];
+  save(new Blob(["\ufeff" + rows.map((r) => r.map(cell).join(",")).join("\r\n")], { type: "text/csv" }), "employees-with-money.csv");
 }
 
 export default function LeftDelete({ ids, onClose, onDone }: { ids: string[]; onClose: () => void; onDone: () => Promise<unknown> }) {
@@ -35,7 +45,7 @@ export default function LeftDelete({ ids, onClose, onDone }: { ids: string[]; on
   const linked = (people ?? []).filter((p) => p.linked.length);
   const blocked = (people ?? []).filter((p) => !p.linked.length && p.needs.length);
   const clear = (people ?? []).filter((p) => !p.linked.length && !p.needs.length);
-  const save = (list: string[]) => download(list).catch((e) => setError(`النسخة محفوظة على السيرفر بس ما نزلتش: ${errorText(e)}`));
+  const keep = (list: string[]) => download(list).catch((e) => setError(`النسخة محفوظة على السيرفر بس ما نزلتش: ${errorText(e)}`));
   const wipe = async () => {
     if (busy) return;
     setBusy(true);
@@ -58,7 +68,7 @@ export default function LeftDelete({ ids, onClose, onDone }: { ids: string[]; on
       setError(`المسح وقف: ${errorText(e)}`);
       setResult({ ...total });
     }
-    if (total.ids.length) await save(total.ids);
+    if (total.ids.length) await keep(total.ids);
     await onDone().catch(() => undefined);
     setBusy(false);
   };
@@ -78,23 +88,24 @@ export default function LeftDelete({ ids, onClose, onDone }: { ids: string[]; on
           </>
         )}
         {!result && clear.length > 0 && <button type="button" data-wipe-ok disabled={busy} onClick={() => void wipe()} className={`${btnRed} !min-h-[52px] !text-[18px]`}>{busy ? "⏳ بيمسح… ما تقفلش الصفحة" : `🗑️ امسح ${clear.length} نهائي`}</button>}
-        {result && !busy && result.ids.length > 0 && <button type="button" onClick={() => void save(result.ids)} className={btnPlain}>💾 نزّل النسخة تاني</button>}
+        {result && !busy && result.ids.length > 0 && <button type="button" onClick={() => void keep(result.ids)} className={btnPlain}>💾 نزّل النسخة تاني</button>}
         {result?.failed.map((f) => <p key={f.name} className="text-[14px] text-statusRed">{f.name}: {f.reason}</p>)}
         {blocked.length > 0 && (
           <section data-wipe-blocked className="flex flex-col gap-1">
-            <h4 className="text-statusAmber">🔑 مستنيين صلاحية في ERPNext ({blocked.length}) — مش هيتمسحوا دلوقتي</h4>
-            <p className="text-[14px] text-gray-300">يوزر الـ API ناقصه: {Array.from(new Set(blocked.flatMap((p) => p.needs))).join("، ")}</p>
+            <h4 className="text-statusAmber">🔑 مستنيين حاجة في ERPNext ({blocked.length}) — مش هيتمسحوا دلوقتي</h4>
+            <p className="text-[14px] text-gray-300">الناقص: {Array.from(new Set(blocked.flatMap((p) => p.needs))).join("، ")}</p>
             <p className="text-[14px] text-gray-400">{blocked.map((p) => p.name).join("، ")}</p>
           </section>
         )}
         {linked.length > 0 && (
           <section data-wipe-linked className="flex flex-col gap-2">
-            <h4 className="text-statusAmber">🔗 مرتبط بحسابات ({linked.length}) — مش هيتمسحوا</h4>
+            <h4 className="text-statusAmber">⚖️ مستني قرارك ({linked.length}) — عليهم فلوس في الحسابات ومش هيتلمسوا</h4>
+            <button type="button" data-wipe-csv onClick={() => saveCsv(linked)} className={`${btnPlain} self-start`}>⬇️ نزّل القايمة (Excel)</button>
             {linked.map((p) => (
               <details key={p.id} open={linked.length === 1} className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2">
                 <summary className="cursor-pointer min-h-[28px]">{p.name} <span className="text-[13px] text-gray-400">— {Object.entries(p.linked.reduce<Record<string, number>>((s, d) => ({ ...s, [d.doctype]: (s[d.doctype] ?? 0) + 1 }), {})).map(([d, n]) => `${n} ${d}`).join(" · ")}</span></summary>
                 <ul className="mt-2 flex flex-col gap-1 text-[13px]" dir="ltr">
-                  {p.linked.map((d) => <li key={`${d.doctype}${d.name}`} className="break-words">{d.doctype} — {d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="text-brandOrange underline">{d.name}</a> : d.name} <span className="text-gray-400">{d.status}</span></li>)}
+                  {p.linked.map((d) => <li key={`${d.doctype}${d.name}${d.account}`} className="break-words">{d.doctype} — {d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="text-brandOrange underline">{d.name}</a> : d.name} <span className="text-gray-400">{d.status}</span>{d.account && <span dir="rtl" className="block text-gray-300">{d.account} · <b className="font-numbers text-white">{Math.abs(d.amount).toLocaleString("en-US")} ج</b></span>}</li>)}
                 </ul>
               </details>
             ))}
