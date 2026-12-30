@@ -21,6 +21,7 @@ export interface RosterPerson {
 }
 export interface RosterPayload {
   canEdit: boolean;
+  canDelete?: boolean; // 🗑️ المسح النهائي: الأدمن بس - the final delete: admins only
   canFiles: boolean;
   people: RosterPerson[];
   titles: string[];
@@ -60,10 +61,14 @@ export interface EmployeeForm {
   code: string;
 }
 
-// نتيجة المسح في سطر - the delete's result in one line
-export interface Removed { deleted: number; hidden: number; failed: number; reason: string; rest: string[] }
-export const removedText = (r: Omit<Removed, "rest">) =>
-  [r.deleted && `اتمسح ${r.deleted}`, r.hidden && `اتخبى ${r.hidden} عليهم سجلات`, r.failed && `${r.failed} ما اتمسحوش (${r.reason})`].filter(Boolean).join(" · ") || "مفيش حد يتمسح";
+// 🗑️ اللي سابوا الشغل: اللي هيتمسح لكل واحد، والمستندات المحاسبية اللي بتمنعه، وصلاحيات الـ API الناقصة (needs)
+// Those who left: what would be deleted, the accounting documents that keep them, and the API permissions missing (needs)
+export interface LinkedDoc { doctype: string; name: string; status: string; url: string | null }
+export interface LeftPerson { id: string; name: string; attendance: number; checkins: number; other: number; files: number; linked: LinkedDoc[]; needs: string[] }
+export interface LeftReport { people: LeftPerson[] }
+export interface Wiped { deleted: string[]; ids: string[]; linked: string[]; blocked: string[]; failed: { name: string; reason: string }[]; rest: string[] }
+export const wipedText = (r: Pick<Wiped, "deleted" | "linked" | "blocked" | "failed">) =>
+  [`اتمسح ${r.deleted.length}`, r.linked.length && `مرتبط بحسابات ${r.linked.length}`, r.blocked.length && `ناقص صلاحية ${r.blocked.length}`, r.failed.length && `ما اتمسحش ${r.failed.length} (${r.failed[0].reason})`].filter(Boolean).join(" · ");
 
 // ===== الرقم القومي - the national ID =====
 // 14 رقم: القرن + YYMMDD + المحافظة + المسلسل (الرقم 13: فردي = ذكر) - century + YYMMDD + governorate + serial (digit 13: odd = male)

@@ -16,7 +16,7 @@ export function employeeGate(request: NextRequest): { error: NextResponse } | { 
   if (auth) return { error: auth };
   const viewer = viewerOf(request);
   if (!viewer) return { error: refuse("🔒 مش مسموح", 403) };
-  return { rights: { edit: canHrEmployees(viewer), files: canHrFiles(viewer), salary: sectionOn(viewer, "main.salaries") } };
+  return { rights: { edit: canHrEmployees(viewer), files: canHrFiles(viewer), salary: sectionOn(viewer, "main.salaries"), wipe: viewer.admin && !viewer.legacy } };
 }
 export function employeeFailed(e: unknown): NextResponse {
   if (e instanceof EmployeeError) return refuse(e.message, e.status);

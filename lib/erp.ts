@@ -121,6 +121,34 @@ export async function erpDelete(doctype: string, name: string): Promise<void> {
   }
 }
 
+// 🗑️ سجل HR لموظف ساب الشغل: إلغاء (لو معتمد) وبعدين مسح. الأنواع دي بس، ومتسجل على الموظف ده بالظبط. المستندات المحاسبية مش هنا خالص
+// An HR record of an employee who left: cancel (when submitted), then delete. These types only, and really theirs. Never an accounting document
+// بند المرتب وهيكله: إعدادات HR من غير قيود، وبيتمسحوا بس لو مفيش عليه حاجة محاسبية - salary items / structure: HR settings with no ledger entries
+const HR_RECORDS = new Set(["Additional Salary", "Salary Structure Assignment", "Attendance", "Employee Checkin", "Attendance Request", "Leave Application", "Compensatory Leave Request", "Leave Allocation", "Shift Request", "Shift Assignment", "File"]);
+const leftSeen = new Map<string, number>(); // اتأكدنا إنه ساب الشغل من أقل من 20 ثانية - seen as Left under 20 s ago
+export async function erpDeleteHrRecord(employee: string, doctype: string, name: string): Promise<void> {
+  if (!HR_RECORDS.has(doctype)) throw new ErpWriteBlocked(`🔒 مسح ${doctype} مش مسموح`);
+  if (Date.now() - (leftSeen.get(employee) ?? 0) > 20_000) {
+    if ((await erpGetRaw("Employee", employee)).status !== "Left") throw new ErpWriteBlocked("🔒 الموظف لازم يكون ساب الشغل الأول");
+    leftSeen.set(employee, Date.now());
+  }
+  const doc = await erpGetRaw(doctype, name);
+  if (doctype === "File" ? doc.attached_to_doctype !== "Employee" || doc.attached_to_name !== employee : doc.employee !== employee) throw new ErpWriteBlocked(`🔒 ${doctype} ${name} مش بتاع الموظف ده`);
+  const { baseUrl } = erpSettings();
+  const key = `${doctype}/${name}`;
+  hrDeleteChecked.add(key);
+  try {
+    const cancel = "/api/method/frappe.client.cancel";
+    if (Number(doc.docstatus) === 1) await erpAttempt(cancel, new URL(baseUrl + cancel), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) });
+    const path = `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
+    await erpAttempt(path, new URL(baseUrl + path), { method: "DELETE" });
+  } catch (error) {
+    throw error instanceof ErpError || error instanceof ErpWriteBlocked ? error : new ErpError(String(error));
+  } finally {
+    hrDeleteChecked.delete(key);
+  }
+}
+
 // الأخطاء اللي تستاهل إعادة: مفيش رد / timeout / 429 / 5xx. الـ 401 و403 مش بيتعادوا (المفتاح أو الصلاحية غلط)
 // Worth a retry: no answer / timeout / 429 / 5xx. 401 and 403 are never retried (bad key or missing permission)
 const RETRY_DELAYS_MS = [400, 1200];
@@ -214,6 +242,8 @@ function guardWrite(path: string, init: RequestInit) {
   // 🛡️ إلغاء من صفحة الأدمن بس (سجل العمليات، بعد المعاينة وكتابة "تأكيد"): من erpAdminCancel بس
   // A cancel from the admin page only (the operations log, after the preview and typing "تأكيد"): through erpAdminCancel only
   if (method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
+  if (method === "POST" && plain === "/api/method/frappe.client.cancel" && hrDeleteChecked.has(`${body.doctype}/${body.name}`)) return;
+  if (method === "DELETE" && resource?.[2] && hrDeleteChecked.has(`${resource[1]}/${resource[2].slice(1)}`)) return;
   // 📅 تغيير تاريخ عملية (الأدمن بس): نسخة amend من مستند اتلغى، بنفس الجسم بالظبط اللي erpAmendMoved جهّزه - a date move
   // (admin only): the amend copy of a cancelled doc, exactly the body erpAmendMoved prepared
   if (method === "POST" && resource && !resource[2] && amendOk(resource[1], body, init)) return;
@@ -258,6 +288,7 @@ function guardWrite(path: string, init: RequestInit) {
 const cancelChecked = new Set<string>();
 // المسح بيعدّي من erpDelete بس (اللي بيتأكد إن العميل مفيش عليه حركات) - deletes go through erpDelete only (which checks first)
 const deleteChecked = new Set<string>();
+const hrDeleteChecked = new Set<string>(); // من erpDeleteHrRecord بس - through erpDeleteHrRecord only
 // الدمج بيعدّي من erpMergeCustomer بس - merges go through erpMergeCustomer only (which checks first)
 const mergeChecked = new Set<string>();
 // تعديل Kiln Exit بيعدّي من erpEditKilnExit بس (اللي بيتأكد إنه مسودة) - Kiln Exit edits go through erpEditKilnExit only
@@ -598,7 +629,7 @@ function hardGuard(path: string, init: RequestInit, salesUser: boolean) {
   if ((method === "PUT" || method === "PATCH") && isTxn) throw new ErpWriteBlocked(`🔒 تعديل / إلغاء / submit لـ ${doctype} موجود ممنوع`);
   if (method === "POST" && res?.[2] && isTxn) throw new ErpWriteBlocked(`🔒 ${doctype} موجود ممنوع يتلمس`);
   // 🛡️ إلغاء الأدمن (erpAdminCancel) بيوزر الداشبورد بس - the admin cancel, as the dashboard user only
-  if (!salesUser && method === "POST" && plain === "/api/method/frappe.client.cancel" && cancelChecked.has(`${body.doctype}/${body.name}`)) return;
+  if (!salesUser && method === "POST" && plain === "/api/method/frappe.client.cancel" && (cancelChecked.has(`${body.doctype}/${body.name}`) || hrDeleteChecked.has(`${body.doctype}/${body.name}`))) return;
   if (Number(body.docstatus) === 2) throw new ErpWriteBlocked("🔒 الإلغاء (docstatus 2) ممنوع");
   const pair = `${body.old_name}→${body.new_name}`;
   const rename =

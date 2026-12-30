@@ -4,13 +4,14 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { EMPLOYEES_API, docName, removedText, type Removed, type RosterPayload, type RosterPerson } from "@/lib/employees-types";
+import { EMPLOYEES_API, docName, type RosterPayload, type RosterPerson } from "@/lib/employees-types";
 import { HR_SECTIONS, clock } from "@/lib/hr-daily-types";
 import { sectionLabel } from "@/lib/hr-sections";
 import { normalizeSearch } from "./search";
 import { Avatar, btnGreen, btnPlain, btnRed, errorText, field, Modal, postJson } from "../control/ui";
 import { arabicDate, cairoToday, DateButton } from "../DatePick";
 import { moveWarning, photoSrc } from "./EmployeeProfile";
+import LeftDelete from "./LeftDelete";
 import RequiredDocs, { type DocsTarget } from "./RequiredDocs";
 
 const NONE = "none";
@@ -23,6 +24,7 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
   const [leaving, setLeaving] = useState<RosterPerson | null>(null);
   const [lastDay, setLastDay] = useState(cairoToday);
   const [docs, setDocs] = useState<DocsTarget | null>(null);
+  const [wiping, setWiping] = useState<string[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const people = useMemo(() => {
     const want = normalizeSearch(text);
@@ -52,31 +54,6 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
     if (busy || !window.confirm(`تأكيد: «${person.name}» ساب الشغل، وآخر يوم ${arabicDate(day)}؟`)) return;
     if (await write({ action: "leave", id: person.id, day }, "leave")) setLeaving(null);
   };
-  // 🗑️ السيرفر بيمسح واحد واحد، واللي ما لحقوش بيكملوا في طلب تاني - the server deletes one by one; whatever didn't fit goes in another request
-  const remove = async (list: RosterPerson[]) => {
-    const who = list.length === 1 ? `«${list[0].name}»` : `${list.length} موظف سابوا الشغل`;
-    if (busy || !list.length || !window.confirm(`🗑️ تمسح ${who}؟\n\nاللي مفيش عليه سجلات بيتمسح نهائي من ERPNext، واللي عليه حضور أو مرتبات أو ملفات بيفضل هناك ويختفي من الداشبورد بس.`)) return;
-    setBusy("remove");
-    setMsg(null);
-    const sum: Omit<Removed, "rest"> = { deleted: 0, hidden: 0, failed: 0, reason: "" };
-    try {
-      let ids = list.map((p) => p.id);
-      while (ids.length) {
-        const r = await postJson<Removed>(EMPLOYEES_API, { action: "remove", ids });
-        sum.deleted += r.deleted;
-        sum.hidden += r.hidden;
-        sum.failed += r.failed;
-        sum.reason = r.reason || sum.reason;
-        ids = r.rest.length < ids.length ? r.rest : [];
-      }
-      setMsg({ ok: !sum.failed, text: `${sum.failed ? "" : "✅ "}${removedText(sum)}` });
-    } catch (e) {
-      setMsg({ ok: false, text: `${sum.deleted + sum.hidden ? `${removedText(sum)} — ` : ""}${errorText(e)}` });
-    } finally {
-      await onRefresh().catch(() => undefined);
-      setBusy(null);
-    }
-  };
   const small = `${btnPlain} !px-2 !py-1 !text-[13px]`;
   const red = `${btnRed} !px-2 !py-1 !text-[13px]`;
   const chip = (p: RosterPerson) => (
@@ -105,7 +82,7 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
         </span>
       )}
       {data?.canEdit && view === "missing" && <button type="button" data-docs-open disabled={!!busy} onClick={() => setDocs({ title: p.name, id: p.id, docs: p.required ?? [], own: !!p.ownDocs })} className={small}>⚙️ الملفات المطلوبة</button>}
-      {data?.canEdit && view === "left" && <button type="button" data-remove disabled={!!busy} onClick={() => void remove([p])} className={`${red} shrink-0`}>🗑️ امسح</button>}
+      {data?.canDelete && view === "left" && <button type="button" data-remove disabled={!!busy} onClick={() => setWiping([p.id])} className={`${red} shrink-0`}>🗑️ امسح</button>}
     </div>
   );
   const columns = [...HR_SECTIONS.map((s) => ({ id: s.id, title: sectionLabel(s.id), color: s.color })), { id: NONE, title: "من غير قسم", color: "#EF4444" }];
@@ -121,7 +98,7 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
         <div className="flex flex-wrap items-center gap-2">
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="🔍 اسم / وظيفة / كود" className={`${field} w-[240px] max-[639px]:w-full`} />
           {views.map(([v, title]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => (setView(v), setMsg(null))} className={`${btnPlain} ${view === v ? "!border-brandOrange !text-brandOrange" : ""}`}>{title}</button>)}
-          {data?.canEdit && view === "left" && people.length > 0 && <button type="button" data-remove-all disabled={!!busy} onClick={() => void remove(people)} className={btnRed}>{busy === "remove" ? "⏳ بيمسح…" : `🗑️ امسح الكل (${people.length})`}</button>}
+          {data?.canDelete && view === "left" && people.length > 0 && <button type="button" data-remove-all disabled={!!busy} onClick={() => setWiping(people.map((p) => p.id))} className={btnRed}>🗑️ امسح الكل ({people.length})</button>}
         </div>
         {msg && <p role="status" className={`text-[15px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.ok ? "" : "⚠️ "}{msg.text}</p>}
       </div>
@@ -179,6 +156,7 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
           </div>
         </Modal>
       )}
+      {wiping && <LeftDelete ids={wiping} onClose={() => setWiping(null)} onDone={onRefresh} />}
       {docs && <RequiredDocs target={docs} onClose={() => setDocs(null)} onDone={(summary) => (setDocs(null), setMsg({ ok: true, text: `✅ ${summary}` }), void onRefresh())} />}
     </div>,
     document.body
