@@ -196,6 +196,7 @@ export function detailsOf(row: OpRow): string[] {
     case "settlement": {
       const days = [...arr(r.days), ...arr(r.returns)].map((d) => (num(obj(d)?.amount) !== null ? `${str(obj(d)?.date) || str(obj(d)?.je)}: ${fmt(num(obj(d)?.amount)!)}` : "")).filter(Boolean);
       push(days.length ? `⬆️ ${days.join(" · ")}` : "⬆️ توريد لخزنة المصنع الرئيسية");
+      if (r.rep === "factory") push("💼 من خزنة المصنع للخزينة الرئيسية");
       if (str(r.note)) push(`📝 ${str(r.note)}`);
       if (row.status === "failed") break;
       return out;

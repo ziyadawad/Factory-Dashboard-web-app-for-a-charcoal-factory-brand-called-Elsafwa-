@@ -253,7 +253,7 @@ export const lineText = (l: { method: string; target: string | null }) => (l.tar
 async function targetOptions(rep: RepConfig): Promise<PayTargetOption[]> {
   const t = await payTargets(rep);
   const out: PayTargetOption[] = [];
-  if (t.cash.account && !t.cash.problem) out.push({ kind: "cash", id: "cash", label: `${METHOD_LABEL.cash} — ${isFactory(rep) ? "الخزينة الرئيسية" : t.cash.label}`, numbers: [], account: t.cash.account });
+  if (t.cash.account && !t.cash.problem) out.push({ kind: "cash", id: "cash", label: `${METHOD_LABEL.cash} — ${t.cash.label}`, numbers: [], account: t.cash.account });
   for (const w of t.vodafone) if (w.account && !w.problem) out.push({ kind: "vodafone", id: w.id, label: `${METHOD_LABEL.vodafone} — ${w.label}`, numbers: w.numbers ?? [], account: w.account });
   for (const w of t.instapay) if (w.account && !w.problem) out.push({ kind: "instapay", id: w.id, label: `${METHOD_LABEL.instapay} — ${w.label}`, numbers: [], account: w.account });
   return out;
@@ -517,8 +517,8 @@ export async function planChange(body: ChangeRequest, opts: { rep?: RepConfig } 
     }
   }
   if (from.account === to.account) throw new RepError("الفلوس في الحساب ده أصلاً — اختار طريقة تانية");
-  // 🔒 نقدي مندوب عمره ما يدخل الخزينة الرئيسية (المصنع بس) - a rep's cash never goes into the main treasury (the factory only)
-  if (to.account === data.main.account && !data.rep?.factory) throw new RepError("🔒 نقدي المندوب مينفعش يدخل الخزينة الرئيسية — خزنته بس");
+  // 🔒 نقدي مندوب (أو المصنع) عمره ما يدخل الخزينة الرئيسية على طول - a rep's (or the factory's) cash never goes straight into the main treasury
+  if (to.account === data.main.account) throw new RepError("🔒 نقدي المندوب مينفعش يدخل الخزينة الرئيسية — خزنته بس");
   const oldLabel = lineText(line);
   return { data, line, amount, from, to, remarks: `تغيير طريقة دفع فاتورة ${invoice}: ${oldLabel} -> ${to.label}` };
 }

@@ -269,6 +269,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   cancelStatus: "pending" | "approved" | "rejected" | null;
   canDelete?: boolean; // 🗑️ المندوب يقدر يحذفها لوحده دلوقتي - the rep may delete it now, no approval
   payments: { text: string; amount: number }[];
+  boxCash?: number; // 💼 نقدي يوم الفاتورة في خزنة المصنع - the invoice day's cash in the factory's box
   transfer?: number; // ⏳ تحويل آجل لسه موصلش (من الباقي) - a later transfer not yet confirmed (part of the remaining)
   pendingPay?: number; // ⏳ دفعة مستنية (من الباقي، مش آجل) — زرار 🔄 إعادة تسجيل الدفعة - a pending payment (part of the remaining, not credit)
   editRequested: boolean;
@@ -307,6 +308,7 @@ export interface FactoryDay {
   collections: RepCollectionRow[];
   moves?: FactoryMove[];
   movesOk?: boolean; // false = حركات القطاعي ما اتقرتش - the retail movements couldn't be read
+  box?: { balance: number } | null; // 💼 رصيد خزنة المصنع دلوقتي، null = مش متاح - the factory box's balance now, null = unavailable
   collectionsOk: boolean; // false = التحصيلات مش متاحة دلوقتي - the collections couldn't be read
   summary: { invoices: number; sacks: number; packets: number; total: number; sacksTotal: number; packetsTotal: number; cash: number; wallets: number; credit: number; collected: number; collections: number; bags: number; retail: FactorySide; main: FactorySide };
 }

@@ -11,7 +11,8 @@ import { isNeonError, neon, NeonQueryFunction, queueWrite, softWrite } from "./n
 import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpInternalTransfer, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
-import { FACTORY, isFactory, RepConfig, repById } from "./rep-auth";
+import { appUsers, RepConfig, repById } from "./rep-auth";
+import { mainTreasuryAccount } from "./wallet-holding";
 import { payTargets, RepError } from "./rep-sales";
 
 const app = dashboardConfig.sales.repApp;
@@ -20,14 +21,15 @@ const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 // ===== الحسابات - the accounts =====
 // خزنة كل مندوب = الحساب الافتراضي لطريقة الدفع بتاعته (نفس اللي فلوس الفواتير والتحصيل النقدي بتدخله)،
-// والخزينة الرئيسية = حساب repApp.modeOfPayment (المصنع بيستلم فيها على طول)
+// والخزينة الرئيسية = repApp.mainTreasuryAccount. «خزنة المصنع» في القايمة زي خزنة أي مندوب
 // Each rep's box = his Mode of Payment's default account (where his invoice and collection cash goes);
-// the main treasury = repApp.modeOfPayment's account (the factory receives straight into it)
+// the main treasury = repApp.mainTreasuryAccount. The factory's box is in the list like any rep's
 export type TreasuryAccount = { repId: string; repName: string; mode: string; account: string | null; problem: string | null };
 export async function treasuryAccounts(): Promise<{ main: { mode: string; account: string | null }; reps: TreasuryAccount[] }> {
-  const [mainTargets, ...repTargets] = await Promise.all([payTargets(FACTORY), ...dashboardConfig.sales.reps.map((r) => payTargets(r))]);
-  const main = { mode: mainTargets.cash.label, account: mainTargets.cash.account };
-  const reps = dashboardConfig.sales.reps.map((r, i) => {
+  const owners = appUsers();
+  const repTargets = await Promise.all(owners.map((r) => payTargets(r)));
+  const main = { mode: app.modeOfPayment, account: mainTreasuryAccount() };
+  const reps = owners.map((r, i) => {
     const t = repTargets[i].cash;
     const own = !!t.account && t.account !== main.account;
     return {
@@ -310,7 +312,6 @@ export interface RepTreasury {
 }
 
 export async function repTreasury(rep: RepConfig): Promise<RepTreasury> {
-  if (isFactory(rep)) throw new RepError("المصنع بيستلم في الخزينة الرئيسية على طول", 400);
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
   const empty = { sales: 0, collections: 0, settlements: 0, other: 0, moves: [] as TreasuryMove[] };
@@ -488,7 +489,7 @@ function depositDate(raw: unknown, day: string | null): string | undefined {
 }
 export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown; ret?: { je: string; date: string } }, by: string): Promise<Settlement> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
-  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
+  if (!rep) throw new RepError("المندوب مش موجود", 404);
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.key) ? body.key : null;
   if (!key) throw new RepError("الطلب ناقص — اعمل refresh وجرب تاني");
   const ret = body.ret ? `ret:${body.ret.je}@${body.ret.date}` : null; // ↩️ داخلي بس (من daysSettlement) - internal only
@@ -581,7 +582,7 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; retu
   // 🛡️ قبل أي تحويل: الأيام من جديد (مش من الكاش). رصيد الخزنة ≠ مجموع الأيام = ممنوع خالص؛ يوم نقديه ≠ تقرير اليوم = ممنوع اليوم ده
   // Before any transfer: the days fresh (not cached). Box ≠ the open days = refused entirely; a day whose cash ≠ the report = that day refused
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
-  if (!rep || isFactory(rep)) throw new RepError("المندوب مش موجود", 404);
+  if (!rep) throw new RepError("المندوب مش موجود", 404);
   const { repCashDays, forgetCashDays } = await import("./cash-days");
   forgetCashDays(rep.id);
   const live = await repCashDays(rep);

@@ -1,4 +1,5 @@
-import { can } from "@/lib/access";
+import { can, isSellUser } from "@/lib/access";
+import { FACTORY } from "@/lib/rep-auth";
 import { actorName, viewerOf } from "@/lib/viewer";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -26,6 +27,8 @@ async function postHandler(request: NextRequest) {
   const by = actorName(request);
   try {
     const body = (await request.json().catch(() => ({}))) as { action?: unknown; rep?: unknown; amount?: unknown; key?: unknown; note?: unknown; days?: unknown };
+    // 🏭 خزنة المصنع: sales.factory.sellUsers بس - the factory's box: sellUsers only
+    if (body.rep === FACTORY.id && !isSellUser(viewer)) return NextResponse.json({ error: "🔒 التوريد من خزنة المصنع لزياد ومعاذ وحمادة ويوسف بس" }, { status: 403, headers: NO_STORE });
     if (typeof body.rep === "string") forgetCashDays(body.rep);
     // 📅 { action: "days", rep, days: [{date, amount}], key, note? } = تحويل لكل يوم - one transfer per cash day
     if (body.action === "days") {

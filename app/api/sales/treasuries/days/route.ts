@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   try {
     if (id) {
       const rep = repById(id);
-      if (!rep || isFactory(rep)) return NextResponse.json({ error: "المندوب مش موجود" }, { status: 404, headers: NO_STORE });
+      if (!rep) return NextResponse.json({ error: "المندوب مش موجود" }, { status: 404, headers: NO_STORE });
       return NextResponse.json(await withErpTimeout(40_000, () => repCashDaysCached(rep)), { headers: NO_STORE });
     }
     const reps = dashboardConfig.sales.reps.map((r) => repById(r.id)).filter((r): r is NonNullable<typeof r> => !!r && !isFactory(r));

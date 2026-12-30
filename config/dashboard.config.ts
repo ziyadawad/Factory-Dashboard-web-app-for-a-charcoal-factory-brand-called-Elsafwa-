@@ -1232,6 +1232,7 @@ export const dashboardConfig = {
         "1118 - خزنة مصطفى الصافورى - AC",
         "1119 - كاش زياد عوض - AC",
         "1120 - كاش يوسف عاطف - AC",
+        "1121 - خزنة المصنع - AC",
         // 🧾 التسوية بتاعة كل مندوب (فلوس قديمة / من غير فاتورة): النقل من الخزنة ليها وتوريدها مش وارد ولا منصرف
         // Each rep's تسوية (old / no-invoice money): moving it from the box and depositing it is neither in nor out
         "تسوية خزنة - كريم عوض - AC",
@@ -1585,11 +1586,13 @@ export const dashboardConfig = {
       warehouse: "مخزن منتج تام - تعبئة - AC",
       target: 0, // مفيش تارجت - no target
       salesPerson: "",
-      // 💵 خزنة المصنع لوحده: أول ما Mode of Payment بالاسم ده يتعمل في ERPNext (بحساب مش الخزينة الرئيسية) النقدي بيشتغل لوحده،
-      // ولحد ما يتعمل النقدي مقفول (قفل الخزينة الرئيسية) - the factory's own cash box: once a Mode of Payment with this name
-      // exists in ERPNext (its account not the main treasury) cash works by itself; until then cash is refused (the treasury lock)
+      // 💵 خزنة المصنع لوحده، زي خزنة أي مندوب: حسابها cashAccount (تحت 1100 - النقدية، نوع Cash)، والتوريد منها للخزينة الرئيسية
+      // من صفحة الخزنة الرئيسية (sellUsers بس). ERPNext لازم فيه Mode of Payment بالاسم ده: لحد ما يتعمل النقدي مقفول، وبعده بيشتغل لوحده
+      // The factory's own cash box, like any rep's: its account = cashAccount (under 1100, type Cash), deposited into the main
+      // treasury from the main treasury page (sellUsers only). ERPNext needs a Mode of Payment with this name: until then cash is
+      // refused, and once it exists cash works by itself
       modeOfPayment: "خزنة المصنع",
-      cashAccount: "",
+      cashAccount: "1121 - خزنة المصنع - AC",
       customerGroup: "عملاء مصنع الانتاج", // مجموعة العميل الجديد من تطبيق المصنع - the Customer Group of a customer added from the factory's app
       // 🛍️ شكاير الفحم: كل صنف شغال في المجموعة دي وحدته «شيكارة …» (بيتقرا من ERPNext، أي صنف جديد بيظهر لوحده)، بيتباع من
       // مخازن الشكاير (الأول = الافتراضي) بمركز التكلفة والفرع بتوع مصنع الإنتاج. askPrice = سعر القايمة مش سعر الشيكارة، فالسعر

@@ -109,6 +109,13 @@ export default function FactoryHome({ wide = false, options, refreshKey, waiting
               <Row label="💵 نقدي" value={s.money.cash} cls="text-statusGreen" />
               <Row label="📱 محافظ" value={s.money.wallets} cls="text-sky-300" />
               <Row label="📒 آجل" value={s.money.credit} cls="text-statusAmber" />
+              {/* 💼 الخزنة واحدة للمخزنين: كل النقدي اللي لسه ماتورّدش - one box for both warehouses: all the cash not deposited yet */}
+              {data?.box !== undefined && (
+                <p data-factory-box className="flex items-baseline justify-between gap-2 rounded-xl border border-statusGreen/40 bg-statusGreen/10 px-3 py-2">
+                  <span className="text-[14px] font-bold text-gray-200">💼 خزنة المصنع <span className="text-[12px] font-normal text-gray-400">(دلوقتي)</span></span>
+                  <b className="font-numbers text-[18px] font-extrabold text-statusGreen">{data.box ? money(data.box.balance) : "—"}</b>
+                </p>
+              )}
             </>
           )}
         </>

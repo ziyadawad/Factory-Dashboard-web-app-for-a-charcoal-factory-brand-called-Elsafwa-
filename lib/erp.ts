@@ -838,6 +838,8 @@ export async function erpBoxDiffJournal(rules: BoxDiffRules, doc: Record<string,
 // (نفس أب ونوع حساب المحفظة نفسها) - only two accounts may be created: the debt-match differences (Asset, no type, under the
 // customers group) and a wallet's «تحت التأكيد - …» holding account (the wallet account's own parent and type)
 export const DEBT_MATCH_ACCOUNT_NAME = "فروقات مطابقة مديونيات العملاء";
+// 🏭 و«خزنة المصنع» (رقم ثابت، نفس أب ونوع خزن المناديب) - and the factory's cash box (fixed number, the reps' boxes' parent and type)
+export const FACTORY_BOX_ACCOUNT = { name: "خزنة المصنع", number: "1121" };
 export type SetupAccountRules = { parent: string; type: "" | "Cash" | "Bank" };
 let setupAccountChecked = false; // من erpCreateSetupAccount بس - through erpCreateSetupAccount only
 let setupAccountRules: SetupAccountRules | null = null;
@@ -845,7 +847,9 @@ function setupAccountProblem(body: Record<string, unknown>): string | null {
   const rules = setupAccountRules;
   if (!rules || !rules.parent || body.parent_account !== rules.parent) return "المجموعة غلط";
   const name = String(body.account_name ?? "");
-  const holding = /^تحت التأكيد - .{3,80}$/.test(name);
+  const box = name === FACTORY_BOX_ACCOUNT.name;
+  if (box && (body.account_number !== FACTORY_BOX_ACCOUNT.number || rules.type !== "Cash")) return "رقم / نوع الخزنة غلط";
+  const holding = box || /^تحت التأكيد - .{3,80}$/.test(name);
   if (!holding && name !== DEBT_MATCH_ACCOUNT_NAME) return "الاسم غلط";
   if (String(body.account_type ?? "") !== rules.type || holding !== (rules.type !== "")) return "النوع غلط";
   if (Number(body.is_group ?? 0) !== 0 || body.root_type !== "Asset") return "النوع غلط";

@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
-import { useCanDeposit } from "@/lib/share-context";
+import { useCanDeposit, useViewer } from "@/lib/share-context";
+import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { CashDay, RepCashDays } from "@/lib/cash-days";
@@ -29,6 +30,7 @@ export function RepLedgerSheet({ repId, repName, onClose, range = "today" }: { r
 }
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
+const FACTORY_ID: string = dashboardConfig.sales.factory.id;
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`);
 // ⬆️ التوريد للخزنة الرئيسية: مستخدمين "ALL" (والسيرفر بيفحص تاني) - deposits: "ALL" users (the server checks again)
 export const useCanSettle = () => useCanDeposit();
@@ -236,7 +238,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
         ) : (
           <>
             <p className="text-[17px] text-gray-300">
-              رصيد خزنته (الأيام المفتوحة):{" "}
+              {repId === FACTORY_ID ? "رصيد الخزنة" : "رصيد خزنته"} (الأيام المفتوحة):{" "}
               <b className="font-numbers text-[22px] text-statusGreen">{days.data ? money(days.data.openTotal) : balance === null ? "—" : money(balance)}</b> ج.م
             </p>
             <h3 className="text-[18px] font-extrabold text-white">⬇️ وارد — الأيام المفتوحة</h3>
@@ -305,7 +307,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
                   {dateTooEarly && <p className="rounded-lg bg-statusRed/10 px-3 py-2 text-[14px] font-bold text-statusRed">⚠ تاريخ التوريد مينفعش يبقى قبل {dayLabel(lastDay!)} (آخر يوم بيتورّد)</p>}
                 </div>
                 <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} placeholder="ملاحظة (اختياري) — بتتكتب في ملاحظة التحويل" className="rounded-xl border border-cardBorder bg-background/60 px-3 py-2 text-[16px] text-white outline-none focus:border-brandOrange" />
-                <p className="text-[13px] text-gray-500">بيتعمل Payment Entry (Internal Transfer) واحد لكل يوم: «توريد نقدية يوم …» من خزنة المندوب للخزينة الرئيسية، فكل يوم يتقفل لوحده</p>
+                <p className="text-[13px] text-gray-500">بيتعمل Payment Entry (Internal Transfer) واحد لكل يوم: «توريد نقدية يوم …» من {repId === FACTORY_ID ? "خزنة المصنع" : "خزنة المندوب"} للخزينة الرئيسية، فكل يوم يتقفل لوحده</p>
                 {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
                 <button type="button" disabled={busy || !(value > 0) || over || !planCount || dateTooEarly} onClick={go} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
                   {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${[plan.length ? `${plan.length} ${plan.length === 1 ? "يوم" : "أيام"}` : "", retPlan.length ? `${retPlan.length} راجع من التسوية` : ""].filter(Boolean).join(" + ")}) بتاريخ ${dayLabel(date)}`}
@@ -429,10 +431,17 @@ export function OpenDaysPanel({ repId }: { repId: string }) {
 // ===== الخزينة الرئيسية: «خزن المناديب» - the main treasury: the reps' boxes =====
 export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | undefined; error?: unknown }) {
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
+  // 🏭 خزنة المصنع ملهاش كارت مندوب، فزرار توريدها هنا (sellUsers بس، والسيرفر بيفحص تاني)
+  // The factory has no rep card, so its deposit button is here (sellUsers only; the server checks again)
+  const [settle, setSettle] = useState(false);
+  const { mutate } = useSWRConfig();
+  const canSettle = useCanSettle();
+  const { sell } = useViewer();
+  const factory = data?.reps.find((r) => r.repId === FACTORY_ID);
   return (
-    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0 max-[1023px]:flex-wrap max-[1023px]:gap-y-2">
+    <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0 max-[2199px]:flex-wrap max-[2199px]:gap-y-2">
       <div className="shrink-0 flex items-baseline gap-2 whitespace-nowrap">
-        <h3 className="text-[18px] font-extrabold text-white">💼 خزن المناديب</h3>
+        <h3 className="text-[18px] font-extrabold text-white">💼 خزن المناديب والمصنع</h3>
         <span className="text-[15px] text-gray-400">
           <b className="font-numbers text-[19px] text-statusGreen">{data ? money(data.totalWithReps) : "—"}</b> ج.م
         </span>
@@ -442,7 +451,7 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
       ) : (
         // سطر واحد رفيع: 4 شيبس (اسم + رصيد + ‹ — الشيب كلها بتفتح الكشف)، عشان جدول الحركات ياخد أغلب الشاشة
         // One slim row of 4 chips (name + balance + ‹ — the whole chip opens the statement), so the movements table gets most of the screen
-        <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto max-[1023px]:basis-full max-[1023px]:flex-wrap">
+        <div className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 overflow-x-auto max-[2199px]:basis-full max-[2199px]:flex-wrap">
           {data.reps.map((r) => (
             <button
               key={r.repId}
@@ -456,9 +465,15 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
               <span aria-hidden className="text-[15px] font-extrabold text-gray-500 group-hover:text-white">‹</span>
             </button>
           ))}
+          {canSettle && sell && factory?.account && (
+            <button type="button" data-factory-settle onClick={() => setSettle(true)} title="⬆️ توريد من خزنة المصنع للخزنة الرئيسية" className="shrink-0 rounded-full border border-statusGreen/50 px-2.5 py-0.5 text-[15px] font-bold leading-[1.7] text-statusGreen whitespace-nowrap hover:bg-statusGreen/15 max-[1023px]:min-h-11">
+              ⬆️ توريد المصنع
+            </button>
+          )}
         </div>
       )}
       <BoxDiffChip />
+      {settle && factory && <SettleSheet repId={factory.repId} repName={`خزنة ${factory.repName}`} balance={factory.balance} onClose={() => setSettle(false)} onDone={() => void mutate("/api/sales/treasuries")} />}
       {open && <RepLedgerSheet repId={open.id} repName={open.name} onClose={() => setOpen(null)} />}
     </div>
   );

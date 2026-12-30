@@ -4,6 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
+import { isCollectionPayment } from "./leftover-money";
 import { cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
 import { cairoEpoch } from "./cairo-day";
@@ -809,7 +810,7 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
     label: cashMode,
     mode: enabled.has(cashMode) ? cashMode : null,
     account: cashAccount,
-    problem: isFactory(rep) && !rep.cashAccount && (!enabled.has(cashMode) || !cashAccount)
+    problem: isFactory(rep) && (!enabled.has(cashMode) || !cashAccount)
       ? FACTORY_CASH_MISSING
       : intoMain
       ? isFactory(rep)
@@ -852,8 +853,9 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
   return { cash, vodafone: all.filter((a) => a.kind === "cash").map(wallet), instapay };
 }
 
+const isFactoryBox = (account: string | null | undefined) => !!account && account === FACTORY.cashAccount;
 export const MAIN_REFUSED = "🔒 خزنة المندوب مش متظبطة: النقدي كان هيدخل الخزينة الرئيسية — مينفعش. كلّم الإدارة";
-export const FACTORY_CASH_MISSING = `🔒 النقدي مستني «${FACTORY.modeOfPayment}» تتعمل في ERPNext (الخزينة الرئيسية مقفولة على التطبيق) — لحد ما تتعمل: فودافون كاش / انستاباي / آجل`;
+export const FACTORY_CASH_MISSING = `🔒 النقدي مستني طريقة الدفع «${FACTORY.modeOfPayment}» تتعمل في ERPNext — لحد ما تتعمل: فودافون كاش / انستاباي / آجل`;
 export const FACTORY_CASH_REFUSED = "🔒 النقدي مش بيتسجل من التطبيق على الخزينة الرئيسية — سجّله فودافون كاش / انستاباي / آجل، أو من ERPNext";
 // آخر حماية قبل أي Payment Entry: نقدي مندوب ← الخزينة الرئيسية = مرفوض (المصنع بس). المحافظ وانستاباي ليهم حساباتهم
 // The last check before any Payment Entry: a rep's money into the main treasury = refused (the factory only)
@@ -1696,10 +1698,10 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const PER = "`tabPayment Entry Reference`";
   const [pays, comments, setup, changes, adjs] = names.length
     ? await Promise.all([
-        listAs<{ name: string; ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; amount: number }>({
+        listAs<{ name: string; ref: string; mode_of_payment: string | null; paid_to: string | null; remarks: string | null; posting_date: string; reference_no: string | null; amount: number }>({
           doctype: "Payment Entry",
           filters: [["docstatus", "=", 1], ["Payment Entry Reference", "reference_name", "in", names]],
-          fields: ["name", `${PER}.reference_name as ref`, "mode_of_payment", "paid_to", "remarks", `sum(${PER}.allocated_amount) as amount`],
+          fields: ["name", `${PER}.reference_name as ref`, "mode_of_payment", "paid_to", "remarks", "posting_date", "reference_no", `sum(${PER}.allocated_amount) as amount`],
           group_by: `\`tabPayment Entry\`.name, ${PER}.reference_name`,
         }).catch(() => []),
         listAs<{ reference_name: string; content: string }>({
@@ -1754,19 +1756,20 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
   const payOf = new Map<string, { text: string; amount: number }[]>();
   // تحويل آجل اتأكد: "تحويل — اتأكد" - a confirmed later transfer
   const { applyChanges } = await import("./invoice-payments");
-  const byRef = new Map<string, { id: string; amount: number; account: string | null; mode: string | null; transfer: boolean; changed: boolean }[]>();
+  const byRef = new Map<string, { id: string; amount: number; account: string | null; mode: string | null; transfer: boolean; changed: boolean; day: string; col: boolean }[]>();
   for (const p of pays)
-    byRef.set(p.ref, [...(byRef.get(p.ref) ?? []), { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, transfer: TRANSFER_MARK.test(p.remarks ?? ""), changed: false }]);
+    byRef.set(p.ref, [...(byRef.get(p.ref) ?? []), { id: p.name, amount: money(num(p.amount)), account: p.paid_to, mode: p.mode_of_payment, transfer: TRANSFER_MARK.test(p.remarks ?? ""), changed: false, day: String(p.posting_date).slice(0, 10), col: isCollectionPayment(p) }]);
   // الطريقة الجديدة بعد تغيير الإدارة (✏️) - the new method after an admin change
-  byRef.forEach((lines, ref) =>
+  const boxOf = new Map<string, number>(); // 💼 نقدي يوم الفاتورة في خزنة المصنع (من غير التحصيل) - the invoice day's cash in the factory's box (no collections)
+  const dayOfInvoice = new Map(rows.map((r) => [r.name, String(r.posting_date).slice(0, 10)]));
+  byRef.forEach((lines, ref) => {
+    const now = applyToCredit(applyChanges(lines, changes?.get(ref), (base) => ({ ...base, transfer: false, changed: true })), adjs.get(ref));
+    if (factory) boxOf.set(ref, money(now.reduce((s, l) => s + (isFactoryBox(l.account) && !l.col && l.day === dayOfInvoice.get(ref) ? l.amount : 0), 0)));
     payOf.set(
       ref,
-      applyToCredit(applyChanges(lines, changes?.get(ref), (base) => ({ ...base, transfer: false, changed: true })), adjs.get(ref)).map((l) => ({
-        text: (l.transfer ? "تحويل — اتأكد" : labelOf(l.account, l.mode)) + (l.changed ? " ✏️" : ""),
-        amount: l.amount,
-      }))
-    )
-  );
+      now.map((l) => ({ text: (l.transfer ? "تحويل — اتأكد" : labelOf(l.account, l.mode)) + (l.changed ? " ✏️" : ""), amount: l.amount }))
+    );
+  });
   const tags = (name: string) => comments.filter((c) => c.reference_name === name).map((c) => String(c.content ?? ""));
   // ⏳ الدفعات المستنية اللي لسه متسجلتش (العلامة مش في أي دفعة) — من الباقي، مش آجل - pending payments not yet posted
   const { parsePending } = await import("./pending-payments");
@@ -1794,6 +1797,7 @@ async function loadInvoiceRows(rep: RepConfig, from: string, to: string): Promis
       paid: money(total - remaining),
       remaining,
       payments: payOf.get(r.name) ?? [],
+      ...(factory ? { boxCash: boxOf.get(r.name) ?? 0 } : {}),
       cancelled: Number(r.docstatus) === 2,
       cancelRequested: false, // من قاعدة بياناتنا (withCancelStatus) - from our database (withCancelStatus)
       cancelStatus: null,

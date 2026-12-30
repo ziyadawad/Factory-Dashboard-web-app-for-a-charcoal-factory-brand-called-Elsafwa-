@@ -9,7 +9,7 @@
 // تسوية. Read only (ERPNext GL + Neon)
 import { erpToday } from "./erp";
 import { addDays } from "./cairo-day";
-import type { RepConfig } from "./rep-auth";
+import { isFactory, type RepConfig } from "./rep-auth";
 import { repLedger, treasuryStart } from "./rep-ledger";
 import { settlementDays } from "./rep-treasury";
 import { failureOf } from "./api-error";
@@ -191,11 +191,13 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
   // the day's cash must equal the report's «تحصيل نقدي» (the same live computation)
   const check = days.filter((d) => open.includes(d) || d.date >= addDays(today, -2));
   const { repDayReport } = await import("./day-report");
+  const { factoryBoxCash } = await import("./factory-day");
   await Promise.all(
     check.map(async (d) => {
       try {
-        const r = await repDayReport(rep.name, d.date);
-        d.report = r2(num(r.money.salesCash) + num(r.money.collections?.cash));
+        // 🏭 المصنع: من فواتيره كلها (شكاير وباكتات) وتحصيلاته - the factory: from all its invoices (sacks and packets) and collections
+        const r = isFactory(rep) ? null : await repDayReport(rep.name, d.date);
+        d.report = r ? r2(num(r.money.salesCash) + num(r.money.collections?.cash)) : await factoryBoxCash(d.date);
         d.mismatch = Math.abs(d.report - d.cashIn) >= 0.01;
       } catch (e) {
         // التقرير مردش = اليوم مقفول برضه (منورّدش على تخمين) - no report = the day is blocked too (no deposit on a guess)
