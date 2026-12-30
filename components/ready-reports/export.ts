@@ -68,12 +68,23 @@ export async function pdfOf(shots: Shot[], title: string): Promise<Blob> {
   pdf.setProperties({ title });
   return pdf.output("blob");
 }
-export async function pngOf(shot: Shot): Promise<Blob> {
-  const img = await decode(shot.src);
+// كذا ورقة = صورة واحدة تحت بعض، بمساحة يقدر عليها الآيفون - several pages = one tall picture, within what an iPhone canvas allows
+const MAX_PIXELS = 14_000_000;
+export async function pngOf(shots: Shot | Shot[]): Promise<Blob> {
+  const imgs = await Promise.all((Array.isArray(shots) ? shots : [shots]).map((s) => decode(s.src)));
+  const [w, h] = [Math.max(...imgs.map((x) => x.width)), imgs.reduce((s, x) => s + x.height, 0)];
+  const k = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
   const canvas = document.createElement("canvas");
-  canvas.width = img.width;
-  canvas.height = img.height;
-  canvas.getContext("2d")!.drawImage(img, 0, 0);
+  canvas.width = Math.round(w * k);
+  canvas.height = Math.round(h * k);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  let y = 0;
+  for (const img of imgs) {
+    ctx.drawImage(img, ((w - img.width) / 2) * k, y * k, img.width * k, img.height * k);
+    y += img.height;
+  }
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("png"))), "image/png"));
 }
 // كل ورقة بتتطبع باتجاهها - every page prints in its own orientation

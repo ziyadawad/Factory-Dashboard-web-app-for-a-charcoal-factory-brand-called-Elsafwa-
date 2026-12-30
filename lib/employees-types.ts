@@ -1,5 +1,6 @@
 // 👤 ملفات الموظفين: شكل الداتا + قواعد الرقم القومي وأسماء الملفات القانونية. من غير أي import من السيرفر
 // Employee profiles: the data's shape + the national-ID rules and the legal files' names. No server imports
+import type { EmployeeDay } from "./types";
 export const EMPLOYEES_API = "/api/employees";
 export const EMPLOYEE_FILES_API = "/api/employees/files";
 export const EMPLOYEE_PHOTO_API = "/api/employees/photo";
@@ -39,9 +40,10 @@ export interface EmployeeProfile {
   joined: string | null;
   photo: string | null;
   punches: string[]; // HH:mm النهارده - today's
-  month: { month: string; present: number; absent: number; leave: number; absentDates: string[] } | null;
+  month: { month: string; present: number; absent: number; leave: number; absentDates: string[]; days: EmployeeDay[] } | null;
   // null = مش مسموح يشوفها - null = not allowed to see
-  salary: { kind: "monthly" | "daily" | "none"; amount: number; fromStructure: boolean } | null;
+  salary: { kind: "monthly" | "daily" | "none"; amount: number; fromStructure: boolean; base: number; extra: number; from: string | null } | null; // base + extra = الأساسي + البدل من هيكل المرتب - from the salary structure
+  canPay: boolean; // 💰 تعديل المرتب: الأدمن بس - editing the salary: admins only
   required: string[] | null; // null = مش مسموح - null = not allowed
   private: { phone: string | null; nationalId: string | null; birth: string | null; gender: string | null } | null;
   canEdit: boolean;

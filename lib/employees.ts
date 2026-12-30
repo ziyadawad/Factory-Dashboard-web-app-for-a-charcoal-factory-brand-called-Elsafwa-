@@ -7,7 +7,7 @@ import { cairoToday, isDay } from "./cairo-day";
 import { loadTodayAttendance, normalizeArabic, splitBySection } from "./data-source";
 import { sectionValues, setEmployeeSection } from "./employee-section";
 import { requiredLists, saveRequired, sectionKey } from "./employee-extras";
-import { erpCreateEmployee, ErpError, erpFileContent, erpGet, erpUpdateEmployee, erpUploadEmployeeFile } from "./erp";
+import { erpCreateEmployee, ErpError, erpFileContent, erpGet, erpSalaryAssignment, erpUpdateEmployee, erpUploadEmployeeFile } from "./erp";
 import { DEFAULT_DOCS, DOC_TYPES, docName, docTitle, fileNameOf, MAX_FILE, missingDocs, readFileName, readNationalId, requiredDocs, uniqueDocs, type EmployeeFile, type EmployeeForm, type EmployeeProfile, type RosterPayload } from "./employees-types";
 import { toEnglishDigits } from "./format";
 import { HR_SECTIONS } from "./hr-daily-types";
@@ -22,7 +22,8 @@ export class EmployeeError extends Error {
 export interface Rights {
   edit: boolean; // إضافة / تعديل / نقل / إيقاف - create / edit / move / deactivate
   files: boolean; // الملفات القانونية + التليفون والرقم القومي - legal files + phone and national ID
-  salary: boolean;
+  salary: boolean; // يشوف المرتب - sees the salary
+  pay?: boolean; // 💰 يغيّر المرتب: الأدمن بس - changes the salary: admins only
   wipe?: boolean; // 🗑️ المسح النهائي - the final delete
 }
 const RATE = dashboardConfig.salaries.dailyRateField;
@@ -111,16 +112,59 @@ export async function roster(rights: Rights): Promise<RosterPayload> {
 
 // ===== الملف - the profile =====
 // نفس أولوية صفحة المرتبات: هيكل المرتب، وبعدين ctc، وبعدين اليومية - the salaries page's priority: the structure, then ctc, then the daily rate
+type Assigned = { name: string; salary_structure: string; from_date: string; base: number | null; custom_allowance: number | null; company: string; currency: string | null; payroll_payable_account: string | null };
+const assignments = (filters: unknown[], limit = 1) =>
+  list<Assigned>("Salary Structure Assignment", ["name", "salary_structure", "from_date", "base", "custom_allowance", "company", "currency", "payroll_payable_account"], [["docstatus", "=", 1], ...filters], { order_by: "from_date desc, creation desc", limit_page_length: limit });
+const isDailyStructure = (s: string) => (dashboardConfig.salaries.dailyStructures as readonly string[]).includes(s);
 async function salaryOf(e: Emp): Promise<NonNullable<EmployeeProfile["salary"]>> {
-  const [a] = await list<{ salary_structure: string; base: number | null; custom_allowance: number | null }>("Salary Structure Assignment", ["salary_structure", "base", "custom_allowance"], [["employee", "=", e.name], ["docstatus", "=", 1], ["from_date", "<=", cairoToday()]], { order_by: "from_date desc", limit_page_length: 1 });
-  const structure = (a?.base ?? 0) + (a?.custom_allowance ?? 0);
+  const [a] = await assignments([["employee", "=", e.name], ["from_date", "<=", cairoToday()]]);
+  const [base, extra] = [Number(a?.base) || 0, Number(a?.custom_allowance) || 0];
   const rate = Number(e[RATE] ?? 0) || 0;
-  const daily = !!a && (dashboardConfig.salaries.dailyStructures as readonly string[]).includes(a.salary_structure);
-  if (!daily && structure > 0) return { kind: "monthly", amount: structure, fromStructure: true };
-  if (!daily && Number(e.ctc) > 0) return { kind: "monthly", amount: Number(e.ctc), fromStructure: false };
-  return rate > 0 || daily ? { kind: "daily", amount: rate, fromStructure: false } : { kind: "none", amount: 0, fromStructure: false };
+  const daily = !!a && isDailyStructure(a.salary_structure);
+  const none = { fromStructure: false, base: 0, extra: 0, from: null };
+  if (!daily && base + extra > 0) return { kind: "monthly", amount: base + extra, fromStructure: true, base, extra, from: String(a.from_date).slice(0, 10) };
+  if (!daily && Number(e.ctc) > 0) return { ...none, kind: "monthly", amount: Number(e.ctc), base: Number(e.ctc) };
+  return rate > 0 || daily ? { ...none, kind: "daily", amount: rate } : { ...none, kind: "none", amount: 0 };
 }
-export async function profile(id: unknown, rights: Rights): Promise<EmployeeProfile> {
+// 💰 مرتب جديد من يوم: الشهري = Salary Structure Assignment جديد (القديم بيفضل)، واليومية = خانة اليومية على الموظف
+// A new salary from a day: monthly = a new Salary Structure Assignment (the old one stays); daily = the rate field on the employee
+async function changeSalary(now: Emp, body: Record<string, unknown>): Promise<Written> {
+  const read = (v: unknown, what: string, zero = false) => {
+    const n = Number(clean(v, 12) || (zero ? 0 : NaN));
+    if (!Number.isFinite(n) || n < 0 || (!zero && n === 0) || n > 1_000_000) throw new EmployeeError(`${what} غلط`);
+    return Math.round(n * 100) / 100;
+  };
+  const today = cairoToday();
+  const was = await salaryOf(now);
+  const [last] = await assignments([["employee", "=", now.name]]);
+  const assign = async (structure: string, base: number, extra: number, from: string) => {
+    if (now.date_of_joining && from < now.date_of_joining) throw new EmployeeError(`التاريخ قبل التعيين (${now.date_of_joining})`);
+    if (last && from <= String(last.from_date).slice(0, 10)) throw new EmployeeError(`فيه مرتب متسجل من ${String(last.from_date).slice(0, 10)} — اختار يوم بعده`, 409);
+    // الشركة وحساب الأجور من آخر هيكل ليه، وإلا من آخر واحد اتسجل على نفس الهيكل - company and payable account from their last one, else the structure's latest
+    const like = last?.payroll_payable_account ? last : (await assignments([["salary_structure", "=", structure]]))[0];
+    if (!like) throw new EmployeeError(`مفيش هيكل مرتب «${structure}» متسجل قبل كده في ERPNext`, 409);
+    await erpSalaryAssignment({ employee: now.name, salary_structure: structure, from_date: from, company: like.company, currency: like.currency ?? "EGP", ...(like.payroll_payable_account ? { payroll_payable_account: like.payroll_payable_account } : {}), base, custom_allowance: extra, docstatus: 1 });
+  };
+  const before = { kind: was.kind, amount: was.amount };
+  if (body.pay === "daily") {
+    const rate = read(body.base, "اليومية");
+    if (was.kind === "daily" && rate === was.amount) throw new EmployeeError("المرتب زي ما هو");
+    // كان شهري بهيكل: هيكل اليومية لازم يتسجل، وإلا المرتب الشهري بيفضل هو الساري - from a monthly structure: a daily one must replace it
+    if (last && !isDailyStructure(last.salary_structure)) await assign(dashboardConfig.salaries.dailyStructures[0], 0, 0, today);
+    await erpUpdateEmployee(now.name, { ctc: 0, [RATE]: rate });
+    return { id: now.name, summary: `💰 ${nameOf(now)}: يومية جديدة من ${today}`, before, after: { kind: "daily", amount: rate } };
+  }
+  if (body.pay !== "monthly") throw new EmployeeError("اختار نوع المرتب");
+  const [base, extra] = [read(body.base, "الأساسي"), read(body.extra, "البدل", true)];
+  const from = body.from;
+  if (!isDay(from) || Date.parse(from) > Date.parse(today) + 62 * 86_400_000) throw new EmployeeError("التاريخ غلط");
+  if (was.fromStructure && base === was.base && extra === was.extra) throw new EmployeeError("المرتب زي ما هو");
+  await assign(last && !isDailyStructure(last.salary_structure) ? last.salary_structure : dashboardConfig.salaries.monthlyStructure, base, extra, from);
+  // ctc في ملف الموظف كان مكتوب: يمشي مع الجديد عشان ميبانش «مرتبين مختلفين» - a filled ctc follows, so the two never disagree
+  if (Number(now.ctc) > 0 && from <= today) await erpUpdateEmployee(now.name, { ctc: base + extra });
+  return { id: now.name, summary: `💰 ${nameOf(now)}: مرتب جديد من ${from}`, before, after: { kind: "monthly", amount: base + extra, from } };
+}
+export async function profile(id: unknown, rights: Rights, month: string | null = null): Promise<EmployeeProfile> {
   const e = await employee(id);
   const today = cairoToday();
   const active = e.status === "Active";
@@ -132,7 +176,7 @@ export async function profile(id: unknown, rights: Rights): Promise<EmployeeProf
     rights.files ? requiredLists() : null,
   ]);
   const key = rows && Object.entries(splitBySection(rows)).find(([, people]) => people.some((p) => p.id === e.name))?.[0];
-  const m = key ? (await attendanceDetails(key as Parameters<typeof attendanceDetails>[0]).catch(() => null)) : null;
+  const m = key ? (await attendanceDetails(key as Parameters<typeof attendanceDetails>[0], month).catch(() => null)) : null;
   const mine = m?.people.find((p) => p.id === e.name);
   const marked = markedSection(e.bio);
   const section = marked ?? sheet.get(e.name) ?? sectionFromPage(key || undefined, e.branch);
@@ -141,10 +185,10 @@ export async function profile(id: unknown, rights: Rights): Promise<EmployeeProf
     required: required && requiredDocs(required.get(e.name), section ? required.get(sectionKey(section)) : undefined, e.gender),
     leftOn: active ? null : e.relieving_date, code: clean(e.attendance_device_id) || null, joined: e.date_of_joining, photo: photoVersion(e.image),
     punches: punches.map((p) => String(p.time).slice(11, 16)).sort(),
-    month: m && mine ? { month: m.month, present: mine.presentDays, absent: mine.absentDays, leave: mine.leaveDays, absentDates: mine.absentDates } : null,
+    month: m && mine ? { month: m.month, present: mine.presentDays, absent: mine.absentDays, leave: mine.leaveDays, absentDates: mine.absentDates, days: mine.days } : null,
     salary,
     private: rights.files ? { phone: clean(e.cell_number) || null, nationalId: clean(e.passport_number) || null, birth: e.date_of_birth, gender: e.gender } : null,
-    canEdit: rights.edit, canFiles: rights.files,
+    canEdit: rights.edit, canFiles: rights.files, canPay: !!rights.pay,
   };
 }
 export async function photo(id: unknown): Promise<{ bytes: ArrayBuffer; type: string }> {
@@ -187,7 +231,8 @@ function valuesOf(form: Partial<EmployeeForm>, now: Emp | null, rights: Rights):
     if (phone && !/^(\+?20|0)1\d{9}$/.test(phone) && phone !== clean(now?.cell_number)) throw new EmployeeError("رقم الموبايل غلط (01xxxxxxxxx)");
     Object.assign(values, { passport_number: nid, date_of_birth: birth, gender, cell_number: phone });
   }
-  if (!now || rights.salary) {
+  // 💰 المرتب مع التسجيل الأول بس؛ بعد كده من «تعديل المرتب» (الأدمن) - with the first registration only; later through "edit salary" (admins)
+  if (!now) {
     const raw = clean(form.amount, 12);
     const amount = raw === "" ? 0 : Number(raw);
     if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000 || (form.pay !== "monthly" && form.pay !== "daily")) throw new EmployeeError("المرتب غلط");
@@ -271,6 +316,13 @@ export async function writeEmployee(body: Record<string, unknown>, rights: Right
       await erpUpdateEmployee(now.name, { status: "Active", relieving_date: null });
       await settle(async () => (await reopenInSheet(now.name), await syncSheet(by)));
       return { id: now.name, summary: `✅ رجوع ${nameOf(now)} للشغل`, before: { status: now.status }, after: { status: "Active" } };
+    }
+    // 💰 الأدمن بس - admins only
+    case "salary": {
+      if (!rights.pay) throw new EmployeeError("🔒 تعديل المرتبات للأدمن بس", 403);
+      const now = await employee(body.id);
+      if (now.status !== "Active") throw new EmployeeError("الموظف ده موقوف", 409);
+      return changeSalary(now, body);
     }
     // ⚙️ الملفات المطلوبة من موظف أو من قسم. docs = null: يرجع للعادي - the papers a person or a section needs; docs = null: back to the usual
     case "docs": {

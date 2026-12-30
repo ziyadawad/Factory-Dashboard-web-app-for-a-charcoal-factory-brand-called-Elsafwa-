@@ -9,7 +9,7 @@ import { actorName } from "@/lib/viewer";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// 👤 القايمة، أو ?id= ملف موظف - the roster, or ?id= one employee's profile
+// 👤 القايمة، أو ?id=[&month=] ملف موظف - the roster, or ?id= one employee's profile
 export async function GET(request: NextRequest) {
   const g = employeeGate(request);
   if ("error" in g) return g.error;
@@ -23,13 +23,13 @@ export async function GET(request: NextRequest) {
       if (backup.length) return NextResponse.json(await downloadBackups(backup), { headers: NO_STORE });
       return NextResponse.json(await withErpTimeout(50_000, () => leftReport()), { headers: NO_STORE });
     }
-    return NextResponse.json(await withErpTimeout<unknown>(40_000, () => (id ? profile(id, g.rights) : roster(g.rights))), { headers: NO_STORE });
+    return NextResponse.json(await withErpTimeout<unknown>(40_000, () => (id ? profile(id, g.rights, q.get("month")) : roster(g.rights))), { headers: NO_STORE });
   } catch (e) {
     return employeeFailed(e);
   }
 }
 
-// POST { action: create | edit | move | leave | back | docs | wipe | hold, … }
+// POST { action: create | edit | move | leave | back | docs | salary | wipe | hold, … }
 export async function POST(request: NextRequest) {
   const g = employeeGate(request);
   if ("error" in g) return g.error;

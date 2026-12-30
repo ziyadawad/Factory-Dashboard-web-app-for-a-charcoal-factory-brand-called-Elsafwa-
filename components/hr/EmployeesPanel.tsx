@@ -15,7 +15,7 @@ import LeftDelete from "./LeftDelete";
 import RequiredDocs, { type DocsTarget } from "./RequiredDocs";
 
 const NONE = "none";
-export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, onClose }: { data: RosterPayload | undefined; error: unknown; onRefresh: () => Promise<unknown>; onOpen: (id: string) => void; onNew: () => void; onClose: () => void }) {
+export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, onNames, onClose }: { data: RosterPayload | undefined; error: unknown; onRefresh: () => Promise<unknown>; onOpen: (id: string) => void; onNew: () => void; onNames?: () => void; onClose: () => void }) {
   const [text, setText] = useState("");
   const [view, setView] = useState<"active" | "missing" | "left">("active");
   const [over, setOver] = useState<string | null>(null);
@@ -98,6 +98,7 @@ export default function EmployeesPanel({ data, error, onRefresh, onOpen, onNew, 
         <div className="flex flex-wrap items-center gap-2">
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="🔍 اسم / وظيفة / كود" className={`${field} w-[240px] max-[639px]:w-full`} />
           {views.map(([v, title]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => (setView(v), setMsg(null))} className={`${btnPlain} ${view === v ? "!border-brandOrange !text-brandOrange" : ""}`}>{title}</button>)}
+          {onNames && <button type="button" data-hr-names onClick={onNames} title="ترتيب الأسامي على ورق التقارير، واللي في البصمة ومش في الشيت" className={btnPlain}>📋 أسامي الورق</button>}
           {data?.canDelete && view === "left" && people.length > 0 && <button type="button" data-remove-all disabled={!!busy} onClick={() => setWiping(people.map((p) => p.id))} className={btnRed}>🗑️ امسح الكل ({people.length})</button>}
         </div>
         {msg && <p role="status" className={`text-[15px] font-bold ${msg.ok ? "text-statusGreen" : "text-statusRed"}`}>{msg.ok ? "" : "⚠️ "}{msg.text}</p>}

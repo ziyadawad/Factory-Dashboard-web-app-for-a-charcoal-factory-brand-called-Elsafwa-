@@ -1,14 +1,15 @@
 "use client";
 
-// 👤 ملف الموظف: صورته، شغله، بصمات النهارده وملخص الشهر — لايف من ERPNext - the employee's profile, live from ERPNext
+// 👤 ملف الموظف: صورته، شغله، تقويم الشهر، المرتب والإضافي — لايف من ERPNext - the employee's profile, live from ERPNext
 import { useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { cairoToday } from "@/lib/cairo-day";
 import { EMPLOYEE_PHOTO_API, EMPLOYEES_API, type EmployeeProfile as Profile, type RosterPayload } from "@/lib/employees-types";
-import { formatNumber } from "@/lib/format";
 import { clock } from "@/lib/hr-daily-types";
 import { sectionLabel } from "@/lib/hr-sections";
+import { useViewer } from "@/lib/share-context";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, getJson, Modal, postJson } from "../control/ui";
+import { CalendarBox, OvertimeBox, SalaryBox } from "./EmployeeBoxes";
 import EmployeeFiles from "./EmployeeFiles";
 import RequiredDocs from "./RequiredDocs";
 import EmployeeForm, { SectionOptions } from "./EmployeeForm";
@@ -24,7 +25,9 @@ const Info = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 export default function EmployeeProfile({ id, roster, onClose, onChanged }: { id: string; roster: RosterPayload | undefined; onClose: () => void; onChanged: () => void }) {
-  const { data: p, error, mutate } = useSWR<Profile>(`${EMPLOYEES_API}?id=${encodeURIComponent(id)}`, getJson, { revalidateOnFocus: false });
+  const viewer = useViewer();
+  const [month, setMonth] = useState(() => cairoToday().slice(0, 7));
+  const { data: p, error, mutate } = useSWR<Profile>(`${EMPLOYEES_API}?id=${encodeURIComponent(id)}&month=${month}`, getJson, { revalidateOnFocus: false, keepPreviousData: true });
   const [edit, setEdit] = useState(false);
   const [docs, setDocs] = useState(false);
   const person = roster?.people.find((x) => x.id === id);
@@ -89,7 +92,6 @@ export default function EmployeeProfile({ id, roster, onClose, onChanged }: { id
           <div className="grid grid-cols-2 gap-2 min-[1024px]:grid-cols-4">
             <Info label="كود البصمة">{p.code}</Info>
             <Info label="تاريخ التعيين">{p.joined}</Info>
-            {p.salary && <Info label={p.salary.kind === "daily" ? "اليومية" : "المرتب"}>{p.salary.amount ? `${formatNumber(p.salary.amount)} ج.م` : "مش متسجل"}</Info>}
             <Info label="رقم الموظف"><span dir="ltr">{p.id}</span></Info>
             {p.private && (
               <>
@@ -100,14 +102,15 @@ export default function EmployeeProfile({ id, roster, onClose, onChanged }: { id
             )}
           </div>
           {p.active && (
-            <div className="grid gap-2 min-[640px]:grid-cols-2">
-              <Info label="بصمات النهارده">{p.punches.length ? p.punches.map(clock).join(" · ") : "مفيش بصمة"}</Info>
-              <Info label={`حضور الشهر${p.month ? ` (${p.month.month})` : ""}`}>
-                {p.month ? <><span className="text-statusGreen">{p.month.present} حضور</span> · <span className="text-statusRed">{p.month.absent} غياب</span> · {p.month.leave} إجازة</> : "مش ظاهر في صفحة الحضور"}
-                {p.month && p.month.absentDates.length > 0 && <span className="block text-[13px] font-normal text-gray-400">غياب يوم: {p.month.absentDates.map((d) => Number(d.slice(8))).join("، ")}</span>}
-              </Info>
-            </div>
+            <Info label="بصمات النهارده">{p.punches.length ? p.punches.map(clock).join(" · ") : "مفيش بصمة"}</Info>
           )}
+          <div className="grid items-start gap-3 min-[1024px]:grid-cols-2">
+            <CalendarBox p={p} month={month} onMonth={setMonth} onChanged={async () => (onChanged(), mutate())} />
+            <div className="flex min-w-0 flex-col gap-3">
+              {p.salary && <SalaryBox p={p} onChanged={async () => (onChanged(), mutate())} />}
+              {(p.salary || viewer.can.hr_input) && <OvertimeBox id={p.id} />}
+            </div>
+          </div>
           {p.canFiles && <EmployeeFiles id={p.id} required={p.required ?? []} onRequired={p.active && person ? () => setDocs(true) : undefined} onChanged={onChanged} />}
           {docs && person && <RequiredDocs target={{ title: p.name, id: p.id, docs: p.required ?? [], own: !!person.ownDocs }} onClose={() => setDocs(false)} onDone={(summary) => (setDocs(false), setMsg({ ok: true, text: `✅ ${summary}` }), void mutate(), onChanged())} />}
         </div>

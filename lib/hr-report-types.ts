@@ -1,7 +1,9 @@
 // شكل تقارير الحضور والمرتبات (نفس الشكل للـ PDF في المتصفح وللـ Excel على السيرفر) - من غير imports سيرفر
 // The attendance / salary report model (one shape for the browser PDF and the server Excel) - no server imports
 
-export type ReportKind = "day" | "overtime" | "daily" | "salaries" | "employee" | "treasury";
+import type { EmployeeAttendance, EmployeeSalary } from "./types";
+
+export type ReportKind = "treasury";
 
 // نفس أنواع أعمدة excel-sheet.ts - the same column kinds as excel-sheet.ts
 export type ColKind = "index" | "text" | "name" | "code" | "money" | "count" | "deduct" | "plus" | "final" | "grand" | "sign" | "mark";
@@ -35,11 +37,17 @@ export interface HrReport {
   blocks: ReportBlock[];
 }
 
-// موظف في منتقي "ملف موظف" - one employee in the "ملف موظف" picker
+// 👤 تقرير الموظف: الحضور والمرتب - the employee report: attendance and salary
+export interface PersonReport {
+  month: string;
+  person: EmployeeAttendance;
+  salary: EmployeeSalary | null;
+  openToday: string | null;
+}
+// موظف في قايمة الاختيار - one employee in the picker
 export interface ReportEmployee {
   id: string;
   name: string;
   code: string | null;
   section: string;
-  key: string;
 }

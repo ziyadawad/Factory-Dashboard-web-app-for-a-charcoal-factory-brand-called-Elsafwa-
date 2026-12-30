@@ -26,7 +26,7 @@ export default function EmployeeForm({ roster, edit, onClose, onDone }: { roster
   const viewer = useViewer();
   const [f, setF] = useState<Form>(() => ({
     name: edit?.name ?? "", title: edit?.title ?? "", section: edit?.section ?? "", joined: edit?.joined ?? cairoToday(),
-    pay: edit?.salary?.kind === "daily" ? "daily" : "monthly", amount: edit?.salary?.amount ? String(edit.salary.amount) : "",
+    pay: "monthly", amount: "",
     phone: edit?.private?.phone ?? "", nationalId: edit?.private?.nationalId ?? "", birth: edit?.private?.birth ?? "", gender: (edit?.private?.gender as Form["gender"]) ?? "", code: edit?.code ?? "",
   }));
   const [photo, setPhoto] = useState<File | null>(null);
@@ -38,7 +38,6 @@ export default function EmployeeForm({ roster, edit, onClose, onDone }: { roster
   const code = f.code.replace(/^0+(?=\d)/, "");
   const taken = code ? roster.people.find((p) => p.id !== edit?.id && p.code?.replace(/^0+(?=\d)/, "") === code) : undefined;
   const showPrivate = !edit || !!edit.private;
-  const showSalary = !edit || !!edit.salary;
   const save = async () => {
     if (busy || taken) return;
     setBusy(true);
@@ -81,13 +80,14 @@ export default function EmployeeForm({ roster, edit, onClose, onDone }: { roster
           <input inputMode="numeric" value={f.code} onChange={(e) => set({ code: digits(e.target.value) })} className={`${field} ${taken ? "border-statusRed" : ""}`} maxLength={9} />
         </Label>
         <Label text="تاريخ التعيين"><input required type="date" value={f.joined} onChange={(e) => set({ joined: e.target.value })} className={field} /></Label>
-        {showSalary && (
+        {/* المرتب بعد كده بيتعدل من ملف الموظف (الأدمن) - later the salary is edited from the profile (admins) */}
+        {!edit && (
           <>
             <Label text="نوع المرتب">
-              <select value={f.pay} disabled={edit?.salary?.fromStructure} onChange={(e) => set({ pay: e.target.value as Form["pay"] })} className={field}><option value="monthly">مرتب شهري</option><option value="daily">يومية</option></select>
+              <select value={f.pay} onChange={(e) => set({ pay: e.target.value as Form["pay"] })} className={field}><option value="monthly">مرتب شهري</option><option value="daily">يومية</option></select>
             </Label>
             <Label text={f.pay === "daily" ? "اليومية (ج.م)" : "المرتب الأساسي (ج.م)"}>
-              <input inputMode="decimal" disabled={edit?.salary?.fromStructure} value={f.amount} onChange={(e) => set({ amount: toEnglishDigits(e.target.value).replace(/[^\d.]/g, "") })} className={field} />
+              <input inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: toEnglishDigits(e.target.value).replace(/[^\d.]/g, "") })} className={field} />
             </Label>
           </>
         )}
@@ -106,7 +106,6 @@ export default function EmployeeForm({ roster, edit, onClose, onDone }: { roster
           {taken && <p role="alert" className="text-statusRed">⚠️ كود البصمة ده مستخدم مع {taken.name}{taken.active ? "" : " (ساب الشغل)"}</p>}
           {!f.code && <p className="text-brandYellow">من غير كود بصمة، الموظف هيظهر غايب كل يوم لحد ما تكتب الكود.</p>}
           {f.nationalId && fromId && <p className="text-gray-400">تاريخ الميلاد والنوع من الرقم القومي.</p>}
-          {edit?.salary?.fromStructure && <p className="text-gray-400">المرتب ده من «هيكل المرتب» في ERPNext وبيتعدل من هناك.</p>}
           {!edit && !viewer.admin && <p className="text-gray-400">الموظف بيتسجل في ERPNext على طول.</p>}
           {error && <p role="alert" className="text-[16px] text-statusRed">⚠️ {error}</p>}
           <div className="flex gap-2">

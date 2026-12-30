@@ -3,7 +3,7 @@
 import { useSection } from "@/lib/share-context";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
-import { ArrowRight, ChevronDown, ChevronLeft, Download, ExternalLink, Loader2, Users, X } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronLeft, ExternalLink, Users, X } from "lucide-react";
 import {
   AttendanceDetails,
   DailyWeek,
@@ -25,7 +25,6 @@ import { useIdleClose } from "@/lib/useIdleClose";
 import { useSelectedMonth } from "@/lib/use-selected-month";
 import { currentMonth } from "@/lib/month";
 import MonthPicker from "./customers/MonthPicker";
-import { exportPdf, exportPng } from "./AttendanceReport";
 
 const fetcher = async (url: string) => {
   const res = await fetch(url);
@@ -1176,75 +1175,6 @@ function MonthlySalaryTable({ people, salaries, onPick }: { people: EmployeeAtte
   );
 }
 
-// زرار "📥 تحميل": تقرير حضور الشهر (PNG / PDF) لموظف، أو PDF لكل موظفين القسم (صفحة لكل موظف)
-// The "📥 تحميل" button: the month's attendance report (PNG / PDF) for one employee, or a PDF of the whole section
-function ReportMenu({
-  people,
-  month,
-  openToday,
-  title,
-  loadSalaries,
-  className,
-}: {
-  people: EmployeeAttendance[];
-  month: string;
-  openToday: string | null;
-  title: string; // اسم الملف: اسم الموظف أو القسم - the file name: the employee or the section
-  loadSalaries: () => Promise<SectionSalaries>;
-  className: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const single = people.length === 1;
-  const run = async (kind: "png" | "pdf") => {
-    if (busy) return;
-    setOpen(false);
-    setFailed(false);
-    setBusy(single ? "جاري التجهيز..." : `0/${people.length}`);
-    try {
-      // ملخص المرتب دايما؛ لو المرتبات مجتش التقرير بيطلع برضه ومكتوب فيه "مش متاحة"
-      // The salary summary is always in; if salaries fail the report still comes out, marked "unavailable"
-      const salaries = await loadSalaries().catch(() => null);
-      const items = people.map((person) => ({ person, salary: salaries ? salaries.people.find((s) => s.id === person.id) : null }));
-      const common = { month, openToday };
-      if (kind === "png") await exportPng(items[0], common);
-      else await exportPdf(items, common, title, (done) => !single && setBusy(`${done}/${people.length}`));
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const option = "w-full text-start rounded-lg px-3 py-1.5 text-[16px] font-semibold text-gray-100 hover:bg-white/10";
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => !busy && setOpen((v) => !v)}
-        disabled={!!busy}
-        title={failed ? "التحميل فشل — جرب تاني" : undefined}
-        className={`${className} flex items-center gap-2 border border-cardBorder bg-background/70 text-gray-200 hover:border-gray-500`}
-      >
-        {busy ? <Loader2 size={18} className="animate-spin" /> : <span>📥</span>}
-        {busy ?? (failed ? "⚠ جرب تاني" : "تحميل")}
-      </button>
-      {open && (
-        <div className="absolute z-30 top-full mt-2 end-0 w-[240px] rounded-xl border border-cardBorder bg-card p-2 shadow-2xl flex flex-col gap-1">
-          {single && (
-            <button type="button" className={option} onClick={() => run("png")}>
-              🖼️ صورة (PNG)
-            </button>
-          )}
-          <button type="button" className={option} onClick={() => run("pdf")}>
-            📄 ملف (PDF){!single && <span className="text-gray-400 text-[14px]"> — كل الموظفين</span>}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // تفاصيل موظف - one employee
 function EmployeeView({
   person,
@@ -1254,13 +1184,9 @@ function EmployeeView({
   salary,
   salaryState,
   openToday,
-  month,
-  loadSalaries,
 }: {
   person: EmployeeAttendance;
   openToday: string | null;
-  month: string;
-  loadSalaries: () => Promise<SectionSalaries>;
   onBack: () => void;
   showSalary: boolean;
   onToggleSalary: () => void;
@@ -1335,63 +1261,11 @@ function EmployeeView({
             >
               💰 المرتب
             </button>}
-            <ReportMenu
-              people={[person]}
-              month={month}
-              openToday={openToday}
-              title={person.name}
-              loadSalaries={loadSalaries}
-              className="rounded-xl px-4 py-1.5 font-bold text-[17px]"
-            />
           </div>
           {showSalary && <SalaryCard salary={salary} state={salaryState} />}
         </div>
       </div>
     </div>
-  );
-}
-
-// زرار تنزيل كشف Excel (بيتعمل على السيرفر من نفس الأرقام) مع spinner لحد ما يخلص
-// A download button for an Excel sheet (built on the server from the same numbers), with a spinner while it builds
-function ExportButton({ url, label, tone }: { url: string; label: string; tone: "green" | "amber" }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const download = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    try {
-      const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      // اسم الملف من Content-Disposition (filename*) - the file name from Content-Disposition
-      const header = res.headers.get("Content-Disposition") ?? "";
-      const match = header.match(/filename\*=UTF-8''([^;]+)/i);
-      const name = match ? decodeURIComponent(match[1]) : "export.xlsx";
-      const href = URL.createObjectURL(await res.blob());
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(href), 10_000);
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <button
-      type="button"
-      onClick={download}
-      disabled={busy}
-      title={failed ? "التنزيل فشل — جرب تاني" : undefined}
-      className={`export-btn export-btn--${tone} flex items-center gap-2 rounded-full px-4 font-bold text-[16px] leading-[2.1]`}
-    >
-      {busy ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
-      {failed ? "⚠ جرب تاني" : label}
-    </button>
   );
 }
 
@@ -1435,14 +1309,6 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
     };
   }, [showSalary, salaryLoaded, section, selectedMonth]);
   const toggleSalary = () => setShowSalary((v) => !v);
-  // للتقرير: المرتبات اللي اتجابت، أو تتجاب دلوقتي من غير ما تتخزن - for the report: the loaded salaries, or fetched now
-  const loadSalaries = async (): Promise<SectionSalaries> => {
-    if (salaryState.data) return salaryState.data;
-    const res = await fetch(`/api/salaries?section=${encodeURIComponent(section)}&month=${selectedMonth}`, { cache: "no-store", credentials: "same-origin" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  };
-
   const person = employeeId ? data?.people.find((p) => p.id === employeeId) : undefined;
   const pill = "flex items-center gap-2 rounded-full px-4 font-bold text-[18px] leading-[1.9]";
 
@@ -1478,24 +1344,6 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
                     💰 المرتبات
                   </button>
                 )}
-                {!person && data.people.length > 0 && (
-                  <ReportMenu
-                    people={data.people}
-                    month={data.month}
-                    openToday={section === "daily" && data.month === currentMonth() ? data.today : null}
-                    title={data.section.label}
-                    loadSalaries={loadSalaries}
-                    className={pill}
-                  />
-                )}
-                {/* تصدير الكشوف (بيظهر مع المرتبات بس) - sheet exports (only with the salaries on) */}
-                {/* كشف المرتبات (كل الشهريين) في لوحة "خارج البصمة" بس - the full salary sheet, only in the outside panel */}
-                {showSalary && section === "outside" && (
-                  <ExportButton url={`/api/salaries/export?month=${selectedMonth}`} label="كشف المرتبات (Excel)" tone="green" />
-                )}
-                {showSalary && section === "daily" && (
-                  <ExportButton url={`/api/salaries/export-daily?month=${selectedMonth}`} label="كشف اليومية (Excel)" tone="amber" />
-                )}
               </>
             )}
             <button
@@ -1524,8 +1372,6 @@ export default function AttendanceDetailsPanel({ section, onClose }: { section: 
               salary={salaryState.data?.people.find((p) => p.id === person.id)}
               salaryState={salaryState}
               openToday={section === "daily" && data.month === currentMonth() ? data.today : null}
-              month={data.month}
-              loadSalaries={loadSalaries}
             />
           ) : showSalary ? (
             <SectionSalaryList data={data} state={salaryState} onPick={setEmployeeId} />

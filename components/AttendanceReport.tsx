@@ -1,9 +1,7 @@
 "use client";
 
-// تقرير حضور موظف لشهر (صفحة A4 عرضي واحدة، خلفية بيضا للطباعة) بيتعمل في المتصفح ويتنزل PNG أو PDF
-// One employee's monthly attendance report (one landscape A4 page, white print-friendly), built in the browser as PNG or PDF
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+// ورقة تقرير الموظف لشهر (صفحة A4 عرضي واحدة، خلفية بيضا للطباعة)
+// One employee's monthly report (one landscape A4 page, white and print-friendly)
 import { DayStatus, EmployeeAttendance, EmployeeDay, EmployeeSalary } from "@/lib/types";
 import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
 import { monthName } from "./SalesCommon";
@@ -45,10 +43,6 @@ const fmt = (value: number) => formatNumber(Math.round(value * 100) / 100);
 
 // "نوفمبر 2026"
 export const reportMonth = (month: string) => `${monthName(month)} ${month.slice(0, 4)}`;
-
-// اسم ملف آمن - a safe file name
-export const reportFileName = (name: string, month: string, ext: "png" | "pdf") =>
-  `حضور-${name}-${monthName(month)}-${month.slice(0, 4)}.${ext}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ");
 
 function dayTone(day: EmployeeDay, open: boolean): Tone {
   if (day.fridayWork) return T.cell.friday;
@@ -193,13 +187,13 @@ function SalaryBox({ salary }: { salary: EmployeeSalary | null | undefined }) {
         {rows.map(([label, value, sign, color, unit]) => (
           <p
             key={label}
-            style={{ margin: 0, display: "flex", justifyContent: "space-between", borderBottom: `1px solid ${T.border}`, padding: "2px 0", fontSize: 15 }}
+            style={{ margin: 0, display: "flex", justifyContent: "space-between", borderBottom: `1px solid ${T.border}`, padding: "1px 0", fontSize: 14.5, lineHeight: 1.45 }}
           >
             <span style={{ color: T.heading, fontWeight: 600 }}>{label}</span>
             <span dir="ltr" style={{ fontWeight: 800, color: value ? color : T.muted }}>
               {value && sign ? `${sign} ` : ""}
               {fmt(value)}
-              {unit && <span dir="rtl">{unit}</span>}
+              {unit && <span dir="rtl" style={{ marginLeft: 5 }}>{unit}</span>}
             </span>
           </p>
         ))}
@@ -240,7 +234,9 @@ export function AttendanceReport({
   month,
   openToday,
   salary,
+  logo,
 }: {
+  logo: string;
   person: EmployeeAttendance;
   month: string;
   openToday: string | null;
@@ -277,7 +273,7 @@ export function AttendanceReport({
         width: PAGE_W,
         height: PAGE_H,
         boxSizing: "border-box",
-        padding: "20px 28px 14px",
+        padding: "12px 28px 10px",
         background: T.page,
         color: T.text,
         fontFamily: FONT,
@@ -290,9 +286,9 @@ export function AttendanceReport({
       {/* الهيدر - header */}
       <div style={{ display: "flex", alignItems: "center", gap: 14, borderBottom: `2px solid ${T.border}`, paddingBottom: 10 }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" width={58} height={58} style={{ width: 58, height: 58, objectFit: "contain" }} />
+        <img src={logo} alt="" width={38} height={62} style={{ width: 38, height: 62, objectFit: "contain" }} />
         <div style={{ minWidth: 0 }}>
-          <p style={{ margin: 0, fontSize: 14, color: T.heading, fontWeight: 800 }}>تقرير حضور — شهر {reportMonth(month)}</p>
+          <p style={{ margin: 0, fontSize: 14, color: T.heading, fontWeight: 800 }}>تقرير الموظف — شهر {reportMonth(month)}</p>
           <p style={{ margin: 0, fontSize: 25, fontWeight: 800, lineHeight: 1.45 }}>{person.name}</p>
         </div>
         <div style={{ marginInlineStart: "auto", flexShrink: 0, display: "flex", gap: 8, fontSize: 14, lineHeight: 2 }}>
@@ -337,6 +333,11 @@ export function AttendanceReport({
         </div>
       </div>
 
+      {/* أماكن التلات توقيعات - the three signature places */}
+      <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 30px 0" }}>
+        {[0, 1, 2].map((i) => <div key={i} style={{ width: 170, borderBottom: "1.5px dotted #555" }} />)}
+      </div>
+
       {/* الفوتر - footer */}
       <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${T.border}`, paddingTop: 6, fontSize: 12, color: T.muted }}>
         <span>
@@ -346,64 +347,4 @@ export function AttendanceReport({
       </div>
     </div>
   );
-}
-
-// ===== التصدير - export =====
-type ReportInput = { person: EmployeeAttendance; salary: EmployeeSalary | null | undefined };
-type Common = { month: string; openToday: string | null };
-
-function download(href: string, name: string) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
-// بيرسم التقارير واحد واحد في div برا الشاشة ويرجّع صورة لكل واحد
-// Renders the reports one by one in an off-screen div and hands back an image of each
-async function renderEach(items: ReportInput[], common: Common, shot: (node: HTMLElement, i: number) => Promise<void>) {
-  const host = document.createElement("div");
-  host.style.cssText = "position:fixed;left:-20000px;top:0;pointer-events:none;";
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  try {
-    for (let i = 0; i < items.length; i++) {
-      flushSync(() => root.render(<AttendanceReport {...items[i]} {...common} />));
-      const node = host.firstElementChild as HTMLElement;
-      await document.fonts.ready;
-      await Promise.all(Array.from(node.querySelectorAll("img")).map((img) => img.decode().catch(() => undefined)));
-      await shot(node, i);
-    }
-  } finally {
-    root.unmount();
-    host.remove();
-  }
-}
-
-// PNG لموظف واحد (1123×794 × 2) - one employee as a PNG (1123×794 at ×2)
-export async function exportPng(item: ReportInput, common: Common) {
-  const { toPng, getFontEmbedCSS } = await import("html-to-image");
-  await renderEach([item], common, async (node) => {
-    const fontEmbedCSS = await getFontEmbedCSS(node);
-    const url = await toPng(node, { pixelRatio: 2, fontEmbedCSS, backgroundColor: T.page, width: PAGE_W, height: PAGE_H });
-    download(url, reportFileName(item.person.name, common.month, "png"));
-  });
-}
-
-// PDF A4 عرضي، صفحة لكل موظف - a landscape A4 PDF, one page per employee
-export async function exportPdf(items: ReportInput[], common: Common, fileTitle: string, onProgress?: (done: number) => void) {
-  const [{ toJpeg, getFontEmbedCSS }, { jsPDF }] = await Promise.all([import("html-to-image"), import("jspdf")]);
-  const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
-  const pixelRatio = items.length > 1 ? 1.6 : 2;
-  let fontEmbedCSS: string | null = null;
-  await renderEach(items, common, async (node, i) => {
-    fontEmbedCSS ??= await getFontEmbedCSS(node);
-    const url = await toJpeg(node, { pixelRatio, quality: 0.92, fontEmbedCSS, backgroundColor: T.page, width: PAGE_W, height: PAGE_H });
-    if (i > 0) pdf.addPage("a4", "landscape");
-    pdf.addImage(url, "JPEG", 0, 0, 297, 210);
-    onProgress?.(i + 1);
-  });
-  pdf.save(reportFileName(fileTitle, common.month, "pdf"));
 }

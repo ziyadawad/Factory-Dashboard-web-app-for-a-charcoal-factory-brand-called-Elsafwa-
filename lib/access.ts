@@ -6,6 +6,7 @@
 // username + expiry + an HMAC (SESSION_SECRET) over the password too, so changing a password logs that user out
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
+import { ADJUST_API } from "./hr-adjust-types";
 import { ACTIONS, ADMIN_ONLY, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
 import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
 import { currentName } from "./user-names";
@@ -203,8 +204,6 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
     case "hr_employees":
       return !viewer.legacy && dashboardConfig.readyReports.hrEditors.map(normalizeUser).includes(viewer.name);
-    case "attendance_edit":
-      return !viewer.legacy && dashboardConfig.attendance.editors.map(normalizeUser).includes(viewer.name);
     case "new_customers":
       return seesNewCustomers(viewer);
     case "debtors_edit":
@@ -387,6 +386,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === "/api/wallets/review") return !viewer.legacy && can(viewer, "wallet_review");
   if (path === "/api/treasury/entry") return !viewer.legacy && can(viewer, "treasury_entry");
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
+  if (path === ADJUST_API) return canHrInput(viewer) || (!isWrite(method) && (canReadyDept(viewer, "hr") || (viewer.screens.includes("main") && sectionOn(viewer, "main.salaries")))); // ⏱️
   if (path === FACTORY_SELL_API) return seesFactorySell(viewer);
   // 🏪 القطاعي: التعبئة للأدمن بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling is for the admins only; the stock and history also show to the control page's viewers
   if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));

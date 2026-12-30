@@ -1,14 +1,14 @@
-// 👥 تقارير الـ HR اليومية: شكل الداتا + حساب الورق الأربعة (نفس الحساب للشاشة والـ PDF والإكسيل). من غير أي import من السيرفر.
+// 👥 تقارير الـ HR اليومية: شكل الداتا + حساب الورق الأربعة (نفس الحساب للشاشة والـ PDF). من غير أي import من السيرفر.
 // مفيش أسامي موظفين هنا خالص: الأسامي في Neon (hr_people) وبتتعدل من الشاشة
-// The daily HR reports: the data's shape + the four papers' computation (one for the screen, PDF and Excel). No server imports.
+// The daily HR reports: the data's shape + the four papers' computation (one for the screen and the PDF). No server imports.
 // No employee names here at all: they live in Neon (hr_people) and are edited from the UI
 export const HR_API = "/api/ready-reports/hr";
 export type HrReportId = "h1" | "h2" | "h3" | "h4";
-export const HR_REPORTS: { id: HrReportId; icon: string; title: string; file: string; landscape: boolean }[] = [
-  { id: "h1", icon: "🏭", title: "حضور وغياب مصنع الانتاج", file: "حضور-الانتاج", landscape: false },
-  { id: "h2", icon: "📦", title: "حضور وغياب مصنع التعبئة", file: "حضور-التعبئة", landscape: false },
-  { id: "h3", icon: "🧾", title: "يومية عمال اليوميه", file: "عمال-اليوميه", landscape: false },
-  { id: "h4", icon: "⏱️", title: "اضافي العمال", file: "اضافي-العمال", landscape: true },
+export const HR_REPORTS: { id: HrReportId; icon: string; title: string; file: string }[] = [
+  { id: "h1", icon: "🏭", title: "حضور وغياب مصنع الانتاج", file: "حضور-الانتاج" },
+  { id: "h2", icon: "📦", title: "حضور وغياب مصنع التعبئة", file: "حضور-التعبئة" },
+  { id: "h3", icon: "🧾", title: "يومية عمال اليوميه", file: "عمال-اليوميه" },
+  { id: "h4", icon: "⏱️", title: "اضافي العمال", file: "اضافي-العمال" },
 ];
 
 // الأقسام بترتيب وألوان الورق. daily = صفوفه من «اليومية» واللي بصم من عمالها، pad = أقل عدد صفوف
@@ -21,25 +21,26 @@ export interface HrSection {
   color: string;
   text?: string;
   job: string; // المسمى الافتراضي - the default job title
+  yellow?: true; // الإجازة أصفر (الإدارة والمناديب)، وغيرهم أزرق - leave is yellow (management and reps), blue for the rest
   daily?: true;
   pad?: number;
 }
 export const HR_SECTIONS: HrSection[] = [
-  { id: "p_mgmt", report: "h1", title: "الإدارة (فوق)", band: "", color: "#C4B086", job: "محاسب" },
-  { id: "p_workshop", report: "h1", title: "الورشة", band: "الورشة", color: "#C4BAAE", job: "الورشه" },
-  { id: "p_operators", report: "h1", title: "الاوبراتور", band: "الاوبراتور", color: "#DDD9C4", job: "اوبراتور" },
-  { id: "p_drivers", report: "h1", title: "السائقين", band: "السائقين", color: "#C4B797", job: "سائق" },
-  { id: "p_workers", report: "h1", title: "العمال", band: "العمال", color: "#95A9D0", job: "عامل" },
-  { id: "p_buffet", report: "h1", title: "البوفيه + النظافة", band: "البوفيه + النظافة", color: "#CCC0DA", job: "عامل" },
-  { id: "p_daily", report: "h1", title: "عمال اليومية (الإنتاج)", band: "عمال اليومية", color: "#6370AB", job: "عامل", daily: true, pad: 6 },
-  { id: "p_guards", report: "h1", title: "الغفر", band: "الغفر", color: "#DFE5C6", job: "غفير" },
-  { id: "k_mgmt", report: "h2", title: "الاداره", band: "الاداره", color: "#C9B896", job: "محاسب" },
-  { id: "k_reps", report: "h2", title: "المناديب", band: "المناديب", color: "#FCD5B4", job: "مندوب" },
-  { id: "k_workers", report: "h2", title: "عمال المصنع", band: "عمال المصنع", color: "#796D55", text: "#FFFFFF", job: "عامل" },
-  { id: "k_daily", report: "h2", title: "عمال اليومية (التعبئة)", band: "عمال اليومية", color: "#E6B8B7", job: "عامل", daily: true, pad: 2 },
+  { id: "p_mgmt", report: "h1", title: "الإدارة (فوق)", band: "", color: "#94907A", job: "محاسب", yellow: true },
+  { id: "p_workshop", report: "h1", title: "الورشة", band: "الورشة", color: "#C9C9CD", job: "الورشه" },
+  { id: "p_operators", report: "h1", title: "الاوبراتور", band: "الاوبراتور", color: "#D6D6D8", job: "اوبراتور" },
+  { id: "p_drivers", report: "h1", title: "السائقين", band: "السائقين", color: "#A5A28C", job: "سائق" },
+  { id: "p_workers", report: "h1", title: "العمال", band: "العمال", color: "#8DB1E6", job: "عامل" },
+  { id: "p_buffet", report: "h1", title: "البوفيه + النظافة", band: "البوفيه + النظافة", color: "#BDB2DC", job: "عامل" },
+  { id: "p_daily", report: "h1", title: "عمال اليومية (الإنتاج)", band: "عمال اليومية", color: "#4468C4", job: "عامل", daily: true, pad: 3 },
+  { id: "p_guards", report: "h1", title: "الغفر", band: "الغفر", color: "#CFE0C5", job: "غفير" },
+  { id: "k_mgmt", report: "h2", title: "الاداره", band: "الاداره", color: "#CBD2B6", job: "محاسب", yellow: true },
+  { id: "k_reps", report: "h2", title: "المناديب", band: "المناديب", color: "#F3D3B5", job: "مندوب", yellow: true },
+  { id: "k_workers", report: "h2", title: "عمال المصنع", band: "عمال المصنع", color: "#6B7347", text: "#FFFFFF", job: "عامل" },
+  { id: "k_daily", report: "h2", title: "عمال اليومية (التعبئة)", band: "عمال اليومية", color: "#DDB3BC", job: "عامل", daily: true, pad: 2 },
 ];
-export const LEAVE_BLUE = "#5468B0";
-export const OVERTIME_PURPLE = "#A08CC0";
+export const LEAVE_BLUE = "#4468C4";
+export const PAPER_YELLOW = "#FFFF00";
 
 export type HrStatus = "present" | "absent" | "leave" | "off" | ""; // "" = مش معروف (مش في البصمة) - unknown (not on the device)
 export const HR_STATUS: Record<HrStatus, string> = { present: "حضور", absent: "غياب", leave: "اجازه", off: "راحه", "": "" };
@@ -68,8 +69,10 @@ export interface HrPerson {
   mark: HrMark | null;
   rate: number | null; // آخر سعر ساعة - the last hour rate
 }
+// ⏱️ من Salary Adjustment في ERPNext (lib/hr-adjust.ts) - from ERPNext's Salary Adjustment
 export interface HrOvertime {
-  person: number;
+  person: number; // 0 = مش في الشيت - not on the sheet
+  name: string;
   hours: number;
   rate: number;
   tasks: string;
@@ -180,24 +183,21 @@ export function hrModel(d: Pick<HrDayPayload, "people" | "overtime" | "daily">):
     const rows = list.map((x, i): HrDailyRow => {
       const factory = x.amount === null;
       return {
-        no: i + 1, name: (x.person !== null && byId.get(x.person)?.name) || x.name, place: HR_PLACES[id].short, work: x.work, status: x.status,
+        no: i + 1, name: (x.person !== null && byId.get(x.person)?.name) || x.name, place: HR_PLACES[id].short, work: x.work, status: factory ? "المصنع" : x.status,
         amount: factory ? "المصنع" : String(round2(x.amount!)),
-        // جدولين المصانع مفيهمش عمود «الحاله»: اليوم بيتكتب في الملاحظات زي الورق - the factories' tables have no status column: it goes in the notes, as on the paper
-        notes: id === "saw" ? x.notes || (factory ? "مصنع" : "") : [x.status, x.notes].filter(Boolean).join(" - "),
+        notes: x.notes || (factory ? "المصنع" : ""),
       };
     });
     return { id, rows: pad(rows, id === "packing" ? 3 : 4, (no) => ({ no, name: "", amount: "", place: "", work: "", status: "", notes: "" })), total: round2(list.reduce((s, x) => s + (x.amount ?? 0), 0)) };
   });
   const over = d.overtime.map((o, i) => {
     const p = byId.get(o.person);
-    return { no: i + 1, name: p?.name ?? "—", title: p?.title ?? "", hours: o.hours, rate: o.rate, total: round2(o.hours * o.rate), tasks: o.tasks };
+    return { no: i + 1, name: p?.name ?? o.name, title: p?.title ?? "", hours: o.hours, rate: o.rate, total: round2(o.hours * o.rate), tasks: o.tasks };
   });
-  const pie = new Map<string, number>();
-  for (const r of over) if (r.total > 0) pie.set(r.name, round2((pie.get(r.name) ?? 0) + r.total));
   return {
     h1: attendance("h1"),
     h2: attendance("h2"),
     h3: { tables, total: round2(tables.reduce((s, t) => s + t.total, 0)) },
-    h4: { rows: over, pie: Array.from(pie, ([name, v]) => ({ name, v })) },
+    h4: { rows: over, pie: over.filter((r) => r.total > 0).map((r) => ({ name: r.name, v: r.total })) },
   };
 }

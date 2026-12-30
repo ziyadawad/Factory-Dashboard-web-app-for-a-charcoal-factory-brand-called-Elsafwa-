@@ -1,41 +1,47 @@
 "use client";
 
-// ✏️ بيانات اليوم للـ HR: الإضافي، اليومية، الإجازات وتصحيح البصمة، اللي في البصمة ومش في الشيت، والأسامي. السيرفر بيفحص كل حاجة تاني
-// The day's HR data: overtime, daily workers, leaves and fingerprint corrections, device users missing from the roster, and the
-// roster itself. The server checks everything again
+// 👷 عمال اليومية (اسم · مصنع · يومية · مكان · ملاحظات)، و📋 أسامي الورق: الترتيب واللي في البصمة ومش في الشيت. السيرفر بيفحص تاني
+// The daily workers (name, factory, wage, place, notes), and the papers' names: their order and the device users missing from the
+// sheet. The server checks everything again
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import useSWR from "swr";
 import { X } from "lucide-react";
 import { clock, effective, HR_API, HR_PLACES, HR_SECTIONS, HR_STATUS, statusText, round2, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrPerson, type HrPlace, type HrStatus } from "@/lib/hr-daily-types";
-import { btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, postJson } from "../control/ui";
+import { useCan } from "@/lib/share-context";
+import { btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, getJson, postJson } from "../control/ui";
 import { arabicDate, DayPick } from "../DatePick";
 
-type OverDraft = { person: number | ""; hours: string; rate: string; tasks: string };
-type DailyDraft = Omit<HrDaily, "amount" | "person"> & { amount: string; factory: boolean };
-export type Tab = "over" | "daily" | "att" | "new" | "names";
+type DailyDraft = Pick<HrDaily, "name" | "place" | "work" | "status" | "notes"> & { amount: string; factory: boolean };
+type Tab = "daily" | "att" | "new" | "names";
 type Post = (body: Record<string, unknown>, ok: string) => Promise<boolean>;
 
-const overOf = (d: HrDayPayload): OverDraft[] => d.overtime.map((o) => ({ person: o.person, hours: String(o.hours), rate: String(o.rate), tasks: o.tasks }));
 const dailyOf = (d: HrDayPayload): DailyDraft[] => d.daily.map((x) => ({ name: x.name, place: x.place, work: x.work, status: x.status, notes: x.notes, amount: x.amount === null ? "" : String(x.amount), factory: x.amount === null }));
 const Label = ({ text, children, className = "" }: { text: string; children: ReactNode; className?: string }) => (
   <label className={`flex min-w-0 flex-col gap-1 text-[13px] font-bold text-gray-300 ${className}`}>{text}{children}</label>
 );
 
-export default function HrInput({ day, onDay, data, error, onData, onClose }: { day: string; onDay: (d: string) => void; data: HrDayPayload | null; error: string | null; onData: (d: HrDayPayload) => void; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>("over");
+// daily = 👷 عمال اليومية · names = 📋 أسامي الورق - the daily workers, or the papers' names
+export default function HrInput({ mode, start, onClose }: { mode: "daily" | "names"; start: string; onClose: () => void }) {
+  const canMark = useCan("attendance_edit"); // 🔒 الأدمن بس - admins only
+  const [day, onDay] = useState(start);
+  const { data: got, error: failed, mutate } = useSWR<HrDayPayload>(`${HR_API}?day=${day}`, getJson, { refreshInterval: 60_000 });
+  // داتا يوم تاني عمرها ما تبان تحت اليوم ده - another day's data never shows under this day
+  const data = got?.day === day ? got : null;
+  const error = failed ? errorText(failed) : null;
+  const onData = (d: HrDayPayload) => void mutate(d, { revalidate: false });
+  const [tab, setTab] = useState<Tab>(mode);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [over, setOver] = useState<OverDraft[]>([]);
   const [daily, setDaily] = useState<DailyDraft[]>([]);
   const [base, setBase] = useState<{ day: string; rev: number; text: string } | null>(null);
-  const dirty = !!base && JSON.stringify([over, daily]) !== base.text;
+  const dirty = !!base && JSON.stringify(daily) !== base.text;
   // التحديث كل دقيقة عمره ما يمسح اللي بيتكتب - the minute refresh never wipes what is being typed
   useEffect(() => {
     if (!data || (base?.day === data.day && (dirty || base.rev === data.rev))) return;
-    const [o, d] = [overOf(data), dailyOf(data)];
-    setOver(o);
+    const d = dailyOf(data);
     setDaily(d);
-    setBase({ day: data.day, rev: data.rev, text: JSON.stringify([o, d]) });
+    setBase({ day: data.day, rev: data.rev, text: JSON.stringify(d) });
   }, [data, base, dirty]);
   const leave = (go: () => void) => {
     if (busy || (dirty && !window.confirm("فيه بيانات لسه ما اتحفظتش — تسيبها؟"))) return;
@@ -63,9 +69,9 @@ export default function HrInput({ day, onDay, data, error, onData, onClose }: { 
   };
   const save = async () => {
     if (!base) return;
-    const text = JSON.stringify([over, daily]);
+    const text = JSON.stringify(daily);
     const done = await post(
-      { action: "save", rev: base.rev, overtime: over.map((o) => ({ ...o, person: Number(o.person) })), daily: daily.map(({ factory, amount, ...x }) => ({ ...x, amount: factory ? null : amount })) },
+      { action: "save", rev: base.rev, daily: daily.map(({ factory, amount, ...x }) => ({ ...x, amount: factory ? null : amount })) },
       "✅ اتحفظ — التقارير اتحدثت"
     );
     // اللي اتحفظ بقى هو الأساس، والسيرفر بيرجّع نسخته - what was saved becomes the base; the server's copy then replaces it
@@ -73,38 +79,35 @@ export default function HrInput({ day, onDay, data, error, onData, onClose }: { 
   };
   const missing = data?.people.filter((p) => !p.onDevice) ?? [];
   const tabs: { id: Tab; title: string; count?: number }[] = [
-    { id: "over", title: "⏱️ الإضافي", count: over.length },
-    { id: "daily", title: "🧾 اليومية", count: daily.length },
-    { id: "att", title: "🕘 الحضور والإجازات", count: missing.length ? -missing.length : undefined },
-    { id: "new", title: "🆕 في البصمة ومش في الشيت", count: data?.unlisted.length },
     { id: "names", title: "👥 الأسامي" },
+    ...(canMark ? [{ id: "att" as const, title: "🕘 تصحيح وقت البصمة", count: missing.length ? -missing.length : undefined }] : []),
+    { id: "new", title: "🆕 في البصمة ومش في الشيت", count: data?.unlisted.length },
   ];
+  const title = mode === "daily" ? "👷 عمال اليومية" : "📋 أسامي الورق";
   return createPortal(
-    <div data-hr className="m-keep fixed inset-0 below-hdr z-[95] flex flex-col bg-[#05070c]/[0.98]" dir="rtl" role="dialog" aria-modal="true" aria-label="بيانات اليوم">
+    <div data-hr className="m-keep fixed inset-0 below-hdr z-[95] flex flex-col bg-[#05070c]/[0.98]" dir="rtl" role="dialog" aria-modal="true" aria-label={title}>
       <div className="shrink-0 flex flex-col gap-2 border-b border-cardBorder bg-card px-3 py-2">
         <div className="flex items-center gap-2">
-          <h3 className="min-w-0 flex-1 truncate text-[18px] font-extrabold text-white">✏️ بيانات اليوم — <span className="text-sky-300">{arabicDate(day)}</span></h3>
+          <h3 className="min-w-0 flex-1 truncate text-[18px] font-extrabold text-white">{title} — <span className="text-sky-300">{arabicDate(day)}</span></h3>
           <button type="button" onClick={() => leave(onClose)} aria-label="إغلاق" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder text-gray-300 hover:text-white"><X size={24} /></button>
         </div>
         <div className={`flex flex-wrap items-center gap-1.5 max-[1023px]:[&_button]:min-h-[44px] max-[639px]:[&>div]:flex-nowrap max-[639px]:overflow-x-auto ${busy ? "pointer-events-none opacity-60" : ""}`}>
           <DayPick value={day} onChange={(d) => leave(() => (setNote(null), onDay(d)))} min="2026-01-01" title="اليوم" showDate={false} />
         </div>
-        <div className="tab-bar tab-bar-blue !mb-0 flex flex-wrap items-center gap-1.5 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto" role="tablist" aria-label="بيانات اليوم">
+        {mode === "names" && <div className="tab-bar tab-bar-blue !mb-0 flex flex-wrap items-center gap-1.5 max-[639px]:flex-nowrap max-[639px]:overflow-x-auto" role="tablist" aria-label={title}>
           {tabs.map((t) => (
             <button key={t.id} type="button" role="tab" data-hr-tab={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`h-11 shrink-0 whitespace-nowrap rounded-xl border px-3 text-[15px] font-extrabold ${tab === t.id ? "border-sky-400 bg-sky-400/20 text-white" : "border-cardBorder text-gray-300 hover:text-white"}`}>
               {t.title}
               {!!t.count && <span className={`ms-1.5 font-numbers text-[13px] ${t.count < 0 || t.id === "new" ? "text-brandYellow" : "text-sky-300"}`}>{t.count < 0 ? `⚠️ ${-t.count}` : t.count}</span>}
             </button>
           ))}
-        </div>
+        </div>}
         {note && <p role="status" className={`text-[15px] font-bold ${note.ok ? "text-statusGreen" : "text-statusRed"}`}>{note.ok ? "" : "⚠️ "}{note.text}</p>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="mx-auto flex max-w-[1200px] flex-col gap-3">
           {!data || base?.day !== day ? (
             <p role="status" className="py-16 text-center text-[17px] font-bold text-gray-300">{error ? `⚠️ ${error}` : "⏳ بيقرا البصمة…"}</p>
-          ) : tab === "over" ? (
-            <Overtime people={data.people} rows={over} onRows={setOver} />
           ) : tab === "daily" ? (
             <Daily data={data} rows={daily} onRows={setDaily} />
           ) : tab === "att" ? (
@@ -116,9 +119,9 @@ export default function HrInput({ day, onDay, data, error, onData, onClose }: { 
           )}
         </div>
       </div>
-      {(tab === "over" || tab === "daily") && data && (
+      {tab === "daily" && data && (
         <div className="flex shrink-0 items-center gap-2 border-t border-cardBorder bg-card px-3 py-2">
-          <button type="button" data-hr-save disabled={busy || !dirty} onClick={save} className={`${btnMain} min-h-[48px] flex-1 text-[17px]`}>{busy ? "⏳ بيحفظ…" : dirty ? "💾 احفظ الإضافي واليومية" : "✓ محفوظ"}</button>
+          <button type="button" data-hr-save disabled={busy || !dirty} onClick={save} className={`${btnMain} min-h-[48px] flex-1 text-[17px]`}>{busy ? "⏳ بيحفظ…" : dirty ? "💾 احفظ" : "✓ محفوظ"}</button>
         </div>
       )}
     </div>,
@@ -134,35 +137,6 @@ function PeopleOptions({ people }: { people: HrPerson[] }) {
         const list = people.filter((p) => p.section === s.id);
         return list.length ? <optgroup key={s.id} label={`${s.report === "h1" ? "الإنتاج" : "التعبئة"} — ${s.title}`}>{list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup> : null;
       })}
-    </>
-  );
-}
-
-function Overtime({ people, rows, onRows }: { people: HrPerson[]; rows: OverDraft[]; onRows: (r: OverDraft[]) => void }) {
-  const set = (i: number, x: Partial<OverDraft>) => onRows(rows.map((r, k) => (k === i ? { ...r, ...x } : r)));
-  const total = round2(rows.reduce((s, r) => s + (Number(r.hours) || 0) * (Number(r.rate) || 0), 0));
-  return (
-    <>
-      {rows.map((r, i) => (
-        <div key={i} data-over-row className={`${card} grid grid-cols-2 items-end gap-2 p-3 min-[900px]:grid-cols-[2fr_90px_110px_110px_2.4fr_auto]`}>
-          <Label text={`${i + 1}. العامل`} className="col-span-2 min-[900px]:col-span-1">
-            <select value={r.person} onChange={(e) => { const p = people.find((x) => x.id === Number(e.target.value)); set(i, { person: p?.id ?? "", rate: p?.rate != null ? String(p.rate) : r.rate }); }} className={field}>
-              <option value="">اختار من الشيت…</option>
-              <PeopleOptions people={people} />
-            </select>
-          </Label>
-          <Label text="الساعات"><input dir="ltr" inputMode="decimal" value={r.hours} onChange={(e) => set(i, { hours: e.target.value })} className={field} /></Label>
-          <Label text="سعر الساعة"><input dir="ltr" inputMode="decimal" value={r.rate} onChange={(e) => set(i, { rate: e.target.value })} className={field} /></Label>
-          <p className="text-[13px] font-bold text-gray-300">الاجمالي<b className="block py-2 font-numbers text-[19px] text-white">{round2((Number(r.hours) || 0) * (Number(r.rate) || 0))}</b></p>
-          <Label text="الأعمال المكلف بها" className="max-[899px]:order-1 max-[899px]:col-span-2"><input value={r.tasks} maxLength={120} onChange={(e) => set(i, { tasks: e.target.value })} className={field} /></Label>
-          <button type="button" aria-label="شيل السطر" onClick={() => onRows(rows.filter((_, k) => k !== i))} className={`${btnRed} max-[899px]:order-2 max-[899px]:col-span-2`}>🗑️ شيل</button>
-          {/* ليه إضافي ومكتوب غياب: يتأكد أو يصحح الحضور - overtime for someone marked absent: check or correct the attendance */}
-          {people.some((p) => p.id === r.person && ["absent", "leave"].includes(effective(p).status)) && <p className="order-3 col-span-full text-[13px] font-bold text-brandYellow">⚠️ مكتوب «{HR_STATUS[effective(people.find((p) => p.id === r.person)!).status]}» اليوم ده — لو كان موجود صحح حضوره من «🕘 الحضور والإجازات».</p>}
-        </div>
-      ))}
-      <button type="button" data-over-add onClick={() => onRows([...rows, { person: "", hours: "", rate: "", tasks: "" }])} className={`${btnPlain} min-h-[48px]`}>➕ عامل إضافي</button>
-      {rows.length > 0 && <p className="text-[17px] font-extrabold text-white">اجمالي الإضافي: <span className="font-numbers text-brandOrange">{total}</span> ج.م</p>}
-      <p className="text-[14px] text-gray-400">سعر الساعة بيتملي لوحده بآخر سعر للعامل. الساعات بتظهر في خانة «اضافي» في تقارير الحضور كمان.</p>
     </>
   );
 }
@@ -185,7 +159,7 @@ function Daily({ data, rows, onRows }: { data: HrDayPayload; rows: DailyDraft[];
         </div>
       )}
       {rows.map((r, i) => (
-        <div key={i} data-daily-row className={`${card} grid grid-cols-2 items-end gap-2 p-3 min-[900px]:grid-cols-[2fr_130px_150px_1.3fr_110px_1.3fr_auto]`}>
+        <div key={i} data-daily-row className={`${card} grid grid-cols-2 items-end gap-2 p-3 min-[900px]:grid-cols-[2fr_130px_150px_1.3fr_1.3fr_auto]`}>
           <Label text={`${i + 1}. الاسم`} className="col-span-2 min-[900px]:col-span-1"><input list="hr-daily-names" value={r.name} maxLength={80} onChange={(e) => set(i, { name: e.target.value })} className={field} /></Label>
           <Label text="المصنع">
             <select value={r.place} onChange={(e) => set(i, { place: e.target.value as HrPlace })} className={field}>{(Object.keys(HR_PLACES) as HrPlace[]).map((k) => <option key={k} value={k}>{HR_PLACES[k].title}</option>)}</select>
@@ -195,7 +169,6 @@ function Daily({ data, rows, onRows }: { data: HrDayPayload; rows: DailyDraft[];
             <input dir="ltr" inputMode="decimal" aria-label="اليومية" disabled={r.factory} value={r.factory ? "" : r.amount} placeholder={r.factory ? "المصنع" : ""} onChange={(e) => set(i, { amount: e.target.value })} className={`${field} disabled:opacity-50`} />
           </div>
           <Label text="مكان العمل"><input value={r.work} maxLength={60} onChange={(e) => set(i, { work: e.target.value })} className={field} /></Label>
-          <Label text="الحالة"><select value={r.status} onChange={(e) => set(i, { status: e.target.value as DailyDraft["status"] })} className={field}><option>يوم</option><option>نص يوم</option></select></Label>
           <Label text="ملاحظات" className="max-[899px]:col-span-2"><input value={r.notes} maxLength={120} onChange={(e) => set(i, { notes: e.target.value })} className={field} /></Label>
           <button type="button" aria-label="شيل السطر" onClick={() => onRows(rows.filter((_, k) => k !== i))} className={`${btnRed} max-[899px]:col-span-2`}>🗑️ شيل</button>
         </div>

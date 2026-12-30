@@ -90,6 +90,7 @@ export const OP_LABELS: Record<string, string> = {
   treasury_entry: "🏦 تدخيل خزنة",
   date_ok: "📅 تاريخ مستند صح",
   attendance_edit: "🕘 تعديل حضور",
+  hr_adjust: "⏱️ إضافي / خصم",
   wallet_review: "🔍 مراجعة محفظة مع الإكسل",
   rep_admin: "➕ مندوب جديد",
   area_move: "🗺️ نقل مناطق",

@@ -29,7 +29,6 @@ const load = {
   charity: () => import("./CharitySection"),
   // اللوحات - the sheets
   attendancePanel: () => import("./AttendanceDetailsPanel"),
-  hrReports: () => import("./HrReportsPanel"),
   charityPanel: () => import("./CharityDetailsPanel"),
   supplierPanel: () => import("./SupplierDetailsPanel"),
   productionPanel: () => import("./ProductionDetailsPanel"),
@@ -60,7 +59,6 @@ export const WhatsAppPage = dynamic(load.whatsapp, { ssr: false, loading: pageLo
 export const ControlPage = dynamic(load.control, { ssr: false, loading: pageLoading });
 export const CharitySection = dynamic(load.charity, { ssr: false, loading: pageLoading });
 export const AttendanceDetailsPanel = dynamic(load.attendancePanel, { ssr: false, loading: sheetLoading });
-export const HrReportsPanel = dynamic(load.hrReports, { ssr: false, loading: sheetLoading });
 export const CharityDetailsPanel = dynamic(load.charityPanel, { ssr: false, loading: sheetLoading });
 export const SupplierDetailsPanel = dynamic(load.supplierPanel, { ssr: false, loading: sheetLoading });
 export const ProductionDetailsPanel = dynamic(load.productionPanel, { ssr: false, loading: sheetLoading });

@@ -5,6 +5,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { neon, type NeonQueryFunction } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { cairoToday } from "./cairo-day";
+import { adjustments } from "./hr-adjust";
 import { erpGet } from "./erp";
 import { bioSection, normalizeArabic, outsideStatus } from "./data-source";
 import { weekdayOf } from "./attendance-details";
@@ -210,10 +211,11 @@ const alive = `(from_day IS NULL OR from_day <= $1) AND (to_day IS NULL OR to_da
 export async function hrDay(day: string, canEdit: boolean): Promise<HrDayPayload> {
   // مشكلة في المزامنة متوقفش الورق - a sync problem never stops the papers
   if (day === today()) await dayRows(day).then((r) => followErp(Array.from(r.employees.values()), "erpnext")).catch((e) => console.error("[hr-daily] follow:", e instanceof Error ? e.message : e));
-  const [rows, people, dayRow, marks, ignored, names] = await Promise.all([
+  const [rows, over, people, dayRow, marks, ignored, names] = await Promise.all([
     dayRows(day),
+    adjustments(day, day),
     q(`SELECT id, section, name, title, emp, rate FROM ${PEOPLE} WHERE ${alive} ORDER BY pos, id`, [day]),
-    q(`SELECT overtime, daily, rev, made_by FROM ${DAYS} WHERE day = $1`, [day]),
+    q(`SELECT daily, rev, made_by FROM ${DAYS} WHERE day = $1`, [day]),
     q(`SELECT person, status, t_in, t_out, reason, was, made_by, at FROM ${MARKS} WHERE day = $1`, [day]),
     canEdit ? q(`SELECT emp FROM ${IGNORED}`) : [],
     canEdit ? q(`SELECT DISTINCT x->>'name' AS name FROM ${DAYS}, jsonb_array_elements(daily) AS x ORDER BY 1 LIMIT 300`) : [],
@@ -232,9 +234,11 @@ export async function hrDay(day: string, canEdit: boolean): Promise<HrDayPayload
     .map((e) => ({ emp: e.name, name: cleanName(e.employee_name) || e.name, code: cleanName(e.attendance_device_id) || null, in: rows.punches.get(e.name)?.in ?? null }))
     .sort((a, b) => Number(!!b.in) - Number(!!a.in) || a.name.localeCompare(b.name, "ar"));
   const d = dayRow[0];
+  // ⏱️ الإضافي من ERPNext، والمتكرر بالظبط مرة واحدة زي المرتبات - overtime from ERPNext; an exact copy counts once, as in the salaries
+  const overtime = over.entries.filter((o) => o.kind === "over" && !o.repeated).map((o): HrOvertime => ({ person: list.find((p) => p.emp === o.emp)?.id ?? 0, name: o.name, hours: o.hours, rate: o.rate, tasks: o.note }));
   return {
     day, today: today(), canEdit, people: list,
-    overtime: (d?.overtime as HrOvertime[]) ?? [], daily: (d?.daily as HrDaily[]) ?? [], rev: Number(d?.rev ?? 0), savedBy: d ? String(d.made_by) : null,
+    overtime, daily: (d?.daily as HrDaily[]) ?? [], rev: Number(d?.rev ?? 0), savedBy: d ? String(d.made_by) : null,
     unlisted: users.filter((u) => !off.has(u.emp)), ignored: users.filter((u) => off.has(u.emp)),
     dailyNames: names.map((r) => String(r.name)).filter(Boolean),
   };
@@ -289,21 +293,15 @@ async function sectionToErp(emp: string, section: string, day: string, allowed: 
   cache.clear();
 }
 // بيرجع سطر السجل - returns the log line
-export async function hrWrite(body: Record<string, unknown>, day: string, by: string, moveInErp = false): Promise<string> {
+export async function hrWrite(body: Record<string, unknown>, day: string, by: string, moveInErp = false, status = false): Promise<string> {
+  // 🔒 حالة الحضور للأدمن بس - the attendance status: admins only
+  if ((body.action === "mark" || body.action === "unmark") && !status) throw new HrInputError("🔒 تغيير حالة الحضور للأدمن بس", 403);
   switch (body.action) {
-    // الإضافي واليومية بتتحفظ مع بعض، وrev بيمنع إن اتنين يمسحوا شغل بعض - saved together; rev stops two people overwriting each other
+    // 👷 اليومية، وrev بيمنع إن اتنين يمسحوا شغل بعض - the daily workers; rev stops two people overwriting each other
     case "save": {
-      if (!Array.isArray(body.overtime) || !Array.isArray(body.daily) || body.overtime.length > 60 || body.daily.length > 60) throw new HrInputError("الطلب ناقص");
+      if (!Array.isArray(body.daily) || body.daily.length > 60) throw new HrInputError("الطلب ناقص");
       const people = await q(`SELECT id, name FROM ${PEOPLE} WHERE ${alive}`, [day]);
       const byName = new Map(people.map((p) => [normalizeArabic(String(p.name)), p]));
-      const byId = new Map(people.map((p) => [Number(p.id), p]));
-      const overtime = (body.overtime as Row[]).map((o): HrOvertime => {
-        const p = byId.get(Number(o.person));
-        if (!p) throw new HrInputError("اختار العامل من الشيت");
-        const hours = num(o.hours, 24, `ساعات ${p.name}`);
-        if (!hours) throw new HrInputError(`اكتب ساعات ${p.name}`);
-        return { person: Number(p.id), hours, rate: num(o.rate, 10_000, `سعر ساعة ${p.name}`), tasks: text(o.tasks, 120) };
-      });
       const daily = (body.daily as Row[]).map((x): HrDaily => {
         const name = text(x.name, 80);
         if (!name) throw new HrInputError("اكتب اسم عامل اليومية");
@@ -313,14 +311,13 @@ export async function hrWrite(body: Record<string, unknown>, day: string, by: st
       });
       const rev = Number(body.rev) || 0;
       const saved = await q(
-        `INSERT INTO ${DAYS} AS d (day, overtime, daily, made_by) SELECT $1, $2::jsonb, $3::jsonb, $4 WHERE $5::int = 0 OR EXISTS (SELECT 1 FROM ${DAYS} WHERE day = $1)
-         ON CONFLICT (day) DO UPDATE SET overtime = EXCLUDED.overtime, daily = EXCLUDED.daily, made_by = EXCLUDED.made_by, at = now(), rev = d.rev + 1 WHERE d.rev = $5::int
+        `INSERT INTO ${DAYS} AS d (day, daily, made_by) SELECT $1, $2::jsonb, $3 WHERE $4::int = 0 OR EXISTS (SELECT 1 FROM ${DAYS} WHERE day = $1)
+         ON CONFLICT (day) DO UPDATE SET daily = EXCLUDED.daily, made_by = EXCLUDED.made_by, at = now(), rev = d.rev + 1 WHERE d.rev = $4::int
          RETURNING rev`,
-        [day, JSON.stringify(overtime), JSON.stringify(daily), by, rev]
+        [day, JSON.stringify(daily), by, rev]
       );
       if (!saved[0]) throw new HrInputError("حد تاني حفظ بيانات اليوم ده دلوقتي — افتحها من جديد وبعدين عدّل", 409);
-      for (const o of overtime) await q(`UPDATE ${PEOPLE} SET rate = $1, rate_day = $2 WHERE id = $3 AND (rate_day IS NULL OR rate_day <= $2)`, [o.rate, day, o.person]);
-      return `✏️ بيانات يوم ${day}: إضافي ${overtime.length}، يومية ${daily.length}`;
+      return `👷 عمال اليومية يوم ${day}: ${daily.length}`;
     }
     case "mark": {
       const p = await person(body.person);

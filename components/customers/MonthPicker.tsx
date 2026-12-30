@@ -131,7 +131,7 @@ export default function MonthPicker({ value, onChange, className = "", onOpenCha
       {open && pos && typeof document !== "undefined" && createPortal(
         <div
           ref={popoverRef}
-          className="fixed z-[70] w-64 rounded-xl border border-cardBorder bg-card shadow-2xl p-3"
+          className="fixed z-[120] w-64 rounded-xl border border-cardBorder bg-card shadow-2xl p-3"
           style={{ top: pos.top, left: pos.left }}
         >
           {/* Year navigation */}

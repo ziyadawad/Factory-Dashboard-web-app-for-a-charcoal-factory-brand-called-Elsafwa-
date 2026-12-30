@@ -393,12 +393,35 @@ export async function erpAttendance(doc: Record<string, unknown>): Promise<{ nam
 }
 export async function erpAttendanceCancel(name: string): Promise<void> {
   if (!/^HR-ATT-[A-Za-z0-9-]{3,50}$/.test(name)) throw new ErpWriteBlocked("🔒 اسم سجل الحضور غلط");
+  await cancelHr("Attendance", name);
+}
+// ⏱️ إضافي / خصم معتمد جديد (Salary Adjustment): الخانات دي بس - a new submitted overtime / deduction: these fields only
+const ADJUST_FIELDS = new Set(["employee", "adjustment_type", "date", "hours", "hour_rate", "deduction_type", "days", "amount", "paid", "docstatus"]);
+export async function erpAdjustment(doc: Record<string, unknown>): Promise<{ name: string }> {
+  const amount = Number(doc.amount);
+  if (!doc.employee || !/^\d{4}-\d{2}-\d{2}$/.test(String(doc.date)) || doc.docstatus !== 1 || !["إضافي", "خصم"].includes(String(doc.adjustment_type)) || !(amount >= 0 && amount <= 100_000) || Object.keys(doc).some((f) => !ADJUST_FIELDS.has(f)))
+    throw new ErpWriteBlocked("🔒 الإضافي / الخصم ده مش مسموح");
+  return insertChecked("Salary Adjustment", doc);
+}
+export async function erpAdjustmentCancel(name: string): Promise<void> {
+  if (!/^[\w-]{6,60}$/.test(name) || !["إضافي", "خصم"].includes(String((await erpGetRaw("Salary Adjustment", name)).adjustment_type))) throw new ErpWriteBlocked("🔒 السجل ده مش إضافي ولا خصم");
+  await cancelHr("Salary Adjustment", name);
+}
+// 💰 مرتب جديد: Salary Structure Assignment معتمد. القديم بيفضل زي ما هو - a new salary: a submitted assignment; the old one stays
+const SSA_FIELDS = new Set(["employee", "salary_structure", "from_date", "company", "payroll_payable_account", "currency", "base", "custom_allowance", "docstatus"]);
+export async function erpSalaryAssignment(doc: Record<string, unknown>): Promise<{ name: string }> {
+  const [base, extra] = [Number(doc.base), Number(doc.custom_allowance ?? 0)];
+  if (!doc.employee || !doc.salary_structure || !/^\d{4}-\d{2}-\d{2}$/.test(String(doc.from_date)) || doc.docstatus !== 1 || !(base > 0 && base <= 1_000_000) || !(extra >= 0 && extra <= 1_000_000) || Object.keys(doc).some((f) => !SSA_FIELDS.has(f)))
+    throw new ErpWriteBlocked("🔒 المرتب ده مش مسموح");
+  return insertChecked("Salary Structure Assignment", doc);
+}
+async function cancelHr(doctype: string, name: string): Promise<void> {
   const { baseUrl } = erpSettings();
   const path = "/api/method/frappe.client.cancel";
-  const key = `Attendance/${name}`;
+  const key = `${doctype}/${name}`;
   cancelChecked.add(key);
   try {
-    await erpAttempt(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype: "Attendance", name }) });
+    await erpAttempt(path, new URL(baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ doctype, name }) });
   } finally {
     cancelChecked.delete(key);
   }
