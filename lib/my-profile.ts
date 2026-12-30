@@ -17,7 +17,7 @@ export class ProfileError extends Error {
 export async function readProfile(id: string): Promise<MyProfileData> {
   const [snap, all] = [await controlSnapshot(), await people()];
   const mine = snap.users[id] ?? {};
-  return { id, login: userNames()[id] ?? id, name: mine.name ?? "", phone: mine.phone ?? "", photo: all[id]?.photo ?? null, uploaded: !!mine.photo };
+  return { id, login: userNames()[id] ?? id, name: mine.name ?? "", phone: mine.phone ?? "", job: mine.job ?? "", photo: all[id]?.photo ?? null, uploaded: !!mine.photo };
 }
 
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));

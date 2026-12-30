@@ -97,6 +97,7 @@ export interface UserControl {
   actions?: Partial<Record<ActionId, boolean>>;
   name?: string; // 👤 الاسم اللي بيظهر (من «بروفايلي»)؛ اسم الدخول مبيتغيرش - the display name (from "my profile"); the login name never changes
   phone?: string;
+  job?: string; // 💼 الوظيفة: كلام حر بيكتبه الأدمن، مالوش علاقة بالدور ولا الصلاحيات - the job title: free text by an admin, unrelated to the role or permissions
   photo?: string; // نسخة الصورة (الصورة نفسها صف لوحده) - the photo's version (the photo itself is its own row)
 }
 

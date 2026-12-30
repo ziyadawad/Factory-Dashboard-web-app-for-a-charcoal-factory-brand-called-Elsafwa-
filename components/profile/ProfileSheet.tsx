@@ -51,6 +51,7 @@ export default function ProfileSheet({ api, onClose, onSaved, children }: { api:
       ) : (
         <div className="flex flex-col gap-4" data-profile>
           {!mode && <div className="flex justify-center"><Avatar src={photo === undefined ? data.photo : photo} name={name || data.login} color="#FF7A00" size={112} /></div>}
+          {!mode && data.job && <p data-job className="-mt-2 text-center text-[16px] font-extrabold text-brandOrange">💼 {data.job}</p>}
           {!readOnly && (
             <PhotoPicker
               onMode={setMode} onPick={setPhoto} disabled={busy}

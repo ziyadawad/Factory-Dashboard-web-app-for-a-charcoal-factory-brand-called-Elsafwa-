@@ -13,7 +13,7 @@ import RolePill from "./RolePill";
 import PhotoPicker from "../profile/PhotoPicker";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { moved, useReorder } from "./useReorder";
-import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
+import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
 
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
 const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length;
@@ -111,6 +111,7 @@ function Group({ id, title, list, canOrder, onOpen, onChanged }: { id: "users" |
                   <b data-user-name className="block break-words text-[18px] text-white">{u.name}</b>
                   {u.control.name && u.kind !== "rep" && <bdi className="block text-[13px] text-gray-400">{u.id}</bdi>}
                   <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                    {u.control.job && <span data-job className="break-words rounded-full bg-sky-400/15 px-2 text-[13px] font-extrabold text-sky-200">💼 {u.control.job}</span>}
                     <RoleBadge u={u} />
                     {changesOf(u) > 0 && <span className="whitespace-nowrap rounded-full bg-brandOrange/15 px-2 font-numbers text-[12px] font-bold text-brandOrange" title="فروق عن الافتراضي">⚙️ {changesOf(u)}</span>}
                   </span>
@@ -146,6 +147,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
   const [d, setD] = useState<Draft>(start);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [job, setJob] = useState(u.control.job ?? ""); // 💼 الوظيفة - the job title
   const [picking, setPicking] = useState(false); // 🖼️ شباك الصورة - the photo window
   const readOnly = !admin;
   const perms = u.kind === "user";
@@ -215,6 +217,15 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
             </div>
           )}
         </div>
+        {admin ? (
+          <form onSubmit={(e) => (e.preventDefault(), void run({ action: "job", job }, "✅ الوظيفة اتحفظت"))} className="flex flex-wrap items-center gap-2">
+            <label className="flex min-w-[220px] flex-1 items-center gap-2 text-[16px] font-bold text-gray-200">
+              💼 الوظيفة
+              <input value={job} onChange={(e) => setJob(e.target.value)} maxLength={40} placeholder="محاسب، مدير مبيعات…" aria-label="الوظيفة" className={`${field} min-h-[44px] w-0 flex-1`} />
+            </label>
+            {job.trim() !== (u.control.job ?? "") && <button type="submit" disabled={busy} className={`${btnGreen} min-h-[44px]`}>احفظ الوظيفة</button>}
+          </form>
+        ) : u.control.job && <p className="text-[16px] font-bold text-sky-200">💼 {u.control.job}</p>}
         {picking && <Modal title={`🖼️ صورة ${u.name}`} onClose={() => setPicking(false)}><PhotoPicker onPick={upload} disabled={busy} /></Modal>}
         {note && <p role="status" className={`rounded-xl border px-3 py-2 text-[15px] font-bold ${note.ok ? "border-statusGreen/50 text-statusGreen" : "border-statusRed/50 text-statusRed"}`}>{note.text}</p>}
         {u.primary && <p className="text-[15px] text-gray-400">🔒 الأدمن الأساسي بيشوف وبيعمل كل حاجة — محدش بيقدر يغير دوره أو صلاحياته، ولا حتى الأدمن التاني.</p>}

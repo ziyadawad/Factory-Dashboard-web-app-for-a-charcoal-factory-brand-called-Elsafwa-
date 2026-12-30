@@ -123,7 +123,7 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
     for (const a of ACTION_IDS) if (((screens.control ?? isManager(id)) || !isReadyAction(a)) && typeof r.actions?.[a] === "boolean" && (r.actions[a] !== actionDefault(v, a) || r.actions[a] !== actionDefault(now, a))) actions[a] = r.actions[a] as boolean;
     if (Object.keys(actions).length) out.actions = actions;
   }
-  for (const k of ["photo", "name", "phone"] as const) if (old[k]) out[k] = old[k]; // 👤 بتوع «بروفايلي» - "my profile"'s own
+  for (const k of ["photo", "name", "phone", "job"] as const) if (old[k]) out[k] = old[k]; // 👤 بتوع «بروفايلي» - "my profile"'s own
   return out;
 }
 

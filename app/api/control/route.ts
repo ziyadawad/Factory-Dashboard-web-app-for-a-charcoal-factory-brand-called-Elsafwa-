@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST { action: "user", id, control } | { action: "photo", id, image | null } | { action: "settings", patch }
+// POST { action: "user", id, control } | { action: "job", id, job } | { action: "photo", id, image | null } | { action: "settings", patch }
 // | { action: "order", group: "users" | "reps", ids } (ziyad) — الأدمن بس - the admin only
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
@@ -98,6 +98,15 @@ export async function POST(request: NextRequest) {
       await saveControl(`photo:${id}`, image, viewer.name);
       await patchControl(`user:${id}`, { photo: image ? randomBytes(4).toString("hex") : null }, viewer.name);
       await log({ action: "control_photo", status: "ok", summary: `المستخدم ${name} — ${image ? "صورة جديدة" : "الصورة اتشالت"}`, before: { [name]: had ? "صورة" : "من غير صورة" }, after: { [name]: image ? "صورة جديدة" : "من غير صورة" } });
+      return json({ ok: true });
+    }
+    // 💼 الوظيفة: كلام حر، للأدمن الأساسي كمان - the job title: free text, the primary admin's too
+    if (body.action === "job") {
+      const job = String(body.job ?? "").replace(/\s+/g, " ").trim();
+      if (job.length > 40) return json({ error: "الوظيفة 40 حرف بالكتير" }, 400);
+      if (job === (old.job ?? "")) return json({ ok: true });
+      await patchControl(`user:${id}`, { job: job || null }, viewer.name);
+      await log({ action: "control_user", status: "ok", summary: `المستخدم ${name} — الوظيفة: ${job || "اتشالت"}`, before: { "الوظيفة": old.job ?? "—" }, after: { "الوظيفة": job || "—" } });
       return json({ ok: true });
     }
     if (body.action === "user") {
