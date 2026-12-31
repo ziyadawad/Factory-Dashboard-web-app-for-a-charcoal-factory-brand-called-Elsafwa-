@@ -622,3 +622,31 @@ export async function allSalaries(pickedMonth: string | null): Promise<{ salarie
   const daily = new Set(people.filter((p) => p.page === "daily").map((p) => p.id));
   return { people, salaries: await compute({ today: first.today, month: first.month, people }, (id) => daily.has(id)) };
 }
+
+// قيمة كل خصم بالأيام، بنفس قاعدة المرتب فوق: (الشامل ÷ 30) أو اليومية × الأيام. ممنوع تسجيل أي مبلغ
+// What each day-based deduction is worth, by the salary rule above: (salary ÷ 30) or the day rate × the days. Never log any amount
+export async function dayCutValues(cuts: { emp: string; date: string; days: number }[]): Promise<number[]> {
+  if (!cuts.length) return [];
+  const today = erpToday();
+  const ids = Array.from(new Set(cuts.map((c) => c.emp)));
+  const [assignments, employees] = await Promise.all([
+    list<Assignment>("Salary Structure Assignment", {
+      filters: [["employee", "in", ids], ["docstatus", "=", 1], ["from_date", "<=", today]],
+      fields: ["employee", "salary_structure", "from_date", "base", "custom_allowance"],
+      order_by: "from_date desc, creation desc",
+    }),
+    list<EmployeePay>("Employee", { filters: [["name", "in", ids]], fields: ["name", "ctc", config.dailyRateField] }),
+  ]);
+  const employeeOf = new Map(employees.map((e) => [e.name, e]));
+  const daily = new Set(config.dailyStructures);
+  return cuts.map((c) => {
+    // الساري في آخر الشهر (أو النهارده)، زي حساب الشهر - in force at the month's end (or today), as in the month's calculation
+    const end = lastDayOf(c.date.slice(0, 7));
+    const asOf = end < today ? end : today;
+    const a = assignments.find((x) => x.employee === c.emp && String(x.from_date).slice(0, 10) <= asOf);
+    const e = employeeOf.get(c.emp);
+    const total = money((a?.base ?? 0) + (a?.custom_allowance ?? 0)) || money(e?.ctc ?? 0);
+    const monthly = !(a && daily.has(a.salary_structure)) && total > 0;
+    return money((monthly ? total / config.daysPerMonth : money(Number(e?.[config.dailyRateField] ?? 0) || 0)) * c.days);
+  });
+}

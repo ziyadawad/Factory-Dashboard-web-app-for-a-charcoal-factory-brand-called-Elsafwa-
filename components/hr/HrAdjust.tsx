@@ -9,9 +9,10 @@ import useSWR from "swr";
 import { X } from "lucide-react";
 import type { RosterPayload, RosterPerson } from "@/lib/employees-types";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
-import { ADJUST_API, CUTS, sumOver, weekOf, type AdjustEntry, type AdjustPayload, type AdjustResult, type CutType } from "@/lib/hr-adjust-types";
+import { ADJUST_API, CUTS, weekOf, type AdjustEntry, type AdjustPayload, type AdjustResult, type CutType } from "@/lib/hr-adjust-types";
 import { btnMain, btnPlain, btnRed, card, errorText, field, getJson, postJson } from "../control/ui";
-import { arabicDate, cairoToday, DayPick, shortDate } from "../DatePick";
+import { arabicDate, cairoToday, DateButton, DayPick, shiftDay, shortDate } from "../DatePick";
+import AdjustLines, { AdjustTotals, type AdjustKind } from "./AdjustLines";
 import { normalizeSearch } from "./search";
 
 type Line = { id: string; name: string; hours: string; rate: string };
@@ -32,6 +33,13 @@ export default function HrAdjust({ roster, error, onClose }: { roster: RosterPay
   const [said, setSaid] = useState<{ ok: boolean; text: string }[]>([]);
   const week = weekOf(day);
   const { data, error: failed, mutate } = useSWR<AdjustPayload>(`${ADJUST_API}?from=${week.start}&to=${week.end}`, getJson, { revalidateOnFocus: false });
+  // 📅 أسابيع تانية: للقايمتين مع بعض. من غيرها = أسبوع اليوم المختار (نفس القراية) - other weeks, for both lists; without it, the chosen
+  // day's week (the same read)
+  const [other, setOther] = useState<{ from: string; to: string } | null>(null);
+  const [seen, setSeen] = useState<{ kind: AdjustKind; emp: string | null } | null>(null);
+  const { start: from, end: to } = other ? { start: other.from, end: other.to } : week;
+  const span = useSWR<AdjustPayload>(`${ADJUST_API}?from=${from}&to=${to}`, getJson, { revalidateOnFocus: false });
+  const spanText = `${shortDate(from)} ← ${shortDate(to)}`;
   const active = useMemo(() => (roster?.people ?? []).filter((p) => p.active), [roster]);
   const want = normalizeSearch(text);
   const found = want ? active.filter((p) => !lines.some((l) => l.id === p.id) && normalizeSearch(`${p.name} ${p.code ?? ""}`).includes(want)).slice(0, 12) : [];
@@ -58,6 +66,7 @@ export default function HrAdjust({ roster, error, onClose }: { roster: RosterPay
     } finally {
       setBusy(false);
       void mutate();
+      if (other) void span.mutate();
     }
   };
   const cancel = async (e: AdjustEntry) => {
@@ -71,14 +80,10 @@ export default function HrAdjust({ roster, error, onClose }: { roster: RosterPay
     } finally {
       setBusy(false);
       void mutate();
+      if (other) void span.mutate();
     }
   };
   const today = (data?.entries ?? []).filter((e) => e.date === day);
-  const perPerson = useMemo(() => {
-    const all = new Map<string, AdjustEntry[]>();
-    for (const e of data?.entries ?? []) if (e.kind === "over") all.set(e.emp, [...(all.get(e.emp) ?? []), e]);
-    return Array.from(all.values()).sort((a, b) => sumOver(b) - sumOver(a));
-  }, [data]);
   const tab = (on: boolean) => `${btnPlain} !min-h-[48px] flex-1 !text-[17px] ${on ? "!border-brandOrange !bg-brandOrange/15 !text-white" : ""}`;
   const label = "flex min-w-0 flex-col gap-1 text-[13px] font-bold text-gray-300";
   return createPortal(
@@ -138,14 +143,22 @@ export default function HrAdjust({ roster, error, onClose }: { roster: RosterPay
                 </div>
               ))}
             </section>
-            <section data-week className={`${card} flex flex-col gap-1.5 p-3`}>
-              <h4 className="text-[17px] font-extrabold text-white">إضافي الأسبوع <span className="text-[14px] text-gray-400">{shortDate(week.start)} ← {shortDate(week.end)}</span></h4>
-              {perPerson.map((list) => <p key={list[0].emp} className="flex justify-between gap-2 border-b border-cardBorder/60 py-1 text-[15px] font-bold text-white"><span className="min-w-0 truncate">{list[0].name}</span><span className="font-numbers text-sky-300">{money(sumOver(list))}</span></p>)}
-              {data && <p className="flex justify-between text-[17px] font-extrabold text-white">الإجمالي<span className="font-numbers text-brandOrange">{money(sumOver(data.entries))}</span></p>}
-            </section>
+            <div data-span className="flex flex-wrap items-center gap-2 text-[14px] font-bold text-gray-300">
+              <button type="button" data-other-weeks aria-pressed={!!other} onClick={() => setOther(other ? null : { from: shiftDay(week.start, -7), to: shiftDay(week.end, -7) })} className={`${btnPlain} min-h-[44px] !text-[14px]`}>{other ? "↩️ أسبوع اليوم المختار" : "📅 أسابيع تانية"}</button>
+              {other && (
+                <>
+                  <span className="flex items-center gap-2 whitespace-nowrap">من<DateButton value={other.from} title="من يوم" onChange={(d) => setOther({ from: d, to: d > other.to ? d : other.to })} /></span>
+                  <span className="flex items-center gap-2 whitespace-nowrap">إلى<DateButton value={other.to} min={other.from} max={weekOf(cairoToday()).end} title="إلى يوم" onChange={(d) => setOther({ ...other, to: d })} /></span>
+                </>
+              )}
+            </div>
+            {(["over", "cut"] as const).map((k) => (
+              <AdjustTotals key={k} kind={k} title={`${k === "over" ? "إضافي" : "خصم"} ${other ? "الفترة" : "الأسبوع"}`} span={spanText} entries={span.data?.entries ?? []} status={span.data ? null : span.error ? `⚠️ ${errorText(span.error)}` : "⏳ بيقرا من ERPNext…"} onOpen={(emp) => (setSaid([]), setSeen({ kind: k, emp }))} />
+            ))}
           </div>
         </div>
       </div>
+      {seen && span.data && <AdjustLines entries={span.data.entries} kind={seen.kind} emp={seen.emp} span={spanText} busy={busy} said={said} onCancel={(e) => void cancel(e)} onClose={() => setSeen(null)} />}
     </div>,
     document.body
   );

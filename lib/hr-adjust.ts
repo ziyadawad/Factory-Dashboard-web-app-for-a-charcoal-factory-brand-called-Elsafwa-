@@ -10,13 +10,14 @@ import { erpAdjustment, erpAdjustmentCancel, erpOutcomeUnknown, erpPost } from "
 import { toEnglishDigits } from "./format";
 import { CUTS, type AdjustEntry, type AdjustItem, type AdjustPayload, type AdjustResult } from "./hr-adjust-types";
 import { neon } from "./neon-db";
+import { dayCutValues } from "./salaries";
 
 export class AdjustError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message);
   }
 }
-type Doc = { name: string; employee: string; adjustment_type: string; date: string; hours: number | null; hour_rate: number | null; deduction_type: string | null; days: number | null; amount: number | null };
+type Doc = { name: string; employee: string; adjustment_type: string; date: string; hours: number | null; hour_rate: number | null; deduction_type: string | null; days: number | null; amount: number | null; owner?: string | null };
 const NOTES = `${/^[a-z_]{2,30}$/.test(process.env.HR_DAILY_PREFIX ?? "") ? process.env.HR_DAILY_PREFIX! : "hr"}_adjust_notes`;
 let ready: Promise<unknown> | null = null;
 async function q(text: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
@@ -32,11 +33,20 @@ async function q(text: string, params: unknown[] = []): Promise<Record<string, u
 }
 const list = async <T,>(doctype: string, filters: unknown[], fields: string[], order_by: string) =>
   (await erpPost<{ message: T[] | null }>("/api/method/frappe.client.get_list", { doctype, filters, fields, order_by, limit_page_length: 0 })).message ?? [];
-const FIELDS = ["name", "employee", "adjustment_type", "date", "hours", "hour_rate", "deduction_type", "days", "amount"];
+const FIELDS = ["name", "employee", "adjustment_type", "date", "hours", "hour_rate", "deduction_type", "days", "amount", "owner"];
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const back = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
-export async function adjustments(from: string, to: string, emp: string | null = null): Promise<AdjustPayload> {
+// اللي اتسجل من ERPNext نفسه: اسم اليوزر بتاعه (عمره ما بيطلع إيميل) - entered in ERPNext itself: its user's full name (never an email)
+async function ownerNames(docs: Doc[]): Promise<Map<string, string>> {
+  const owners = Array.from(new Set(docs.map((d) => d.owner).filter((x): x is string => !!x)));
+  if (!owners.length) return new Map();
+  const users = await list<{ name: string; full_name: string | null }>("User", [["name", "in", owners]], ["name", "full_name"], "name asc").catch(() => []);
+  const full = new Map(users.map((u) => [u.name, String(u.full_name ?? "").replace(/\s+/g, " ").trim()]));
+  return new Map(owners.map((o) => [o, `${full.get(o) || o.split("@")[0]} (ERPNext)`]));
+}
+// values = قيمة خصم الأيام من المرتب (للي بيشوف المرتبات بس) - the day deductions' worth (only for those who see the salaries)
+export async function adjustments(from: string, to: string, emp: string | null = null, values = false): Promise<AdjustPayload> {
   if (!isDay(from) || !isDay(to) || to < from) throw new AdjustError("التاريخ غلط");
   const one = emp ? [["employee", "=", emp]] : [];
   const [docs, last, names] = await Promise.all([
@@ -44,6 +54,7 @@ export async function adjustments(from: string, to: string, emp: string | null =
     emp ? [] : list<Doc>("Salary Adjustment", [["docstatus", "=", 1], ["adjustment_type", "=", "إضافي"], ["date", ">=", back(cairoToday(), 120)], ["hour_rate", ">", 0]], ["employee", "hour_rate"], "date asc, creation asc"),
     list<{ name: string; employee_name: string | null }>("Employee", emp ? [["name", "=", emp]] : [], ["name", "employee_name"], "name asc"),
   ]);
+  const owners = await ownerNames(docs);
   const nameOf = new Map(names.map((e) => [e.name, String(e.employee_name || e.name).replace(/\s+/g, " ").trim()]));
   // مشكلة في Neon متخبّيش الأرقام - a Neon problem never hides the figures
   const notes = new Map(!docs.length ? [] : (await q(`SELECT doc, note, made_by FROM ${NOTES} WHERE doc IN (SELECT jsonb_array_elements_text($1::jsonb))`, [JSON.stringify(docs.map((d) => d.name))]).catch((e) => (console.error("[hr-adjust] notes:", e instanceof Error ? e.message : e), []))).map((r): [string, { note: string; by: string }] => [String(r.doc), { note: String(r.note), by: String(r.made_by) }]));
@@ -58,8 +69,14 @@ export async function adjustments(from: string, to: string, emp: string | null =
     const repeated = seen.has(key);
     seen.add(key);
     const n = notes.get(d.name);
-    return { doc: d.name, emp: d.employee, name: nameOf.get(d.employee) ?? d.employee, kind: over ? "over" : "cut", date, hours, rate, amount, cut: over ? "" : d.deduction_type ?? "", days: over ? 0 : Number(d.days) || 0, note: n?.note ?? "", by: n?.by ?? "", ...(repeated ? { repeated: true as const } : {}) };
+    return { doc: d.name, emp: d.employee, name: nameOf.get(d.employee) ?? d.employee, kind: over ? "over" : "cut", date, hours, rate, amount, cut: over ? "" : d.deduction_type ?? "", days: over ? 0 : Number(d.days) || 0, note: n?.note ?? "", by: n?.by ?? owners.get(d.owner ?? "") ?? "", ...(repeated ? { repeated: true as const } : {}) };
   });
+  if (values) {
+    const cuts = entries.filter((e) => e.kind === "cut" && !e.amount && e.days > 0);
+    // مشكلة هنا متخبّيش السطور: بتظهر بالأيام - a problem here never hides the lines: they show in days
+    const worth = await dayCutValues(cuts).catch((e) => (console.error("[hr-adjust] values:", e instanceof Error ? e.message : "error"), null));
+    cuts.forEach((e, i) => worth?.[i] && (e.value = worth[i]));
+  }
   return { from, to, entries, rates: Object.fromEntries(last.map((d) => [d.employee, Number(d.hour_rate)])) };
 }
 

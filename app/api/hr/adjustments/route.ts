@@ -35,8 +35,11 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   await syncWrites();
   const p = request.nextUrl.searchParams;
+  const v = viewerOf(request);
+  // قيمة خصم اليوم بتبيّن المرتب، فلأصحاب «💰 المرتبات» بس - a day's worth reveals the salary: only for the "💰 المرتبات" viewers
+  const values = !!v && v.screens.includes("main") && sectionOn(v, "main.salaries");
   try {
-    return json(await withErpTimeout(25_000, () => adjustments(p.get("from") ?? "", p.get("to") ?? "", p.get("emp"))));
+    return json(await withErpTimeout(25_000, () => adjustments(p.get("from") ?? "", p.get("to") ?? "", p.get("emp"), values)));
   } catch (e) {
     return failed(e);
   }

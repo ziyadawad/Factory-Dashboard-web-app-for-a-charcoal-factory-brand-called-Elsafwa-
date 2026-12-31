@@ -19,6 +19,7 @@ export interface AdjustEntry {
   amount: number; // الخصم بالأيام = 0، وقيمته بتتحسب من المرتب - a deduction in days is 0: its value comes from the salary
   cut: string; // ربع يوم / نص يوم / …
   days: number;
+  value?: number; // قيمة خصم الأيام من المرتب، للي بيشوف المرتبات بس - a day deduction's worth, only for those who see the salaries
   note: string; // الأعمال المكلف بها / السبب - the tasks / the reason
   by: string;
   repeated?: true; // متسجل مرتين بنفس كل حاجة، والمرتب بيحسبه مرة - an exact copy; the salary counts it once
@@ -39,3 +40,10 @@ export const weekOf = (day: string) => {
   return { start: iso(start), end: iso(start + 6 * 86_400_000) };
 };
 export const sumOver = (list: AdjustEntry[]) => Math.round(list.filter((e) => e.kind === "over" && !e.repeated).reduce((s, e) => s + e.amount, 0) * 100) / 100;
+// إجمالي الخصم: الفلوس المعروفة، واللي مالوش قيمة بأيامه - the deductions' total: the known money, and the days of those with no value
+export function cutTotal(list: AdjustEntry[]): { money: number; days: number } {
+  const cuts = list.filter((e) => e.kind === "cut" && !e.repeated);
+  const worth = (e: AdjustEntry) => e.amount || e.value || 0;
+  return { money: Math.round(cuts.reduce((s, e) => s + worth(e), 0) * 100) / 100, days: cuts.reduce((s, e) => s + (worth(e) ? 0 : e.days), 0) };
+}
+export const cutLabel = (e: AdjustEntry) => CUTS.find((c) => c.id === e.cut)?.title ?? (e.cut || "خصم");
