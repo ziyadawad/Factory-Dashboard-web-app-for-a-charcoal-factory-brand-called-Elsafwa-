@@ -213,6 +213,11 @@ its folder, and no sending from anywhere else. Pictures and PDFs belong inside `
 irm https://raw.githubusercontent.com/ziyadawad/Factory-Dashboard-web-app-for-a-charcoal-factory-brand-called-Elsafwa-/main/wa-sender/setup.ps1 | iex
 ```
 
+**صور الفواتير** (بموافقة صاحب المصنع 31/12/2026): `wa-sender/images.ps1` بيعدّل `lib/guard.js` و`lib/outbox.js` عشان التصريح اللي لمرة واحدة يشيل صورة
+PNG/JPEG واحدة (4 ميجا) بكلامها، والصفحة بتقارنها بايت ببايت. أي حاجة تانية لسه ممنوعة، وبتتسجل `sent` بس بعد تأكيد سيرفر الواتساب.
+**Invoice pictures** (owner's approval, 2026-12-31): `wa-sender/images.ps1` edits the guard and the outbox so a one-shot permit may carry one PNG/JPEG
+(4 MB) with its caption, compared byte for byte in the page. All else stays blocked; `sent` only after WhatsApp's server confirms.
+
 الحدود والباسورد على السيرفر (`whatsapp.sendLimits`: رسالة كل 10 ثواني، 30 في الساعة). كل محاولة بتتسجل في "سجل الإرسال".
 Limits and the password are enforced on the server; every attempt is logged in "سجل الإرسال".
 
