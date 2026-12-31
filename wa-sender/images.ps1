@@ -74,6 +74,7 @@ if (-not (Test-Path -LiteralPath "$root\lib\guard.js")) { Write-Host "NOT FOUND:
 $node = "$(@($task.Actions)[0].Execute)".Trim('"')
 if (-not (Test-Path -LiteralPath $node)) { $node = 'node' }
 $files = 'lib\guard.js', 'lib\outbox.js'
+$wait = 240; $stuck = 90; if ($env:ELSAFWA_TEST) { $wait = [int]$env:ELSAFWA_TEST; $stuck = 4 }
 
 # node writes its errors to stderr; with 'Stop' that would end the script here instead of being read
 function Invoke-Node { $ErrorActionPreference = 'Continue'; & $node @args 2>&1 | ForEach-Object { Write-Host "    $_" }; $script:code = $LASTEXITCODE }
@@ -89,16 +90,46 @@ function Restart-Program {
   $script:since = (Get-Date).ToUniversalTime()
   Start-ScheduledTask -TaskName $name
 }
+# 'stuck' = linked, but not ready long after. whatsapp-web.js asks for parts of the WhatsApp page that a slow connection has not brought yet; that
+# step fails once and is never tried again, whatever our files are (the same happens with the old ones). Waiting does not help, a restart does
 function Wait-Ready($seconds) {
-  $end = (Get-Date).AddSeconds($seconds); $shown = ''
+  $end = (Get-Date).AddSeconds($seconds); $shown = ''; $linked = $null
   while ((Get-Date) -lt $end) {
     Start-Sleep 2
     $st = Get-State
     if (-not $st -or ([DateTime]::Parse("$($st.since)", [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal, AssumeUniversal')) -lt $script:since) { continue }
     if ($st.state -ne $shown) { $shown = $st.state; Write-Host "    $shown" }
     if ($shown -in 'ready', 'qr') { return $shown }
+    if ($shown -ne 'authenticated') { $linked = $null } elseif (-not $linked) { $linked = Get-Date } elseif (((Get-Date) - $linked).TotalSeconds -gt $stuck) { return 'stuck' }
   }
   return "$shown"
+}
+# Starts it up to $tries times, until WhatsApp is ready
+function Start-Until($tries) {
+  for ($i = 1; $i -le $tries; $i++) {
+    Write-Host "    start $i of $tries"
+    Restart-Program
+    $s = Wait-Ready $wait
+    if ($s -in 'ready', 'qr') { return $s }
+    if ($s -eq 'stuck') { Write-Host '    WhatsApp hung while opening (slow internet) - starting it again.' -ForegroundColor Yellow }
+  }
+  return $s
+}
+function Read-Tail($f, $n) { try { $s = New-Object IO.FileStream($f, 'Open', 'Read', 'ReadWrite,Delete'); $r = New-Object IO.StreamReader($s, [Text.Encoding]::UTF8); $x = $r.ReadToEnd(); $r.Close(); @($x -split "`r?`n" | Where-Object { $_ } | Select-Object -Last $n) } catch { @() } }
+# The program's last log lines go to our own dashboard (admins only, 24 hours), so nobody has to photograph them. The secret is blanked
+function Send-Log($how) {
+  try {
+    $up = Split-Path $root -Parent
+    $m = [regex]::Match([IO.File]::ReadAllText("$up\.env"), '(?m)^\s*IT_AGENT_SECRET\s*=\s*(.*?)\s*$'); $key = $m.Groups[1].Value.Trim('"', "'")
+    if (-not $key) { return }
+    $text = (@("images.ps1: $how", "status: $(Get-State | ConvertTo-Json -Compress)", '--- whatsapp-send.log') + (Read-Tail "$up\logs\whatsapp-send.log" 15) + '--- whatsapp.log' + (Read-Tail "$up\logs\whatsapp.log" 250)) -join "`n"
+    $bytes = [Text.Encoding]::UTF8.GetBytes($text.Replace($key, '***'))
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $base = 'https://elsafwadashboard.vercel.app'; if ($env:ELSAFWA_BASE) { $base = $env:ELSAFWA_BASE }
+    $q = [Net.HttpWebRequest]::Create("$base/api/wa/diag"); $q.Method = 'POST'; $q.Timeout = 60000; $q.ContentType = 'text/plain; charset=utf-8'; $q.Headers.Add('x-it-secret', $key); $q.ContentLength = $bytes.Length
+    $s = $q.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close(); $q.GetResponse().Close()
+    Write-Host '    The log was uploaded to the dashboard (admins only, 24 hours).'
+  } catch { Write-Host "    The log could not be uploaded: $($_.Exception.Message)" }
 }
 $keep = Join-Path $env:LOCALAPPDATA ('ElsafwaWaBackup\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-images')
 function Restore-Files { foreach ($f in $files) { Copy-Item -LiteralPath "$keep\$f" "$root\$f" -Force }; Write-Host '    the old files are back.' -ForegroundColor Yellow }
@@ -120,18 +151,17 @@ try {
 } finally { Pop-Location }
 if (-not $good) { Restore-Files; Write-Host 'STOPPED: a check refused the change. The program is as it was, and still running. Send a photo of this.' -ForegroundColor Red; return }
 
-Write-Host '4/4 Restarting the task (up to 4 minutes)...'
+Write-Host '4/4 Restarting the task (a few minutes; it starts again by itself if WhatsApp hangs)...'
 $log = Join-Path (Split-Path $root -Parent) 'logs\whatsapp-send.log'
 function Get-Sends { try { $s = New-Object IO.FileStream($log, 'Open', 'Read', 'ReadWrite,Delete'); $r = New-Object IO.StreamReader($s, [Text.Encoding]::UTF8); $t = $r.ReadToEnd(); $r.Close(); @($t -split "`r?`n" | Where-Object { $_ }) } catch { @() } }
 $had = @(Get-Sends).Count
-$wait = 240; if ($env:ELSAFWA_TEST) { $wait = [int]$env:ELSAFWA_TEST }
-Restart-Program
-$state = Wait-Ready $wait
+$state = Start-Until 4
 if ($state -eq 'qr') { Write-Host "WhatsApp asks for a QR: run  & `"$root\pair.ps1`"  and scan it. The pictures go after that." -ForegroundColor Yellow; return }
 if ($state -ne 'ready') {
   Write-Host "    WhatsApp did not get ready (last state: '$state')." -ForegroundColor Red
-  Restore-Files; Restart-Program
-  Write-Host "Restarted with the old files: $(Wait-Ready $wait). Send a photo of this." -ForegroundColor Red; return
+  Send-Log "not ready with the new files: $state"
+  Restore-Files; $s = Start-Until 3
+  Write-Host "Back on the old files: $s. Tell me it failed; I can read the log." -ForegroundColor Red; return
 }
 Write-Host 'READY. Watching the waiting invoices go (up to 3 minutes)...' -ForegroundColor Green
 $end = (Get-Date).AddMinutes(3); $n = $had; $sent = 0
@@ -144,5 +174,6 @@ while ((Get-Date) -lt $end -and $sent -lt 3) {
     if ($j.result -eq 'sent') { $sent++; Write-Host "    SENT  (message $($j.id))" -ForegroundColor Green } else { Write-Host "    FAILED (message $($j.id)): $($j.error)" -ForegroundColor Red }
   }
 }
+Send-Log "ready, $sent sent"
 Write-Host "DONE: $sent sent. New invoices go by themselves from now on." -ForegroundColor Green
 }
