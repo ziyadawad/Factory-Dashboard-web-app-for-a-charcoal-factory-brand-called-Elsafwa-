@@ -173,9 +173,9 @@ if (item.document) {
 ### 🖼️ صور فواتير المصنع — تحديث مطلوب في البرنامج · Factory invoice pictures — the program needs this update
 
 أول ما فاتورة تتحفظ من تطبيق المصنع، الداشبورد بيرسم صورتها ويحطها في نفس الطابور ومعاها كلام صغير. **الصور بتتعرض بس على برنامج بيقول إنه بيعرف
-يبعتها** (`images=1`)؛ من غير التحديث الفاتورة بتستنى 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
+يبعتها** (`images=1`)؛ من غير التحديث الفاتورة بتتبعت **كلام** بكل بياناتها من غير صورة. لو البرنامج مقفول بتستناه 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
 The moment an invoice is saved in the factory app the dashboard draws its picture and queues it with a short caption. **Pictures are only offered to a
-program that says it can send them** (`images=1`); without the update an invoice waits 48 hours and then fails. A cancel message is plain text.
+program that says it can send them** (`images=1`); without the update the invoice goes as **text** with all its details. An offline program is waited for 48 hours, then it fails. A cancel message is plain text.
 
 1. زوّد `images=1` على السؤال: `GET /api/wa/outbox?limit=10&docs=1&images=1`. Add `images=1` to the poll.
 2. لو الرسالة فيها `image`: نزّلها بهيدر `x-it-secret` وابعتها **صورة** (مش document) و`text` هو الكلام اللي تحتها.

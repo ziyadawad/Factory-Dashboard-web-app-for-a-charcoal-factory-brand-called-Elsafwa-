@@ -13,6 +13,7 @@ export const WA_LOOK: Record<WaState, string> = {
   dropped: "border-cardBorder text-gray-400",
 };
 const URL = "/api/rep/invoice-wa";
+export const sendInvoiceWa = (name: string) => repFetch(URL, { json: { name } });
 
 // fresh = لسه متحفظة حالا (صفها بيتكتب في الخلفية)، old = من السجل: مفيش صف = ممكن تتبعت دلوقتي
 // fresh = saved this second (its row is written in the background); old = from the log: no row = it can be sent now
@@ -43,7 +44,7 @@ export default function InvoiceWaLine({ invoice, fresh = false, old = false }: {
     setBusy(true);
     setError(null);
     try {
-      await repFetch(URL, { json: { name: invoice } });
+      await sendInvoiceWa(invoice);
       setTries(1);
       await load();
     } catch (e) {
@@ -53,7 +54,7 @@ export default function InvoiceWaLine({ invoice, fresh = false, old = false }: {
     }
   };
   if (!data || (!wa && !old && !again)) return null;
-  const why = !wa ? null : wa.state === "waiting" && !wa.cancelled && data.agent !== "on" ? (data.agent === "old" ? "برنامج الواتساب على كمبيوتر الـ IT محتاج تحديث الصور" : "كمبيوتر الـ IT مقفول — هتتبعت أول ما يفتح") : wa.error;
+  const why = !wa ? null : wa.state === "waiting" && !wa.cancelled && data.agent !== "on" ? (data.agent === "old" ? "هتتبعت كلام من غير صورة — برنامج الواتساب محتاج تحديث" : "برنامج الواتساب على كمبيوتر الـ IT مش بياخد الرسايل — هتتبعت أول ما يرجع") : wa.error;
   return (
     <div data-wa-line={wa?.state ?? "none"} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-background/50 px-3 py-2 text-[15px] font-bold ${wa ? WA_LOOK[wa.state] : "border-cardBorder text-gray-300"}`}>
       <span className="min-w-0 flex-1 break-words">

@@ -51,7 +51,14 @@ async function mark(key: string): Promise<void> {
 }
 export const markDocsAgent = () => mark(AGENT_KEY);
 export const markImagesAgent = () => mark(IMAGES_KEY);
-export const imagesAgentState = () => agentState(IMAGES_KEY);
+// 📡 أي سؤال على الطابور = البرنامج شغال والواتساب متوصل، حتى لو قديم - any outbox poll = the program runs with WhatsApp connected, even an old one
+const POLL_KEY = "factory-wa:agent-poll";
+export const markPollAgent = () => mark(POLL_KEY);
+// old = بيبعت كلام بس (من غير صور)، off = مش بيسأل خالص - old = text only (no pictures); off = not asking at all
+export async function imagesAgentState(): Promise<DailyAgent> {
+  const [images, poll] = await Promise.all([agentState(IMAGES_KEY), agentState(POLL_KEY)]);
+  return images === "on" ? "on" : poll === "on" ? "old" : "off";
+}
 export async function agentState(key = AGENT_KEY): Promise<DailyAgent> {
   const at = Number(await getCache().get(key).catch(() => 0)) || 0;
   return !at ? "old" : Date.now() - at < 5 * 60_000 ? "on" : "off";

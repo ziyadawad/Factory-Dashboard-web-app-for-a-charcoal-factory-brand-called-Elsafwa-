@@ -50,14 +50,15 @@ export default function NewCustomer({
   const [address, setAddress] = useState("");
   const [type, setType] = useState<"جملة" | "قطاعي">("قطاعي");
   const [gps, setGps] = useState<Pin | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existing, setExisting] = useState<RepCustomer | null>(null);
 
-  const factory = !!options.rep.factory; // 🏭 العنوان واللوكيشن اختياري للمصنع - the address and location are optional for the factory
+  const factory = !!options.rep.factory; // 🏭 الاسم بس مطلوب للمصنع - the factory needs only the name
   const digits = latin(phone);
   const phoneBad = digits.length > 0 && !EG_MOBILE.test(digits);
-  const ready = name.trim().length >= 2 && !phoneBad && area.trim().length > 0 && (factory || (address.trim().length > 0 && gps !== null)) && !busy;
+  const ready = name.trim().length >= 2 && !phoneBad && (factory || (area.trim().length > 0 && address.trim().length > 0 && gps !== null)) && !busy;
 
   const save = async () => {
     if (!gps && !factory) return;
@@ -124,7 +125,7 @@ export default function NewCustomer({
         </section>
 
         <section className="flex flex-col gap-4 rounded-3xl border border-cardBorder bg-card/80 p-5 shadow-[0_10px_40px_rgba(0,0,0,0.35)]">
-          <Field icon={<MapPin size={18} />} label="المنطقة / المدينة" hint="(مطلوب)">
+          <Field icon={<MapPin size={18} />} label="المنطقة / المدينة" hint={factory ? "(اختياري)" : "(مطلوب)"}>
             {/* خانة واحدة بتدوّر: مناطق خطك الأول وبعدين كل المناطق، أو «➕ أضف منطقة جديدة» - one searchable field */}
             <AreaCombobox
               value={area}
@@ -140,13 +141,16 @@ export default function NewCustomer({
           <Field icon={<Store size={18} />} label="العنوان بالتفصيل" hint={factory ? "(اختياري)" : "(مطلوب)"}>
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="الشارع / علامة مميزة" className={input} />
           </Field>
-          {/* 📍 لوكيشن العميل (إجباري) - the customer's location (required) */}
-          <div className="flex flex-col gap-2">
+          {/* 📍 لوكيشن العميل (إجباري للمندوب، والمصنع بيفتحه لو عايز) - the customer's location (required for a rep; the factory opens it if wanted) */}
+          {factory && !pinOpen && (
+            <button type="button" onClick={() => setPinOpen(true)} className="min-h-11 self-start rounded-xl border border-cardBorder px-4 text-[15px] font-bold text-gray-300">➕ أضف لوكيشن (اختياري)</button>
+          )}
+          {(!factory || pinOpen) && <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-200">
               <MapPin size={18} className="text-brandOrange" /> لوكيشن العميل <span className="text-[13px] font-semibold text-gray-400">{factory ? "(اختياري)" : "(مطلوب — وانت عند المحل)"}</span>
             </span>
             <GpsPin value={gps} onChange={setGps} />
-          </div>
+          </div>}
         </section>
 
         <section className="flex flex-col gap-3 rounded-3xl border border-cardBorder bg-card/80 p-5 shadow-[0_10px_40px_rgba(0,0,0,0.35)]">

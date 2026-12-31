@@ -9,8 +9,8 @@ import { card, errorText, field, getJson, postJson } from "./ui";
 const API = "/api/control/wa-groups";
 const AGENT = {
   on: ["✅ برنامج الواتساب متوصل وبيبعت صور", "text-statusGreen"],
-  off: ["📴 كمبيوتر الـ IT مقفول — الفواتير بتستناه", "text-statusAmber"],
-  old: ["⚠️ برنامج الواتساب على كمبيوتر الـ IT محتاج تحديث عشان يبعت صور — الفواتير بتستنى لحد ما يتحدّث (48 ساعة بالكتير)", "text-statusAmber"],
+  off: ["📴 برنامج الواتساب على كمبيوتر الـ IT مش بياخد الرسايل (مقفول أو الواتساب مفصول) — الفواتير بتستناه 48 ساعة", "text-statusAmber"],
+  old: ["⚠️ برنامج الواتساب شغال بس نسخته قديمة: الفواتير بتتبعت كلام من غير صورة لحد ما يتحدّث", "text-statusAmber"],
 } as const;
 export default function InvoiceGroups() {
   const { data, error, mutate } = useSWR<WaGroupsSettings>(API, getJson, { revalidateOnFocus: false });

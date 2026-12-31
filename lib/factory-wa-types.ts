@@ -5,7 +5,7 @@ export const WA_TARGETS: { id: WaTarget; title: string }[] = [
   { id: "packets", title: "📦 المخزن الرئيسي — باكتات" },
   { id: "sacks", title: "🛍️ المخزن الرئيسي — شكاير" },
 ];
-export type WaAgent = "on" | "off" | "old"; // old = البرنامج مبيعرفش يبعت صور لسه - the program can't send pictures yet
+export type WaAgent = "on" | "off" | "old"; // old = بيبعت الفاتورة كلام من غير صورة لحد ما يتحدّث - sends the invoice as text, no picture, until updated
 // waiting = بتتجهز أو في الطابور، dropped = اتلغت قبل ما تتبعت - being made or queued; cancelled before it was ever sent
 export type WaState = "sent" | "waiting" | "failed" | "dropped";
 export interface InvoiceWa {

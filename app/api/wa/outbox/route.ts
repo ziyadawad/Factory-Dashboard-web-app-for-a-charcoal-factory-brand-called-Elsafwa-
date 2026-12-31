@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { agentAuthError, waErrorResponse } from "@/lib/wa-http";
 import { waitUntil } from "@vercel/functions";
-import { dueDaily, markDocsAgent, markImagesAgent } from "@/lib/daily-reports";
+import { dueDaily, markDocsAgent, markImagesAgent, markPollAgent } from "@/lib/daily-reports";
 import { wakeFactoryWa } from "@/lib/factory-wa";
 import { itAgentSecret } from "@/lib/it-store";
 import { claimOutbox, reportOutbox } from "@/lib/wa-send";
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
     if (docs) waitUntil(wakeDaily(request.nextUrl.origin).catch((e) => console.error("[daily-reports] wake failed:", e instanceof Error ? e.message : e)));
     const images = request.nextUrl.searchParams.get("images") === "1";
     waitUntil(
-      Promise.all([images ? markImagesAgent() : undefined, wakeFactoryWa(request.nextUrl.origin)]).catch((e) => console.error("[factory-wa] wake failed:", e instanceof Error ? e.message : e))
+      Promise.all([markPollAgent(), images ? markImagesAgent() : undefined, wakeFactoryWa(request.nextUrl.origin)]).catch((e) => console.error("[factory-wa] wake failed:", e instanceof Error ? e.message : e))
     );
     return NextResponse.json({ items: await claimOutbox(limit, docs, images) }, { headers: NO_STORE });
   } catch (error) {

@@ -598,8 +598,8 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   const seg: (typeof SEGMENTS)[number] = typeof raw.type === "string" && raw.type.includes("جملة") ? "جملة" : "قطاعي";
   if (name.length < 2) throw new RepError("اكتب اسم العميل / المحل");
   if (phone && !EG_MOBILE.test(phone)) throw new RepError("رقم الموبايل لازم يبقى 11 رقم ويبدأ بـ 010 / 011 / 012 / 015");
-  if (!area) throw new RepError("اكتب المنطقة / المدينة");
-  const factory = isFactory(rep);
+  const factory = isFactory(rep); // 🏭 الاسم بس مطلوب - only the name is required
+  if (!area && !factory) throw new RepError("اكتب المنطقة / المدينة");
   if (!detail && !factory) throw new RepError("اكتب العنوان بالتفصيل (الشارع / علامة مميزة)");
   // 📍 من غير لوكيشن GPS دقيق مفيش تسجيل - no accurate GPS point = not saved
   const { gpsOrThrow, nearCustomers } = await import("./rep-location");
@@ -611,8 +611,9 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   // وبموبايل تاني = محل تاني. Exists? Same name + (same area or same mobile) = the same customer (the duplicates rule)
   const { rows: allRows } = await customerRows();
   const areaKey = normalizeArabic(area);
+  // الاسم لوحده (من المصنع): نفس الاسم من غير منطقة = هو (الضغط مرتين مبيعملش اتنين) - the name alone (the factory): the same name with no area = him (a double tap never makes two)
   const twin = allRows.find(
-    (r) => normalizeArabic(r.name.replace(/\s+-\s+\S.*$/, "")) === normalizeArabic(name) && ((areaKey && r.areaKey === areaKey) || (phone && normPhone(r.mobile) === phone))
+    (r) => normalizeArabic(r.name.replace(/\s+-\s+\S.*$/, "")) === normalizeArabic(name) && ((areaKey ? r.areaKey === areaKey : !r.areaKey) || (phone && normPhone(r.mobile) === phone))
   );
   if (twin) {
     const mine = (await routeCustomers(rep)).ids.has(twin.id);
@@ -624,15 +625,15 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
   // المنطقة: Territory موجودة (بعد التوحيد)، وإلا بتتعمل جديدة (leaf) - the area: an existing Territory, else a new leaf one
   let territory = territories.find((t) => t.key === normName(area))?.name ?? null;
   let territoryWarning: string | null = null;
-  if (!territory) {
+  if (!territory && area) {
     try {
       territory = (await ensureAreaTerritory(area)).name || null;
     } catch (error) {
       territoryWarning = `المنطقة «${area}» ما اتعملتش في ERPNext: ${error instanceof Error ? error.message.replace(/^ERPNext [^:]+: /, "") : error}`;
       console.error("[rep] territory failed:", territoryWarning);
     }
-    if (!territory) territory = app.territory || null;
   }
+  if (!territory) territory = app.territory || null;
   const group = (factory && groups.has(FACTORY.customerGroup) ? FACTORY.customerGroup : null) ?? segmentGroup(seg, groups) ?? (app.customerGroup && groups.has(app.customerGroup) ? app.customerGroup : null);
   const doc: Record<string, unknown> = {
     customer_name: name,
@@ -665,13 +666,14 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
 
   // العنوان (لو فشل العميل بيفضل، والمندوب بيعرف) - the address (if it fails the customer stays and the rep is told)
   let warning: string | null = territoryWarning;
-  try {
+  // من غير منطقة ولا عنوان = مفيش عنوان يتعمل (اللوكيشن والموبايل على العميل نفسه) - no area or address = no Address (the location and mobile are on the customer)
+  if (area || detail) try {
     await erpPostAs(auth, "/api/resource/Address", {
       address_title: name,
       address_type: "Billing",
       address_line1: detail || area,
       ...(gps ? { address_line2: `GPS: https://maps.google.com/?q=${gps.lat.toFixed(6)},${gps.lng.toFixed(6)}` } : {}),
-      city: area,
+      city: area || "-", // إجباري في ERPNext - mandatory in ERPNext
       country: app.country,
       phone: phone || undefined,
       is_primary_address: 1,
@@ -682,7 +684,7 @@ export async function createCustomer(raw: Partial<RepNewCustomer>, rep: RepConfi
     warning = `العميل اتسجل بس العنوان ما اتسجلش: ${error instanceof Error ? error.message.replace(/^ERPNext [^:]+: /, "") : error}`;
     console.error("[rep] address failed:", warning);
   }
-  const created: RepCustomer = { id: data.name, name: data.customer_name || name, phone: phone || null, area: territory ?? area, address: detail ? `${detail} — ${area}` : area, ...(factory ? { own: true } : {}) };
+  const created: RepCustomer = { id: data.name, name: data.customer_name || name, phone: phone || null, area: territory ?? (area || null), address: [detail, area].filter(Boolean).join(" — ") || null, ...(factory ? { own: true } : {}) };
   extraCustomers = [{ ...created, rep: rep.id } as RepCustomer, ...extraCustomers];
   // على خطه: تثبيت بالإيد (زي النقل من الداشبورد) - on his route: a manual pin (like a move from the dashboard)
   const store = customerStore();

@@ -11,7 +11,7 @@ import type { FactoryDay, FactoryMove, RepCollectionRow, RepInvoiceRow, RepRecei
 import { waText } from "@/lib/factory-wa-types";
 import { cairoToday, DayPick } from "../DatePick";
 import { money, repFetch } from "./api";
-import { WA_LOOK } from "./InvoiceWaLine";
+import { sendInvoiceWa, WA_LOOK } from "./InvoiceWaLine";
 
 const KEY = "elsafwa:rep:list:factory-day"; // بتتمسح مع الخروج (LIST_KEY) - cleared on logout (LIST_KEY)
 export function useFactoryDay(day: string, refreshKey: number) {
@@ -85,6 +85,14 @@ export default function FactoryLog({ day, onDay, data, error, onDetails, onBack 
   const [opening, setOpening] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  // 📲 «ابعت تاني» من الكارت: بيبان ⏳ لحد ما السجل يتحدث - "send again" from the card: shows waiting until the log refreshes
+  const [sent, setSent] = useState<Record<string, "busy" | "ok" | string>>({});
+  useEffect(() => setSent({}), [data]);
+  const again = async (name: string) => {
+    setSent((s) => ({ ...s, [name]: "busy" }));
+    const r = await sendInvoiceWa(name).then(() => "ok", (e) => (e instanceof Error ? e.message : "ما اتبعتتش — جرب تاني"));
+    setSent((s) => ({ ...s, [name]: r }));
+  };
   const rows = useMemo((): Item[] => {
     if (!data) return [];
     const app: SaleBy = { manual: false, who: null };
@@ -142,7 +150,10 @@ export default function FactoryLog({ day, onDay, data, error, onDetails, onBack 
                 <span className="mt-0.5 flex flex-wrap gap-1.5">
                   {(r.invoice || r.move) && <span className={`rounded-full border px-2 text-[12px] font-bold leading-[1.7] ${r.move || r.invoice?.source === "retail" ? "border-sky-400/60 text-sky-300" : "border-cardBorder text-gray-300"}`}>{r.move || r.invoice?.source === "retail" ? "🏪 قطاعي" : "🏭 رئيسي"}</span>}
                   <Badge by={r.by} />
-                  {r.invoice?.wa && <span data-wa={r.invoice.wa.state} className={`rounded-full border px-2 text-[12px] font-bold leading-[1.7] ${WA_LOOK[r.invoice.wa.state]}`}>📲 {waText(r.invoice.wa)}</span>}
+                  {r.invoice && (r.invoice.wa || !r.off) && (() => {
+                    const wa = sent[r.invoice.name] === "ok" ? ({ state: "waiting", cancelled: false, groups: [], error: null } as const) : r.invoice.wa;
+                    return <span data-wa={wa?.state ?? "none"} className={`rounded-full border px-2 text-[12px] font-bold leading-[1.7] ${WA_LOOK[wa?.state ?? "failed"]}`}>📲 {wa ? waText({ ...wa, groups: [...wa.groups] }) : "❌ ما اتبعتش"}</span>;
+                  })()}
                 </span>
               </span>
               <span className="shrink-0 text-end">
@@ -150,6 +161,14 @@ export default function FactoryLog({ day, onDay, data, error, onDetails, onBack 
                 <span className="block text-[13px] text-gray-400">{opening === r.key ? "بيفتح…" : time12(r.time)}</span>
               </span>
             </button>
+            {r.invoice && sent[r.invoice.name] !== "ok" && (r.invoice.wa ? r.invoice.wa.state === "failed" : !r.off) && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-cardBorder px-3 py-1.5">
+                <span className="min-w-0 flex-1 break-words text-[13px] font-bold text-statusRed">{(sent[r.invoice.name] !== "busy" && sent[r.invoice.name]) || r.invoice.wa?.error}</span>
+                <button type="button" data-wa-again disabled={sent[r.invoice.name] === "busy"} onClick={() => void again(r.invoice!.name)} className="min-h-11 rounded-xl border border-brandOrange bg-brandOrange/15 px-4 text-[15px] font-extrabold text-brandOrange disabled:opacity-50">
+                  {sent[r.invoice.name] === "busy" ? "بيبعت…" : "🔁 ابعت تاني"}
+                </button>
+              </div>
+            )}
             {r.move && open === r.key && (
               <div data-move-details className="flex flex-col gap-1 border-t border-cardBorder px-4 py-2 text-[15px] text-gray-200">
                 {r.move.lines.map((l, i) => <p key={i} className="flex justify-between gap-3"><span className="min-w-0 break-words">{l.name}</span><b className="shrink-0 font-numbers text-white">{count(l.qty)} <span className="font-normal text-gray-400">{l.uom}</span></b></p>)}
