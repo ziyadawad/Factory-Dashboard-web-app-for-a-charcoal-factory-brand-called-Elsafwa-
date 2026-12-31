@@ -1,30 +1,15 @@
-# Elsafwa WhatsApp invoice sender - install / update (run on the IT PC). ASCII only: Windows PowerShell 5.1 reads it safely
+# Elsafwa invoices on WhatsApp: adds SENDING to the WhatsApp program that already runs on the IT PC, over its own link (no second QR).
+# Install / update: run on the IT PC. The program's own files get one line each (a backup is kept). To take it out: $env:ELSAFWA_UNDO='1' first.
+# ASCII only: Windows PowerShell 5.1 reads it safely
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue'
 $src = 'https://raw.githubusercontent.com/ziyadawad/Factory-Dashboard-web-app-for-a-charcoal-factory-brand-called-Elsafwa-/main/wa-sender'
-$dir = Join-Path $env:LOCALAPPDATA 'ElsafwaWaSender'
+$old = Join-Path $env:LOCALAPPDATA 'ElsafwaWaSender' # the separate sender of the first version (needed its own QR): closed for good
 $base = 'https://elsafwadashboard.vercel.app'
+$undo = $env:ELSAFWA_UNDO -eq '1'
 
-function Update-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Host '1/4 Installing Node.js (press Yes if Windows asks)...'
-  winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
-  Update-Path
-  if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js was not installed. Install it from https://nodejs.org then run this again.' }
-}
-
-# An older copy of this same program is closed first (nothing else is touched)
-Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -in 'cmd.exe', 'node.exe', 'chrome.exe', 'msedge.exe' -and "$($_.CommandLine)" -like "*$dir*" } |
-  Sort-Object { $_.Name -ne 'cmd.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-
-Write-Host '2/4 Downloading the program...'
-New-Item -ItemType Directory -Force $dir | Out-Null
-foreach ($f in 'package.json', 'core.js', 'sender.js') { Invoke-WebRequest -UseBasicParsing "$src/$f" -OutFile (Join-Path $dir $f) }
-
-[IO.File]::WriteAllText((Join-Path $dir 'run.cmd'), (@('@echo off', 'title Elsafwa WhatsApp sender', ':again', 'node "%~dp0sender.js"', 'if %errorlevel%==3 exit /b', 'timeout /t 10 /nobreak >nul', 'goto again', '') -join "`r`n"))
-
-# ----- 3/4 the secret: the saved one, else the one the old IT agent on this PC already uses, else ask. It is never printed -----
+# ----- the secret: the saved one, else the one the old IT agent on this PC already uses, else ask. It is never printed -----
 # Only letters, digits and signs stay: pasting can add spaces, new lines or hidden characters
 function Get-CleanSecret($s) { ("$s" -replace '[^\x21-\x7E]', '').Trim('"', "'") }
 
@@ -74,7 +59,7 @@ $script:seen = @{}
 function Search-Folder($path, $depth, $until) {
   if ((Get-Date) -gt $until -or -not $path -or $script:seen["$path|$depth"]) { return }
   $script:seen["$path|$depth"] = $true
-  if ($path.TrimEnd('\') -eq $dir) { return }
+  if ($path.TrimEnd('\') -eq $old) { return }
   $items = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)
   foreach ($f in $items) {
     if ($f.PSIsContainer -or $f.Length -gt 400KB) { continue }
@@ -111,6 +96,7 @@ function Find-Quick {
       if ($folder -and $folder.Length -gt 3) { $folders += $folder }
     }
   }
+  $script:folders = @($folders | Select-Object -Unique)
   $until = (Get-Date).AddSeconds(25)
   foreach ($f in ($folders | Select-Object -Unique)) { Search-Folder $f 2 $until }
 }
@@ -130,14 +116,87 @@ function Select-Good {
   }
 }
 
-Write-Host '3/4 The IT secret: checking the dashboard...'
+
+# ----- the old WhatsApp program -----
+# The nearest folder, from here up, that has the whatsapp-web.js library
+function Get-Root($path) {
+  while ($path -and $path.Length -gt 3) {
+    if (Test-Path -LiteralPath (Join-Path $path 'node_modules\whatsapp-web.js')) { return $path }
+    $path = Split-Path $path -Parent
+  }
+}
+$script:roots = New-Object Collections.ArrayList
+function Add-Root($path) { $r = Get-Root $path; if ($r -and $r -ne $old -and $script:roots -notcontains $r) { [void]$script:roots.Add($r) } }
+function Find-Library($path, $depth, $until) {
+  if ((Get-Date) -gt $until) { return }
+  if (Test-Path -LiteralPath (Join-Path $path 'node_modules\whatsapp-web.js')) { Add-Root $path }
+  if ($depth -le 0) { return }
+  Get-ChildItem -LiteralPath $path -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $skip -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { Find-Library $_.FullName ($depth - 1) $until }
+}
+function Get-Procs { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) }
+# The node program that opened a WhatsApp browser right now: the browser's own command line tells the folder
+function Find-Running {
+  $all = Get-Procs
+  foreach ($b in $all | Where-Object { "$($_.CommandLine)" -match '--user-data-dir=' -and "$($_.CommandLine)" -notmatch '--type=' }) {
+    $n = $all | Where-Object { $_.ProcessId -eq $b.ParentProcessId -and $_.Name -eq 'node.exe' } | Select-Object -First 1
+    if (-not $n -or "$($b.CommandLine)" -like "*$old*") { continue }
+    $before = $script:roots.Count
+    if ("$($b.CommandLine)" -match '--user-data-dir=("?)([^"]+?)\1(?:"|\s--|$)') { Add-Root $Matches[2] }
+    foreach ($m in [regex]::Matches("$($n.CommandLine)", '"([A-Za-z]:\\[^"]+)"|([A-Za-z]:\\[^\s"]+)')) { Add-Root (Split-Path ($m.Groups[1].Value + $m.Groups[2].Value) -Parent) }
+    if ($script:roots.Count -gt $before) { return $n }
+  }
+}
+
+Write-Host '1/5 Closing the separate sender (the one that asked for its own QR)...'
+Get-Procs | Where-Object { $_.ProcessId -ne $PID -and $_.Name -in 'cmd.exe', 'node.exe', 'chrome.exe', 'msedge.exe' -and "$($_.CommandLine)" -like "*$old*" } |
+  Sort-Object { $_.Name -ne 'cmd.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'Elsafwa WhatsApp sender.lnk') -ErrorAction SilentlyContinue
+
+Write-Host '2/5 Looking for the old WhatsApp program...'
+$node = Find-Running
+if ($script:roots.Count) { Write-Host '    It is running now.' }
+else {
+  Find-Quick
+  foreach ($f in $script:folders) { Add-Root $f }
+  if (-not $script:roots.Count) {
+    $until = (Get-Date).AddSeconds(60)
+    $places = @('Desktop', 'Documents', 'Downloads', '' | ForEach-Object { Join-Path $env:USERPROFILE $_ })
+    $places += Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | Where-Object { $_.Free -and $_.Root -match '^[A-Za-z]:\\$' } | ForEach-Object { $_.Root }
+    foreach ($p in $places) { Find-Library $p 4 $until }
+  }
+}
+if (-not $script:roots.Count) { throw 'NOT FOUND: no program here uses the whatsapp-web.js library (it may be built another way, or run under another Windows user). Nothing was changed. Send a photo of this.' }
+$root = $script:roots[0]
+if ($script:roots.Count -gt 1) {
+  for ($i = 0; $i -lt $script:roots.Count; $i++) { Write-Host "    $($i + 1)) $($script:roots[$i])" }
+  $pick = [int](Read-Host '    Which one is the WhatsApp reader? Type its number') - 1
+  if ($pick -lt 0 -or $pick -ge $script:roots.Count) { throw 'No such number. Nothing was changed.' }
+  $root = $script:roots[$pick]
+}
+Write-Host "    $root"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  if (-not $node.ExecutablePath) { throw 'Node.js is not on this PC. Nothing was changed.' }
+  $env:Path += ';' + (Split-Path $node.ExecutablePath -Parent)
+}
+$dir = Join-Path $root 'elsafwa-invoices'
+
+if ($undo) {
+  & node (Join-Path $dir 'patch.js') $root --undo
+  Write-Host 'Taken out. Close the old program and open it again (or restart the PC).'
+  return
+}
+
+Write-Host '3/5 The IT secret: checking the dashboard...'
 $cfg = Join-Path $dir 'config.json'
 $r = Test-Secret 'connection-check'
 if ($r -notin 'ok', 'wrong') { throw $r }
 Write-Host '    The dashboard answers.'
 $secret = $null
-if (Test-Path $cfg) { $old = (Get-Content $cfg -Raw | ConvertFrom-Json).secret; if ($old -and (Test-Secret $old) -eq 'ok') { $secret = $old; Write-Host '    Using the secret saved before.' } }
-if (-not $secret) { Write-Host '    Looking for the old IT agent on this PC...'; Find-Quick; $secret = Select-Good }
+foreach ($f in $cfg, (Join-Path $old 'config.json')) {
+  if (-not $secret -and (Test-Path $f)) { $was = (Get-Content $f -Raw | ConvertFrom-Json).secret; if ($was -and (Test-Secret $was) -eq 'ok') { $secret = $was; Write-Host '    Using the secret saved before.' } }
+}
+if (-not $secret) { Search-Folder $root 3 (Get-Date).AddSeconds(20); $secret = Select-Good }
+if (-not $secret) { Write-Host '    Looking for the old IT agent on this PC...'; if (-not $script:folders) { Find-Quick }; $secret = Select-Good }
 if (-not $secret) { Write-Host '    Searching the folders (up to a minute)...'; Find-Wide; $secret = Select-Good }
 if (-not $secret) {
   Write-Host "    Not found by itself ($($script:found.Count) tried)."
@@ -150,17 +209,52 @@ if (-not $secret) {
   }
   if (-not $secret) { throw 'No accepted secret. Nothing was saved - run this again.' }
 }
+
+Write-Host '4/5 Adding the sending...'
+New-Item -ItemType Directory -Force $dir | Out-Null
+foreach ($f in 'core.js', 'host.js', 'attach.js', 'patch.js') { Invoke-WebRequest -UseBasicParsing "$src/$f" -OutFile (Join-Path $dir $f) }
+[IO.File]::WriteAllText((Join-Path $dir 'package.json'), '{ "name": "elsafwa-invoices", "private": true, "type": "commonjs", "dependencies": { "qrcode": "1.5.4" } }')
 [IO.File]::WriteAllText($cfg, (@{ base = $base; secret = $secret } | ConvertTo-Json))
-
-Write-Host '4/4 Installing the WhatsApp library (a few minutes)...'
-$env:PUPPETEER_SKIP_DOWNLOAD = '1'
+# Only draws the QR on our page, if one is ever needed: without it the rest works
+$ErrorActionPreference = 'Continue'
 Push-Location $dir
-try { & npm.cmd install --omit=dev --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'npm install failed - check the internet and run this again.' } } finally { Pop-Location }
+& npm.cmd install --omit=dev --no-audit --no-fund --loglevel=error | Out-Null
+Pop-Location
+& node (Join-Path $dir 'patch.js') $root
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($code -ne 0) { throw 'The old program could not be changed safely, so it was left exactly as it was. Send a photo of this.' }
 
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Elsafwa WhatsApp sender.lnk'))
-$link.TargetPath = Join-Path $dir 'run.cmd'
-$link.WorkingDirectory = $dir
-$link.WindowStyle = 7
-$link.Save()
-Start-Process (Join-Path $dir 'run.cmd') -WorkingDirectory $dir -WindowStyle Minimized
-Write-Host 'Done. A page with the QR code opens by itself: http://127.0.0.1:47811'
+Write-Host '5/5 Starting the old program again...'
+function Get-State { try { (New-Object Net.WebClient).DownloadString('http://127.0.0.1:47811/state') } catch { '' } }
+# Only when Windows itself knows how to start it: a service, a scheduled task or pm2. Else its owner does it, so nothing stays closed
+$how = $null
+if ($node) {
+  $all = Get-Procs; $p = $node; $chain = @()
+  while ($p -and $chain.Count -lt 8) { $chain += $p; $p = $all | Where-Object { $_.ProcessId -eq $p.ParentProcessId -and $_.ProcessId -ne $p.ProcessId } | Select-Object -First 1 }
+  $ids = @($chain | ForEach-Object { $_.ProcessId })
+  $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -and $ids -contains $_.ProcessId -and $_.PathName -notmatch 'svchost' } | Select-Object -First 1
+  $task = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' -and (@($_.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments) $($_.WorkingDirectory)" }) -join ' ') -like "*$root*" } | Select-Object -First 1
+  try {
+    if ($svc) { $how = 'service'; Restart-Service -Name $svc.Name -Force }
+    elseif ($chain | Where-Object { "$($_.CommandLine)" -match 'pm2' -and $_.ProcessId -ne $node.ProcessId }) { $how = 'pm2'; Stop-Process -Id $node.ProcessId -Force }
+    elseif ($task) {
+      $how = 'task'; $task | Stop-ScheduledTask; Start-Sleep 3
+      Stop-Process -Id $node.ProcessId -Force -ErrorAction SilentlyContinue
+      $task | Start-ScheduledTask
+    }
+  } catch { Write-Host "    Windows refused to restart it: $($_.Exception.Message)"; $how = $null }
+}
+if ($how) { Write-Host "    Restarted ($how)." }
+else {
+  Write-Host ''
+  Write-Host '    >>> NOW: close the old WhatsApp program and open it the way you always do (or restart the PC). <<<'
+  Write-Host '    This window waits for it (5 minutes).'
+}
+$end = (Get-Date).AddMinutes(5); $state = ''
+while ((Get-Date) -lt $end) { $state = Get-State; if ($state -in 'ready', 'qr') { break }; Start-Sleep 3 }
+if ($state -eq 'ready') { Write-Host 'DONE: WhatsApp is connected with the OLD link. The waiting invoices are being sent now.' }
+elseif ($state -eq 'qr') { Write-Host 'The old program is NOT linked any more: WhatsApp itself asks it for a QR. Scan the one on the page once - it serves reading AND sending.' }
+elseif ($state) { Write-Host 'The old program started, but WhatsApp has not opened yet. Keep the page open and watch it.' }
+else { Write-Host 'The old program has not started yet. After you start it, open http://127.0.0.1:47811' }
+if ($state) { Start-Process 'http://127.0.0.1:47811' }
