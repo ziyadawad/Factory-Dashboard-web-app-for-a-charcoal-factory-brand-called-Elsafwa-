@@ -88,6 +88,8 @@ export const OP_LABELS: Record<string, string> = {
   control_order: "↕️ ترتيب المستخدمين",
   price_change: "💲 تغيير سعر بيع",
   treasury_entry: "🏦 تدخيل خزنة",
+  wallet_opening: "➕ رصيد افتتاحي",
+  wallet_phone: "📱 رقم محفظة",
   date_ok: "📅 تاريخ مستند صح",
   attendance_edit: "🕘 تعديل حضور",
   hr_adjust: "⏱️ إضافي / خصم",

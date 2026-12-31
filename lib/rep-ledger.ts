@@ -13,7 +13,7 @@ import { addDays, dayRange } from "./cairo-day";
 import { RepError } from "./rep-sales";
 import { accountBalances, splitNote, treasuryAccounts } from "./rep-treasury";
 import { collectionDates, correctedCollection, correctionInvoice, dm, fixedPayment, invoiceDates, paymentDates } from "./correction-days";
-import { foldMap, tasweyaNote } from "./rep-tasweya";
+import { foldMap, isBoxOpening, tasweyaNote } from "./rep-tasweya";
 
 export type LedgerRange = "today" | "yesterday" | "week" | "month" | "settle";
 export type LedgerKind = "sale" | "collection" | "fix" | "settlement" | "change" | "edit" | "in" | "out";
@@ -39,6 +39,7 @@ export interface LedgerEntry {
   tasweya?: number;
   // ↩️ فلوس راجعة من التسوية للخزنة (قيد tsw-ret) - money returned from the تسوية to the box
   tasweyaReturn?: boolean;
+  boxOpening?: boolean; // ➕ رصيد افتتاحي من الداشبورد: بند مفتوح لوحده زي الراجع من التسوية - an opening balance from the dashboard: its own open item, like a return
   // ملاحظة التوريد في ERPNext (مش بتظهر) — بتربطه باليوم / بالمبلغ الراجع - the deposit's ERPNext remark (hidden): links it
   remark?: string;
 }
@@ -274,6 +275,7 @@ export async function repLedger(rep: RepConfig, rangeRaw: unknown, custom?: { fr
     const tn = g.voucher_type === "Journal Entry" ? tasweyaNote(g.remarks) : null;
     if (tn?.kind === "opening") return { ...base, kind: "out", party: "🧾 التسوية", ref: g.voucher_no, note: "📦 اللي كان في الخزنة قبل البداية اتنقل للتسوية" };
     if (tn?.kind === "return") return { ...base, kind: "in", tasweyaReturn: true, party: "🧾 التسوية", ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].replace(/^Note:\s*/, "").slice(0, 120) };
+    if (g.voucher_type === "Journal Entry" && isBoxOpening(g.remarks)) return { ...base, kind: "in", boxOpening: true, party: "➕ رصيد افتتاحي", ref: g.voucher_no, note: shortAcc(g.against ?? "") };
     const editInv = /تعديل فاتورة (\S+)/.exec(g.remarks ?? "")?.[1];
     if (g.voucher_type === "Journal Entry" && editInv) return { ...base, kind: "edit", party: g.party || "", ref: editInv, note: "مدفوع ← آجل (الفلوس ما وصلتش)" };
     return { ...base, kind: amount > 0 ? "in" : "out", party: g.party || shortAcc(g.against ?? ""), ref: g.voucher_no, note: (g.remarks ?? "").split("\n")[0].slice(0, 120) };

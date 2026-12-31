@@ -78,7 +78,7 @@ async function scan(): Promise<Known> {
   const out: EntryAccount[] = typed.map(({ ids, ...a }) => ({ ...a, parties: ids.filter((i) => names.has(`${a.party}|${i}`)).map((id) => ({ id, name: names.get(`${a.party}|${id}`)! })) }));
   return { company, treasury: main, scanned: entries.length, costCenters: open, accounts: out.sort((a, b) => b.used - a.used) }; // الأكتر استخدام الأول - most used first
 }
-const known = (): Promise<Known> => {
+export const known = (): Promise<Known> => {
   if (!memo || Date.now() - memo.at > 10 * 60_000) {
     const value = scan();
     memo = { at: Date.now(), value };
@@ -169,7 +169,7 @@ async function plan(raw: Record<string, unknown>): Promise<Plan> {
 }
 export const previewEntries = async (raw: Record<string, unknown>): Promise<EntryPreview> => (await plan(raw)).preview;
 
-async function byKey(key: string): Promise<string | null> {
+export async function byKey(key: string): Promise<string | null> {
   const rows = await list<{ name: string }>("Journal Entry", { filters: [["cheque_no", "=", key], ["docstatus", "=", 1]], fields: ["name"], limit_page_length: 1 });
   return rows[0]?.name ?? null;
 }

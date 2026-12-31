@@ -16,6 +16,7 @@ import { formatNumber, toEnglishDigits } from "@/lib/format";
 import type { LedgerRange, RepLedger } from "@/lib/rep-ledger";
 import type { CashDay, RepCashDays } from "@/lib/cash-days";
 import type { BoxDiffStatement } from "@/lib/box-diffs";
+import { OpeningButton } from "./WalletOpening";
 import { LedgerSheet, ledgerQs, SettleBreakdown, type LedgerQuery } from "./TreasuryLedger";
 
 const loadLedger = async (rep: string, q: LedgerQuery): Promise<RepLedger> => {
@@ -26,7 +27,7 @@ const loadLedger = async (rep: string, q: LedgerQuery): Promise<RepLedger> => {
 };
 // 📒 كشف خزنة مندوب (من أي مكان في الداشبورد) - a rep's cash ledger (from anywhere on the dashboard)
 export function RepLedgerSheet({ repId, repName, onClose, range = "today" }: { repId: string; repName: string; onClose: () => void; range?: LedgerRange }) {
-  return <LedgerSheet title={`كشف خزنة ${toEnglishDigits(repName)}`} initialRange={range} onClose={onClose} load={(r) => loadLedger(repId, r)} header={<OpenDaysPanel repId={repId} />} />;
+  return <LedgerSheet title={`كشف خزنة ${toEnglishDigits(repName)}`} initialRange={range} onClose={onClose} load={(r) => loadLedger(repId, r)} header={<><OpeningButton target={{ kind: "box", id: repId }} label={`خزنة ${toEnglishDigits(repName)}`} className="self-start" /><OpenDaysPanel repId={repId} /></>} />;
 }
 export type TreasuriesData = TreasuryOverview;
 const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
@@ -220,7 +221,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
             {done.neonNotice && <p className="rounded-lg bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">⚠️ {done.neonNotice}</p>}
             {done.settlements.map((x) => (
               <p key={x.key} className="text-[18px] font-extrabold text-statusGreen">
-                ✅ {x.forDay?.startsWith("ret:") ? `↩️ راجع من التسوية ${dayLabel(x.forDay.split("@")[1])}` : x.forDay ? dayLabel(x.forDay) : ""}: <span className="font-numbers">{money(x.amount ?? x.requested)}</span> ج.م{" "}
+                ✅ {x.forDay?.startsWith("ret:") ? `${days.data?.returns.some((r) => r.opening && x.forDay!.startsWith(`ret:${r.je}@`)) ? "➕ رصيد افتتاحي" : "↩️ راجع من التسوية"} ${dayLabel(x.forDay.split("@")[1])}` : x.forDay ? dayLabel(x.forDay) : ""}: <span className="font-numbers">{money(x.amount ?? x.requested)}</span> ج.م{" "}
                 <span className="text-[14px] font-normal text-gray-400" dir="ltr">
                   {x.pe}
                 </span>
@@ -310,7 +311,7 @@ export function SettleSheet({ repId, repName, balance, onClose, onDone }: { repI
                 <p className="text-[13px] text-gray-500">بيتعمل Payment Entry (Internal Transfer) واحد لكل يوم: «توريد نقدية يوم …» من {repId === FACTORY_ID ? "خزنة المصنع" : "خزنة المندوب"} للخزينة الرئيسية، فكل يوم يتقفل لوحده</p>
                 {error && <p className="text-[15px] font-bold text-statusRed">{error}</p>}
                 <button type="button" disabled={busy || !(value > 0) || over || !planCount || dateTooEarly} onClick={go} className="max-[639px]:sticky max-[639px]:bottom-2 max-[639px]:z-10 max-[639px]:shadow-[0_-8px_24px_rgba(0,0,0,0.55)] rounded-xl bg-statusGreen py-3 text-[19px] font-extrabold text-white disabled:opacity-50">
-                  {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${[plan.length ? `${plan.length} ${plan.length === 1 ? "يوم" : "أيام"}` : "", retPlan.length ? `${retPlan.length} راجع من التسوية` : ""].filter(Boolean).join(" + ")}) بتاريخ ${dayLabel(date)}`}
+                  {busy ? "بيتسجل…" : `⬇️ ورّد ${value > 0 ? money(value) : ""} ج.م (${[plan.length ? `${plan.length} ${plan.length === 1 ? "يوم" : "أيام"}` : "", retPlan.length ? `${retPlan.length} ${checkedRets.some((r) => r.opening) ? "بند تاني" : "راجع من التسوية"}` : ""].filter(Boolean).join(" + ")}) بتاريخ ${dayLabel(date)}`}
                 </button>
               </>
             )}
@@ -348,8 +349,8 @@ function ReturnsList({ data, checked, onToggle }: { data: RepCashDays; checked: 
     <ul className="shrink-0 flex flex-col gap-1 rounded-xl border border-sky-400/30 bg-sky-400/[0.06] px-3 py-2">
       {rows.map((r) => (
         <li key={r.je} className="flex flex-wrap items-center gap-x-2 text-[15px]">
-          {!data.blocked ? <input type="checkbox" checked={checked.has(`ret:${r.je}`)} onChange={() => onToggle(`ret:${r.je}`)} aria-label={`ورّد الراجع من التسوية ${r.je}`} className="h-4 w-4 accent-[#22c55e]" /> : <span title="التوريد مقفول">🛑</span>}
-          <span className="font-bold text-white">↩️ راجع من التسوية — {dayLabel(r.date)} —</span>
+          {!data.blocked ? <input type="checkbox" checked={checked.has(`ret:${r.je}`)} onChange={() => onToggle(`ret:${r.je}`)} aria-label={`ورّد ${r.opening ? "الرصيد الافتتاحي" : "الراجع من التسوية"} ${r.je}`} className="h-4 w-4 accent-[#22c55e]" /> : <span title="التوريد مقفول">🛑</span>}
+          <span className="font-bold text-white">{r.opening ? "➕ رصيد افتتاحي" : "↩️ راجع من التسوية"} — {dayLabel(r.date)} —</span>
           <b className="font-numbers text-statusAmber">{money(r.remaining)}</b>
           {r.transferred > 0 && <span className="text-[13px] text-gray-400">(من {money(r.amount)}، اتورّد {money(r.transferred)})</span>}
           <span dir="ltr" className="font-numbers text-[13px] text-gray-400">{r.je}</span>

@@ -1237,6 +1237,8 @@ export const dashboardConfig = {
         "1119 - كاش زياد عوض - AC",
         "1120 - كاش يوسف عاطف - AC",
         "1121 - خزنة المصنع - AC",
+        "1122 - كاش مصطفى اليمني - AC",
+        "1123 - كاش إسلام عوض - AC",
         // 🧾 التسوية بتاعة كل مندوب (فلوس قديمة / من غير فاتورة): النقل من الخزنة ليها وتوريدها مش وارد ولا منصرف
         // Each rep's تسوية (old / no-invoice money): moving it from the box and depositing it is neither in nor out
         "تسوية خزنة - كريم عوض - AC",
@@ -1300,8 +1302,7 @@ export const dashboardConfig = {
   wallets: {
     cacheSeconds: 60, // السيرفر بيكلم ERPNext مرة كل 60 ثانية بالكتير - ERPNext is asked at most once per 60 s
     company: "ALSafwa Coal", // الشركة اللي بندوّر فيها على أرقام الحسابات - the company whose account numbers are used
-    // 8 كروت، 4 في الصف، بالترتيب ده (من اليمين): الصف الأول 1-4، والتاني 5-8
-    // 8 cards, 4 per row, in this order (from the right): row 1 = 1-4, row 2 = 5-8
+    // 10 كروت، 5 في الصف، بالترتيب ده (من اليمين) - 10 cards, 5 per row, in this order (from the right)
     // label = الاسم اللي بيظهر على الشاشة بالظبط، accountNumber = رقم الحساب في دليل الحسابات
     // kind = cash (محفظة كاش، أخضر) / fawry (ماكينة فوري) / bank (حساب بنك عليه InstaPay، بنفسجي)
     // bankChip = الكلمة الصغيرة تحت اسم حساب البنك
@@ -1311,6 +1312,10 @@ export const dashboardConfig = {
     // وبتتطبع على الفاتورة لما العميل يدفع عليها. اكتب الرقم 11 رقم زي ما هو
     // vodafoneNumbers = the Vodafone Cash numbers on this wallet: shown under its name in the rep app (tap = copy) and
     // printed on the receipt when the customer pays into it. Write the 11 digits as is
+    // opensOn = 🔒 المحفظة مقفولة لحد 00:00 القاهرة يوم كذا: بتبان رمادي ومش بتتختار، وبتفتح لوحدها. phoneEditable = الأدمن بيكتب
+    // رقمها من الكارت نفسه (متخزن في «إدارة المصنع»، مش هنا)
+    // opensOn = locked until Cairo 00:00 of that day: greyed and not selectable, then opens by itself. phoneEditable = the
+    // admin writes its number on the card itself (stored with the control page's data, not here)
     accounts: [
       // رقمين فودافون كاش على محفظة الحاج أشرف - two Vodafone Cash numbers on this wallet
       { label: "كاش الحاج أشرف", accountNumber: "1112", kind: "cash", vodafoneNumbers: ["01003116858", "01017791711"] }, // 1112 - كاش الحاج اشرف - AC
@@ -1318,12 +1323,15 @@ export const dashboardConfig = {
       { label: "كاش زياد عوض", accountNumber: "1119", kind: "cash", vodafoneNumbers: ["01003965158"] }, // 1119 - كاش زياد عوض - AC
       // لسه مش متعمل في ERPNext - الكارت بيكتب "مش مربوط" لحد ما يتعمل - not created yet; shows "not linked" until it exists
       { label: "كاش يوسف عاطف", accountNumber: "1120", kind: "cash", vodafoneNumbers: ["01020953904"] },
+      // محافظ لوحدها، مش خزن المناديب (1116 / 1118) - separate wallets, not the reps' boxes (1116 / 1118)
+      { label: "كاش مصطفى اليمني", accountNumber: "1122", kind: "cash", opensOn: "2027-01-01", phoneEditable: true }, // 1122 - كاش مصطفى اليمني - AC
+      { label: "كاش إسلام عوض", accountNumber: "1123", kind: "cash", opensOn: "2027-01-01", phoneEditable: true }, // 1123 - كاش إسلام عوض - AC
       { label: "كاش كريم عوض", accountNumber: "1113", kind: "cash", vodafoneNumbers: ["01097012948"] }, // 1113 - كاش كريم عوض - AC (اسمه في ERPNext "كاش محمود عوض")
       { label: "فوري", accountNumber: "1114", kind: "fawry" }, // 1114 - ماكينة فوري - AC
       // حسابات البنك الأهلي (تحت 1200 - البنوك) اللي عليها InstaPay - the Al Ahly accounts (under 1200) used for InstaPay
       { label: "انستاباي الحاج أشرف — الأساسية", accountNumber: "1206", kind: "bank", bankChip: "InstaPay · الأهلي" }, // 1206 - الاهلي بلاتنيوم - AC
       { label: "انستاباي الحاج أشرف — العائد اليومي", accountNumber: "1202", kind: "bank", bankChip: "InstaPay · الأهلي" }, // 1202 - الاهلى العائد اليومى - AC
-    ] as { label: string; accountNumber: string; kind: "cash" | "fawry" | "bank"; bankChip?: string; vodafoneNumbers?: string[] }[],
+    ] as { label: string; accountNumber: string; kind: "cash" | "fawry" | "bank"; bankChip?: string; vodafoneNumbers?: string[]; opensOn?: string; phoneEditable?: boolean }[],
   },
 
   // ============================================================
@@ -1722,6 +1730,8 @@ export const dashboardConfig = {
         "1113": "تحت التأكيد - كاش كريم عوض - AC",
         "1119": "تحت التأكيد - كاش زياد عوض - AC",
         "1120": "تحت التأكيد - كاش يوسف عاطف - AC",
+        "1122": "تحت التأكيد - كاش مصطفى اليمني - AC",
+        "1123": "تحت التأكيد - كاش إسلام عوض - AC",
         "1206": "تحت التأكيد - الاهلي بلاتنيوم - AC",
         "1202": "تحت التأكيد - انستاباي الحاج أشرف — العائد اليومي - AC", // انستاباي تطبيق المناديب (instapayAccount) - the rep app's InstaPay
       } as Record<string, string>,

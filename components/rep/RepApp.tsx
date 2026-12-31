@@ -6,6 +6,8 @@
 // be made offline); an invoice ERPNext didn't answer waits in the queue and prints as "مؤقتة"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
+import { useCairoDay } from "@/lib/useCairoDay";
+import { liveLocks } from "@/lib/wallet-lock";
 import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import BackToDashboard from "./BackToDashboard";
 import ProfileSheet from "../profile/ProfileSheet";
@@ -97,7 +99,9 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
   // 💬 رسايل الإدارة + صورته المرفوعة - the management's messages + his uploaded photo
   const messages = useRepMessages(true);
   const repPhoto = messages.data?.photo ? `/api/rep/photo?r=2&v=${messages.data.photo}` : null;
-  const [options, setOptions] = useState<RepOptions | null>(null);
+  const [loaded, setOptions] = useState<RepOptions | null>(null);
+  const today = useCairoDay();
+  const options = useMemo(() => liveLocks(loaded, today), [loaded, today]); // 🔒 محفظة ليها يوم بداية بتفتح لوحدها - a wallet with a start day opens by itself
   // 🏭 المصنع بيفتح على شاشته الرئيسية (مرة واحدة أول ما نعرف مين) - the factory opens on its own home (once, as soon as we know who it is)
   const isFactoryApp = !!options?.rep.factory;
   useFactoryPrinter(isFactoryApp); // 🏭🖨️ الطابعة المحفوظة بترجع لوحدها - the saved printer reconnects by itself

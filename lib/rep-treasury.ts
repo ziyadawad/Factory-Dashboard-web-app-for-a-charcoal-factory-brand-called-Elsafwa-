@@ -471,10 +471,10 @@ export async function treasuryOverview(): Promise<TreasuryOverview> {
 
 // «توريد نقدية يوم <YYYY-MM-DD> - <المندوب> - [<اليوزر>]» + الملاحظة: اليوم في الملاحظة نفسها، فـ ERPNext لوحده بيكفي يعرف التوريد تبع أنهي يوم
 // The day is in the remark itself, so ERPNext alone tells which day a deposit closes (Neon is only a cache)
-const settleRemarks = (repName: string, by = "", note = "", day: string | null = null) =>
+const settleRemarks = (repName: string, by = "", note = "", day: string | null = null, opening = false) =>
   // ↩️ for_day = ret:<القيد>@<التاريخ> = توريد مبلغ راجع من التسوية - a return's deposit
   day && /^ret:[^@]+@\d{4}-\d{2}-\d{2}$/.test(day)
-    ? `توريد مبلغ راجع من التسوية ${day.split("@")[1]} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`
+    ? `توريد ${opening ? "رصيد افتتاحي" : "مبلغ راجع من التسوية"} ${day.split("@")[1]} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`
     : day ? `توريد نقدية يوم ${day} - ${repName}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}` : `⬆️ توريد للخزنة الرئيسية من خزنة ${repName} - ${cairoDate()}${by ? ` - [${by}]` : ""}${note ? ` — ${note}` : ""}`;
 
 // 💵 تصفير / استلام نقدية من غير طلب (الإدارة) - a settlement without a request (the office)
@@ -487,7 +487,7 @@ function depositDate(raw: unknown, day: string | null): string | undefined {
   if (day && raw < day) throw new RepError(`📅 تاريخ التوريد مينفعش يبقى قبل يوم ${day} اللي بيتورّد`);
   return raw;
 }
-export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown; ret?: { je: string; date: string } }, by: string): Promise<Settlement> {
+export async function directSettlement(body: { rep?: unknown; amount?: unknown; note?: unknown; key?: unknown; day?: unknown; date?: unknown; ret?: { je: string; date: string; opening?: boolean } }, by: string): Promise<Settlement> {
   const rep = typeof body.rep === "string" ? repById(body.rep) : null;
   if (!rep) throw new RepError("المندوب مش موجود", 404);
   const key = typeof body.key === "string" && /^[A-Za-z0-9-]{8,64}$/.test(body.key) ? body.key : null;
@@ -533,12 +533,12 @@ export async function directSettlement(body: { rep?: unknown; amount?: unknown; 
     return erpOnlySettlement(rep, key, body, by, ret ?? day0, date);
   }
   if (!rows[0]) return (await byKey(key))!; // الضغطة التانية في نفس اللحظة - a simultaneous second click
-  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day), rep.modeOfPayment || app.modeOfPayment, date);
+  return execute(toSettlement(rows[0]), amount, by, settleRemarks(rep.name, by, note, day, body.ret?.opening), rep.modeOfPayment || app.modeOfPayment, date);
 }
 
 // 🧯 التوريد من غير Neon: التحويل في ERPNext (بنفس المفتاح، فمفيش تكرار)، والصف بتاع Neon بيستنى في الطابور
 // A deposit without Neon: the transfer in ERPNext (same key, so no duplicate); the Neon row waits in the queue
-async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: unknown; note?: unknown }, by: string, day: string | null, date: string | undefined): Promise<Settlement> {
+async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: unknown; note?: unknown; ret?: { opening?: boolean } }, by: string, day: string | null, date: string | undefined): Promise<Settlement> {
   const { main, reps } = await treasuryAccounts();
   const mine = reps.find((r) => r.repId === rep.id)!;
   if (!mine.account || !main.account) throw new RepError(mine.problem ?? "الخزينة الرئيسية مش متظبطة");
@@ -548,7 +548,7 @@ async function erpOnlySettlement(rep: RepConfig, key: string, body: { amount?: u
   const found = await peByKey(erpSettleKey(key));
   const balance = found ? null : (await accountBalances([mine.account])).get(mine.account) ?? 0;
   if (balance !== null && amount > balance + 0.009) throw new RepError(`الخزنة فيها ${balance.toLocaleString("en-US")} بس`);
-  const pe = found ?? (await postTransfer({ key: erpSettleKey(key), from: mine.account, to: main.account, mode: rep.modeOfPayment || app.modeOfPayment, amount, remarks: settleRemarks(rep.name, by, note, day), date }));
+  const pe = found ?? (await postTransfer({ key: erpSettleKey(key), from: mine.account, to: main.account, mode: rep.modeOfPayment || app.modeOfPayment, amount, remarks: settleRemarks(rep.name, by, note, day, body.ret?.opening), date }));
   const url = basketDatabaseUrl();
   if (url)
     await queueWrite(
@@ -612,7 +612,7 @@ export async function daysSettlement(body: { rep?: unknown; days?: unknown; retu
       continue;
     }
     try {
-      settlements.push(await directSettlement({ rep: body.rep, amount: r.amount, note: body.note, key: `${key}-r${r.je.replace(/[^A-Za-z0-9]/g, "")}`.slice(0, 64), date: body.date, ret: { je: item.je, date: item.date } }, by));
+      settlements.push(await directSettlement({ rep: body.rep, amount: r.amount, note: body.note, key: `${key}-r${r.je.replace(/[^A-Za-z0-9]/g, "")}`.slice(0, 64), date: body.date, ret: { je: item.je, date: item.date, opening: item.opening } }, by));
     } catch (e) {
       failed.push({ day: r.je, error: e instanceof Error ? e.message : String(e) });
     }

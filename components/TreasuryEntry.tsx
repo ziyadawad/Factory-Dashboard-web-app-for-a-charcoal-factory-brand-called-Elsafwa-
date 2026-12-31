@@ -14,10 +14,10 @@ import { DateButton } from "./DatePick";
 
 const URL_ = "/api/treasury/entry";
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "");
+export const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "");
 const plain = (t: string) => t.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
 const newKey = () => `tent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-type Pick = { id: string; name: string };
+export type Pick = { id: string; name: string };
 type Line = { key: string; kind: EntryKind; account: string; party: Pick | null; amount: string; note: string; costCenter: string };
 const emptyLine = (kind: EntryKind = "out"): Line => ({ key: newKey(), kind, account: "", party: null, amount: "", note: "", costCenter: "" });
 
@@ -165,7 +165,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
 }
 
 // 🔎 خانة بحث بقايمة تحتها - a search field with its list under it
-function Search({ label, value, items, onPick, onQuery, waiting = false }: { label: string; value: Pick | null; items: (Pick & { tag?: string })[]; onPick: (p: Pick | null) => void; onQuery?: (q: string) => void; waiting?: boolean }) {
+export function Search({ label, value, items, onPick, onQuery, waiting = false }: { label: string; value: Pick | null; items: (Pick & { tag?: string })[]; onPick: (p: Pick | null) => void; onQuery?: (q: string) => void; waiting?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -205,7 +205,7 @@ function Search({ label, value, items, onPick, onQuery, waiting = false }: { lab
   );
 }
 const PARTY = { Customer: "العميل", Supplier: "المورد", Employee: "الموظف" } as const;
-function PartySearch({ type, known, value, onPick }: { type: keyof typeof PARTY; known: Pick[]; value: Pick | null; onPick: (p: Pick | null) => void }) {
+export function PartySearch({ type, known, value, onPick }: { type: keyof typeof PARTY; known: Pick[]; value: Pick | null; onPick: (p: Pick | null) => void }) {
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState("");
   useEffect(() => {

@@ -16,6 +16,7 @@ import { copyOf } from "./date-move";
 import { heldCash, resized } from "./cash-cut";
 import { isWeight, unitOfUom } from "./retail";
 import { FACTORY, isFactory, repById, repOfWarehouse, type RepConfig } from "./rep-auth";
+import { lockOn } from "./wallet-lock";
 import { assertNotMainTreasury, catalog, discountRules, forgetRepLists, paymentForInvoice, payMarker, payTargets, prices, RepError, vanStock } from "./rep-sales";
 import { priceInvoice } from "./price-book";
 import { loadPriceVersions } from "./control-store";
@@ -78,7 +79,7 @@ export interface AmendPreview {
   stock: { code: string; name: string; need: number; available: number }[];
   catalog: { code: string; name: string }[];
   discountInput: { mode: "amount" | "percent"; value: number };
-  payTargets: { cash: boolean; instapay: boolean; vodafone: { id: string; label: string }[] };
+  payTargets: { cash: boolean; instapay: boolean; vodafone: { id: string; label: string; locked?: string }[] };
   problems: string[];
   notes: string[];
 }
@@ -323,7 +324,7 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   let targetsOut: AmendPreview["payTargets"] = { cash: false, instapay: false, vodafone: [] };
   if (repCfg) {
     const t = await payTargets(repCfg).catch(() => null);
-    if (t) targetsOut = { cash: !!t.cash && !t.cash.problem, instapay: !!t.instapay[0] && !t.instapay[0].problem, vodafone: t.vodafone.filter((w) => !w.problem).map((w) => ({ id: w.id, label: w.label })) };
+    if (t) targetsOut = { cash: !!t.cash && !t.cash.problem, instapay: !!t.instapay[0] && !t.instapay[0].problem, vodafone: t.vodafone.filter((w) => !w.problem || w.problem === lockOn(w.opensOn)).map((w) => ({ id: w.id, label: w.label, ...(w.problem ? { locked: w.problem } : {}) })) };
   }
   const balance = await partyBalance(String(si.customer));
   const expected = r2(balance - oldTotal + newTotal - extraPaid + cutTotal);

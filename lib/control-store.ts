@@ -14,6 +14,7 @@ import { setExtraVersions, type PriceVersion } from "./price-book";
 import { setItemModes, type PriceMode } from "./item-modes";
 import { setAreaRoutes } from "./area-route";
 import { setNotForSale, setRemovedProducts } from "./removed-products";
+import { setWalletPhones } from "./wallet-lock";
 import { oldNamesOf } from "./user-names";
 
 // التجارب بتستخدم جداول لوحدها - tests use their own tables
@@ -52,6 +53,7 @@ export interface ControlSnapshot {
   itemPhotos?: Record<string, string>; // 🖼️ كود الصنف ← نسخة صورته المرفوعة - the item code → its uploaded photo's version
   removed?: Record<string, true>; // 🗑️ المنتجات المحذوفة - deleted products
   notForSale?: Record<string, string>; // 🚫 مش للبيع: الصنف ← إمتى اتعلّم - not for sale: the item → when it was marked
+  walletPhones?: Record<string, string[]>; // 📱 رقم حساب المحفظة ← أرقامها - a wallet's account number → its phone numbers
   areaRoutes?: Record<string, string>; // 🗺️ المنطقة (موحّدة) ← المندوب - the normalized area → the rep
   order?: string[]; // ↕️ ترتيب المستخدمين (الداشبورد وبعدهم المناديب) - the users' order (dashboard users, then the app's)
 }
@@ -73,6 +75,7 @@ async function fromNeon(): Promise<ControlSnapshot> {
     else if (r.key === "item_photos") out.itemPhotos = r.value as Record<string, string>;
     else if (r.key === "removed_products") out.removed = r.value as Record<string, true>;
     else if (r.key === "not_for_sale") out.notForSale = r.value as Record<string, string>;
+    else if (r.key === "wallet_phones") out.walletPhones = r.value as Record<string, string[]>;
     else if (r.key === "area_routes") out.areaRoutes = r.value as Record<string, string>;
     else if (r.key === "order") out.order = r.value as string[];
   }
@@ -91,6 +94,7 @@ const remember = (raw: ControlSnapshot) => {
   setAreaRoutes(value.areaRoutes);
   setRemovedProducts(value.removed);
   setNotForSale(value.notForSale);
+  setWalletPhones(value.walletPhones);
   return value;
 };
 // null = مفيش أي مصدر رد (لا كاش ولا Neon) والسيرفر ده لسه جديد - null = nothing answered (no cache, no Neon) on a new instance

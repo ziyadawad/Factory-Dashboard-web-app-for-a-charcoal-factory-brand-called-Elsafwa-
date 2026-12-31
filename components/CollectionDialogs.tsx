@@ -8,6 +8,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { toEnglishDigits } from "@/lib/format";
 import { useCan } from "@/lib/share-context";
 import type { RepCollectionRow } from "@/lib/rep-types";
+import { walletLock } from "@/lib/wallet-lock";
 
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 const WALLETS = dashboardConfig.wallets.accounts.filter((a) => a.kind === "cash");
@@ -86,11 +87,14 @@ export function EditDialog({ c, initial = "col_method", onClose, onDone }: { c: 
       ))}
       {to === "vodafone" && (
         <select value={target} onChange={(e) => setTarget(e.target.value)} className={field} aria-label="المحفظة">
-          {WALLETS.map((w) => (
-            <option key={w.accountNumber} value={w.accountNumber}>
-              {w.label}
-            </option>
-          ))}
+          {WALLETS.map((w) => {
+            const locked = walletLock(w.accountNumber);
+            return (
+              <option key={w.accountNumber} value={w.accountNumber} disabled={!!locked}>
+                {w.label}{locked ? ` — ${locked}` : ""}
+              </option>
+            );
+          })}
         </select>
       )}
     </div>

@@ -384,6 +384,7 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   // 📑 قسم واحد مسموح يكفي هنا؛ القسم المطلوب بيتفحص في الـ route - one allowed department is enough here; the route checks the asked one
   if (path === READY_REPORTS_API) return READY_DEPTS.some((d) => canReadyDept(viewer, d.id));
   if (path === "/api/wallets/review") return !viewer.legacy && can(viewer, "wallet_review");
+  if (path === "/api/wallets/opening") return !viewer.legacy && viewer.admin; // ➕ رصيد افتتاحي + رقم المحفظة: الأدمن بس - the opening balance + a wallet's number: the admins only
   if (path === "/api/treasury/entry") return !viewer.legacy && can(viewer, "treasury_entry");
   if (path === HR_DAILY_API) return canHrInput(viewer) || (!isWrite(method) && canReadyDept(viewer, "hr"));
   if (path === ADJUST_API) return canHrInput(viewer) || (!isWrite(method) && (canReadyDept(viewer, "hr") || (viewer.screens.includes("main") && sectionOn(viewer, "main.salaries")))); // ⏱️

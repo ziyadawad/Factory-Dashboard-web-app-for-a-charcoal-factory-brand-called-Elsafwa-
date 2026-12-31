@@ -130,6 +130,7 @@ function SubmitForm({ t, options, onDone, onClose }: { t: RepTransfer; options: 
               {options.payTargets.vodafone.map((w) => (
                 <button key={w.id} type="button" disabled={!!w.problem} onClick={() => setTarget(w.id)} className={`${chip(target === w.id)} disabled:opacity-40`}>
                   {w.label}
+                  {w.opensOn && w.problem && <span className="block text-[12px] font-bold">{w.problem}</span>}
                   {w.numbers?.length ? <span dir="ltr" className="block font-numbers text-[12px] font-semibold text-gray-400">{w.numbers.join(" / ")}</span> : null}
                 </button>
               ))}

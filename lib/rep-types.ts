@@ -81,6 +81,7 @@ export interface RepPayTarget {
   mode: string | null; // Mode of Payment
   account: string | null; // الحساب الافتراضي للشركة - the company default account
   problem: string | null;
+  opensOn?: string; // 🔒 مقفولة لحد اليوم ده (lib/wallet-lock) - locked until this day
 }
 
 // جزء من الدفع (الفاتورة ممكن تتدفع على كذا جزء: كاش + فودافون كاش + انستاباي، والباقي آجل)

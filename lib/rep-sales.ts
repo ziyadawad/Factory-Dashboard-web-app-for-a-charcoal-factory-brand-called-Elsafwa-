@@ -33,6 +33,7 @@ import { ensureAreaTerritory, segmentGroup, syncCustomers, type CustomerResult }
 import { normalizeArabic } from "./arabic";
 import { packetsOf, productOfItem } from "./sales";
 import { holdingAccounts, holdingOf, mainTreasuryAccount, walletOfHolding } from "./wallet-holding";
+import { lockOn, walletPhones } from "./wallet-lock";
 import {
   addTransfer, getTransfer, transfersOfInvoices, listTransfers, lockTransfer, confirmTransfer, rejectTransfer, submitTransfer, transferByInvoice, transferLeft,
   transferStoreAvailable, unlockTransfer, voidTransfers, type RepTransfer, type TransferMethod,
@@ -775,6 +776,7 @@ export const walletNumberOf = (setup: { accounts: Map<string, string> } | null, 
   account ? (setup ? Array.from(setup.accounts).find(([, n]) => n === account)?.[0] : undefined) ?? walletOfHolding(account) ?? undefined : undefined;
 
 export async function paymentSetup() {
+  await loadPriceVersions(); // 📱 أرقام المحافظ اللي الأدمن كتبها - the wallet numbers the admin wrote
   return modesCache("all", async () => {
     const numbers = dashboardConfig.wallets.accounts.map((a) => a.accountNumber);
     const [modes, accounts, holdings] = await Promise.all([
@@ -838,7 +840,8 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
     return {
       id: a.accountNumber,
       label: a.label,
-      numbers: a.vodafoneNumbers ?? [],
+      numbers: walletPhones(a.accountNumber),
+      ...(a.opensOn ? { opensOn: a.opensOn } : {}),
       mode,
       account,
       problem: !walletAccount
@@ -847,7 +850,7 @@ export async function payTargets(rep: RepConfig): Promise<RepPayTargets> {
           ? `مفيش Mode of Payment حسابه الافتراضي "${walletAccount}" لشركة ${app.company}`
           : !account
             ? `حساب «تحت التأكيد» بتاع ${a.label} مش موجود في ERPNext`
-            : null,
+            : lockOn(a.opensOn), // 🔒 السيرفر بيرفض قبل يوم البداية - the server refuses before the start day
     };
   };
   const all = dashboardConfig.wallets.accounts;
@@ -1558,7 +1561,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
     // أرقام فودافون كاش للمحافظ اللي اتدفع عليها - the Vodafone Cash numbers of the wallets paid into
     paymentNumbers: payments.flatMap((p) => {
       const number = walletNumberOf(setup, p.paid_to);
-      return dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [];
+      return walletPhones(number);
     }),
     // كل جزء لوحده (لو اتدفعت على أكتر من جزء) - every part on its own (when paid in several parts)
     payments: payments.map((p) => {
@@ -1566,7 +1569,7 @@ export async function invoiceReceipt(rep: RepConfig, name: string): Promise<RepR
       return {
         text: viaTransfer(p.remarks) + [labelOf(p.paid_to) ?? p.mode_of_payment ?? "", p.reference_no && p.reference_no !== name ? `رقم ${p.reference_no}` : ""].filter(Boolean).join(" · "),
         amount: money(num(p.amount)),
-        numbers: dashboardConfig.wallets.accounts.find((a) => a.accountNumber === number)?.vodafoneNumbers ?? [],
+        numbers: walletPhones(number),
       };
     }),
     // ⏳ التحويل الآجل اللي لسه موصلش (من الباقي) - the later transfer not yet confirmed (part of the remaining)
@@ -2270,7 +2273,6 @@ export async function routeBalances(rep: RepConfig): Promise<Record<string, numb
 // فلوس دخلت بس (مفيش ⏳ تحويل مستني ولا آجل) - money received only (no pending transfer, no credit)
 const COLLECTION_METHODS: CollectionMethod[] = ["cash", "vodafone", "instapay"];
 const cairoParts = (iso: string) => ({ date: cairoDateOf(iso), time: cairoTimeOf(iso) });
-const walletNumbers = (target: string | null) => dashboardConfig.wallets.accounts.find((a) => a.accountNumber === target)?.vodafoneNumbers ?? [];
 const partText = (p: CollectionPart) => [p.targetLabel, p.ref && `رقم ${p.ref}`].filter(Boolean).join(" · ");
 
 // إيصال التحصيل (من سجل Neon، من غير ما نسأل ERPNext) - the collection receipt (from the Neon log, no ERPNext call)
@@ -2303,10 +2305,10 @@ export function collectionReceipt(c: RepCollection, copy = false, discount = 0):
     paid,
     remaining: 0,
     paymentMethod: done.map(partText).join(" + ") || null,
-    paymentNumbers: done.flatMap((p) => (p.method === "vodafone" ? walletNumbers(p.target) : [])),
+    paymentNumbers: done.flatMap((p) => (p.method === "vodafone" ? walletPhones(p.target) : [])),
     payments: c.parts
       .filter((p) => p.amount > 0)
-      .map((p) => ({ text: partText(p), amount: p.amount, numbers: p.method === "vodafone" ? walletNumbers(p.target) : [], ...(p.state === "failed" || p.state === "pending" ? { failed: true } : {}) })),
+      .map((p) => ({ text: partText(p), amount: p.amount, numbers: p.method === "vodafone" ? walletPhones(p.target) : [], ...(p.state === "failed" || p.state === "pending" ? { failed: true } : {}) })),
     previousBalance: c.balanceBefore,
     newBalance: afterOf(c, discount),
     ...(discount > 0 ? { settlementDiscount: discount } : {}),
@@ -2331,6 +2333,7 @@ async function collectionDocs(c: RepCollection): Promise<string[]> {
 export async function collectionReceiptFull(c: RepCollection, copy = false): Promise<RepReceipt> {
   const { collectionEditsOf, discountDone } = await import("./collection-edits");
   const edits = await collectionEditsOf([c.receiptNo]);
+  await loadPriceVersions(); // 📱 أرقام المحافظ جاهزة - the wallet numbers are ready
   return collectionReceipt(c, copy, discountDone(edits.get(c.receiptNo)));
 }
 // 🏷️ خصم التسوية اللي اتطلب مع التحصيل (مرة واحدة بمفتاح التحصيل) - the discount asked with the collection (once, keyed by it)

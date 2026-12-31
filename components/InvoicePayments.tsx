@@ -368,10 +368,12 @@ function TargetPicker({ options, pick, setPick, credit }: { options: PayTargetOp
               <button
                 key={`${t.kind}|${t.id}`}
                 type="button"
+                disabled={!!t.locked}
                 onClick={() => setPick(`${t.kind}|${t.id}`)}
-                className={`rounded-xl border px-3 py-1.5 text-start ${pick === `${t.kind}|${t.id}` ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/60 text-gray-200"}`}
+                className={`rounded-xl border px-3 py-1.5 text-start disabled:opacity-50 disabled:grayscale ${pick === `${t.kind}|${t.id}` ? "border-brandOrange bg-brandOrange/15 text-white" : "border-cardBorder bg-background/60 text-gray-200"}`}
               >
                 <span className="font-bold">{toEnglishDigits(t.label.replace(/^[^—]+—\s*/, ""))}</span>
+                {t.locked && <span className="block text-[13px] font-bold text-gray-300">{t.locked}</span>}
                 {t.numbers.length > 0 && (
                   <span dir="ltr" className="block font-numbers text-[13px] text-gray-400">
                     {t.numbers.join(" · ")}

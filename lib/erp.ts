@@ -237,6 +237,10 @@ function guardWrite(path: string, init: RequestInit) {
   // Matching customer debts + a wallet's holding account: through erpCreateSetupAccount / erpDebtMatchJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Account" && setupAccountChecked && setupAccountProblem(body) === null) return;
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtMatchProblem(body) === null) return;
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Mode of Payment" && walletModeProblem(body) === null) return;
+  // ➕ «رصيد افتتاحي» على محفظة / خزنة: من erpOpeningJournal بس (الخزينة الرئيسية ممنوعة فيه) - an opening balance on a wallet / box:
+  // through erpOpeningJournal only (never the main treasury)
+  if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && openingProblem(body) === null) return;
   // 💳 المدينون المتنوعون (دفع / صرف / تسوية): قيد جديد بسطرين، من erpDebtorJournal بس - sundry debtors (repay / give / settle): a
   // NEW two-line JE, through erpDebtorJournal only
   if (method === "POST" && resource && !resource[2] && resource[1] === "Journal Entry" && debtorProblem(body) === null) return;
@@ -903,6 +907,8 @@ export async function erpBoxDiffJournal(rules: BoxDiffRules, doc: Record<string,
 export const DEBT_MATCH_ACCOUNT_NAME = "فروقات مطابقة مديونيات العملاء";
 // 🏭 و«خزنة المصنع» (رقم ثابت، نفس أب ونوع خزن المناديب) - and the factory's cash box (fixed number, the reps' boxes' parent and type)
 export const FACTORY_BOX_ACCOUNT = { name: "خزنة المصنع", number: "1121" };
+// 📱 والمحافظ الجديدة: الاسم والرقم من wallets.accounts (اللي عليها opensOn) بس - and the new wallets: name and number from wallets.accounts (those with opensOn) only
+const newWalletNumber = (name: string) => dashboardConfig.wallets.accounts.find((a) => a.opensOn && a.label === name)?.accountNumber ?? null;
 export type SetupAccountRules = { parent: string; type: "" | "Cash" | "Bank" };
 let setupAccountChecked = false; // من erpCreateSetupAccount بس - through erpCreateSetupAccount only
 let setupAccountRules: SetupAccountRules | null = null;
@@ -912,7 +918,9 @@ function setupAccountProblem(body: Record<string, unknown>): string | null {
   const name = String(body.account_name ?? "");
   const box = name === FACTORY_BOX_ACCOUNT.name;
   if (box && (body.account_number !== FACTORY_BOX_ACCOUNT.number || rules.type !== "Cash")) return "رقم / نوع الخزنة غلط";
-  const holding = box || /^تحت التأكيد - .{3,80}$/.test(name);
+  const wallet = newWalletNumber(name);
+  if (wallet && (body.account_number !== wallet || rules.type !== "Cash")) return "رقم / نوع المحفظة غلط";
+  const holding = box || !!wallet || /^تحت التأكيد - .{3,80}$/.test(name);
   if (!holding && name !== DEBT_MATCH_ACCOUNT_NAME) return "الاسم غلط";
   if (String(body.account_type ?? "") !== rules.type || holding !== (rules.type !== "")) return "النوع غلط";
   if (Number(body.is_group ?? 0) !== 0 || body.root_type !== "Asset") return "النوع غلط";
@@ -929,6 +937,26 @@ export async function erpCreateSetupAccount(rules: SetupAccountRules, doc: Recor
     return String(made.name);
   } finally {
     setupAccountChecked = false;
+  }
+}
+// 📱 طريقة الدفع بتاعة محفظة جديدة: الاسم = المحفظة، Cash، وحسابها الافتراضي = حساب المحفظة بس - a new wallet's Mode of Payment: its name, Cash, its own account only
+let modeChecked = "";
+function walletModeProblem(body: Record<string, unknown>): string | null {
+  const name = String(body.mode_of_payment ?? "");
+  const number = newWalletNumber(name);
+  const rows = Array.isArray(body.accounts) ? (body.accounts as Record<string, unknown>[]) : [];
+  if (!modeChecked || modeChecked !== name || !number || body.name || body.type !== "Cash") return "الاسم / النوع غلط";
+  if (rows.length !== 1 || rows[0].company !== dashboardConfig.wallets.company || !String(rows[0].default_account ?? "").startsWith(`${number} - ${name} - `)) return "الحساب غلط";
+  return null;
+}
+export async function erpCreateWalletMode(doc: Record<string, unknown>): Promise<string> {
+  modeChecked = String(doc.mode_of_payment ?? "");
+  try {
+    const problem = walletModeProblem(doc);
+    if (problem) throw new ErpWriteBlocked(`🔒 طريقة الدفع دي مش مسموحة: ${problem}`);
+    return String((await erpInsert<{ name: string }>("Mode of Payment", doc)).name);
+  } finally {
+    modeChecked = "";
   }
 }
 // القيد: سطور عملاء على حساب العملاء بس (ممكن تتربط بفاتورة)، والمقابل على حساب الفروقات بس. متوازن، والمفتاح في cheque_no.
@@ -1037,10 +1065,11 @@ export const TREASURY_KEY = /^tent-[A-Za-z0-9-]{8,60}$/;
 export type TreasuryRules = { other: string; party: string | null };
 const treasuryRules = new Map<string, TreasuryRules>();
 function treasuryProblem(body: Record<string, unknown>): string | null {
-  const key = String(body.cheque_no ?? "");
-  const rules = treasuryRules.get(key);
-  const main = mainTreasuryAccount();
-  if (!rules || !rules.other || rules.other === main || !TREASURY_KEY.test(key)) return "مفيش قواعد";
+  return pairProblem(body, treasuryRules.get(String(body.cheque_no ?? "")), mainTreasuryAccount());
+}
+// سطرين متوازنين: main (من غير طرف) + rules.other - two balanced lines: main (no party) + rules.other
+function pairProblem(body: Record<string, unknown>, rules: TreasuryRules | undefined, main: string): string | null {
+  if (!rules || !rules.other || rules.other === main || !TREASURY_KEY.test(String(body.cheque_no ?? ""))) return "مفيش قواعد";
   if (body.amended_from || body.name) return "amend / اسم ممنوع";
   if (Number(body.docstatus) !== 1) return "لازم docstatus 1";
   if (body.voucher_type !== "Journal Entry" || body.multi_currency) return "النوع غلط";
@@ -1055,12 +1084,24 @@ function treasuryProblem(body: Record<string, unknown>): string | null {
   if (Math.abs(v(box, "credit") - d) > 0.001 || Math.abs(v(box, "debit") - c) > 0.001) return "القيد مش متوازن";
   return null;
 }
+// ===== ➕ رصيد افتتاحي: المحفظة / الخزنة مدين، و«من حساب» دائن. الخزينة الرئيسية ممنوعة على الناحيتين =====
+// An opening balance: the wallet / box is debited, the chosen account credited. The main treasury is refused on both sides
+export type OpeningRules = TreasuryRules & { target: string };
+const openingRules = new Map<string, OpeningRules>();
+function openingProblem(body: Record<string, unknown>): string | null {
+  const rules = openingRules.get(String(body.cheque_no ?? ""));
+  if (!rules || !rules.target || [rules.target, rules.other].includes(mainTreasuryAccount())) return "الحساب مش مسموح";
+  const row = ((body.accounts ?? []) as Record<string, unknown>[]).find((r) => r.account === rules.target);
+  return Number(row?.debit_in_account_currency ?? 0) > 0 ? pairProblem(body, rules, rules.target) : "المحفظة لازم تبقى مدين";
+}
+export const erpOpeningJournal = (rules: OpeningRules, doc: Record<string, unknown>): Promise<string> => postPair(openingRules, rules, openingProblem, doc);
+export const erpTreasuryJournal = (rules: TreasuryRules, doc: Record<string, unknown>): Promise<string> => postPair(treasuryRules, rules, treasuryProblem, doc);
 // محاولة واحدة (اللي بينادي بيدوّر بالمفتاح قبل أي إعادة) - one attempt (the caller looks the key up before any retry)
-export async function erpTreasuryJournal(rules: TreasuryRules, doc: Record<string, unknown>): Promise<string> {
+async function postPair<R>(checked: Map<string, R>, rules: R, problemOf: (doc: Record<string, unknown>) => string | null, doc: Record<string, unknown>): Promise<string> {
   const key = String(doc.cheque_no ?? "");
-  treasuryRules.set(key, rules);
+  checked.set(key, rules);
   try {
-    const problem = treasuryProblem(doc);
+    const problem = problemOf(doc);
     if (problem) throw new ErpWriteBlocked(`🔒 القيد ده مش مسموح: ${problem}`);
     const path = `/api/resource/${encodeURIComponent("Journal Entry")}`;
     const body = await erpAttempt<{ data: { name: string } }>(path, new URL(erpSettings().baseUrl + path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc) });
@@ -1068,7 +1109,7 @@ export async function erpTreasuryJournal(rules: TreasuryRules, doc: Record<strin
   } catch (error) {
     throw error instanceof RetryableError ? new ErpUnavailableError(error.message) : error;
   } finally {
-    treasuryRules.delete(key);
+    checked.delete(key);
   }
 }
 

@@ -45,6 +45,7 @@ export interface TasweyaReturnItem {
   remaining: number;
   done: boolean;
   transfers: CashDayTransfer[];
+  opening?: true; // ➕ رصيد افتتاحي من الداشبورد، مش راجع من التسوية - an opening balance, not a return
 }
 export interface RepCashDays {
   rep: { id: string; name: string };
@@ -76,7 +77,7 @@ export const DAY_REMARK = /توريد نقدية يوم (\d{4}-\d{2}-\d{2})/;
 export const dayRemark = (date: string, repName: string) => `توريد نقدية يوم ${date} - ${repName}`;
 // ↩️ «توريد مبلغ راجع من التسوية <YYYY-MM-DD> - <المندوب> - [<اليوزر>]»؛ اللينك في Neon: for_day = ret:<القيد>@<التاريخ>
 // The deposit of a return; the Neon link: for_day = ret:<JE>@<date>
-export const RETURN_REMARK = /توريد مبلغ راجع من التسوية (\d{4}-\d{2}-\d{2})/;
+export const RETURN_REMARK = /توريد (?:مبلغ راجع من التسوية|رصيد افتتاحي) (\d{4}-\d{2}-\d{2})/;
 export const returnLink = (je: string, date: string) => `ret:${je}@${date}`;
 const RETURN_LINK = /^ret:([^@]+)@(\d{4}-\d{2}-\d{2})$/;
 
@@ -134,8 +135,8 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
         }
         continue;
       }
-      if (e.tasweyaReturn && e.amount > 0) {
-        returns.push({ je: e.ref, date: d, amount: r2(e.amount), transferred: 0, remaining: r2(e.amount), done: false, transfers: [] });
+      if ((e.tasweyaReturn || e.boxOpening) && e.amount > 0) {
+        returns.push({ je: e.ref, date: d, amount: r2(e.amount), transferred: 0, remaining: r2(e.amount), done: false, transfers: [], ...(e.boxOpening ? { opening: true as const } : {}) });
         continue;
       }
       if (!DAY_CASH_KINDS.has(e.kind)) {
@@ -212,7 +213,7 @@ export async function repCashDays(rep: RepConfig): Promise<RepCashDays> {
   const balanceOk = Math.abs(openTotal - ledger.balance) < 0.01;
   const bad = check.filter((d) => d.mismatch);
   const blocked = !balanceOk
-    ? `رصيد الخزنة في ERPNext (${ledger.balance.toLocaleString("en-US")}) مش زي مجموع الأيام المفتوحة${openReturns.length ? " والراجع من التسوية" : ""} (${openTotal.toLocaleString("en-US")}) — فيه قيد مش نقدي يوم على الخزنة (${days.filter((d) => Math.abs(d.other) >= 0.01).map((d) => `${d.date}: ${d.other.toLocaleString("en-US")}`).join("، ") || "قبل البداية"})`
+    ? `رصيد الخزنة في ERPNext (${ledger.balance.toLocaleString("en-US")}) مش زي مجموع الأيام المفتوحة${openReturns.length ? (openReturns.some((r) => r.opening) ? " والرصيد الافتتاحي / الراجع من التسوية" : " والراجع من التسوية") : ""} (${openTotal.toLocaleString("en-US")}) — فيه قيد مش نقدي يوم على الخزنة (${days.filter((d) => Math.abs(d.other) >= 0.01).map((d) => `${d.date}: ${d.other.toLocaleString("en-US")}`).join("، ") || "قبل البداية"})`
     : null;
   if (bad.length) console.error(`[cash-days] ${rep.id}: day cash ≠ report on ${bad.map((d) => `${d.date} (${d.cashIn} vs ${d.report})`).join(", ")}`);
   return {

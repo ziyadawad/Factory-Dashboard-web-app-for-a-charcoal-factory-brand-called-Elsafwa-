@@ -10,6 +10,9 @@ import { Num, SummaryStrip, useCompactRows } from "./SalesCommon";
 import { usePendingWallets, WalletInboxSheet } from "./WalletInbox";
 import { useState } from "react";
 import { useViewportFit } from "@/lib/useViewportFit";
+import { useCairoDay } from "@/lib/useCairoDay";
+import { lockOn } from "@/lib/wallet-lock";
+import { OpeningButton, WalletPhone } from "./WalletOpening";
 
 type Sizes = Omit<typeof dashboardConfig.sizes.wallets, "compact">;
 
@@ -104,7 +107,8 @@ function FlowRow({ label, value, kind, sizes }: { label: string; value: number; 
 }
 
 // كارت محفظة - one wallet card (container-type على الكارت نفسه عشان cqi = عرضه) - cqi = this card's width
-function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: WalletCard; sizes: Sizes; onOpen?: () => void; pending?: number; onInbox?: () => void }) {
+function WalletCardView({ card, sizes, onOpen, pending, onInbox, today }: { card: WalletCard; sizes: Sizes; onOpen?: () => void; pending?: number; onInbox?: () => void; today: string }) {
+  const locked = lockOn(card.opensOn, today); // 🔒 لسه ما بدأتش: رمادي - not started yet: greyed
   const fawry = card.kind === "fawry";
   const bank = card.kind === "bank";
   const n = card.numbers;
@@ -115,7 +119,7 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
     <div
       onClick={onOpen}
       className={`bg-card border rounded-2xl p-4 h-full min-h-0 min-w-0 flex flex-col overflow-hidden ${
-        bank ? "border-violet-400/50" : fawry ? "border-amber-400/30" : "border-statusGreen/25"
+        locked ? "border-gray-600" : bank ? "border-violet-400/50" : fawry ? "border-amber-400/30" : "border-statusGreen/25"
       } ${onOpen ? "cursor-pointer" : ""}`}
       style={{
         containerType: "inline-size",
@@ -125,7 +129,7 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
       }}
     >
       {/* الاسم والرسمة - name and picture */}
-      <div className="shrink-0 flex items-center gap-3 min-w-0">
+      <div className={`shrink-0 flex items-center gap-3 min-w-0 ${locked ? "opacity-60 grayscale" : ""}`}>
         {bank ? <BankTransferArt size={sizes.iconSize} /> : fawry ? <TerminalArt size={sizes.iconSize} /> : <CashWalletArt size={sizes.iconSize} />}
         <div className="min-w-0 flex flex-col">
           <h3
@@ -151,6 +155,13 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
         )}
       </div>
 
+      {(locked || card.phones) && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5">
+          {locked && <span data-wallet-lock className="rounded-full border border-gray-500 bg-gray-500/20 px-2.5 font-extrabold leading-[1.7] text-gray-100 whitespace-nowrap" style={{ fontSize: `min(${sizes.flowLabelFontSize + 1}px, 5.4cqi)` }}>{locked}</span>}
+          {card.phones && <WalletPhone wallet={card.accountNumber} name={card.name} phones={card.phones} fontSize={`min(${sizes.flowLabelFontSize}px, 4.8cqi)`} />}
+        </div>
+      )}
+
       {!card.linked ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-statusAmber/50 text-center px-3">
           <p className="text-statusAmber font-bold leading-[1.75]" style={{ fontSize: sizes.flowLabelFontSize + 2 }}>
@@ -165,7 +176,7 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
           <OfflineBadge />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col justify-evenly" style={{ gap: sizes.cardGap }}>
+        <div className={`flex-1 min-h-0 flex flex-col justify-evenly ${locked ? "opacity-60 grayscale" : ""}`} style={{ gap: sizes.cardGap }}>
           {/* الرصيد - balance */}
           <div className="min-w-0">
             {/* «الرصيد» وجنبه 📥 فلوس المناديب اللي مستنية تأكيد (في المساحة الفاضية، من غير ما الاسم يتقص)
@@ -233,6 +244,7 @@ function WalletCardView({ card, sizes, onOpen, pending, onInbox }: { card: Walle
           </p>
         </div>
       )}
+      {card.linked && <OpeningButton target={{ kind: "wallet", id: card.accountNumber }} label={card.name} className="shrink-0 w-full" />}
     </div>
   );
 }
@@ -246,6 +258,7 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
   const ref = fitted.ref;
   const sizes = mobile ? ({ ...normal, ...compact } as Sizes) : fitted.sizes;
   const showInbox = useSection("wallets.inbox");
+  const today = useCairoDay(); // 🔒 المحفظة المقفولة بتفتح لوحدها بعد نص الليل - a locked wallet opens by itself after midnight
   const pending = usePendingWallets(showInbox);
   const [inbox, setInbox] = useState<{ wallet: string; label: string } | null>(null);
 
@@ -300,11 +313,11 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
         </div>
       </SummaryStrip>
 
-      {/* 8 كروت 4×2 - eight equal cards, 4 per row */}
+      {/* 10 كروت 5×2 - ten equal cards, 5 per row */}
       {/* الصف عمره ما يصغر عن محتواه (مفيش سطر يتقص)، ولو الشباك قصير قوي الكروت بتسكرول شوية - a row never shrinks below its content (nothing cut); in a very short window the cards scroll a little */}
       <div
         ref={ref}
-        className={mobile ? "m-wallet-grid grid grid-cols-1 min-[560px]:grid-cols-2 gap-3" : "flex-1 min-h-0 grid grid-cols-4 gap-4 overflow-y-auto overflow-x-hidden"}
+        className={mobile ? "m-wallet-grid grid grid-cols-1 min-[560px]:grid-cols-2 gap-3" : "flex-1 min-h-0 grid grid-cols-5 gap-3 overflow-y-auto overflow-x-hidden"}
         style={mobile ? undefined : { gridTemplateRows: "repeat(2, minmax(min-content, 1fr))" }}
       >
         {data.list.map((card) => (
@@ -312,6 +325,7 @@ export default function WalletsSection({ data, onOpenWallet }: { data: Wallets |
             key={card.name}
             card={card}
             sizes={sizes}
+            today={today}
             onOpen={card.linked && onOpenWallet ? () => onOpenWallet(card) : undefined}
             pending={pending?.[card.accountNumber]?.count}
             onInbox={showInbox && HOLDING[card.accountNumber] ? () => setInbox({ wallet: card.accountNumber, label: card.name }) : undefined}

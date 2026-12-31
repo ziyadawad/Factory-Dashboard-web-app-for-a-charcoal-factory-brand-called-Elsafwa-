@@ -335,7 +335,7 @@ export default function Collect({ options, onSaved, onSettings, onBusy, preset, 
           >
             {w.label}
             {w.numbers?.length ? <span dir="ltr" className="mt-0.5 block font-numbers text-[12px] font-semibold text-gray-400">{w.numbers.join(" / ")}</span> : null}
-            {w.problem && <span className="block text-[11px] font-normal text-statusRed">{w.problem}</span>}
+            {w.problem && <span className={`block ${w.opensOn ? "text-[13px] font-bold text-gray-200" : "text-[11px] font-normal text-statusRed"}`}>{w.problem}</span>}
           </button>
         ))}
       </div>

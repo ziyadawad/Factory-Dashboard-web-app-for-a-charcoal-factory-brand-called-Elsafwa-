@@ -14,6 +14,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGet, erpOutcomeUnknown, erpPost, erpToday, ErpUnavailableError } from "./erp";
 import { FACTORY, isFactory, repOfWarehouses, RepConfig } from "./rep-auth";
+import { lockOn, walletPhones } from "./wallet-lock";
 import { METHOD_LABEL, paymentSetup, payTargets, RepError, walletNumberOf } from "./rep-sales";
 import { walletOfHolding } from "./wallet-holding";
 import { postTransfer, treasuryAccounts } from "./rep-treasury";
@@ -68,6 +69,7 @@ export interface PayTargetOption {
   label: string;
   numbers: string[];
   account: string;
+  locked?: string; // 🔒 لسه ما بدأتش: بتبان ومش بتتختار - not started yet: shown, not selectable
 }
 export interface InvoiceItemLine {
   code: string;
@@ -239,7 +241,7 @@ async function labeler(): Promise<{ label: Labeler; boxes: Map<string, string>; 
     // ⏳ في «تحت التأكيد» لسه (الإدارة ما أكدتش) - still in the holding account (not confirmed yet)
     const wait = account && walletOfHolding(account) ? " ⏳ تحت التأكيد" : "";
     if (w?.kind === "bank") return { kind: "instapay", method: METHOD_LABEL.instapay, target: `${w.label}${wait}`, numbers: [] };
-    if (w?.kind === "cash") return { kind: "vodafone", method: METHOD_LABEL.vodafone, target: `${w.label}${wait}`, numbers: w.vodafoneNumbers ?? [] };
+    if (w?.kind === "cash") return { kind: "vodafone", method: METHOD_LABEL.vodafone, target: `${w.label}${wait}`, numbers: walletPhones(w.accountNumber) };
     if (w) return { kind: "other", method: w.label, target: null, numbers: [] };
     if (account && boxes.has(account)) return { kind: "cash", method: METHOD_LABEL.cash, target: boxes.get(account)!, numbers: [] };
     if (account && account === main.account) return { kind: "cash", method: METHOD_LABEL.cash, target: "الخزينة الرئيسية", numbers: [] };
@@ -254,7 +256,10 @@ async function targetOptions(rep: RepConfig): Promise<PayTargetOption[]> {
   const t = await payTargets(rep);
   const out: PayTargetOption[] = [];
   if (t.cash.account && !t.cash.problem) out.push({ kind: "cash", id: "cash", label: `${METHOD_LABEL.cash} — ${t.cash.label}`, numbers: [], account: t.cash.account });
-  for (const w of t.vodafone) if (w.account && !w.problem) out.push({ kind: "vodafone", id: w.id, label: `${METHOD_LABEL.vodafone} — ${w.label}`, numbers: w.numbers ?? [], account: w.account });
+  for (const w of t.vodafone) {
+    const locked = lockOn(w.opensOn);
+    if (w.account && (!w.problem || w.problem === locked)) out.push({ kind: "vodafone", id: w.id, label: `${METHOD_LABEL.vodafone} — ${w.label}`, numbers: w.numbers ?? [], account: w.account, ...(locked ? { locked } : {}) });
+  }
   for (const w of t.instapay) if (w.account && !w.problem) out.push({ kind: "instapay", id: w.id, label: `${METHOD_LABEL.instapay} — ${w.label}`, numbers: [], account: w.account });
   return out;
 }
@@ -505,6 +510,7 @@ export async function planChange(body: ChangeRequest, opts: { rep?: RepConfig } 
   if (amount > line.amount + 0.004) throw new RepError(`المبلغ أكبر من سطر الدفع (${line.amount.toLocaleString("en-US")} ج.م)`);
   const to = data.targets.find((t) => t.kind === body.to && t.id === str(body.target));
   if (!to) throw new RepError(body.to === "vodafone" ? "اختار المحفظة" : "اختار الطريقة الجديدة");
+  if (to.locked) throw new RepError(`${to.label}: ${to.locked}`);
   // الفلوس فين دلوقتي: نفس الحساب، إلا لو نقدي المندوب اتصفّى (الخزينة الرئيسية افتراضي) - where the money is now
   let from = { account: line.account, label: line.target ?? line.accountLabel };
   // المندوب: النقدي اللي اتصفّى خلاص مبقاش معاه - the rep: settled cash is no longer with him

@@ -276,8 +276,8 @@ export function AmendDialog({ invoice, send, merge = false, canDate = false, can
                   {preview.payTargets.cash && <option value="cash|">💵 نقدي (خزنة المندوب)</option>}
                   {preview.payTargets.instapay && <option value="instapay|">📲 انستاباي</option>}
                   {preview.payTargets.vodafone.map((w) => (
-                    <option key={w.id} value={`vodafone|${w.id}`}>
-                      📱 {w.label}
+                    <option key={w.id} value={`vodafone|${w.id}`} disabled={!!w.locked}>
+                      📱 {w.label}{w.locked ? ` — ${w.locked}` : ""}
                     </option>
                   ))}
                 </select>

@@ -562,7 +562,7 @@ function CancelDialog({ row, initial, onClose }: { row: OpRow; initial: { doctyp
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [reason, setReason] = useState("");
-  const needsReason = row.action === "treasury_entry" && reason.trim().length < 3; // 🏦 تدخيل الخزنة: السبب إجباري - a treasury entry needs a reason
+  const needsReason = (row.action === "treasury_entry" || row.action === "wallet_opening") && reason.trim().length < 3; // 🏦 تدخيل الخزنة: السبب إجباري - a treasury entry needs a reason
   const [busy, setBusy] = useState(false);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const key = `${doc.doctype}/${doc.name}`;

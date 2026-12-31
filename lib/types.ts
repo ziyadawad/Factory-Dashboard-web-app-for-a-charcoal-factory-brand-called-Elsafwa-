@@ -691,6 +691,8 @@ export interface WalletCard {
   name: string;
   accountNumber: string; // رقم الحساب (للوحة التفاصيل) - account number (for the details panel)
   kind: "cash" | "fawry" | "bank"; // bank = حساب بنك (InstaPay) - a bank account (InstaPay)
+  opensOn?: string; // 🔒 مقفولة لحد اليوم ده - locked until this day
+  phones?: string[]; // 📱 موجودة = رقمها بيتعدّل من الكارت (الأدمن) - present = its number is edited on the card (admin)
   bankChip?: string; // "InstaPay · الأهلي" تحت الاسم (bank بس) - the chip under the name (bank only)
   linked: boolean; // false = مفيش حساب في الكونفج - no account in the config
   offline: boolean; // true = ERPNext فشل ودي آخر أرقام نجحت (أو مفيش أرقام) - failed: last good numbers (or none)

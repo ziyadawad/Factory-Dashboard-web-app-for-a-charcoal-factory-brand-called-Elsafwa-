@@ -33,6 +33,8 @@ async function list<T>(body: Record<string, unknown>): Promise<T[]> {
 export const OPENING_REMARK = (start: string) => `رصيد افتتاحي قبل ${dm(start)} - اتنقل للتسوية`;
 export const MOVED_REMARK = (doc: string) => `اتنقل للتسوية - ${doc}`;
 export const OLD_OUT_REMARK = (doc: string) => `توريد من فلوس قديمة - اتحسب على التسوية - ${doc}`;
+// ➕ «رصيد افتتاحي» اللي الأدمن سجّله على الخزنة (lib/wallet-opening.ts): بيفضل في الخزنة - an opening balance the admin posted on the box: it stays there
+export const isBoxOpening = (remarks: string | null | undefined) => /➕ رصيد افتتاحي/.test(remarks ?? "");
 export type TasweyaNote = { kind: "opening" } | { kind: "moved"; doc: string } | { kind: "oldOut"; doc: string } | { kind: "return" } | null;
 export function tasweyaNote(remarks: string | null | undefined): TasweyaNote {
   const t = remarks ?? "";
@@ -116,6 +118,7 @@ export async function classify(rows: Gl[], mainAccount: string | null): Promise<
     if (g.voucher_type === "Journal Entry") {
       const key = keyOf.get(g.voucher_no) ?? "";
       if (/^tsw-/.test(key) || tasweyaNote(g.remarks)) out.set(g.voucher_no, { stay: true, kind: "tasweya" });
+      else if (isBoxOpening(g.remarks)) out.set(g.voucher_no, { stay: true, kind: "correction" });
       else if (/^edit-/.test(key) || /تعديل فاتورة/.test(g.remarks ?? "")) out.set(g.voucher_no, { stay: true, kind: "correction" });
       else out.set(g.voucher_no, { stay: false, move: net, why: "قيد يدوي" });
       continue;
