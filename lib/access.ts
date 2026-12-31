@@ -519,6 +519,7 @@ const OWN_AUTH = [
   "/api/order-requests/*",
   "/api/rep/version",
   "/api/wa/check",
+  "/api/wa/diag", // POST بس، x-it-secret - POST only
   "/api/wa/ingest",
   "/api/wa/outbox",
   "/api/wa/outbox/file",

@@ -1,6 +1,6 @@
 # Why does the WhatsApp program on the IT PC close by itself? Runs it once with Node's own exit tracing and writes ONE file on the Desktop:
 # wa-diag.txt (the reason, locks, other copies, tasks, missing settings, logs, and its sending code). Changes nothing in the program.
-# Secrets are blanked, the file is sent nowhere. ASCII only: Windows PowerShell 5.1 reads it safely
+# Secrets are blanked, then the text is uploaded to our own dashboard with the IT secret (admins only, gone after 24 hours). ASCII only: Windows PowerShell 5.1 reads it safely
 & {
 $ErrorActionPreference = 'Continue'
 $skip = '^(node_modules|\..*|Windows|Program Files.*|ProgramData|AppData|\$.*|System Volume Information|Recovery|PerfLogs|session.*)$'
@@ -77,12 +77,18 @@ foreach ($f in $files | Where-Object { $_.Extension -match '^\.(log|out|err)$' }
 Write-Host '2/3 Starting it once, watched (up to 25 seconds)...'
 $tmp = Join-Path $env:TEMP ('wa-diag-' + (Get-Date -Format 'HHmmss') + "-$PID")
 $alive = $false
-try {
+# A copy this script left running before (hidden) is not started twice: its own output is read instead
+$mine = $procs | Where-Object { "$($_.CommandLine)" -match '--trace-exit' } | Select-Object -First 1
+if ($mine) {
+  $o = Get-ChildItem (Join-Path $env:TEMP 'wa-diag-*.out') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($o) { $tmp = $o.FullName -replace '\.out$', '' }
+  $result = "ALREADY RUNNING hidden since the last time (process $($mine.ProcessId)); it was not started twice."
+} else { try {
   $p = Start-Process node -ArgumentList '--trace-exit', '--trace-uncaught', '--trace-warnings', 'index.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput "$tmp.out" -RedirectStandardError "$tmp.err"
   $null = $p.Handle # keeps the exit code readable
   $alive = -not $p.WaitForExit(25000)
   $result = if ($alive) { "STILL RUNNING after 25 seconds (process $($p.Id)). It did not close this time and was left running, hidden." } else { "CLOSED after $([math]::Round(($p.ExitTime - $p.StartTime).TotalSeconds, 1)) seconds, exit code $($p.ExitCode)" }
-} catch { $result = "node could not be started: $($_.Exception.Message)" }
+} catch { $result = "node could not be started: $($_.Exception.Message)" } }
 $said = @(); foreach ($x in 'err', 'out') { if (Test-Path "$tmp.$x") { $t = Read-Shared "$tmp.$x"; $said += "--- $x"; $said += $t } }
 Head 'THE TEST'
 Say $result; $said | ForEach-Object { Say $_ }
@@ -98,9 +104,52 @@ function Hide($t) {
 }
 $out = Join-Path ([Environment]::GetFolderPath('Desktop')) 'wa-diag.txt'
 if ($env:ELSAFWA_OUT) { $out = $env:ELSAFWA_OUT }
-[IO.File]::WriteAllText($out, (Hide $sb.ToString()), (New-Object Text.UTF8Encoding($true)))
+$final = Hide $sb.ToString()
+[IO.File]::WriteAllText($out, $final, (New-Object Text.UTF8Encoding($true)))
 Write-Host ''
 Write-Host "RESULT: $result" -ForegroundColor Yellow
 Write-Host (Hide ((($said -join "`n") -split "`n" | Select-Object -First 30) -join "`n"))
-Write-Host "FILE: $out" -ForegroundColor Green
+Write-Host "FILE: $out"
+
+# ----- upload: the secret this PC already has (our earlier setup kept it, or the program's own), never printed -----
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$base = 'https://elsafwadashboard.vercel.app'
+if ($env:ELSAFWA_BASE) { $base = $env:ELSAFWA_BASE }
+function Send($path, $secret, $bytes) { # HTTP status and answer; 0 = no connection
+  try {
+    $r = [Net.HttpWebRequest]::Create("$base$path"); $r.Timeout = 60000; $r.Headers.Add('x-it-secret', $secret)
+    if ($bytes) { $r.Method = 'POST'; $r.ContentType = 'text/plain; charset=utf-8'; $r.ContentLength = $bytes.Length; $s = $r.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close() }
+    $a = $r.GetResponse()
+  } catch {
+    $e = $_.Exception; while ($e.InnerException -and $e -isnot [Net.WebException]) { $e = $e.InnerException }
+    if (-not $e.Response) { return @{ code = 0; text = $e.Message } }
+    $a = $e.Response
+  }
+  $code = [int]$a.StatusCode; $t = (New-Object IO.StreamReader($a.GetResponseStream())).ReadToEnd(); $a.Close()
+  @{ code = $code; text = $t }
+}
+Write-Host 'Uploading to the dashboard...'
+$try = @()
+Get-ChildItem (Join-Path $env:LOCALAPPDATA 'ElsafwaWaBackup\*\*\elsafwa-invoices\config.json'), (Join-Path $env:LOCALAPPDATA 'ElsafwaWaSender\config.json') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { try { $try += (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).secret } catch {} }
+$try += $values
+$try = @($try | ForEach-Object { ("$_" -replace '[^\x21-\x7E]', '').Trim('"', "'") } | Where-Object { $_ } | Select-Object -Unique -First 12)
+$good = $null; $last = $null
+foreach ($s in $try) { $last = Send '/api/wa/check' $s; if ($last.code -eq 200) { $good = $s; break }; if ($last.code -ne 401) { break } }
+if (-not $good -and (-not $last -or $last.code -eq 401)) {
+  for ($i = 1; $i -le 3 -and -not $good; $i++) {
+    $sec = Read-Host '    IT secret not found by itself. Paste IT_AGENT_SECRET with a RIGHT CLICK, then Enter' -AsSecureString
+    $s = ([Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)) -replace '[^\x21-\x7E]', '').Trim('"', "'")
+    if (-not $s) { Write-Host '    EMPTY: nothing was pasted.'; continue }
+    $last = Send '/api/wa/check' $s
+    if ($last.code -eq 200) { $good = $s } else { Write-Host "    Not accepted (HTTP $($last.code))." }
+  }
+}
+if (-not $good) { Write-Host "NOT UPLOADED: the dashboard check answered HTTP $($last.code) (0 = no connection). Run the same line again." -ForegroundColor Red; return }
+$final = $final.Replace($good, '***')
+if ($final.Length -gt 3000000) { $final = $final.Substring(0, 3000000) }
+$bytes = [Text.Encoding]::UTF8.GetBytes($final)
+if ($bytes.Length -gt 4000000) { $final = $final.Substring(0, 1300000); $bytes = [Text.Encoding]::UTF8.GetBytes($final) }
+$last = Send '/api/wa/diag' $good $bytes
+if ($last.code -eq 200) { Write-Host "UPLOADED ($([math]::Ceiling($bytes.Length / 1KB)) KB). Only the admins can read it, for 24 hours. You can close this window." -ForegroundColor Green }
+else { Write-Host "NOT UPLOADED: HTTP $($last.code) $($last.text)" -ForegroundColor Red }
 }

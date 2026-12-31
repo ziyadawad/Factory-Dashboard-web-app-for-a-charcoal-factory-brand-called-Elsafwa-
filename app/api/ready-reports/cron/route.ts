@@ -3,6 +3,7 @@ import { withErpTimeout } from "@/lib/erp";
 import { controlSettings } from "@/lib/control-store";
 import { nightlyRun } from "@/lib/ready-reports-store";
 import { syncWrites } from "@/lib/last-write";
+import { purgeDiag } from "@/lib/wa-diag";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,6 +16,7 @@ export async function GET(request: NextRequest) {
   await syncWrites();
   const secret = (process.env.CRON_SECRET ?? "").trim();
   if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  await purgeDiag().catch(() => undefined); // 🔎 تشخيص الواتساب اللي عدى عليه يوم - the WhatsApp diagnosis older than a day
   // 🛠️ مقفول من إعدادات «إدارة المصنع» - turned off in the control page's settings
   const settings = await controlSettings();
   if (!settings.readyReports || !settings.readyReportsAuto) return NextResponse.json({ ok: true, off: true }, { headers: { "Cache-Control": "no-store" } });
