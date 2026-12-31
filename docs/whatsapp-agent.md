@@ -173,9 +173,9 @@ if (item.document) {
 ### 🖼️ صور فواتير المصنع — تحديث مطلوب في البرنامج · Factory invoice pictures — the program needs this update
 
 أول ما فاتورة تتحفظ من تطبيق المصنع، الداشبورد بيرسم صورتها ويحطها في نفس الطابور ومعاها كلام صغير. **الصور بتتعرض بس على برنامج بيقول إنه بيعرف
-يبعتها** (`images=1`)؛ من غيره الفاتورة بتستنى ومبتروحش كلام أبدا. الإضافة الجاهزة لده في `wa-sender/`. لو البرنامج مقفول بتستناه 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
+يبعتها** (`images=1`)؛ من غيره الفاتورة بتستنى ومبتروحش كلام أبدا. لو البرنامج مقفول بتستناه 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
 The moment an invoice is saved in the factory app the dashboard draws its picture and queues it with a short caption. **Pictures are only offered to a
-program that says it can send them** (`images=1`); without it the invoice waits and never goes as text. `wa-sender/` is a ready add-on that does this. An offline program is waited for 48 hours, then it fails. A cancel message is plain text.
+program that says it can send them** (`images=1`); without it the invoice waits and never goes as text. An offline program is waited for 48 hours, then it fails. A cancel message is plain text.
 
 1. زوّد `images=1` على السؤال: `GET /api/wa/outbox?limit=10&docs=1&images=1`. Add `images=1` to the poll.
 2. لو الرسالة فيها `image`: نزّلها بهيدر `x-it-secret` وابعتها **صورة** (مش document) و`text` هو الكلام اللي تحتها.
@@ -199,23 +199,19 @@ if (item.image) {
 // Baileys:  await sock.sendMessage(item.groupId, { image: buffer, caption: item.text })
 ```
 
-### 📤 إرسال الفواتير من جوه البرنامج القديم (`wa-sender/`) · Sending invoices from inside the old program
+### 🛡️ طريق الإرسال الوحيد · The only sending path
 
-إضافة بتشتغل **جوه برنامج الواتساب القديم وعلى نفس ربطه** (مفيش QR تاني): `setup.ps1` بيلاقي البرنامج، وبيزود سطر واحد في الملف اللي بيستخدم
-`whatsapp-web.js` (بعد نسخة احتياطية)، والباقي في فولدر `elsafwa-invoices` جنبه. بتسأل الطابور كل 5 ثواني والواتساب متوصل فعلا بس (`docs=1&images=1`)،
-بتبعت الصورة بسطر واحد، وبتبلّغ `sent` **بس بعد ما سيرفر الواتساب يستلمها** (ack ≥ 1). أي خطأ فيها مبيوقفش القراية.
-An add-on that runs **inside the old WhatsApp program, over its own link** (no second QR): `setup.ps1` finds the program and adds one line to the file that
-uses `whatsapp-web.js` (after a backup); the rest is in an `elsafwa-invoices` folder next to it. It reports `sent` **only after WhatsApp's server has the
-message** (ack ≥ 1), and no error of its own stops the reading.
+البرنامج عليه حارس بيرفض يقوم لو لقى أي نداء إرسال بره `index.js` ← `lib/outbox.js`. **ممنوع** إضافة أو ملف أو نسخة احتياطية جوه فولدره، وممنوع
+إرسال من أي مكان تاني. صور الفواتير وملفات الـ PDF بتتضاف جوه `lib/outbox.js` نفسه، والنسخ الاحتياطية بره الفولدر.
+The program has a guard that refuses to start when it finds a send call outside `index.js` → `lib/outbox.js`. **No** add-on, file or backup of ours inside
+its folder, and no sending from anywhere else. Pictures and PDFs belong inside `lib/outbox.js` itself; backups stay outside the folder.
 
-التسطيب أو التحديث، من PowerShell على كمبيوتر الـ IT - install or update, in PowerShell on the IT PC:
+`wa-sender/setup.ps1` بيشيل الإضافة القديمة (كانت بتوقف البرنامج) وينقلها لـ `%LOCALAPPDATA%\ElsafwaWaBackup`، ومبيزودش أي كود:
+`wa-sender/setup.ps1` takes out our earlier add-on (it stopped the program) and moves it to `%LOCALAPPDATA%\ElsafwaWaBackup`; it adds no code:
 
 ```powershell
 irm https://raw.githubusercontent.com/ziyadawad/Factory-Dashboard-web-app-for-a-charcoal-factory-brand-called-Elsafwa-/main/wa-sender/setup.ps1 | iex
 ```
-
-الصفحة على نفس الجهاز: `http://127.0.0.1:47811` (الحالة، آخر الرسايل، والـ QR لو الربط نفسه وقع). السجل: `elsafwa-invoices\sender.log`.
-لشيلها: `$env:ELSAFWA_UNDO='1'` وبعدها نفس السطر. To take it out: set `$env:ELSAFWA_UNDO='1'`, then the same line.
 
 الحدود والباسورد على السيرفر (`whatsapp.sendLimits`: رسالة كل 10 ثواني، 30 في الساعة). كل محاولة بتتسجل في "سجل الإرسال".
 Limits and the password are enforced on the server; every attempt is logged in "سجل الإرسال".
