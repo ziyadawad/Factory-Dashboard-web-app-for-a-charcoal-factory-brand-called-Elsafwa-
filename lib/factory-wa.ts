@@ -6,7 +6,6 @@
 // tries, or dropped (cancelled before it was sent). The receipt is kept on the row, so the picture is the very one printed. Once per group
 import { waitUntil } from "@vercel/functions";
 import { dashboardConfig } from "@/config/dashboard.config";
-import { currentActor } from "./actor-context";
 import { readControl } from "./control-store";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpGetRaw, erpToday } from "./erp";
@@ -17,7 +16,7 @@ import { itAgentSecret } from "./it-store";
 import { neon, type NeonQueryFunction } from "./neon-db";
 import { FACTORY } from "./rep-auth";
 import type { RepReceipt } from "./rep-types";
-import { isWood, sackWord, weightText } from "./retail";
+import { isWood } from "./retail";
 import { normalizeName } from "./wa-sections";
 import { queueForInvoice, voidPending } from "./wa-send";
 import { saveMedia, visibleGroup, waQuery } from "./wa-store";
@@ -69,34 +68,8 @@ export async function invoiceGroups(): Promise<Record<WaTarget, { group: WaGroup
 
 // ===== 🧾 الكلام - the caption =====
 const n = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
-const time12 = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  return Number.isFinite(h) && Number.isFinite(m) ? `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "ص" : "م"}` : t;
-};
-const MAX_LINES = 15;
-// mixed = باكتات وشكاير مع بعض: الوحدة مش معروفة من نوع الفاتورة، فالعدد لوحده - packets and sacks together: the invoice's kind doesn't tell the unit
-export function captionOf(r: RepReceipt, by: string | null, replaces: string | null = null, mixed = false): string {
-  const qty = (i: RepReceipt["items"][number]) =>
-    i.unit === "كيلو" ? `${i.sacks ? `${sackWord(i.sacks)} · ` : ""}${weightText(i.qty)} كيلو` : `${n(i.qty)} ${i.unit ?? (mixed ? "" : r.saleKind === "sacks" ? "شيكارة" : "باكت")}`.trim();
-  const pending = r.pendingPay ?? 0;
-  const credit = Math.round((r.remaining - pending) * 100) / 100;
-  const pay = [
-    ...(r.payments ?? []).filter((p) => !p.failed).map((p) => `${p.text}: ${n(p.amount)}`),
-    ...(pending > 0 ? [`دفعة لسه بتتسجل: ${n(pending)}`] : []),
-    ...(credit > 0.004 ? [r.paid > 0 || pending > 0 ? `آجل: ${n(credit)}` : "آجل"] : []),
-  ];
-  return [
-    `🧾 فاتورة رقم ${r.name}${replaces ? `\n✏️ بعد التعديل — بدل ${replaces}` : ""}`,
-    `👤 العميل: ${r.customerName}`,
-    `📦 الأصناف:`,
-    ...r.items.slice(0, MAX_LINES).map((i) => `▫️ ${i.name} — ${qty(i)}`),
-    ...(r.items.length > MAX_LINES ? [`▫️ و${r.items.length - MAX_LINES} أصناف كمان في الصورة`] : []),
-    `💰 الإجمالي: ${n(r.total)} ج.م`,
-    `💳 الدفع: ${pay.join(" + ") || "—"}`,
-    ...(by ? [`✍️ عملها: ${by}`] : []),
-    `🕐 الساعة: ${time12(r.time)}`,
-  ].join("\n");
-}
+// سطر واحد بس: كل التفاصيل في صورة الإيصال - one line only: the details are all in the receipt's picture
+export const captionOf = (r: Pick<RepReceipt, "name" | "customerName" | "total">): string => `🧾 ${r.name} · ${r.customerName} · ${n(r.total)} ج.م`;
 
 // ===== ➕ التسجيل - adding =====
 // الجروبات من أصناف الفاتورة: القطاعي لجروبه، والرئيسي باكتات / شكاير، والاتنين مع بعض = الجروبين - the targets from the invoice's items:
@@ -107,13 +80,9 @@ export function targetsOf(r: Pick<RepReceipt, "source" | "saleKind">, lines?: Ro
   const kinds = new Set(lines.map((l): WaTarget => (isSackLine(l.stock_uom) || isWood(String(l.item_code ?? "")) ? "sacks" : "packets")));
   return WA_TARGETS.map((t) => t.id).filter((t) => kinds.has(t));
 }
-const madeBy = () => {
-  const a = currentActor();
-  return a ? a.by || a.user : null;
-};
-async function add(r: RepReceipt, targets: WaTarget[], by: string | null, replaces: string | null = null): Promise<number> {
+async function add(r: RepReceipt, targets: WaTarget[]): Promise<number> {
   const groups = await invoiceGroups();
-  const caption = captionOf(r, by, replaces, targets.length > 1);
+  const caption = captionOf(r);
   let added = 0;
   for (const t of targets) {
     const { group, off } = groups[t];
@@ -132,9 +101,8 @@ const NO_GROUP = "مفيش جروب واتساب متظبط للنوع ده — 
 // بعد الحفظ على طول. مشكلة هنا عمرها ما بتوقف الفاتورة - right after saving; a problem here never stops the invoice
 export async function invoiceSaved(r: RepReceipt, origin: string): Promise<void> {
   if (!r.factory || r.temporary || r.cancelled || r.date !== erpToday()) return;
-  const by = madeBy();
   waitUntil(
-    add(r, targetsOf(r), by)
+    add(r, targetsOf(r))
       .then((added) => (added ? kick(origin) : undefined))
       .catch((e) => console.error(`[factory-wa] ${r.name}:`, e instanceof Error ? e.message : e))
   );
@@ -214,12 +182,11 @@ async function freshReceipt(invoice: string): Promise<{ receipt: RepReceipt; tar
 // ✏️ فاتورة اتبعتت واتعدلت (رقم جديد): النسخة الجديدة بتتبعت كمان. المنبه (سؤال كمبيوتر الـ IT) بيعمل صورتها
 // A sent invoice was edited (a new number): the new copy is sent too. The alarm (the IT PC's poll) makes its picture
 export async function invoiceAmended(from: string, to: string): Promise<void> {
-  const by = madeBy();
   const [known] = await q(`SELECT id, now() AS read_at FROM ${T} WHERE invoice = $1 AND kind = 'invoice' LIMIT 1`, [from]);
   if (!known || from === to) return;
   await new Promise((r) => setTimeout(r, 8_000)); // الدفعات بترجع على النسخة الجديدة بعدها بثواني - the payments go back on the new copy seconds later
   const { receipt, targets } = await freshReceipt(to);
-  if (!receipt.cancelled) await add(receipt, targets, by, from);
+  if (!receipt.cancelled) await add(receipt, targets);
 }
 
 // ===== 📋 الحالة و«ابعت تاني» - the state and "send again" =====
@@ -234,7 +201,9 @@ export async function waStates(invoices: string[]): Promise<Map<string, InvoiceW
     if (r.status === "running" || r.status === "new") return Number(r.tries) >= MAX_TRIES && Date.now() - ms(r.claimed_at) > BUSY_MS ? { state: "failed", error: "الصورة أخدت وقت طويل" } : { state: "waiting", error: null };
     if (r.status === "failed") return Number(r.tries) >= MAX_TRIES ? { state: "failed", error: r.error ? String(r.error) : null } : { state: "waiting", error: null };
     const o = box.get(Number(r.outbox_id));
-    if (!o || o.status === "sent") return { state: "sent", error: null };
+    // ✅ بس لما البرنامج يأكد إن الواتساب بعتها فعلا - "sent" only when the program confirmed WhatsApp really sent it
+    if (!o) return { state: "failed", error: "مش معروف اتبعتت ولا لأ — بص في الجروب" };
+    if (o.status === "sent") return { state: "sent", error: null };
     const late = o.status === "pending" && ms(o.expires_at) > 0 && ms(o.expires_at) < Date.now();
     if (late || o.error === "expired") return { state: "failed", error: `كمبيوتر الـ IT ما بعتهاش خلال ${cfg.keepHours} ساعة` };
     return o.status === "failed" ? { state: "failed", error: o.error ? String(o.error) : null } : { state: "waiting", error: null };
@@ -261,7 +230,7 @@ export async function sendAgain(invoice: string): Promise<void> {
   if (!state) {
     const { receipt, targets } = await freshReceipt(invoice);
     if (receipt.cancelled) throw new FactoryWaError("الفاتورة دي ملغية");
-    if (!(await add(receipt, targets, null))) throw new FactoryWaError("النوع ده مقفول إرساله من الإعدادات");
+    if (!(await add(receipt, targets))) throw new FactoryWaError("النوع ده مقفول إرساله من الإعدادات");
     return;
   }
   if (state.state === "waiting") throw new FactoryWaError("لسه مستنية في الطابور — هتتبعت لوحدها");

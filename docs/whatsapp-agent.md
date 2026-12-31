@@ -173,9 +173,9 @@ if (item.document) {
 ### 🖼️ صور فواتير المصنع — تحديث مطلوب في البرنامج · Factory invoice pictures — the program needs this update
 
 أول ما فاتورة تتحفظ من تطبيق المصنع، الداشبورد بيرسم صورتها ويحطها في نفس الطابور ومعاها كلام صغير. **الصور بتتعرض بس على برنامج بيقول إنه بيعرف
-يبعتها** (`images=1`)؛ من غير التحديث الفاتورة بتتبعت **كلام** بكل بياناتها من غير صورة. لو البرنامج مقفول بتستناه 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
+يبعتها** (`images=1`)؛ من غيره الفاتورة بتستنى ومبتروحش كلام أبدا. البرنامج الجاهز لده في `wa-sender/`. لو البرنامج مقفول بتستناه 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
 The moment an invoice is saved in the factory app the dashboard draws its picture and queues it with a short caption. **Pictures are only offered to a
-program that says it can send them** (`images=1`); without the update the invoice goes as **text** with all its details. An offline program is waited for 48 hours, then it fails. A cancel message is plain text.
+program that says it can send them** (`images=1`); without it the invoice waits and never goes as text. `wa-sender/` is a ready program that does this. An offline program is waited for 48 hours, then it fails. A cancel message is plain text.
 
 1. زوّد `images=1` على السؤال: `GET /api/wa/outbox?limit=10&docs=1&images=1`. Add `images=1` to the poll.
 2. لو الرسالة فيها `image`: نزّلها بهيدر `x-it-secret` وابعتها **صورة** (مش document) و`text` هو الكلام اللي تحتها.
@@ -183,7 +183,7 @@ program that says it can send them** (`images=1`); without the update the invoic
 3. استنى 3 ثواني بين كل صورة واللي بعدها، وابعت الـ `PATCH` زي أي رسالة. Wait 3 s between pictures, and `PATCH` as for any message.
 
 ```jsonc
-{ "id": 77, "groupId": "120363012345678901@g.us", "text": "🧾 فاتورة رقم …\n👤 العميل: …", "reply": null,
+{ "id": 77, "groupId": "120363012345678901@g.us", "text": "🧾 ACC-SINV-… · العميل · 1,800 ج.م", "reply": null,
   "image": { "fileName": "ACC-SINV-….png", "mime": "image/png", "size": 48211, "url": "/api/wa/outbox/file?id=77" } }
 ```
 
@@ -198,6 +198,22 @@ if (item.image) {
 }
 // Baileys:  await sock.sendMessage(item.groupId, { image: buffer, caption: item.text })
 ```
+
+### 📤 برنامج إرسال الفواتير الجاهز (`wa-sender/`) · The ready invoice sender
+
+برنامج مستقل بيتسطب على كمبيوتر الـ IT **جنب** البرنامج القديم (اللي بيقرا الجروبات) من غير ما يلمسه: بيسأل الطابور كل 5 ثواني (`docs=1&images=1`)،
+بيبعت الصورة بسطر واحد، وبيبلّغ `sent` **بس بعد ما سيرفر الواتساب يستلمها** (ack ≥ 1). اللي بيتبعت متسجل على الجهاز فعمرها ما تتبعت مرتين.
+A separate program installed **next to** the old one (which reads the groups). It polls the outbox, sends the picture with a one-line caption and reports
+`sent` **only after WhatsApp's server has it** (ack ≥ 1). What it sent is kept on disk, so nothing is sent twice.
+
+التسطيب أو التحديث، من PowerShell على كمبيوتر الـ IT - install or update, in PowerShell on the IT PC:
+
+```powershell
+irm https://raw.githubusercontent.com/ziyadawad/Factory-Dashboard-web-app-for-a-charcoal-factory-brand-called-Elsafwa-/main/wa-sender/setup.ps1 | iex
+```
+
+الصفحة بتاعته على نفس الجهاز: `http://127.0.0.1:47811` (الـ QR، الحالة، آخر الرسايل). السجل: `%LOCALAPPDATA%\ElsafwaWaSender\sender.log`. بيفتح لوحده مع الويندوز.
+Its page on that PC shows the QR, the state and the last messages; it starts with Windows.
 
 الحدود والباسورد على السيرفر (`whatsapp.sendLimits`: رسالة كل 10 ثواني، 30 في الساعة). كل محاولة بتتسجل في "سجل الإرسال".
 Limits and the password are enforced on the server; every attempt is logged in "سجل الإرسال".

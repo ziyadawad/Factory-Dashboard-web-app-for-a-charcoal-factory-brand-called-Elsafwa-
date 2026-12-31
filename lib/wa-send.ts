@@ -106,12 +106,12 @@ export async function logRelock(ip: string) {
 }
 
 // ===== الإرسال - sending =====
-const outboxItem = (r: Record<string, unknown>, pictures = true): WaOutboxItem => ({
+const outboxItem = (r: Record<string, unknown>): WaOutboxItem => ({
   id: Number(r.id),
   groupId: String(r.group_id),
   groupName: String(r.group_name ?? ""),
   text: String(r.body ?? ""),
-  ...(r.media_id && (pictures || !String(r.mime ?? "").startsWith("image/")) ? { [String(r.mime ?? "").startsWith("image/") ? "image" : "document"]: { fileName: String(r.file_name ?? "file"), mime: String(r.mime ?? "application/octet-stream"), size: Number(r.file_size ?? 0), url: `/api/wa/outbox/file?id=${Number(r.id)}` } } : {}),
+  ...(r.media_id ? { [String(r.mime ?? "").startsWith("image/") ? "image" : "document"]: { fileName: String(r.file_name ?? "file"), mime: String(r.mime ?? "application/octet-stream"), size: Number(r.file_size ?? 0), url: `/api/wa/outbox/file?id=${Number(r.id)}` } } : {}),
   reply: r.reply_id ? { id: String(r.reply_id), sender: String(r.reply_sender ?? ""), text: String(r.reply_text ?? "") } : null,
   senderLabel: String(r.sender_label ?? ""),
   status: r.status === "sent" || r.status === "failed" ? r.status : "pending",
@@ -204,7 +204,7 @@ export async function outboxMedia(id: number): Promise<string | null> {
 // رسايل الداشبورد لجروب (آخر 24 ساعة) عشان الفقاعة تبين ⏳ / ✓ / ⚠ - the dashboard's messages to a group (last 24 h)
 export async function outboxForGroup(groupId: string): Promise<WaOutboxItem[]> {
   const rows = await q(`SELECT * FROM wa_outbox WHERE group_id = $1 AND created_at > now() - interval '24 hours' ORDER BY created_at ASC LIMIT 100`, [groupId]);
-  return rows.map((r) => outboxItem(r));
+  return rows.map(outboxItem);
 }
 
 export async function sendLog(limit = 50): Promise<WaSendLogEntry[]> {
@@ -238,12 +238,12 @@ let lastCleanup = 0;
 // Pending items: one claimed over a minute ago and not finished is offered again (the agent died midway);
 // very old ones are cancelled so they are never sent late
 // docs = الإيجنت قال إنه بيعرف يبعت ملفات (?docs=1)، وإلا الملفات مبتتعرضش عليه - the agent said it can send files; otherwise it is never offered one
-// images = وبيعرف يبعت صور بكلام تحتها (?images=1). من غيرها فاتورة المصنع بتروح كلام (كل بياناتها فيه) بدل ما تستنى تحديث البرنامج
-// images = it can send pictures with a caption. Without it a factory invoice goes as text (which holds all its details) instead of waiting for the update
+// images = وبيعرف يبعت صور بكلام تحتها (?images=1). من غيرها الصورة بتستنى: فاتورة المصنع عمرها ما بتروح كلام
+// images = it can send pictures with a caption. Without it a picture waits: a factory invoice never goes as text
 export async function claimOutbox(limit = 10, docs = false, images = false): Promise<WaOutboxItem[]> {
-  // اللي البرنامج يقدر يبعته بس بيتعد، وإلا ملف مستني تحديثه كان هيصحّي Neon كل 5 ثواني - only what the program can send is counted; else a file
+  // اللي البرنامج يقدر يبعته بس بيتعد، وإلا ملف مستني غيره كان هيصحّي Neon كل 5 ثواني - only what the program can send is counted; else a file
   // waiting for its update would wake Neon every 5 s
-  const [waiting] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending' AND (media_id IS NULL OR mime LIKE 'image/%' OR $1::boolean)`, [docs]);
+  const [waiting] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending' AND (media_id IS NULL OR CASE WHEN mime LIKE 'image/%' THEN $2::boolean ELSE $1::boolean END)`, [docs, images]);
   if (!Number(waiting?.n ?? 0)) return [];
   await q(
     `UPDATE wa_outbox SET status = 'failed', error = 'expired', done_at = now()
@@ -253,19 +253,19 @@ export async function claimOutbox(limit = 10, docs = false, images = false): Pro
   if (Date.now() - lastCleanup > 6 * 3600_000) {
     lastCleanup = Date.now();
     const days = cfg.retentionDays.text;
-    await q(`DELETE FROM wa_outbox WHERE created_at < now() - ($1::int * interval '1 day')`, [days]);
+    await q(`DELETE FROM wa_outbox WHERE expires_at IS NULL AND created_at < now() - ($1::int * interval '1 day')`, [days]);
     await q(`DELETE FROM wa_send_log WHERE at < now() - ($1::int * interval '1 day')`, [days]);
     await q(`DELETE FROM wa_send_auth WHERE first_at < now() - interval '1 day' AND (locked_until IS NULL OR locked_until < now())`);
   }
   const rows = await q(
     `UPDATE wa_outbox SET claimed_at = now()
      WHERE id IN (
-       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds') AND (media_id IS NULL OR mime LIKE 'image/%' OR $2::boolean)
+       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds') AND (media_id IS NULL OR CASE WHEN mime LIKE 'image/%' THEN $3::boolean ELSE $2::boolean END)
        ORDER BY created_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED)
      RETURNING *`,
-    [Math.min(Math.max(limit, 1), 50), docs]
+    [Math.min(Math.max(limit, 1), 50), docs, images]
   );
-  return rows.map((r) => outboxItem(r, images)).sort((a, b) => a.id - b.id);
+  return rows.map(outboxItem).sort((a, b) => a.id - b.id);
 }
 
 // الإيجنت بيقول بعت ولا فشل - the agent reports sent / failed
