@@ -7,20 +7,33 @@ import type { CSSProperties } from "react";
 import { formatNumber } from "@/lib/format";
 import { paySums, type Payroll, type PayRow, type PaySums } from "@/lib/payroll-types";
 import { reportMonth } from "../AttendanceReport";
-import { barCell, cell, headCell, HrSheet, INK, Ltr, slashDate, tableStyle, TONE, totalCell, WIDE, zebra, type Stat } from "../ready-reports/hr-sheet";
+import { barCell, BODY, cell, headCell, HrSheet, INK, Ltr, slashDate, tableStyle, TONE, totalCell, WIDE, zebra, type Stat } from "../ready-reports/hr-sheet";
 import type { ViewerPage } from "./ReportViewer";
 
-export const PAY_HEAD = ["م", "الاسم", "الوظيفة", "المرتب الأساسي", "أيام الحضور", "الغياب", "خصم الغياب", "بدل الجمعة", "خصومات", "سلف", "صافي المرتب", "الإضافي", "الإجمالي"];
-const COLS = [30, 196, 104, 82, 58, 52, 74, 70, 78, 74, 92, 78, 0];
+export const PAY_HEAD = ["م", "الاسم", "الوظيفة", "المرتب الأساسي", "أيام الحضور", "الغياب", "خصم الغياب", "بدل الجمعة", "خصومات", "سلف", "صافي المرتب", "إضافي الأسبوع ده", "الإجمالي"];
+export const PAY_SIGNS = ["مدير المصنع", "المدير العام"];
+const COLS = [30, 190, 98, 82, 58, 52, 72, 66, 76, 72, 90, 94, 0];
 const RED = "#A11212";
 const GREEN = "#0B5E2B";
-const H = 19;
-const ROWS = 27;
+const ROWS = 21; // أكتر عدد صفوف في الصفحة - the most rows on a page
+const HEAD_H = 36;
+const MAX_H = 40; // صفحة فيها ناس قليلة متبقاش صفوفها ضخمة - a page of a few people keeps sane rows
 export const money = (n: number) => formatNumber(Math.round(n * 100) / 100);
 type Line = { bar: string } | { row: PayRow; no: number } | { sub: string; sums: PaySums } | { grand: PaySums };
+// أيام أسبوع الإضافي: 26/12 → 31/12 - the overtime week's days
+export const weekText = (p: Payroll) => (p.week ? `${slashDate(p.week.start).slice(0, 5)} → ${slashDate(p.week.end).slice(0, 5)}` : null);
+// أقل عدد صفحات، والصفوف متقسمة عليهم بالتساوي عشان كل صفحة تتملي - the fewest pages, with the rows shared evenly so every page fills up
 export function payrollPages(p: Payroll): Line[][] {
+  const fewest = split(p, ROWS);
+  for (let rows = Math.ceil(fewest.flat().length / fewest.length); rows < ROWS; rows++) {
+    const even = split(p, rows);
+    if (even.length === fewest.length) return even;
+  }
+  return fewest;
+}
+function split(p: Payroll, max: number): Line[][] {
   const pages: Line[][] = [[]];
-  const room = () => ROWS - pages[pages.length - 1].length;
+  const room = () => max - pages[pages.length - 1].length;
   const put = (x: Line) => pages[pages.length - 1].push(x);
   for (const s of p.sections) {
     // القسم مبيبدأش في آخر الصفحة من غير حد تحته - a section never starts at the foot of a page with nobody under it
@@ -55,9 +68,9 @@ function Cells({ v, style, monthly = true, ot = true }: { v: PaySums; style: (ex
       <td style={style(monthly && v.absent && ot ? { background: "#F8DADA" } : {})}>{n(v.absent, RED)}</td>
       <td style={style()}>{n(v.absence, RED)}</td>
       <td style={style()}>{n(v.friday, GREEN)}</td>
-      <td style={style(v.installments > 0 || v.quarters > 0 ? { fontSize: 11 } : {})}>{n(v.cuts, RED)}{(v.installments > 0 || v.quarters > 0) && <Small color={v.installments > 0 ? RED : TONE.quarter.color}>{under(v)}</Small>}</td>
+      <td style={style(v.installments > 0 || v.quarters > 0 ? { fontSize: 11, lineHeight: 1.2 } : {})}>{n(v.cuts, RED)}{(v.installments > 0 || v.quarters > 0) && <Small color={v.installments > 0 ? RED : TONE.quarter.color}>{under(v)}</Small>}</td>
       <td style={style()}>{n(v.advances, RED)}</td>
-      <td style={style({ fontWeight: 900, ...(v.bonuses > 0 ? { fontSize: 11 } : {}), ...(ot ? { background: TONE.present.background } : {}) })}><Ltr><span style={{ color: v.net < 0 ? RED : undefined }}>{money(v.net)}</span></Ltr>{v.bonuses > 0 && <Small color={GREEN}>{`منه مكافأة ${money(v.bonuses)}`}</Small>}</td>
+      <td style={style({ fontWeight: 900, ...(v.bonuses > 0 ? { fontSize: 11, lineHeight: 1.2 } : {}), ...(ot ? { background: TONE.present.background } : {}) })}><Ltr><span style={{ color: v.net < 0 ? RED : undefined }}>{money(v.net)}</span></Ltr>{v.bonuses > 0 && <Small color={GREEN}>{`منه مكافأة ${money(v.bonuses)}`}</Small>}</td>
       <td style={style()}>{n(v.overtime)}</td>
       <td style={style({ fontWeight: 900, ...(ot ? { background: TONE.over.background } : {}) })}><Ltr>{money(v.total)}</Ltr></td>
     </>
@@ -73,24 +86,31 @@ export function payrollPapers(p: Payroll, logo: string): ViewerPage[] {
     { label: "خصم الغياب", value: money(all.absence), tone: "absent" },
     { label: "سلف", value: money(all.advances), tone: "half" },
     { label: "صافي المرتبات", value: money(all.net), tone: "present" },
-    { label: "الإضافي", value: money(all.overtime), tone: "leave" },
+    { label: "إضافي الأسبوع", value: money(all.overtime), tone: "leave" },
     { label: "الإجمالي", value: money(all.total), tone: "over" },
   ];
-  const td = (extra: CSSProperties = {}) => cell(H, { fontSize: 12.5, padding: "0 3px", fontWeight: 700, lineHeight: 1, ...extra });
-  const sub = (extra: CSSProperties = {}) => totalCell(H, { fontSize: 12.5, padding: "0 3px", lineHeight: 1, ...extra });
-  const grand = (extra: CSSProperties = {}) => headCell(28, { fontSize: 13.5, padding: "0 3px", lineHeight: 1, fontWeight: 900, ...extra });
-  return pages.map((lines, k) => ({
+  const week = weekText(p);
+  return pages.map((lines, k) => {
+    // الصفوف بتاخد طول الصفحة كله (السطر اللي تحت الجدول في الصفحة الأخيرة ليه مكانه) - the rows take the page's whole height (the last
+    // page keeps room for the line under the table)
+    const last = k === pages.length - 1;
+    const H = Math.min(MAX_H, Math.floor(((BODY.wide.h - HEAD_H - (last ? 40 : 4)) / (lines.length + (last ? 0.35 : 0))) * 10) / 10);
+    const big = Math.min(1.6, Math.max(0, (H - 19) * 0.2)); // الخط بيكبر شوية مع الصف - the text grows a little with the row
+    const td = (extra: CSSProperties = {}) => cell(H, { fontSize: 12.5 + big, padding: "0 3px", fontWeight: 700, lineHeight: 1.55, ...extra });
+    const sub = (extra: CSSProperties = {}) => totalCell(H, { fontSize: 12.5 + big, padding: "0 3px", lineHeight: 1.55, ...extra });
+    const grand = (extra: CSSProperties = {}) => headCell(H * 1.35, { fontSize: 13.5, padding: "0 3px", lineHeight: 1, fontWeight: 900, ...extra });
+    return {
     key: `p${k + 1}`, ...WIDE,
     paper: (
-      <HrSheet size={WIDE} logo={logo} title="كشف المرتبات" sub={`شهر ${reportMonth(p.month)}`} date={<>من <Ltr>{slashDate(`${p.month}-01`)}</Ltr> إلى <Ltr>{slashDate(p.until)}</Ltr></>} stats={stats} page={k + 1} pages={pages.length}>
+      <HrSheet size={WIDE} logo={logo} title="كشف المرتبات" sub={`شهر ${reportMonth(p.month)}`} date={<>من <Ltr>{slashDate(`${p.month}-01`)}</Ltr> إلى <Ltr>{slashDate(p.until)}</Ltr></>} stats={stats} page={k + 1} pages={pages.length} signs={PAY_SIGNS}>
         <table style={tableStyle}>
           <colgroup>{COLS.map((w, i) => <col key={i} style={w ? { width: w } : undefined} />)}</colgroup>
           <thead>
-            <tr>{PAY_HEAD.map((h) => <th key={h} style={headCell(34, { fontSize: 12, padding: "0 2px", whiteSpace: "normal", lineHeight: 1.15 })}>{h}{h === "الإضافي" && <div style={{ fontSize: 9, fontWeight: 700, lineHeight: 1.5 }}>اتقبض أسبوعي</div>}</th>)}</tr>
+            <tr>{PAY_HEAD.map((h) => <th key={h} style={headCell(HEAD_H, { fontSize: 12, padding: "0 2px", whiteSpace: "normal", lineHeight: 1.15 })}>{h === "إضافي الأسبوع ده" ? <span style={{ fontSize: 10.5 }}>{h}</span> : h}{h === "إضافي الأسبوع ده" && week && <div style={{ fontSize: 9, fontWeight: 700, lineHeight: 1.3 }}><Ltr>{week}</Ltr></div>}</th>)}</tr>
           </thead>
           <tbody>
             {lines.map((x, i) => {
-              if ("bar" in x) return <tr key={i}><td colSpan={13} style={barCell(H, { fontSize: 13.5 })}>{x.bar}</td></tr>;
+              if ("bar" in x) return <tr key={i}><td colSpan={13} style={barCell(H, { fontSize: 14, lineHeight: 1.5 })}>{x.bar}</td></tr>;
               if ("row" in x)
                 return (
                   <tr key={i} data-pay-row={x.row.id} style={zebra(x.no + 1)}>
@@ -111,7 +131,7 @@ export function payrollPapers(p: Payroll, logo: string): ViewerPage[] {
               const g = x.grand;
               return (
                 <tr key={i} data-pay-grand>
-                  <td colSpan={3} style={grand({ fontSize: 15 })}>الإجمالي العام</td>
+                  <td colSpan={3} style={grand({ fontSize: 15, lineHeight: 1.5 })}>الإجمالي العام</td>
                   {[g.base, g.present, g.absent, g.absence, g.friday, g.cuts, g.advances, g.net, g.overtime, g.total].map((n, j) => (
                     <td key={j} style={grand(j === 7 || j === 9 ? { color: "#FFD58A" } : {})}><Ltr>{money(n)}</Ltr>{j === 5 && (g.installments > 0 || g.quarters > 0) && <Small color="#fff">{under(g)}</Small>}{j === 7 && g.bonuses > 0 && <Small color="#fff">{`منه مكافأة ${money(g.bonuses)}`}</Small>}</td>
                   ))}
@@ -120,13 +140,14 @@ export function payrollPapers(p: Payroll, logo: string): ViewerPage[] {
             })}
           </tbody>
         </table>
-        {k === pages.length - 1 && (
+        {last && (
           <p style={{ margin: "4px 0 0", fontSize: 10.5, fontWeight: 700, lineHeight: 1.4, color: INK.soft }}>
-            صافي المرتب = (الأساسي ÷ 30 × الأيام من أول الشهر أو التعيين{` — الشهر ${p.days} يوم`}) − الغياب − الخصومات − الأقساط − السلف + بدل الجمعة + المكافآت · عامل اليومية: أيام الحضور × اليومية{missing ? " · «مش متسجل» = مالوش مرتب في السيستم" : ""}
+            صافي المرتب = {p.full ? "المرتب الأساسي كامل" : `الأساسي ÷ 30 × ${p.days} يوم لحد دلوقتي`} − الغياب (اليوم = الأساسي ÷ 30) − الخصومات − الأقساط − السلف + بدل الجمعة + المكافآت · المتعيّن في نص الشهر: من يوم تعيينه · الإجمالي = الصافي + إضافي الأسبوع ده بس (اللي قبله اتقبض كاش) · عامل اليومية: أيام الحضور × اليومية{missing ? " · «مش متسجل» = مالوش مرتب في السيستم" : ""}
             {p.live ? " · النهارده محسوب: اللي لسه مبصمش بيتحسب غايب لحد ما يبصم" : ""}
           </p>
         )}
       </HrSheet>
     ),
-  }));
+    };
+  });
 }

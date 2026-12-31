@@ -403,7 +403,7 @@ function OvertimeMonthLine({ overtime, month, paidToday }: { overtime: OvertimeS
   if (weeks.length === 0) {
     return (
       <p className="flex items-center justify-between gap-4">
-        <span className="text-gray-300">الإضافي الشهر ده</span>
+        <span className="text-gray-400">إضافي الشهر كله (للعلم)</span>
         {total}
       </p>
     );
@@ -416,8 +416,8 @@ function OvertimeMonthLine({ overtime, month, paidToday }: { overtime: OvertimeS
         aria-expanded={open}
         className="flex items-center justify-between gap-4 text-start rounded-lg -mx-1 px-1 hover:bg-white/5"
       >
-        <span className="flex items-center gap-1.5 text-gray-300">
-          الإضافي الشهر ده
+        <span className="flex items-center gap-1.5 text-gray-400">
+          إضافي الشهر كله (للعلم — الأسابيع اللي فاتت اتقبضت كاش)
           <ChevronDown size={18} className={`text-sky-300 transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
         {total}
@@ -542,8 +542,12 @@ function FinalLines({ salary, formula, month, paidToday }: { salary: EmployeeSal
       </div>
       <div className="flex flex-col gap-1 pt-2">
         <OvertimeMonthLine overtime={salary.overtime} month={month} paidToday={paidToday} />
+        <p data-unpaid-overtime className="flex items-center justify-between gap-4">
+          <span className="text-gray-300">إضافي الأسبوع ده (لسه ما اتقبضش)</span>
+          <span className="font-bold text-sky-300">+ {money(salary.overtime.unpaid)} ج.م</span>
+        </p>
         <p className="flex items-center justify-between gap-4 border-t border-cardBorder/60 pt-1">
-          <span className="text-white font-bold">الإجمالي مع الإضافي</span>
+          <span className="text-white font-bold">الإجمالي = المرتب + إضافي الأسبوع</span>
           <span className="text-[26px] font-extrabold text-white leading-tight">{money(salary.totalWithOvertime)} ج.م</span>
         </p>
       </div>
@@ -795,7 +799,7 @@ function MonthlySalaryCard({ salary, perDay, month, paidToday }: { salary: Emplo
         paidToday={paidToday}
         formula={
           <>
-            {money(salary.daysPassed)} يوم × {money(salary.perDay)} ج.م − خصم غياب {money(salary.absence)} ج.م
+            {salary.daysPassed === perDay ? <>الشهر كامل {money(salary.total)} ج.م</> : <>{money(salary.daysPassed)} يوم × {money(salary.perDay)} ج.م</>} − خصم غياب {money(salary.absence)} ج.م
             {salary.deductions > 0 && <> − خصومات {money(salary.deductions)} ج.م</>}
             {salary.advanceTotal > 0 && <> − سلف {money(salary.advanceTotal)} ج.م</>}
             {salary.installments > 0 && <> − أقساط {money(salary.installments)} ج.م</>}
@@ -946,7 +950,7 @@ function DailySalaryTable({ people, salaries, onPick }: { people: EmployeeAttend
               range(dailyPay.week.start, dailyPay.week.end)
             )}
           </th>
-          <th className={th} title="كل أيام الحضور الشهر ده × اليومية + الإضافي − الخصومات + المكافآت (للمرجع)">
+          <th className={th} title="كل أيام الحضور الشهر ده × اليومية + إضافي الأسبوع ده − الخصومات + المكافآت (للمرجع)">
             إجمالي الشهر
           </th>
         </tr>
@@ -1071,22 +1075,22 @@ function MonthlySalaryTable({ people, salaries, onPick }: { people: EmployeeAtte
           <th className={`${th} text-center`} title="قسط (Salary Adjustment) + قسط القرض">
             أقساط
           </th>
-          <th className={`${th} text-center !whitespace-normal leading-tight text-[14px]`} title="إضافي الشهر كله (كل الأسابيع)">
-            إضافي
+          <th className={`${th} text-center !whitespace-normal leading-tight text-[14px]`} title="إضافي الشهر كله (للعلم بس: الأسابيع اللي فاتت اتقبضت كاش ومش في الإجمالي)">
+            إضافي الشهر
             <br />
-            الشهر
+            (للعلم)
           </th>
           <th
             className={`${th} text-center !whitespace-normal leading-tight !text-white bg-white/[0.04]`}
-            title="المرتب النهائي + إضافي الشهر كله"
+            title="المرتب النهائي + إضافي الأسبوع اللي لسه ما اتقبضش"
           >
-            الإجمالي
+            الإجمالي مع
             <br />
-            مع الإضافي
+            إضافي الأسبوع
           </th>
           <th
             className={`${th} text-center !whitespace-normal leading-tight !text-emerald-300 bg-emerald-400/[0.07]`}
-            title="الشامل ÷ 30 × الأيام اللي عدّت − الغياب − الخصومات − قسط الشهر + المكافآت + بدل الجمعة (من غير الإضافي)"
+            title="الشامل (الشهر الكامل = الشامل بالظبط) − الغياب − الخصومات − قسط الشهر + المكافآت + بدل الجمعة (من غير الإضافي)"
           >
             المرتب
             <br />

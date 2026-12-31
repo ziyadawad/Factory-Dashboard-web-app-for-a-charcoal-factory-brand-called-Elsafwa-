@@ -24,6 +24,7 @@ const GROUPS: { id: string; label: string; of: string[] }[] = [
 const groupOf = (section: string | null) => GROUPS.find((g) => section && g.of.includes(section))?.id ?? "outside";
 const clean = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const lastDay = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)), 0)).toISOString().slice(0, 10);
 
 export async function payroll(month: string | null): Promise<Payroll> {
   const [{ people, salaries }, places] = await Promise.all([allSalaries(month), sheetPlaces()]);
@@ -48,7 +49,7 @@ export async function payroll(month: string | null): Promise<Payroll> {
       // المتسجل مرتين بنفس كل حاجة اتشال في المرتبات خلاص - exact copies are already dropped by the salaries
       quarters: s.adjustments.filter((a) => a.label === "خصم ربع يوم" && a.date.slice(0, 7) === salaries.month).length,
       installments: s.installments, advances: s.advanceTotal, bonuses: s.bonuses,
-      net: s.earned, overtime: s.overtime.total, total: r2(s.earned + s.overtime.total),
+      net: s.earned, overtime: s.overtime.unpaid, total: s.kind === "none" || (daily && !s.dailyRate) ? s.overtime.unpaid : s.totalWithOvertime,
     };
     // لسه متعينش في الشهر ده: مش في الكشف - not hired yet in that month: not on the sheet
     if (!s.daysPassed && !row.net && !row.overtime) return [];
@@ -56,7 +57,7 @@ export async function payroll(month: string | null): Promise<Payroll> {
   });
   rows.sort((a, b) => a.pos - b.pos || a.code.localeCompare(b.code, "en", { numeric: true }) || a.row.name.localeCompare(b.row.name, "ar"));
   return {
-    month: salaries.month, until: salaries.today, live: salaries.today === erpToday(), days: Number(salaries.today.slice(8)),
+    month: salaries.month, until: salaries.today, live: salaries.today === erpToday(), days: Math.max(0, ...salaries.people.map((p) => p.daysPassed)), full: salaries.today === lastDay(salaries.month), week: salaries.unpaidWeek,
     sections: GROUPS.map((g) => ({ id: g.id, label: g.label, rows: rows.filter((r) => r.group === g.id).map((r) => r.row) })).filter((g) => g.rows.length),
   };
 }

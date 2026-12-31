@@ -169,7 +169,6 @@ function SalaryBox({ salary }: { salary: EmployeeSalary | null | undefined }) {
         ["الخصومات", salary.deductions - salary.advanceTotal, "−", T.red],
         ["السلف", salary.advanceTotal, "−", T.red],
         ["المكافآت", salary.bonuses, "+", T.green],
-        ["الإضافي (بيتقبض كاش لوحده)", salary.overtime.total, "+", T.sky],
       ]
     : [
         ["الأجر الشامل", salary.total, "", T.text],
@@ -181,7 +180,6 @@ function SalaryBox({ salary }: { salary: EmployeeSalary | null | undefined }) {
         ["الأقساط", salary.installments, "−", T.red],
         ["المكافآت", salary.bonuses, "+", T.green],
         ...(salary.friday.amount > 0 ? ([["بدل الجمعة", salary.friday.amount, "+", T.sky]] as Row[]) : []),
-        ["الإضافي (بيتقبض كاش لوحده)", salary.overtime.total, "+", T.sky],
       ];
   return (
     <div style={box}>
@@ -228,6 +226,12 @@ function SalaryBox({ salary }: { salary: EmployeeSalary | null | undefined }) {
           <span dir="ltr">{fmt(salary.earned)}</span> <span style={{ fontSize: 16, color: "#e7f8ee" }}>ج.م</span>
         </span>
       </div>
+      {salary.overtime.unpaid > 0 && (
+        <p style={{ margin: "3px 0 0", display: "flex", justifyContent: "space-between", fontSize: 15, fontWeight: 800, color: T.text }}>
+          <span>+ إضافي الأسبوع ده {fmt(salary.overtime.unpaid)} = الإجمالي</span>
+          <span dir="ltr">{fmt(salary.totalWithOvertime)}</span>
+        </p>
+      )}
     </div>
   );
 }

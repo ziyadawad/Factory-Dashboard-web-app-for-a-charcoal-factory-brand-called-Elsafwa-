@@ -49,7 +49,7 @@ function Stats({ list, wide }: { list: Stat[]; wide: boolean }) {
     <div data-paper-stats style={{ display: "flex", gap: wide ? 6 : 8, ...(wide ? { flex: 1, minWidth: 0, justifyContent: "center" } : { height: 42, marginTop: 7 }) }}>
       {list.map((s) => (
         <div key={s.label} data-stat={s.label} style={{ ...TONE[s.tone], flex: wide ? "0 1 auto" : 1, minWidth: wide ? 64 : 0, border: `1.5px solid ${s.tone === "absent" ? "#8E1414" : TONE[s.tone].color}`, borderRadius: 9, display: "flex", flexDirection: wide ? "column" : "row", alignItems: "center", justifyContent: "center", gap: wide ? 0 : 7, padding: wide ? "3px 9px" : "0 6px", whiteSpace: "nowrap" }}>
-          <b style={{ fontSize: wide ? 18 : 20, fontWeight: 900, lineHeight: 1.35 }}><Ltr>{s.value}</Ltr></b>
+          <b style={{ fontSize: wide ? (String(s.value).length > 7 ? 15.5 : 18) : 20, fontWeight: 900, lineHeight: 1.35 }}><Ltr>{s.value}</Ltr></b>
           <span style={{ fontSize: wide ? 11.5 : 13, fontWeight: 700, lineHeight: 1.35 }}>{s.label}{s.note && <span style={{ fontWeight: 600 }}> {s.note}</span>}</span>
         </div>
       ))}
@@ -66,9 +66,10 @@ export interface SheetProps {
   stats: Stat[];
   page?: number;
   pages?: number;
+  signs?: string[]; // التوقيعات (الـ 3 لو مش مكتوبة) - the signatures (all three by default)
   children: ReactNode;
 }
-export function HrSheet({ size, logo, title, sub, date, stats, page = 1, pages = 1, children }: SheetProps) {
+export function HrSheet({ size, logo, title, sub, date, stats, page = 1, pages = 1, signs = SIGNS, children }: SheetProps) {
   const wide = size.w > size.h;
   const now = new Date();
   const today = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
@@ -100,7 +101,7 @@ export function HrSheet({ size, logo, title, sub, date, stats, page = 1, pages =
       <img src={logo} alt="" data-watermark style={{ position: "absolute", width: mark * 0.62, height: mark, objectFit: "contain", top: (size.h - mark) / 2 + 20, left: (size.w - mark * 0.62) / 2, opacity: 0.055, pointerEvents: "none" }} />
       <div data-signs style={{ position: "absolute", bottom: PAD - 4, left: PAD, right: PAD, height: FOOT }}>
         <div style={{ display: "flex", justifyContent: "space-around" }}>
-          {SIGNS.map((s) => (
+          {signs.map((s) => (
             <div key={s} style={{ width: 190 }}>
               <div style={{ fontWeight: 800, fontSize: 13, lineHeight: 1.4, color: INK.navy }}>{s}</div>
               <div style={{ height: 27, borderBottom: "1.5px dotted #333" }} />

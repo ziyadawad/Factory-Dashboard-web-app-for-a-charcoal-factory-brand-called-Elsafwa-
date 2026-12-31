@@ -17,13 +17,14 @@ const COLS: { key: Key; head: string; width: number; ink?: string }[] = [
   { key: "advances", head: "سلف", width: 12, ink: "FFA11212" },
   { key: "bonuses", head: "مكافآت", width: 12, ink: "FF0B5E2B" },
   { key: "net", head: "صافي المرتب", width: 15 },
-  { key: "overtime", head: "الإضافي (اتقبض أسبوعي)", width: 14 },
+  { key: "overtime", head: "إضافي الأسبوع ده", width: 14 },
   { key: "total", head: "الإجمالي", width: 15 },
 ];
 export async function payrollExcel(p: Payroll, monthLabel: string, logo: string): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "EL SAFWA";
+  const week = p.week && `${dmyDash(p.week.start).slice(0, 5)} : ${dmyDash(p.week.end).slice(0, 5)}`;
   const all = paySums(p.sections.flatMap((s) => s.rows));
   const cols = COLS.filter((c) => (c.key !== "installments" && c.key !== "bonuses" && c.key !== "quarters") || all[c.key] > 0);
   const n = cols.length + 3;
@@ -58,7 +59,7 @@ export async function payrollExcel(p: Payroll, monthLabel: string, logo: string)
   ws.getRow(4).height = 5;
   if (logo.startsWith("data:")) ws.addImage(wb.addImage({ base64: logo, extension: "png" }), { tl: { col: 0.2, row: 0.1 }, ext: { width: 58, height: 94 } });
   paint(5, 34, "FF1B2747", "FFFFFFFF", 11);
-  ["م", "الاسم", "الوظيفة", ...cols.map((c) => c.head)].forEach((h, i) => (ws.getCell(5, i + 1).value = h));
+  ["م", "الاسم", "الوظيفة", ...cols.map((c) => (c.key === "overtime" && week ? `${c.head} (${week})` : c.head))].forEach((h, i) => (ws.getCell(5, i + 1).value = h));
   const FMT = "#,##0.##;[Red]-#,##0.##";
   const fmt = (v: number) => (Number.isInteger(v) ? "#,##0;[Red]-#,##0" : FMT);
   let r = 5;
@@ -103,9 +104,9 @@ export async function payrollExcel(p: Payroll, monthLabel: string, logo: string)
     ws.getCell(r, k + 4).numFmt = Number.isInteger(all[c.key]) ? "#,##0" : "#,##0.##";
   });
   r += 2;
-  ["الموارد البشرية", "مدير المصنع", "المدير العام"].forEach((label, i) => {
-    const c = [2, 6, n - 2][i];
-    ws.mergeCells(r, c, r, c + (i ? 2 : 0));
+  ["مدير المصنع", "المدير العام"].forEach((label, i) => {
+    const c = [3, n - 3][i];
+    ws.mergeCells(r, c, r, c + 2);
     ws.getCell(r, c).value = label;
     ws.getCell(r, c).font = { name: "Arial", size: 12, bold: true };
     ws.getCell(r, c).alignment = { horizontal: "center" };

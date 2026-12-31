@@ -145,9 +145,14 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
   const weekStarts = cashWeekStarts(today);
   const rangeStart = rangeStartOf(today);
   const dailyPay = { week: { start: cashWeek.start, end: cashWeek.end }, paidToday: cashWeek.paidToday };
+  // ⏱️ الإضافي اللي لسه ما اتقبضش: أسبوع القبض الحقيقي بتاع النهارده، أيامه اللي في الشهر ده بس. الأسابيع اللي قبله اتقبضت كاش
+  // The overtime not paid yet: the real current cash week, only its days in this month. The weeks before it were paid in cash
+  const openWeek = cashWeekOf(erpToday());
+  const unpaid = { start: openWeek.start > monthStart ? openWeek.start : monthStart, end: openWeek.end < today ? openWeek.end : today };
+  const unpaidWeek = unpaid.start <= unpaid.end ? unpaid : null;
   if (ids.length === 0) {
     return {
-      month, today, daysPerMonth: config.daysPerMonth, people: [], dailyPay, duplicates: [],
+      month, today, daysPerMonth: config.daysPerMonth, people: [], dailyPay, unpaidWeek, duplicates: [],
       totals: { total: 0, absence: 0, bonuses: 0, deductions: 0, overtime: 0, overtimeHours: 0, dailyWeek: 0, dailyMonth: 0, overtimeWeek: 0, overtimeWeekHours: 0, advances: 0, totalWithOvertime: 0, installments: 0, fridayDays: 0, fridayPay: 0, earned: 0, expectedNet: 0, monthly: 0, daily: 0 },
     };
   }
@@ -262,8 +267,9 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
       return { start, end, entries: inWeek, total: totalOf(inWeek), hours: hoursOf(inWeek), shown: start === shownStart, current: start === thisWeekStart };
     });
     const shown = weeks.find((w) => w.shown);
+    const open = unpaidWeek ? entries.filter((e) => e.date >= unpaidWeek.start && e.date <= unpaidWeek.end) : [];
     return {
-      entries, total: totalOf(entries), hours: hoursOf(entries),
+      entries, total: totalOf(entries), hours: hoursOf(entries), unpaid: totalOf(open), unpaidHours: hoursOf(open),
       week: shown?.total ?? 0, weekHours: shown?.hours ?? 0, weeks,
     };
   };
@@ -319,10 +325,12 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
       mode === "fixed"
         ? 0
         : person.days.filter((d) => d.status === "absent" || d.status === "leave").length + person.days.filter((d) => d.half).length * 0.5;
-    // الأيام اللي عدّت: من أول الشهر (أو التعيين لو بعده) لحد النهارده، بالجمعة - days so far incl. Fridays
+    // الأيام المحسوبة: الشهر 30 يوم دايما (28 أو 31 زي بعض)، فالشهر الكامل = الشامل بالظبط. الأيام قبل التعيين بتتشال منه
+    // The counted days: a month is always 30 (28 and 31 alike), so a full month is exactly the salary. Days before joining come off it
     const joined = employee?.date_of_joining ? String(employee.date_of_joining).slice(0, 10) : "";
-    const from = joined > monthStart ? joined : monthStart;
-    const daysPassed = from > today ? 0 : Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+    const before = joined > monthStart ? Number(joined.slice(8)) - 1 : 0;
+    const soFar = today === monthEnd ? perDay : Math.min(Number(today.slice(8)), perDay);
+    const daysPassed = joined > today ? 0 : Math.max(1, soFar - before);
 
     // الإضافي (لكل الموظفين، شهري ويومية) مش داخل في المرتب النهائي - overtime is never part of the final salary
     const overtime = overtimeOf(person.id);
@@ -431,7 +439,7 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
       return {
         ...common, weeks, total: 0, mismatch: null, perDay: dailyRate, earned, absence: 0,
         advances: zero, loan: zero, insurance: zero, adjustments: monthAdjustments, bonuses, extraDeductions: deductions, deductions,
-        installments: 0, advanceTotal, expectedNet: earned, totalWithOvertime: money(earned + overtime.total),
+        installments: 0, advanceTotal, expectedNet: earned, totalWithOvertime: money(earned + overtime.unpaid),
       };
     }
     // التأخير على الأساسي (ولو المصدر ctc يبقى الأساسي = ctc) - late uses base (ctc when that is the source)
@@ -538,7 +546,7 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
     const deductions = extraDeductions;
     const advanceTotal = money(advancesValue.value + sumOf("advance"));
     const installments = money(adjustmentInstallments + loan.value); // قسط الشهر - this month's installments
-    // لحد النهارده = (الشامل ÷ 30 × الأيام اللي عدّت) − خصم الغياب − الخصومات − قسط الشهر + المكافآت (الإضافي لأ)
+    // لحد النهارده = (الشامل ÷ 30 × الأيام المحسوبة، وآخر الشهر = الشامل بالظبط) − خصم الغياب − الخصومات − قسط الشهر + المكافآت (الإضافي لأ)
     // الصافي المتوقع = الشامل − خصم الغياب − الخصومات − قسط الشهر + المكافآت (الإضافي لأ)
     // Earned so far = Ts / 30 × days passed − absence − deductions − installments + bonuses (never overtime)
     // Expected net = Ts − absence − deductions − installments + bonuses (never overtime)
@@ -548,8 +556,8 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
     return {
       ...common, friday, total: money(total), mismatch, perDay: money(dayRate), earned, absence,
       advances: advancesValue, loan, insurance, adjustments, bonuses, extraDeductions, deductions, installments, advanceTotal, expectedNet,
-      // المرتب النهائي (لحد النهارده) + الإضافي الشهر ده - salary earned so far + this month's overtime
-      totalWithOvertime: money(earned + overtime.total),
+      // المرتب النهائي (لحد النهارده) + إضافي الأسبوع اللي لسه ما اتقبضش - salary earned so far + the unpaid week's overtime
+      totalWithOvertime: money(earned + overtime.unpaid),
     };
   });
 
@@ -574,6 +582,7 @@ async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "
     people,
     duplicates,
     dailyPay,
+    unpaidWeek,
     totals: {
       total: sumIn(monthly, (p) => p.total),
       absence: sumIn(monthly, (p) => p.absence),

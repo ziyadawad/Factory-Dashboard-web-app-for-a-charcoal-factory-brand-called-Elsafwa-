@@ -17,7 +17,7 @@ export interface PayRow {
   advances: number;
   bonuses: number;
   net: number; // = «المرتب حتى الآن» في صفحة الموظف - the employee page's "المرتب حتى الآن"
-  overtime: number;
+  overtime: number; // إضافي الأسبوع اللي لسه ما اتقبضش بس - only the current unpaid week's overtime
   total: number;
 }
 export interface PaySection { id: string; label: string; rows: PayRow[] }
@@ -25,7 +25,9 @@ export interface Payroll {
   month: string;
   until: string; // آخر يوم محسوب - the last counted day
   live: boolean; // آخر يوم = النهارده، ولسه مخلصش - the last day is today, still running
-  days: number; // أيام الشهر المحسوبة - the counted days
+  days: number; // الأيام المحسوبة من 30 - the counted days out of 30
+  full: boolean; // الشهر كمل: الصافي من الأساسي كله - the month is complete: the net starts from the whole base
+  week: { start: string; end: string } | null; // أسبوع الإضافي المفتوح جوه الشهر - the open overtime week inside the month
   sections: PaySection[];
 }
 const r2 = (n: number) => Math.round(n * 100) / 100;

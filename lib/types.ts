@@ -903,7 +903,7 @@ export interface EmployeeSalary {
   // المرتب في ملف الموظف مختلف عن هيكل المرتب - Employee.ctc differs from the assignment
   mismatch: { ctc: number; structure: number } | null;
   perDay: number; // يومية = الشامل ÷ daysPerMonth
-  daysPassed: number; // الأيام اللي عدّت من أول الشهر (أو التعيين) لحد النهارده، بالجمعة - days so far, Fridays included
+  daysPassed: number; // الأيام المحسوبة من 30 لحد النهارده (الشهر الكامل = 30 مهما كان طوله) - counted days out of 30 so far (a full month = 30 whatever its length)
   earned: number; // المرتب لحد النهارده = يومية × الأيام − خصم الغياب - earned so far
   absentDays: number; // أيام الغياب حتى النهارده (نص اليوم = 0.5) - absent days so far (half day = 0.5)
   absence: number; // خصم الغياب حتى النهارده - absence deduction so far
@@ -925,7 +925,7 @@ export interface EmployeeSalary {
   // خارج البصمة: fixed / default_present (null = على البصمة) - outside-the-biometric mode (null = on the device)
   outsideMode: "fixed" | "default_present" | null;
   expectedNet: number; // الصافي المتوقع آخر الشهر (لو مغابش تاني) - expected net at month end (no more absences)
-  // الإجمالي مع الإضافي = المرتب النهائي (earned) + الإضافي - earned so far + this month's overtime
+  // الإجمالي = المرتب النهائي (earned) + إضافي الأسبوع اللي لسه ما اتقبضش - earned so far + the unpaid week's overtime
   totalWithOvertime: number;
 }
 
@@ -1000,6 +1000,8 @@ export interface OvertimeSummary {
   entries: OvertimeEntry[];
   total: number;
   hours: number;
+  unpaid: number; // إضافي الأسبوع ده اللي لسه ما اتقبضش (أيامه في الشهر ده) - the current unpaid week's overtime (its days in this month)
+  unpaidHours: number;
   week: number;
   weekHours: number;
   weeks: OvertimeWeek[];
@@ -1034,6 +1036,8 @@ export interface SectionSalaries {
   // أسبوع القبض الكاش (يومية العمال + إضافي الشهريين): يوم القبض = الأسبوع اللي خلص، غير كده = الأسبوع الحالي
   // The cash-pay week (daily pay + monthly overtime): on pay day the week that ended, otherwise this week
   dailyPay: { week: { start: string; end: string }; paidToday: boolean };
+  // أيام أسبوع الإضافي اللي لسه ما اتقبضش جوه الشهر ده (null = شهر قديم، كله اتقبض) - the unpaid overtime week's days in this month (null = an old month, all paid)
+  unpaidWeek: { start: string; end: string } | null;
   // جدول الشهريين: الشهريين بس. daily* = عمال اليومية اللي ليهم يومية
   // The monthly table: monthly staff only. daily* = daily workers with a rate
   totals: {
