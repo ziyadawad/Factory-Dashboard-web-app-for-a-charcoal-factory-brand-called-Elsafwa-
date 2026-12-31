@@ -202,11 +202,13 @@ function NameChip({
   wide = false,
   compact = false,
   half,
+  quarter,
   manual,
   onClick,
 }: {
   onClick?: () => void;
   half?: true;
+  quarter?: true; // 🕐 ربع يوم - a quarter day
   manual?: ManualMark; // ✏️ اتعدّل يدوي - changed by hand
   id: string;
   name: string;
@@ -234,6 +236,7 @@ function NameChip({
     >
       {toEnglishDigits(name)}
       {half && <span className="font-numbers"> ½</span>}
+      {quarter && <span className="font-numbers"> ¼</span>}
       {manual && <span aria-label="اتعدّل يدوي" style={{ fontSize: "0.72em" }}> ✏️</span>}
     </span>
   );
@@ -288,6 +291,7 @@ function NameList({ prefix, people, cols, wide, chipClass, text, fontSize, wrap 
           id={`${prefix}${index}`}
           name={person.name}
           half={person.half}
+          quarter={person.quarter}
           manual={person.manual}
           onClick={onPerson && person.id ? () => onPerson(person.id!) : undefined}
           className={chipClass(person)}
@@ -342,7 +346,7 @@ function GroupBox({
   const [step, setStep] = useState<{ index: number; done: boolean; wide: string[]; tall?: boolean }>({ index: 0, done: false, wide: [] });
   // أحسن ترتيب مفيهوش طول زيادة (أقل أسامي متقصوصة) - the best layout that is not too tall (fewest cut names)
   const bestNotTall = useRef<{ index: number; cut: number; wide: string[] } | null>(null);
-  const namesKey = group.people.map((p) => `${p.status}:${p.name}:${p.manual ? 1 : 0}${p.half ? 1 : 0}`).join("|");
+  const namesKey = group.people.map((p) => `${p.status}:${p.name}:${p.manual ? 1 : 0}${p.half ? 1 : p.quarter ? 2 : 0}`).join("|");
   // React بيوقف الصفحة بعد 50 تجربة ورا بعض: بعد 35 بناخد أحسن ترتيب وصلناله - React crashes the page after 50 tries in a row: after 35 the best so far wins
   const tries = useRef(0);
   useIsomorphicLayoutEffect(() => {

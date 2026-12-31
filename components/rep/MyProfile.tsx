@@ -457,10 +457,11 @@ export default function MyProfile({ photo, onEditPhoto, customersCount, onOpenCu
                     <span
                       key={d.date}
                       title={d.date}
-                      className={`relative flex h-9 items-center justify-center rounded-lg font-numbers text-[14px] font-bold ${d.fridayWork ? "bg-sky-400/80 text-black" : d.status === "future" && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 5 ? "bg-gray-700/60 text-gray-400" : CAL[d.status]}`}
+                      className={`relative flex h-9 items-center justify-center rounded-lg font-numbers text-[14px] font-bold ${d.quarter ? "bg-violet-400/90 text-black" : d.fridayWork ? "bg-sky-400/80 text-black" : d.status === "future" && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 5 ? "bg-gray-700/60 text-gray-400" : CAL[d.status]}`}
                     >
                       {Number(d.date.slice(8, 10))}
                       {d.half && <span className="absolute bottom-0.5 text-[9px] leading-none">½</span>}
+                      {d.quarter && <span className="absolute bottom-0.5 text-[9px] leading-none">¼</span>}
                     </span>
                   ))}
                 </div>
@@ -470,6 +471,7 @@ export default function MyProfile({ photo, onEditPhoto, customersCount, onOpenCu
                   <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-gray-600/70" /> جمعة / إجازة</span>
                   <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-400/80" /> جمعة اشتغلتها</span>
                   <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-statusAmber/70" /> إذن / إجازة</span>
+                  {attendance.calendar.some((d) => d.quarter) && <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-violet-400/90" /> ربع يوم</span>}
                 </p>
               </>
             )}

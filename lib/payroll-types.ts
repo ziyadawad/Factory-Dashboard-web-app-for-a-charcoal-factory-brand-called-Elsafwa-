@@ -12,6 +12,7 @@ export interface PayRow {
   absence: number;
   friday: number;
   cuts: number; // خصومات، من غير السلف - deductions, without the advances
+  quarters: number; // كام خصم «ربع يوم» جوه الخصومات - how many quarter-day deductions are inside cuts
   installments: number;
   advances: number;
   bonuses: number;
@@ -28,7 +29,7 @@ export interface Payroll {
   sections: PaySection[];
 }
 const r2 = (n: number) => Math.round(n * 100) / 100;
-export const PAY_SUMS = ["base", "present", "absent", "absence", "friday", "cuts", "installments", "advances", "bonuses", "net", "overtime", "total"] as const;
+export const PAY_SUMS = ["base", "present", "absent", "absence", "friday", "cuts", "quarters", "installments", "advances", "bonuses", "net", "overtime", "total"] as const;
 export type PaySums = Record<(typeof PAY_SUMS)[number], number>;
 // الأساسي بيتجمع للشهريين بس (اليومية سعر يوم مش مرتب) - the base adds up for monthly staff only (a day rate is no salary)
 export const paySums = (rows: PayRow[]): PaySums =>

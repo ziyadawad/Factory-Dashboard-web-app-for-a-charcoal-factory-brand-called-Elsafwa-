@@ -100,6 +100,7 @@ async function build(rep: RepConfig, month: string, today: string, current: stri
       date: d.date,
       status: d.status as RepProfileCalendarDay["status"],
       ...(d.half ? { half: true } : {}),
+      ...(d.quarter ? { quarter: true } : {}),
       ...(d.fridayWork ? { fridayWork: true } : {}),
     }));
     const since = presence?.[rep.id]?.since ?? null;

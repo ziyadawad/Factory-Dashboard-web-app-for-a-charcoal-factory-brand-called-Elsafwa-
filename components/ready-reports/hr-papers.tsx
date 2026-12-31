@@ -20,7 +20,7 @@ interface PaperProps { day: string; logo: string; page: number; pages: number }
 // ===== ① ② الحضور والغياب - attendance =====
 // عمود الاسم بياخد الباقي - the name column takes what is left
 const ATT_COLS = [36, 220, 116, 110, 80, 80, 96];
-const toneOf = (r: HrRow): ToneId | null => (r.half ? "half" : r.status || null);
+const toneOf = (r: HrRow): ToneId | null => (r.half ? "half" : r.quarter ? "quarter" : r.status || null);
 function Attendance({ id, day, m, ...rest }: PaperProps & { id: "h1" | "h2"; m: HrAttendance }) {
   // كل الأسامي في صفحة واحدة مهما زادت: ارتفاع الصف من عددهم - every name fits one page: the row height follows their count
   const count = 1.3 + m.sections.reduce((n, s) => n + s.rows.length + 1, 0);
@@ -29,9 +29,9 @@ function Attendance({ id, day, m, ...rest }: PaperProps & { id: "h1" | "h2"; m: 
   const td = (extra: CSSProperties = {}) => cell(row, { fontSize: font, ...extra });
   const people = m.sections.flatMap((s) => s.rows).filter((r) => r.name);
   const has = (s: HrRow["status"]) => people.filter((r) => r.status === s).length;
-  const halves = people.filter((r) => r.half).length;
+  const parts = [[people.filter((r) => r.half).length, "نص يوم"], [people.filter((r) => r.quarter).length, "ربع يوم"]].filter(([n]) => n).map(([n, t]) => `${n} ${t}`);
   const stats: Stat[] = [
-    { label: "حاضر", value: has("present"), tone: "present", ...(halves ? { note: `(منهم ${halves} نص يوم)` } : {}) },
+    { label: "حاضر", value: has("present"), tone: "present", ...(parts.length ? { note: `(منهم ${parts.join(" · ")})` } : {}) },
     { label: "غايب", value: has("absent"), tone: "absent" },
     { label: "إجازة", value: has("leave"), tone: "leave" },
     ...(has("off") ? [{ label: "راحة", value: has("off"), tone: "off" as const }] : []),
@@ -240,15 +240,16 @@ export function monthPages(m: HrMonth): MonthRow[][] {
   if (pages[pages.length - 1].length > ROWS - 2) pages.push([]);
   return pages;
 }
-const CELL: Record<HrMonthCell, [sign: string, tone: ToneId]> = { p: ["✓", "present"], h: ["½", "half"], a: ["✗", "absent"], l: ["إج", "leave"], o: ["—", "off"], "": ["", "plain"] };
-const LEGEND: [HrMonthCell, string][] = [["p", "حضر"], ["h", "نص يوم"], ["a", "غاب"], ["l", "إجازة"], ["o", "جمعة / إجازة رسمية"]];
+const CELL: Record<HrMonthCell, [sign: string, tone: ToneId]> = { p: ["✓", "present"], h: ["½", "half"], q: ["¼", "quarter"], a: ["✗", "absent"], l: ["إج", "leave"], o: ["—", "off"], "": ["", "plain"] };
+const LEGEND: [HrMonthCell, string][] = [["p", "حضر"], ["h", "نص يوم"], ["q", "ربع يوم"], ["a", "غاب"], ["l", "إجازة"], ["o", "جمعة / إجازة رسمية"]];
 export function MonthPaper({ m, rows, page, pages, logo }: { m: HrMonth; rows: MonthRow[]; page: number; pages: number; logo: string }) {
   const everyone = m.sections.flatMap((s) => s.people);
   const last = m.days[m.days.length - 1];
   const td = (extra: CSSProperties = {}) => cell(19.5, { padding: 0, fontSize: 11, lineHeight: 1, ...extra });
   const all = (k: "present" | "absent") => everyone.reduce((s, p) => s + p[k], 0);
   const off = everyone.reduce((s, p) => s + p.cells.filter((c) => c === "l").length, 0);
-  const stats: Stat[] = [{ label: "موظف", value: everyone.length, tone: "plain" }, { label: "يوم حضور", value: all("present"), tone: "present" }, { label: "يوم غياب", value: all("absent"), tone: "absent" }, { label: "يوم إجازة", value: off, tone: "leave" }];
+  const quarters = everyone.reduce((s, p) => s + p.cells.filter((c) => c === "q").length, 0);
+  const stats: Stat[] = [{ label: "موظف", value: everyone.length, tone: "plain" }, { label: "يوم حضور", value: all("present"), tone: "present" }, { label: "يوم غياب", value: all("absent"), tone: "absent" }, { label: "يوم إجازة", value: off, tone: "leave" }, ...(quarters ? [{ label: "ربع يوم", value: quarters, tone: "quarter" as const }] : [])];
   return (
     <HrSheet size={WIDE} logo={logo} title="الحضور الشهري" date={<>من <Ltr>{slashDate(m.days[0])}</Ltr> إلى <Ltr>{slashDate(last)}</Ltr></>} stats={stats} page={page} pages={pages}>
       <div style={{ display: "flex", justifyContent: "center", gap: 14, height: 18, marginBottom: 3, fontSize: 11, fontWeight: 700, lineHeight: "16px" }}>

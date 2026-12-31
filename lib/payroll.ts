@@ -44,7 +44,10 @@ export async function payroll(month: string | null): Promise<Payroll> {
       id: p.id, name: p.name, title: place?.title || clean(e?.designation) || HR_SECTIONS.find((x) => x.id === section)?.job || "", kind: daily && !s.dailyRate ? "none" : s.kind,
       base: daily ? s.dailyRate : s.total, present: daily ? s.presentDays : p.presentDays, absent: s.absentDays, absence: s.absence, friday: s.friday.amount,
       // خصومات عامل اليومية فيها السلف، وهنا كل واحدة في عمودها - a daily worker's deductions include the advances; here each has its column
-      cuts: daily ? r2(s.deductions - s.advanceTotal) : s.deductions, installments: s.installments, advances: s.advanceTotal, bonuses: s.bonuses,
+      cuts: daily ? r2(s.deductions - s.advanceTotal) : s.deductions,
+      // المتسجل مرتين بنفس كل حاجة اتشال في المرتبات خلاص - exact copies are already dropped by the salaries
+      quarters: s.adjustments.filter((a) => a.label === "خصم ربع يوم" && a.date.slice(0, 7) === salaries.month).length,
+      installments: s.installments, advances: s.advanceTotal, bonuses: s.bonuses,
       net: s.earned, overtime: s.overtime.total, total: r2(s.earned + s.overtime.total),
     };
     // لسه متعينش في الشهر ده: مش في الكشف - not hired yet in that month: not on the sheet

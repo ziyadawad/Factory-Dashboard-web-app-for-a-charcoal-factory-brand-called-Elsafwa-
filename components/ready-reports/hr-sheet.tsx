@@ -18,6 +18,7 @@ export const TONE = {
   absent: { background: "#BF2222", color: "#FFFFFF" },
   leave: { background: "#D6E4FB", color: "#173F8A" },
   half: { background: "#FFE2A6", color: "#7A3F00" },
+  quarter: { background: "#E4D7FB", color: "#4A1D96" },
   off: { background: "#ECEDF0", color: "#4B5365" },
   over: { background: "#FDEBD8", color: "#9A3F00" },
   plain: { background: "#FFFFFF", color: INK.navy },

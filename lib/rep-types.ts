@@ -336,6 +336,7 @@ export interface RepProfileCalendarDay {
   date: string;
   status: "present" | "absent" | "off" | "holiday" | "leave" | "future" | "none";
   half?: boolean;
+  quarter?: boolean;
   fridayWork?: boolean;
 }
 // 🕘 آخر عملياته: الفواتير والتحصيلات مع بعض، الأحدث الأول - his last operations: invoices and collections together, newest first

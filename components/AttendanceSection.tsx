@@ -45,7 +45,7 @@ function NameList({
 }: {
   title: string;
   icon?: ReactNode;
-  names: { id?: string; name: string; half?: true; manual?: ManualMark }[];
+  names: { id?: string; name: string; half?: true; quarter?: true; manual?: ManualMark }[];
   onPerson?: (id: string) => void;
   colors: { label: string; chip: string };
   chipFontSize: number;
@@ -62,7 +62,7 @@ function NameList({
       </p>
       {names.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {names.map(({ id, name, half, manual }, index) => (
+          {names.map(({ id, name, half, quarter, manual }, index) => (
             <span
               key={index}
               data-manual={manual ? "" : undefined}
@@ -77,6 +77,7 @@ function NameList({
             >
               {toEnglishDigits(name)}
               {half && <span className="font-numbers"> ½</span>}
+              {quarter && <span className="font-numbers"> ¼</span>}
               {manual && <span aria-label="اتعدّل يدوي" style={{ fontSize: "0.72em" }}> ✏️</span>}
             </span>
           ))}

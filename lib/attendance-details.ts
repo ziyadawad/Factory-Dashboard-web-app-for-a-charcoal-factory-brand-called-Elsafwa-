@@ -9,7 +9,7 @@ import { toEnglishDigits } from "./format";
 import { AttendanceDetails, DayStatus, EmployeeAttendance, EmployeeDay } from "./types";
 import { noCache } from "./no-cache";
 import { tagManual } from "./attendance-manual";
-import { markName, personOf, type ManualMark } from "./attendance-marks";
+import { markName, partOf, personOf, type ManualMark } from "./attendance-marks";
 
 const CACHE_MS = 60_000;
 const PRESENT_STATUSES = ["Present", "Half Day", "Work From Home"];
@@ -229,9 +229,9 @@ function build(rows: MonthRows, key: AttendanceSectionKey): AttendanceDetails {
         const note = `من ${markName(byHand.from)} ل${markName(byHand.to)}`;
         const here = person_ === "present";
         const times = here ? { firstPunch: punch, ...(lastPunch.get(k) && lastPunch.get(k) !== punch ? { lastPunch: lastPunch.get(k) } : {}) } : { firstPunch: null };
-        if (status === "off") return { date, status, ...times, ...(here && mode !== "fixed" ? { fridayWork: isHalf ? (0.5 as const) : (1 as const) } : {}), manual: note };
+        if (status === "off") return { date, status, ...times, ...(here && mode !== "fixed" ? { fridayWork: isHalf ? (0.5 as const) : (1 as const), ...(byHand.to === "quarter" ? { quarter: true as const } : {}) } : {}), manual: note };
         if (status === "holiday" && !here) return { date, status, ...times, manual: note };
-        return { date, status: person_, ...times, ...(isHalf ? { half: true as const } : {}), manual: note };
+        return { date, status: person_, ...times, ...partOf(byHand.to), manual: note };
       }
       const last = lastPunch.get(k);
       return {

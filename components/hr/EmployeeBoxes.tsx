@@ -19,11 +19,12 @@ const WEEK = ["سبت", "حد", "اتنين", "تلات", "أربع", "خميس"
 type Said = { ok: boolean; text: string } | null;
 const Note = ({ said }: { said: Said }) => said && <p role="status" className={`text-[15px] font-bold ${said.ok ? "text-statusGreen" : "text-statusRed"}`}>{said.ok ? "✅ " : "⚠️ "}{said.text}</p>;
 
-const stateOf = (d: EmployeeDay): MarkState | null => (d.half ? "half" : d.status === "present" || d.fridayWork ? "present" : d.status === "absent" ? "absent" : d.status === "leave" ? "leave" : null);
+const stateOf = (d: EmployeeDay): MarkState | null => (d.half ? "half" : d.quarter ? "quarter" : d.status === "present" || d.fridayWork ? "present" : d.status === "absent" ? "absent" : d.status === "leave" ? "leave" : null);
 const TONE: Record<MarkState, string> = {
   present: "border-statusGreen bg-statusGreen/80 text-white",
   absent: "border-statusRed bg-statusRed/80 text-white",
   half: "border-amber-400 bg-amber-400/80 text-black",
+  quarter: "border-violet-300 bg-violet-400/90 text-black",
   leave: "border-gray-400/60 bg-gray-500/50 text-white",
 };
 export function CalendarBox({ p, month, onMonth, onChanged }: { p: EmployeeProfile; month: string; onMonth: (m: string) => void; onChanged: () => Promise<unknown> }) {
@@ -73,11 +74,16 @@ export function CalendarBox({ p, month, onMonth, onChanged }: { p: EmployeeProfi
           })}
         </div>
       )}
+      {days && (
+        <p data-cal-legend className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] font-bold text-gray-300">
+          {MARK_STATES.map((s) => <span key={s.id} className="inline-flex items-center gap-1"><i aria-hidden className={`h-3 w-3 rounded border ${TONE[s.id]}`} />{s.name}</span>)}
+        </p>
+      )}
       {canMark && picked && (
         <div data-cal-edit className="flex flex-col gap-2 border-t border-cardBorder pt-2">
           <p className="text-[15px] font-bold text-white">{arabicDate(picked.date)}</p>
-          <div className="grid grid-cols-4 gap-1.5">
-            {MARK_STATES.map((s) => <button key={s.id} type="button" data-set={s.id} disabled={busy || (stateOf(picked) === s.id && !!picked.manual)} onClick={() => void send({ day: picked.date, status: s.id }, `${shortDate(picked.date)} بقى ${s.name}`, picked.date)} className={`${btnPlain} !min-h-[46px] !px-1 ${stateOf(picked) === s.id ? "!border-white" : ""}`}>{s.icon} {s.name}</button>)}
+          <div className="grid grid-cols-6 gap-1.5">
+            {MARK_STATES.map((s, i) => <button key={s.id} type="button" data-set={s.id} disabled={busy || (stateOf(picked) === s.id && !!picked.manual)} onClick={() => void send({ day: picked.date, status: s.id }, `${shortDate(picked.date)} بقى ${s.name}`, picked.date)} className={`${btnPlain} !min-h-[46px] !px-1 ${i < 3 ? "col-span-2" : "col-span-3"} ${stateOf(picked) === s.id ? "!border-white" : ""}`}>{s.icon} {s.name}</button>)}
           </div>
         </div>
       )}

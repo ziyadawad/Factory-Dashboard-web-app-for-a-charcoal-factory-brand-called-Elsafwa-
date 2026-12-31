@@ -8,6 +8,7 @@ import type { AttendanceSectionKey } from "./data-source";
 import type { EmployeeDay } from "./types";
 
 const cellOf = (d: EmployeeDay): HrMonthCell => {
+  if (d.quarter) return "q";
   if (d.fridayWork) return d.fridayWork === 0.5 ? "h" : "p";
   if (d.status === "present") return d.half ? "h" : "p";
   if (d.status === "absent") return "a";
@@ -26,7 +27,7 @@ export async function hrMonth(raw: string | null): Promise<HrMonth> {
       .map((p) => {
         const by = new Map(p.days.map((d) => [d.date, cellOf(d)]));
         const cells = days.map((d) => by.get(d) ?? "");
-        return { id: p.id, code: p.code, name: p.name, cells, present: cells.reduce((s, c) => s + (c === "p" ? 1 : c === "h" ? 0.5 : 0), 0), absent: cells.filter((c) => c === "a").length };
+        return { id: p.id, code: p.code, name: p.name, cells, present: cells.reduce((s, c) => s + (c === "p" || c === "q" ? 1 : c === "h" ? 0.5 : 0), 0), absent: cells.filter((c) => c === "a").length };
       })
       .filter((p) => p.cells.some(Boolean))
       .sort((a, b) => (a.code ?? "zz").localeCompare(b.code ?? "zz", "en", { numeric: true }) || a.name.localeCompare(b.name, "ar")),

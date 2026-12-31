@@ -99,7 +99,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "kiln_status", title: "🔥 تغيير حالة فرن", apis: ["/api/kiln-status"], money: false },
   { id: "wa_send", title: "💬 إرسال واتساب", apis: ["/api/wa/send/*"], money: false },
   // 🔒 حالة الحضور والمرتبات: الأدمن بس، ومبتتدّيش لحد - attendance status and salaries: the admins only, never granted
-  { id: "attendance_edit", title: "🕘 تعديل حالة الحضور (حاضر / غايب / إجازة / نص يوم)", apis: ["/api/attendance/status"], money: false, adminOnly: true },
+  { id: "attendance_edit", title: "🕘 تعديل حالة الحضور (حاضر / غايب / إجازة / نص يوم / ربع يوم)", apis: ["/api/attendance/status"], money: false, adminOnly: true },
   { id: "hr_input", title: "✏️ كتابة بيانات الـ HR (إضافي / خصم / يومية / الأسامي)", apis: ["/api/ready-reports/hr", "/api/hr/adjustments"], money: false },
   { id: "hr_employees", title: "👤 الموظفين (إضافة / تعديل / نقل لقسم / إيقاف)", apis: ["/api/employees", "/api/employees/photo"], money: false },
 ];

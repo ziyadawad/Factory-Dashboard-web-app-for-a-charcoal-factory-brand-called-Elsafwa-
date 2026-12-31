@@ -25,6 +25,7 @@ const T = {
     present: { bg: TONE.present.background, border: "#5FAF7C", text: TONE.present.color, note: TONE.present.color },
     absent: { bg: TONE.absent.background, border: "#8E1414", text: "#ffffff", note: "#ffffff" },
     half: { bg: TONE.half.background, border: "#D98A06", text: TONE.half.color, note: TONE.half.color },
+    quarter: { bg: TONE.quarter.background, border: "#8B5CF6", text: TONE.quarter.color, note: TONE.quarter.color },
     leave: { bg: TONE.leave.background, border: "#5B86D6", text: TONE.leave.color, note: TONE.leave.color },
     friday: { bg: "#CDEFEA", border: "#0F766E", text: "#0B4F49", note: "#0B4F49" },
     off: { bg: TONE.off.background, border: "#B4BAC6", text: TONE.off.color, note: TONE.off.color },
@@ -41,6 +42,7 @@ const fmt = (value: number) => formatNumber(Math.round(value * 100) / 100);
 export const reportMonth = (month: string) => `${monthName(month)} ${month.slice(0, 4)}`;
 
 function dayTone(day: EmployeeDay, open: boolean): Tone {
+  if (day.quarter) return T.cell.quarter;
   if (day.fridayWork) return T.cell.friday;
   if (day.half) return T.cell.half;
   if (open) return T.cell.empty;
@@ -92,6 +94,7 @@ function Calendar({ person, openToday }: { person: EmployeeAttendance; openToday
               <span dir="ltr" style={{ fontWeight: 800, fontSize: 20, color: tone.text }}>
                 {Number(day.date.slice(8))}
                 {half && <span style={{ fontSize: 14, color: tone.note }}> ½</span>}
+                {day.quarter && <span style={{ fontSize: 14, color: tone.note }}> ¼</span>}
               </span>
               {note && (
                 <span dir={punch ? "ltr" : undefined} style={{ fontSize: 13, fontWeight: 700, color: tone.note }}>
@@ -119,6 +122,7 @@ function Legend() {
       {item(T.cell.present, "حاضر (وقت أول بصمة)")}
       {item(T.cell.absent, "غائب")}
       {item(T.cell.half, "نص يوم")}
+      {item(T.cell.quarter, "ربع يوم")}
       {item(T.cell.friday, "جمعة شغل")}
       {item(T.cell.leave, "إجازة")}
       {item(T.cell.off, "جمعة / إجازة رسمية")}
@@ -245,6 +249,7 @@ export function AttendanceReport({
   const dayValue = !salary || salary.kind === "none" ? 0 : salary.kind === "daily" ? salary.dailyRate : salary.perDay;
   const fridays = person.days.reduce((s, d) => s + (d.fridayWork ?? 0), 0);
   const halves = person.days.filter((d) => d.half).length;
+  const quarters = person.days.filter((d) => d.quarter).length;
   const info = (label: string, value: string | null, ltr = false) => (
     <span style={{ display: "inline-flex", gap: 6, whiteSpace: "nowrap", background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: "0 12px" }}>
       <span style={{ color: T.muted }}>{label}</span>
@@ -262,6 +267,7 @@ export function AttendanceReport({
       { label: "إجازة", value: fmt(person.leaveDays), tone: "leave" },
       { label: "جمع اشتغلها", value: fmt(fridays), tone: "off" },
       { label: "نص يوم", value: fmt(halves), tone: "half" },
+      ...(quarters ? [{ label: "ربع يوم", value: fmt(quarters), tone: "quarter" as const }] : []),
     ]}>
      <div style={{ height: "100%", display: "flex", flexDirection: "column", gap: 8, textAlign: "right", color: T.text, fontWeight: 500, lineHeight: 1.5 }}>
       {/* الاسم والبيانات - the name and details */}

@@ -9,6 +9,7 @@ export interface AttendancePerson {
   name: string; // أول اسمين من employee_name - first two words of employee_name
   status: PersonStatus;
   half?: true; // ⏰ نص يوم اتسجل يدوي - a half day set by hand
+  quarter?: true; // 🕐 حاضر وعليه خصم ربع يوم - present with a quarter-day deduction
   manual?: ManualMark; // ✏️ اتعدّل يدوي (مش من البصمة) - changed by hand, not from the fingerprint
 }
 
@@ -514,6 +515,9 @@ export interface EmployeeDay {
   firstPunch: string | null; // "08:12" أول بصمة في اليوم (حتى لو يوم إجازة) - first punch that day
   lastPunch?: string; // آخر بصمة لو غير الأولى (التقارير) - the last punch when not the first one (reports)
   half?: true; // نص يوم (حاضر بس بيتخصم نص يوم في المرتب) - half day (present, half a day off the salary)
+  // 🕐 ربع يوم: يوم حضور كامل، والربع بيتخصم من سطر الخصم نفسه (Salary Adjustment) مش من هنا
+  // A quarter day: a full present day; the quarter comes off through its own deduction (Salary Adjustment), never from here
+  quarter?: true;
   // جمعة اشتغلها (بصمة أو Attendance حاضر يوم الإجازة الأسبوعية): 1 أو نص يوم 0.5 - "fixed" مالهمش
   // A worked Friday (a punch or a Present Attendance on the weekly day off): 1, or 0.5 for half - never "fixed"
   fridayWork?: 1 | 0.5;

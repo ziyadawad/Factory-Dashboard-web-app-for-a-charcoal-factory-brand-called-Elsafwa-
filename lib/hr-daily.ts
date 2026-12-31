@@ -13,7 +13,7 @@ import { toEnglishDigits } from "./format";
 import { setEmployeeSection } from "./employee-section";
 import { markedSection } from "./hr-sections";
 import { tagManual } from "./attendance-manual";
-import { personOf, type ManualMark } from "./attendance-marks";
+import { partOf, personOf, type ManualMark } from "./attendance-marks";
 import { noCache } from "./no-cache";
 import { HR_SECTIONS, type HrAuto, type HrDaily, type HrDayPayload, type HrDeviceUser, type HrMark, type HrOvertime, type HrPerson, type HrStatus } from "./hr-daily-types";
 
@@ -145,7 +145,7 @@ function autoOf(emp: string | null, day: string, r: DayRows): { onDevice: boolea
   const onDevice = !!punch || (!!code && !cfg.excludedEmployees.includes(emp));
   // ✏️ المتعدّل يدوي من صفحة الحضور هو النهائي - a manual change on the attendance page is final
   const byHand = r.manual.get(emp);
-  if (byHand) return { onDevice, code, auto: { ...none, status: personOf(byHand.to), ...(personOf(byHand.to) === "present" && punch ? punch : {}), ...(byHand.to === "half" ? { half: true as const } : {}) } };
+  if (byHand) return { onDevice, code, auto: { ...none, status: personOf(byHand.to), ...(personOf(byHand.to) === "present" && punch ? punch : {}), ...partOf(byHand.to) } };
   if (punch) return { onDevice, code, auto: { status: "present", ...punch } };
   const mode = cfg.outsideBiometric[emp] ?? (bioSection(e?.bio) === "outside" ? "default_present" : null);
   const off = cfg.weeklyOff.includes(weekdayOf(day));

@@ -144,6 +144,33 @@ export async function addAdjustments(body: Record<string, unknown>, by: string):
   const what = over ? "⏱️ إضافي" : `✂️ خصم ${cut!.title}`;
   return { results, docs: done.map((r) => r.doc!), summary: `${what} ${day}: ${done.map((r) => r.name).join("، ") || "ولا حد"}${done.length < results.length ? ` — ما اتسجلش ${results.length - done.length}` : ""} — ${note}` };
 }
+// 🕐 «ربع يوم» من شباك الحضور: نفس مستند «خصم ربع يوم» بالظبط، والسبب معاه. FROM_DAY بيعرّف بتاعنا من اللي HR كتبه بإيده
+// "Quarter day" from the attendance popup: the very same deduction document, with its reason. FROM_DAY tells ours from one HR typed
+const FROM_DAY = "🕐 من الحضور";
+export async function quarterCut(emp: string, day: string, reason: string, by: string): Promise<string> {
+  const find = () => list<Doc>("Salary Adjustment", [["docstatus", "=", 1], ["employee", "=", emp], ["date", "=", day], ["adjustment_type", "=", "خصم"], ["deduction_type", "=", "ربع يوم"]], FIELDS, "creation asc");
+  const note = `${FROM_DAY}${reason ? ` — ${reason}` : ""}`;
+  let made: string | undefined = (await find())[0]?.name;
+  if (made) {
+    const [n] = await q(`SELECT note FROM ${NOTES} WHERE doc = $1`, [made]);
+    // خصم HR كتبه لنفس اليوم: مش بتاعنا نلغيه، ولو ضفنا زيه المرتب ممكن يخصم مرتين - HR's own: not ours to cancel, and a second could deduct twice
+    if (!String(n?.note ?? "").startsWith(FROM_DAY)) throw new AdjustError(`عليه خصم ربع يوم في اليوم ده من «الإضافي والخصم»${n?.note ? ` (${n.note})` : ""} — الغيه من هناك الأول لو عايز تسجله من هنا`, 409);
+  } else {
+    try {
+      made = (await erpAdjustment({ employee: emp, date: day, docstatus: 1, adjustment_type: "خصم", deduction_type: "ربع يوم", days: 0.25, amount: 0 })).name;
+    } catch (e) {
+      made = erpOutcomeUnknown(e) ? (await find())[0]?.name : undefined;
+      if (!made) throw new AdjustError(/HTTP 403|PermissionError/.test(String(e)) ? "ERPNext رفض خصم ربع يوم: يوزر الداشبورد ناقصه صلاحية Create / Submit على Salary Adjustment" : arabicErpError(e), 502);
+    }
+  }
+  try {
+    await q(`INSERT INTO ${NOTES} (doc, note, made_by) VALUES ($1, $2, $3) ON CONFLICT (doc) DO UPDATE SET note = EXCLUDED.note, made_by = EXCLUDED.made_by, at = now()`, [made, note, by]);
+  } catch (e) {
+    await cancelAdjustment(made);
+    throw e;
+  }
+  return made;
+}
 export async function cancelAdjustment(doc: unknown): Promise<{ summary: string; docs: string[] }> {
   const [d] = typeof doc === "string" ? await list<Doc & { docstatus: number }>("Salary Adjustment", [["name", "=", doc], ["adjustment_type", "in", ["إضافي", "خصم"]]], [...FIELDS, "docstatus"], "name asc") : [];
   if (!d) throw new AdjustError("السجل مش موجود", 404);
@@ -151,6 +178,8 @@ export async function cancelAdjustment(doc: unknown): Promise<{ summary: string;
     try {
       await erpAdjustmentCancel(d.name);
     } catch (e) {
+      // الرد ضاع: اتلغى فعلا؟ - a lost answer: was it cancelled after all?
+      if (erpOutcomeUnknown(e) && !(await list<Doc>("Salary Adjustment", [["name", "=", d.name], ["docstatus", "=", 1]], ["name"], "name asc")).length) return { docs: [d.name], summary: `🗑️ إلغاء ${d.adjustment_type} ${d.employee} (${String(d.date).slice(0, 10)})` };
       if (/HTTP 403|PermissionError/.test(String(e))) throw new AdjustError("ERPNext رفض الإلغاء: يوزر الداشبورد ناقصه صلاحية Cancel على Salary Adjustment", 403);
       throw new AdjustError(arabicErpError(e), 502);
     }

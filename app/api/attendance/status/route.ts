@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     return json({ error: "ERPNext مش بيرد — جرب تاني" }, 502);
   }
 }
-// POST { id, day, status: present | absent | leave | half, reason? } | { undo: true, id, day }
+// POST { id, day, status: present | absent | leave | half | quarter, reason? } | { undo: true, id, day }
 // 🔒 صلاحية attendance_edit: الأدمن وattendance.editors، واللي الأدمن يديهاله - the attendance_edit permission
 export async function POST(request: NextRequest) {
   const refused = viewAsRefused(request);
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
   const base = { actor: by, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/attendance/status", ip: clientIp(request), action: "attendance_edit", request: { id: body.id, day: body.day, status: body.status, undo: body.undo } };
   try {
     const done = await runAsActor({ user: by, kind: "user" }, () => withErpTimeout(15_000, () => (body.undo === true ? undoMark(body, by) : setMark(body, by))));
-    await logOperation({ ...base, status: "ok", http: 200, summary: done.summary, before: { status: done.from }, after: { status: done.to }, docs: done.doc ? [{ doctype: "Attendance", name: done.doc }] : [] });
+    await logOperation({ ...base, status: "ok", http: 200, summary: done.summary, before: { status: done.from }, after: { status: done.to }, docs: [...(done.doc ? [{ doctype: "Attendance", name: done.doc }] : []), ...(done.cuts ?? []).map((name) => ({ doctype: "Salary Adjustment", name }))] });
     return json({ ok: true, mark: done.mark, doc: done.doc });
   } catch (e) {
     const status = e instanceof MarkError ? e.status : 502;

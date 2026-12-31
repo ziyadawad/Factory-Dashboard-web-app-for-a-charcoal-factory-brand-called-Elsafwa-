@@ -14,7 +14,7 @@ import { btnPlain, errorText, field, getJson, postJson } from "../control/ui";
 import { arabicDate, cairoToday, DateButton } from "../DatePick";
 
 const everyone = (a: Attendance): AttendanceGroup[] => [a.management, ...Object.values(a.workers.productionFactory.groups), a.workers.packing, a.workers.daily, a.drivers, a.reps, a.guards, a.outside];
-const stateOf = (p: AttendancePerson): MarkState => (p.half ? "half" : p.status);
+const stateOf = (p: AttendancePerson): MarkState => (p.half ? "half" : p.quarter ? "quarter" : p.status);
 type Done = { id: string; day: string; until: number };
 
 export default function AttendanceDay({ live, enabled, active, onReload, onProfile, onOverlayChange, children }: {
@@ -105,6 +105,7 @@ const TONE: Record<MarkState, string> = {
   absent: "border-statusRed/60 bg-statusRed/10 hover:bg-statusRed/25",
   leave: "border-gray-400/50 bg-gray-500/10 hover:bg-gray-500/25",
   half: "border-amber-400/60 bg-amber-400/10 hover:bg-amber-400/25",
+  quarter: "border-violet-400/60 bg-violet-400/10 hover:bg-violet-400/25 last:col-span-2",
 };
 function StatusPopover({ person, at, day, busy, error, undoUntil, onChoose, onUndo, onProfile, onClose }: {
   person: AttendancePerson; at: DOMRect; day: string; busy: boolean; error: string | null; undoUntil: number | null;

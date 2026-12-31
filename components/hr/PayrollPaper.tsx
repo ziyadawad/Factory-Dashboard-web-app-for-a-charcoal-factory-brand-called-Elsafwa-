@@ -43,6 +43,9 @@ export function payrollPages(p: Payroll): Line[][] {
 }
 
 const Small = ({ children, color }: { children: string; color: string }) => <div style={{ fontSize: 8.5, fontWeight: 800, lineHeight: 1, color }}>{children}</div>;
+// تحت الخصومات: القسط، وكام «ربع يوم» جواها - under the deductions: the installment, and how many quarter days are inside
+const under = (v: { installments: number; quarters: number }) =>
+  v.installments > 0 ? `+ قسط ${money(v.installments)}${v.quarters ? ` · ¼×${v.quarters}` : ""}` : v.quarters === 1 ? "فيها ربع يوم" : `فيها ربع يوم ×${v.quarters}`;
 function Cells({ v, style, monthly = true, ot = true }: { v: PaySums; style: (extra?: CSSProperties) => CSSProperties; monthly?: boolean; ot?: boolean }) {
   const n = (x: number, color?: string, sign = "") => <Ltr><span style={{ color: x && color ? color : undefined }}>{x ? `${sign}${money(x)}` : "0"}</span></Ltr>;
   return (
@@ -52,7 +55,7 @@ function Cells({ v, style, monthly = true, ot = true }: { v: PaySums; style: (ex
       <td style={style(monthly && v.absent && ot ? { background: "#F8DADA" } : {})}>{n(v.absent, RED)}</td>
       <td style={style()}>{n(v.absence, RED)}</td>
       <td style={style()}>{n(v.friday, GREEN)}</td>
-      <td style={style(v.installments > 0 ? { fontSize: 11 } : {})}>{n(v.cuts, RED)}{v.installments > 0 && <Small color={RED}>{`+ قسط ${money(v.installments)}`}</Small>}</td>
+      <td style={style(v.installments > 0 || v.quarters > 0 ? { fontSize: 11 } : {})}>{n(v.cuts, RED)}{(v.installments > 0 || v.quarters > 0) && <Small color={v.installments > 0 ? RED : TONE.quarter.color}>{under(v)}</Small>}</td>
       <td style={style()}>{n(v.advances, RED)}</td>
       <td style={style({ fontWeight: 900, ...(v.bonuses > 0 ? { fontSize: 11 } : {}), ...(ot ? { background: TONE.present.background } : {}) })}><Ltr><span style={{ color: v.net < 0 ? RED : undefined }}>{money(v.net)}</span></Ltr>{v.bonuses > 0 && <Small color={GREEN}>{`منه مكافأة ${money(v.bonuses)}`}</Small>}</td>
       <td style={style()}>{n(v.overtime)}</td>
@@ -110,7 +113,7 @@ export function payrollPapers(p: Payroll, logo: string): ViewerPage[] {
                 <tr key={i} data-pay-grand>
                   <td colSpan={3} style={grand({ fontSize: 15 })}>الإجمالي العام</td>
                   {[g.base, g.present, g.absent, g.absence, g.friday, g.cuts, g.advances, g.net, g.overtime, g.total].map((n, j) => (
-                    <td key={j} style={grand(j === 7 || j === 9 ? { color: "#FFD58A" } : {})}><Ltr>{money(n)}</Ltr>{j === 5 && g.installments > 0 && <Small color="#fff">{`+ قسط ${money(g.installments)}`}</Small>}{j === 7 && g.bonuses > 0 && <Small color="#fff">{`منه مكافأة ${money(g.bonuses)}`}</Small>}</td>
+                    <td key={j} style={grand(j === 7 || j === 9 ? { color: "#FFD58A" } : {})}><Ltr>{money(n)}</Ltr>{j === 5 && (g.installments > 0 || g.quarters > 0) && <Small color="#fff">{under(g)}</Small>}{j === 7 && g.bonuses > 0 && <Small color="#fff">{`منه مكافأة ${money(g.bonuses)}`}</Small>}</td>
                   ))}
                 </tr>
               );

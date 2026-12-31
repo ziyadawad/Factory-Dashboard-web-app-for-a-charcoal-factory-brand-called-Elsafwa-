@@ -2,15 +2,18 @@
 import type { Attendance, AttendanceGroup, PersonStatus } from "./types";
 
 export const STATUS_API = "/api/attendance/status";
-export type MarkState = "present" | "absent" | "leave" | "half";
+export type MarkState = "present" | "absent" | "leave" | "half" | "quarter";
 export const MARK_STATES: { id: MarkState; icon: string; name: string; erp: string }[] = [
   { id: "present", icon: "✅", name: "حاضر", erp: "Present" },
   { id: "absent", icon: "❌", name: "غايب", erp: "Absent" },
   { id: "leave", icon: "🌙", name: "إجازة", erp: "On Leave" },
   { id: "half", icon: "⏰", name: "نص يوم", erp: "Half Day" },
+  // ERPNext مفيهوش ربع يوم: حاضر + خصم «ربع يوم» (Salary Adjustment) - ERPNext has no quarter day: Present + a quarter-day deduction
+  { id: "quarter", icon: "🕐", name: "ربع يوم", erp: "Present" },
 ];
 export const markName = (s: MarkState) => MARK_STATES.find((m) => m.id === s)!.name;
-export const personOf = (s: MarkState): PersonStatus => (s === "half" ? "present" : s);
+export const personOf = (s: MarkState): PersonStatus => (s === "half" || s === "quarter" ? "present" : s);
+export const partOf = (s: MarkState): { half?: true; quarter?: true } => (s === "half" ? { half: true } : s === "quarter" ? { quarter: true } : {});
 export const stateOfErp = (status: string): MarkState => (status === "Absent" ? "absent" : status === "On Leave" ? "leave" : status === "Half Day" ? "half" : "present");
 
 export interface ManualMark {
@@ -34,7 +37,7 @@ const sum = (groups: { total: number; present: number; leave: number }[]) => ({
 export function withMark(a: Attendance, id: string, mark: ManualMark): Attendance {
   const one = (g: AttendanceGroup): AttendanceGroup => {
     if (!g.people.some((p) => p.id === id)) return g;
-    const people = g.people.map((p) => (p.id === id ? { id, name: p.name, status: personOf(mark.to), ...(mark.to === "half" ? { half: true as const } : {}), manual: mark } : p)).sort((x, y) => ORDER[x.status] - ORDER[y.status]);
+    const people = g.people.map((p) => (p.id === id ? { id, name: p.name, status: personOf(mark.to), ...partOf(mark.to), manual: mark } : p)).sort((x, y) => ORDER[x.status] - ORDER[y.status]);
     return { ...g, people, present: people.filter((p) => p.status === "present").length, leave: people.filter((p) => p.status === "leave").length };
   };
   const f = a.workers.productionFactory;

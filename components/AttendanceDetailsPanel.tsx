@@ -199,7 +199,9 @@ function MonthCalendar({ person, openToday }: { person: EmployeeAttendance; open
             key={day.date}
             title={day.manual ? `اتعدّل يدوي ${day.manual}` : undefined}
             className={`h-[62px] rounded-lg border flex flex-col items-center justify-center leading-tight ${
-              friday
+              day.quarter
+                ? "bg-violet-400/20 border-violet-400/80 text-white"
+                : friday
                 ? FRIDAY_STYLE
                 : day.half
                   ? "bg-amber-400/15 border-amber-400/70 text-white"
@@ -211,6 +213,7 @@ function MonthCalendar({ person, openToday }: { person: EmployeeAttendance; open
             <span dir="ltr" className="font-numbers tabular-nums font-bold text-[18px]">
               {Number(day.date.slice(8))}
               {day.half && <span className="text-amber-300 text-[14px]"> ½</span>}
+              {day.quarter && <span className="text-violet-300 text-[14px]"> ¼</span>}
               {day.fridayWork === 0.5 && <span className="text-sky-200 text-[14px]"> ½</span>}
               {day.manual && <span className="text-[11px]"> ✏️</span>}
             </span>
@@ -233,6 +236,7 @@ function MonthCalendar({ person, openToday }: { person: EmployeeAttendance; open
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-statusGreen/60" /> حاضر (وقت أول بصمة)</span>
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-statusRed/60" /> غائب</span>
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-amber-400/60" /> نص يوم (بصمة واحدة الصبح)</span>
+        <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-violet-400/70" /> ربع يوم (حاضر + خصم ربع يوم)</span>
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-sky-500/70" /> جمعة شغل</span>
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded bg-gray-500/60" /> إجازة / جمعة / إجازة رسمية</span>
         <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded border border-cardBorder" /> لسه / قبل البصمة أو التعيين</span>

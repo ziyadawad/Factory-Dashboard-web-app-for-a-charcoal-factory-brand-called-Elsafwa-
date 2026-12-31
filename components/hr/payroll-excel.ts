@@ -4,7 +4,7 @@
 import { dmyDash } from "@/lib/ready-reports-types";
 import { paySums, type Payroll, type PayRow } from "@/lib/payroll-types";
 
-type Key = "base" | "present" | "absent" | "absence" | "friday" | "cuts" | "installments" | "advances" | "bonuses" | "net" | "overtime" | "total";
+type Key = "base" | "present" | "absent" | "absence" | "friday" | "cuts" | "quarters" | "installments" | "advances" | "bonuses" | "net" | "overtime" | "total";
 const COLS: { key: Key; head: string; width: number; ink?: string }[] = [
   { key: "base", head: "المرتب الأساسي", width: 14 },
   { key: "present", head: "أيام الحضور", width: 9 },
@@ -12,6 +12,7 @@ const COLS: { key: Key; head: string; width: number; ink?: string }[] = [
   { key: "absence", head: "خصم الغياب", width: 12, ink: "FFA11212" },
   { key: "friday", head: "بدل الجمعة", width: 12, ink: "FF0B5E2B" },
   { key: "cuts", head: "خصومات", width: 12, ink: "FFA11212" },
+  { key: "quarters", head: "ربع يوم (عدد)", width: 9, ink: "FF4A1D96" },
   { key: "installments", head: "أقساط", width: 12, ink: "FFA11212" },
   { key: "advances", head: "سلف", width: 12, ink: "FFA11212" },
   { key: "bonuses", head: "مكافآت", width: 12, ink: "FF0B5E2B" },
@@ -24,7 +25,7 @@ export async function payrollExcel(p: Payroll, monthLabel: string, logo: string)
   const wb = new ExcelJS.Workbook();
   wb.creator = "EL SAFWA";
   const all = paySums(p.sections.flatMap((s) => s.rows));
-  const cols = COLS.filter((c) => (c.key !== "installments" && c.key !== "bonuses") || all[c.key] > 0);
+  const cols = COLS.filter((c) => (c.key !== "installments" && c.key !== "bonuses" && c.key !== "quarters") || all[c.key] > 0);
   const n = cols.length + 3;
   const ws = wb.addWorksheet(`مرتبات ${monthLabel}`, {
     views: [{ rightToLeft: true, showGridLines: false, state: "frozen", ySplit: 5, xSplit: 0 }],

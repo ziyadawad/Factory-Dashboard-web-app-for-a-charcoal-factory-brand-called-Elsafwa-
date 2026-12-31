@@ -21,7 +21,7 @@ import {
   RetailStock,
 } from "./types";
 import { tagManual } from "./attendance-manual";
-import { personOf, type ManualMark } from "./attendance-marks";
+import { partOf, personOf, type ManualMark } from "./attendance-marks";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { stockMinimums } from "@/config/stock-min";
 import { ErpError, erpBalanceOn, erpGet, erpPost, erpToday } from "./erp";
@@ -299,7 +299,7 @@ export function splitBySection(rows: TodayAttendanceRows): Record<AttendanceSect
   for (const key of keys)
     for (const p of result[key]) {
       const m = manual.get(p.id);
-      if (m) Object.assign(p, { manual: m, ...(m.to === "half" ? { half: true } : {}) });
+      if (m) Object.assign(p, { manual: m, ...partOf(m.to) });
     }
   // حاضر النهارده بس مش في قايمة الـ Active: مالوش كود بصمة ولا بايو نعرفهم، فمش بيظهر (بيتكتب في الكونسول بس)
   // Present today but not in the Active list: no known device ID or bio, so never shown (console only)
@@ -321,7 +321,7 @@ function toGroup(label: string, people: SectionPerson[]): AttendanceGroup {
     total: people.length,
     present: people.filter((p) => p.status === "present").length,
     leave: people.filter((p) => p.status === "leave").length,
-    people: sorted.map(({ id, name, status, half, manual }) => ({ id, name, status, ...(half ? { half } : {}), ...(manual ? { manual } : {}) })),
+    people: sorted.map(({ id, name, status, half, quarter, manual }) => ({ id, name, status, ...(half ? { half } : {}), ...(quarter ? { quarter } : {}), ...(manual ? { manual } : {}) })),
   };
 }
 
