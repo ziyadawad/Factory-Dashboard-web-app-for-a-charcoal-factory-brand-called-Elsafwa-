@@ -97,6 +97,8 @@ export const OP_LABELS: Record<string, string> = {
   item_add: "➕ منتج جديد",
   item_photo: "🖼️ صورة منتج",
   item_remove: "🗑️ حذف منتج",
+  item_trash: "🗑️ المحذوف مؤقتاً",
+  item_sale: "🚫 مش للبيع",
   stock_clear: "📦 تصفية رصيد قبل الحذف",
   stock_warehouse: "🏬 مخزن جديد",
   daily_report: "🗓️ تقرير يومي",

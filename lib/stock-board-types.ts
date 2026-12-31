@@ -16,6 +16,7 @@ export interface StockBoard {
   sacks: BoardSection;
   retail: BoardSection;
   raw: RawMaterials;
+  rawMore: { title: string; section: BoardSection }[]; // باقي الخامات اللي عليها رصيد، قسم لكل مخزن - the other raw items in stock, a group per warehouse
 }
 // الباكت والشيكارة والكيس والكرتونة بيبانوا عدد صحيح لفوق (37.8 ← 38). الطن والكيلو زي ما هم
 // Packets, sacks, bags and cartons show as a whole number rounded up (37.8 → 38); tons and kilos stay as they are

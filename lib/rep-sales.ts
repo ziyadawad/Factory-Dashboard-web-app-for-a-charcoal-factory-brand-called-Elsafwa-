@@ -4,7 +4,7 @@
 // The rep app, server side: items, prices, van stock and customers; creating the Sales Invoice + payment in ERPNext.
 // Reads use the dashboard user (FACTORY_API_*), writes the sales user (SALES_API_*). Rates always come from the price
 // list here (the phone sends item + qty only), and a qty never exceeds the van stock
-import { isRemoved } from "./removed-products";
+import { isRemoved, notForSale, offSale, soldBefore } from "./removed-products";
 import { isCollectionPayment } from "./leftover-money";
 import { cairoDateOf, cairoTimeOf, dayRange, type DayRangeId } from "./cairo-day";
 import { adjustments, applyToCredit, remainingAfter, totalAfter, type EditRow, type InvoiceAdjustment } from "./invoice-edit-store";
@@ -134,6 +134,8 @@ export function catalog(): CatalogItem[] {
   });
   return out;
 }
+// 🚫 أصناف الفواتير = الكتالوج من غير «مش للبيع» (التحميل بيفضل شايفه) - the invoices' items: the catalog without «not for sale» (van loading still sees it)
+export const saleCatalog = () => catalog().filter((i) => !notForSale(i.code));
 export const catalogSections = () => dashboardConfig.prices.sections.map((s) => s.title);
 export const catalogSectionNotes = () => dashboardConfig.prices.sections.map((s) => s.note ?? null);
 
@@ -449,7 +451,7 @@ function optionsSold(rep: RepConfig, items: { code: string; qty: number }[]) {
 
 async function buildOptions(rep: RepConfig): Promise<RepOptions> {
   await loadPriceVersions(); // 🗑️ المنتجات المحذوفة ونسخ الأسعار جاهزة - the deleted products and price versions are ready
-  const items = catalog();
+  const items = saleCatalog();
   const packetItems = productOfItem();
   const codes = items.map((i) => i.code);
   const [priceMap, stock, route, recentAll, pay, existing, sacks, retail] = await Promise.all([
@@ -507,13 +509,13 @@ async function buildOptions(rep: RepConfig): Promise<RepOptions> {
 // price and each warehouse's stock (in stock first)
 async function sackOptions(): Promise<NonNullable<RepOptions["sacks"]>> {
   const cfg = FACTORY.sacks;
-  const items = await sackItems();
+  const items = (await sackItems()).filter((i) => !notForSale(i.code));
   const codes = items.map((i) => i.code);
   const { sellUnits, shownUnits, unitPrices, weighedItems } = await import("./factory-retail");
   // ⚖️ اللي ليه سعر كيلو أو طن بيتباع بالوزن كمان، والخشب من مخزن الخامات. لو القراية دي وقعت الشكاير تفضل شغالة
   // Items with a kilo or ton price also sell by weight, wood from the raw store. If this read fails the sacks keep working
   const byWeight = async () => {
-    const weighed = await weighedItems();
+    const weighed = (await weighedItems()).filter((i) => !notForSale(i.code));
     const w = weighed.map((i) => i.code);
     if (!w.length) return null;
     const [units, priced, raw, list] = await Promise.all([erpItemUnits(w), unitPrices(w, erpToday()), vanStock(RETAIL.wood.from, w.filter(isWood)), prices(w)]);
@@ -1223,6 +1225,12 @@ export async function createInvoice(rep: RepConfig, body: RepInvoiceRequest): Pr
   const shop = retail ? await import("./factory-retail") : null;
   const known = new Map((sackCfg ? (shop ? await shop.retailSackItems() : [...(await sackItems()), ...(await woodItems())]) : shop ? shop.retailBagItems() : catalog()).map((c) => [c.code, { name: c.name }]));
   for (const it of items) if (!known.has(it.code)) throw new RepError(`صنف مش في القايمة: ${it.code}`);
+  // 🚫 بقى «مش للبيع» والتطبيق لسه بالنسخة القديمة - marked not for sale while the app still holds an old copy
+  const off = items.find((i) => notForSale(i.code) && !(body.queued === true && soldBefore(i.code, body.createdAt)));
+  if (off) {
+    forgetOptions(rep);
+    throw new RepError(`${known.get(off.code)!.name}: الإدارة علّمته «مش للبيع» — شيله من الفاتورة`, 409, { reload: true });
+  }
   if (items.some((i) => isWood(i.code) && !i.unit)) throw new RepError("الخشب بيتباع بالوزن بس");
   const codes = Array.from(new Set(items.map((i) => i.code)));
   // 🪵 الخشب في الرئيسي بيتباع من مخزن الخامات، والباقي من مخزن الفاتورة - main sells wood from the raw store, the rest from the invoice's warehouse
@@ -1952,7 +1960,7 @@ export async function publicPriceList(): Promise<PublicProduct[]> {
   const entries = Object.entries(dashboardConfig.erp.stock.packaged).map(([name, variants]) => {
     const codes = Object.entries(variants)
       .map(([variant, map]) => ({ variant, code: ("itemCodes" in map ? (map.itemCodes as string[]) : [])[0] }))
-      .filter((v): v is { variant: string; code: string } => !!v.code && !configured.has(v.code) && !isRemoved(v.code));
+      .filter((v): v is { variant: string; code: string } => !!v.code && !configured.has(v.code) && !offSale(v.code));
     return { name, codes };
   });
   const priceMap = await prices(entries.flatMap((e) => e.codes.map((c) => c.code)));

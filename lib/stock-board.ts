@@ -8,12 +8,12 @@ import { itemShortName } from "./item-identity";
 import { noCache } from "./no-cache";
 import { isRemoved } from "./removed-products";
 import { shortUnit } from "./retail-names";
-import { sackShort } from "./sack-text";
+import { sackRank, sackTitle } from "./stock-names";
 import type { BoardCard, BoardSection, StockBoard } from "./stock-board-types";
 import type { ConfigErpStockItem } from "./types";
 
 type Bin = { item_code: string; warehouse: string; actual_qty: number };
-type Item = { name: string; item_name: string | null; stock_uom: string; disabled: number };
+type Item = { name: string; item_name: string | null; stock_uom: string; disabled: number; item_group?: string };
 const erp = dashboardConfig.erp.stock;
 const factory = dashboardConfig.sales.factory;
 const CACHE_MS = 30_000;
@@ -22,22 +22,16 @@ const list = async <T,>(doctype: string, filters: unknown[], fields: string[]) =
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export const warehouseTitle = (w: string) => w.replace(/\s*-\s*AC$/, "");
 
-// ترتيب الشكاير: النوع وبعدين الدرجة - sacks in order: the type, then the grade
-const TYPES = [/برتقال/, /مانج/, /جازوارينا/, /جواف/, /زا?يتون/, /فواكه/, /درس|ضرس/];
-const GRADES = [/ناعم/, /خشن/, /مكمورة$/, /مكمورة مصنع/, /تصدير/];
-const rank = (name: string) => {
-  const at = (list: RegExp[]) => (list.findIndex((re) => re.test(name)) + list.length + 1) % (list.length + 1);
-  return at(TYPES) * 10 + at(GRADES);
-};
 const codesOf = (field: ConfigErpStockItem | undefined) => (field?.source === "erp" ? field.itemCodes : []);
 const UNITS: Record<string, string> = { "كيلو جرام": "كجم" };
 
 async function load(): Promise<StockBoard> {
   const cfg = factory.sacks;
-  const [bins, finished, units] = await Promise.all([
+  const [bins, finished, units, rawStores] = await Promise.all([
     list<Bin>("Bin", [["actual_qty", "!=", 0]], ["item_code", "warehouse", "actual_qty"]),
     list<Item>("Item", [["item_group", "=", cfg.itemGroup], ["is_stock_item", "=", 1], ["has_variants", "=", 0]], ["name", "item_name", "stock_uom", "disabled"]),
-    list<Item>("Item", [["item_group", "like", "خامات%"]], ["name", "stock_uom"]),
+    list<Item>("Item", [["item_group", "like", "خامات%"]], ["name", "item_name", "stock_uom", "disabled"]),
+    list<{ name: string }>("Warehouse", [["warehouse_type", "=", "Raw Materials"], ["is_group", "=", 0]], ["name"]),
     loadPriceVersions().catch(() => null), // 🗑️ المحذوف - the deleted products
   ]);
   const at = new Map<string, Map<string, number>>(); // الصنف ← المخزن ← الكمية - item → warehouse → quantity
@@ -51,7 +45,7 @@ async function load(): Promise<StockBoard> {
         const tree = stockMinimums[group] as Record<string, { variants?: Record<string, number> } | undefined>;
         for (const code of codesOf(field)) mins.set(code, tree[card]?.variants?.[label] ?? 0);
       }
-  const items = new Map(finished.map((i) => [i.name, i]));
+  const items = new Map([...units, ...finished].map((i) => [i.name, i]));
   const card = (code: string, name: string, warehouse: string): BoardCard => ({
     code, name, unit: shortUnit(items.get(code)?.stock_uom ?? ""), qty: qty(code, warehouse), min: warehouse === factory.retail.warehouse ? 0 : mins.get(code) ?? 0,
   });
@@ -69,8 +63,8 @@ async function load(): Promise<StockBoard> {
   // كل أصناف الشكاير في ERPNext. الموقوف والدرس القديم بيبانوا طول ما ليهم رصيد بس - every sack item; disabled ones and the old درس only while in stock
   const sacks = finished
     .filter((i) => isSack(i) && ((!i.disabled && i.name !== cfg.split.from) || stocked(i.name)))
-    .map((i) => ({ ...card(i.name, i.name === cfg.split.from ? "درس (القديم)" : sackShort(i.name).replace(/مانجة/, "مانجو"), cfg.warehouses[0].id), unit: "شيكارة" }))
-    .sort((a, b) => rank(a.code) - rank(b.code) || a.name.localeCompare(b.name, "ar"));
+    .map((i) => ({ ...card(i.name, sackTitle(i.name), cfg.warehouses[0].id), unit: "شيكارة" }))
+    .sort((a, b) => sackRank(a.code) - sackRank(b.code) || a.name.localeCompare(b.name, "ar"));
 
   // 🪵 الخامات: كل المخازن ما عدا القطاعي (زي ما كانت) - raw materials: every warehouse but retail (as before)
   const raw = (field: ConfigErpStockItem | undefined, manual: number, decimals: number) => {
@@ -117,7 +111,22 @@ async function load(): Promise<StockBoard> {
       minimumThreshold: (stockMinimums.packaging as Record<string, number>)[p.name] ?? 0,
     })),
   };
+  // 🧺 أي خامة عليها رصيد ومالهاش كارت فوق (شكاير فاضية، كراتين…) والفحم المتخزن في مخازن الخامات: بيبانوا لوحدهم، قسم لكل مخزن
+  // Any raw item in stock without a card above (empty sacks, cartons…) and charcoal kept in the raw stores: they show on their own, a group per warehouse
+  const carded = new Set([...Object.values(erp.wood), ...Object.values(erp.packaging)].flatMap(codesOf));
+  const rawItems = new Set(units.map((i) => i.name));
+  const stores = new Set(rawStores.map((w) => w.name));
+  const loose = bins.filter((b) => r3(b.actual_qty) !== 0 && !retail.has(b.warehouse) && (rawItems.has(b.item_code) ? !carded.has(b.item_code) : stores.has(b.warehouse) && items.has(b.item_code)));
+  const rawMore = Array.from(new Set(loose.map((b) => b.warehouse)))
+    .sort((a, b) => Number(stores.has(b)) - Number(stores.has(a)) || a.localeCompare(b, "ar"))
+    .map((w) => ({
+      title: stores.has(w) ? (/انتاج/.test(w) ? "باقي خامات الإنتاج" : "باقي خامات التعبئة") : warehouseTitle(w),
+      section: section(w, loose.filter((b) => b.warehouse === w)
+        .map(({ item_code: c }) => ({ ...card(c, (rawItems.has(c) ? c : sackTitle(c)).replace(/\s+/g, " "), w), min: 0, ...(items.has(c) && isSack(items.get(c)!) ? { unit: "شيكارة" } : /^nos$/i.test(items.get(c)?.stock_uom ?? "") ? { unit: "قطعة" } : {}) }))
+        .sort((a, b) => Number(rawItems.has(a.code)) - Number(rawItems.has(b.code)) || sackRank(a.code) - sackRank(b.code) || a.name.localeCompare(b.name, "ar"))),
+    }));
   return {
+    rawMore,
     packaged: section(main, packaged),
     sacks: section(cfg.warehouses[0].id, sacks),
     retail: section(factory.retail.warehouse, factory.retail.items.filter((i) => live(i.code)).map((i) => ({ ...card(i.code, i.label, factory.retail.warehouse), unit: i.kind === "bag" ? "كيس" : "شيكارة" }))),
@@ -135,6 +144,6 @@ export async function stockBoard(): Promise<StockBoard> {
 // المخزن والصنف دول من الصفحة؟ (لوحة الحركات) - are this warehouse and item on the board? (the movements panel)
 export async function onBoard(warehouse: string, code: string | null): Promise<boolean> {
   const b = await stockBoard();
-  const sections = [b.packaged, b.sacks, b.retail];
+  const sections = [b.packaged, b.sacks, b.retail, ...b.rawMore.map((g) => g.section)];
   return sections.some((x) => x.warehouse === warehouse) && (code === null || sections.some((s) => s.cards.some((c) => c.code === code)));
 }

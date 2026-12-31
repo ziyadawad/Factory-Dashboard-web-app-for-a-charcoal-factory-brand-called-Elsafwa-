@@ -80,7 +80,10 @@ export interface PriceCard {
   // on = من طريقة بيعه، وcalc = محسوب من الوحدة التانية - on = part of its mode; calc = worked out from the other unit
   prices: { unit: string; mode: "kg" | "ton" | "unit"; on: boolean; calc: number | null; target: PriceTarget }[];
   note?: string;
+  places: PricePlace[]; // 📦 مكانه في لوحة الأسعار، زي أرصدة المخازن (القطاعي والرئيسي = سعر واحد) - where it sits, as on the stock board (retail and main share one price)
+  unsold: boolean; // 🚫 مش للبيع - not for sale
 }
+export interface PricePlace { at: "retail" | "packaged" | "sacks" | "raw" | "other"; title: string; order: number }
 export interface PricesPayload {
   today: string;
   tomorrow: string;

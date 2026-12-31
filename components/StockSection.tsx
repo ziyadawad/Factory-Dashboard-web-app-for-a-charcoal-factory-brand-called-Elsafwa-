@@ -621,7 +621,7 @@ export default function StockSection({ className, active, fit = true, onOpenItem
   const totalSizes = dashboardConfig.sizes.page2;
   const colors = dashboardConfig.page2.colors;
   // الصفحة أطول من الشاشة: بتصغر سنّة سنّة، وبعد آخر درجة بتتزحلق - taller than the screen: steps down, then scrolls past the last step
-  const { ref: fitRef, level } = useFitLevel(FIT_ZOOM.length, data ? `${data.sacks.cards.length}|${data.packaged.cards.length}` : "", (el) => !fit || !window.matchMedia("(min-width: 1024px)").matches || el.scrollHeight <= el.clientHeight + 1);
+  const { ref: fitRef, level } = useFitLevel(FIT_ZOOM.length, data ? `${data.sacks.cards.length}|${data.packaged.cards.length}|${data.rawMore.map((g) => g.section.cards.length)}` : "", (el) => !fit || !window.matchMedia("(min-width: 1024px)").matches || el.scrollHeight <= el.clientHeight + 1);
   if (!data) return <p className={`${className ?? ""} py-16 text-center text-[18px] font-bold ${error ? "text-statusRed" : "text-gray-300"}`}>{error ? "⚠️ ERPNext ما ردش — بيحاول تاني لوحده" : "⏳ بيقرا الأرصدة من ERPNext…"}</p>;
 
   const { wood, packaging } = data.raw;
@@ -646,13 +646,13 @@ export default function StockSection({ className, active, fit = true, onOpenItem
   return (
     <div ref={fitRef} data-stock-board className={`${className ?? ""} ${fit ? "min-[1024px]:overflow-y-auto" : ""}`}>
       <div className="flex min-h-full flex-col gap-2.5" style={{ zoom: fit && level > 0 ? FIT_ZOOM[level] : undefined, lineHeight: 1.6 }}>
+        <SectionCard title="القطاعي" icon={Store} accent={SKY} extra={from(data.retail.title)}>
+          {cards(data.retail, SKY, "min-[1024px]:grid-cols-4 min-[1400px]:grid-cols-8")}
+        </SectionCard>
         <SectionCard title="المخزن الرئيسي" icon={Warehouse} accent={colors.packaged}>
           {group("المنتجات المعبأة", data.packaged, colors.packaged, "min-[1024px]:grid-cols-5 min-[1400px]:grid-cols-10")}
           <div className="h-px bg-cardBorder my-1.5" />
           {group("الشكاير", data.sacks, colors.sacks, "min-[1024px]:grid-cols-6 min-[1400px]:grid-cols-9")}
-        </SectionCard>
-        <SectionCard title="القطاعي" icon={Store} accent={SKY} extra={from(data.retail.title)}>
-          {cards(data.retail, SKY, "min-[1024px]:grid-cols-4 min-[1400px]:grid-cols-8")}
         </SectionCard>
       {/* تحت: المواد الخام كلها في قسم واحد - bottom: all raw materials in one section */}
       <SectionCard
@@ -731,6 +731,12 @@ export default function StockSection({ className, active, fit = true, onOpenItem
             );
           })}
         </SubGroup>
+        {data.rawMore.map((g) => (
+          <div key={g.section.warehouse}>
+            <div className="h-px bg-cardBorder my-1.5" />
+            {group(g.title, g.section, colors.rawMaterials, "min-[1024px]:grid-cols-5 min-[1400px]:grid-cols-9")}
+          </div>
+        ))}
       </SectionCard>
     </div>
     </div>

@@ -9,6 +9,7 @@
 // payment by the chosen method. Stock follows (update_stock). 🔗 Merge: the return and add-on are cancelled and the original
 // is amended with the NET items (same rates, same total). Every check runs before any write (the preview is the same
 // computation); a failure after the cancel = everything goes back from the saved copies.
+import { notForSale } from "./removed-products";
 import { erpDocUrl, erpGetRaw, erpPost, erpToday, salesErpAuth } from "./erp";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn } from "./erp-amend-safe";
 import { copyOf } from "./date-move";
@@ -227,7 +228,8 @@ async function buildPlan(req: AmendRequest, actor: Actor): Promise<Plan> {
   // 🛍️ فاتورة شكاير: أصنافها هي، وسعر السطر اللي على الفاتورة بيفضل زي ما هو (المصنع كتبه) - a sack invoice: its own items, and a line's
   // price already on the invoice stays (the factory typed it)
   const sacks = isSackWarehouse(wh) || isRetailWarehouse(wh);
-  const items = sacks ? (await sackItems()).map((c) => ({ code: c.code, name: c.name })) : catalog().map((c) => ({ code: c.code, name: c.name }));
+  // 🚫 «مش للبيع» مش بيتضاف، بس اللي على الفاتورة أصلا بيفضل - a not-for-sale item can't be added, but one already on the invoice stays
+  const items = (sacks ? (await sackItems()).map((c) => ({ code: c.code, name: c.name })) : catalog().map((c) => ({ code: c.code, name: c.name }))).filter((c) => !notForSale(c.code) || beforeLines.some((l) => l.code === c.code));
   const known = new Map(items.map((c) => [c.code, c]));
   const rateFor = (code: string, listed: number | undefined) => {
     const was = beforeLines.find((l) => l.code === code)?.rate;

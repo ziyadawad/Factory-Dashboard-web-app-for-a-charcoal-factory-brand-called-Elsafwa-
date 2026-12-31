@@ -11,8 +11,8 @@ export const shortTitle = (w: StockWarehouse) => w.title.replace(/^مخزن /, "
 export const qtyIn = (n: number, code: string, w: StockWarehouse) => (w.group === "retail" && n > 0 && bagsPer(code) && !Number.isInteger(n) ? stockText(n, bagsPer(code)) : qtyText(n));
 
 export const GROUPS: { id: WarehouseGroup; icon: string; title: string; color: string }[] = [
-  { id: "main", icon: "🏭", title: "المخزن الرئيسي", color: "#A78BFA" },
   { id: "retail", icon: "🏪", title: "مخزن القطاعي", color: "#38BDF8" },
+  { id: "main", icon: "🏭", title: "المخزن الرئيسي", color: "#A78BFA" },
   { id: "raw", icon: "🪵", title: "الخامات", color: "#D97706" },
   { id: "van", icon: "🚚", title: "العربيات", color: "#2F80ED" },
   { id: "wip", icon: "⏳", title: "تحت التسوية / التشغيل", color: "#94A3B8" },

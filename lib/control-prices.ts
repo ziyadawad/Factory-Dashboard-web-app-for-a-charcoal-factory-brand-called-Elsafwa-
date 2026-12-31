@@ -5,14 +5,16 @@
 // Price row for every item whose base price changed
 import { dashboardConfig } from "@/config/dashboard.config";
 import { loadPriceVersions, patchControl, readControl, saveControl } from "./control-store";
-import type { NewProduct, PriceCard, PricesPayload, PriceTarget } from "./control-types";
+import type { NewProduct, PriceCard, PricePlace, PricesPayload, PriceTarget } from "./control-types";
 import { erpAddSellingPrice, erpCreateItem, erpEditSellingPrice, erpOutcomeUnknown, erpPost, erpRetireItem, erpToday } from "./erp";
 import { isPriceMode, itemMode, type PriceMode } from "./item-modes";
 import { saveItemPhoto } from "./item-photo-store";
 import { imageOf } from "./photo-image";
+import { itemShortName } from "./item-identity";
 import { darsText } from "./sack-text";
+import { sackRank, sackTitle } from "./stock-names";
 import { clearStock, planClear, planStock, StockError, type ClearInput } from "./stock-admin";
-import { isRemoved, removedCodes } from "./removed-products";
+import { isRemoved, notForSale, removedCodes } from "./removed-products";
 import { allPriceVersions, publicPriceVersion, type PriceVersion } from "./price-book";
 import { tierRange, type Tier } from "./price-tiers";
 import { retailBagItems, unitFactor } from "./factory-retail";
@@ -151,12 +153,25 @@ const homeOf = (code: string, group: string | undefined) => cfg.categories.find(
 // اسم وحدة الصنف للسعر - an item's unit, as shown beside its price
 const unitName = (code: string, uom: string | undefined) =>
   /^باكت/.test(code) ? "باكت" : /^كيس/.test(code) ? "كيس" : /^كا?رتون/.test(code) ? "كرتونة" : !uom || /^(nos|unit)$/i.test(uom) ? "قطعة" : uom === RETAIL.units.kg ? "كيلو" : uom.split(/\s+/)[0];
+// 📦 نفس أقسام وترتيب وأسماء أرصدة المخازن (lib/stock-board) - the stock board's own sections, order and names
+const PACKED = Object.values(dashboardConfig.erp.stock.packaged).flatMap((v) => Object.values(v).flatMap((f) => (f.source === "erp" ? f.itemCodes : [])));
+function placesOf(code: string | null, title: string, group: string | undefined, home: string): PricePlace[] {
+  if (!code) return [{ at: "other", title, order: 0 }]; // صفحة أسعار العملاء بس - the customer page only
+  const shop = RETAIL.items.findIndex((i) => i.code === code);
+  const places: PricePlace[] = shop >= 0 ? [{ at: "retail", title: RETAIL.items[shop].label, order: shop }] : [];
+  const packed = PACKED.indexOf(code);
+  if (group?.startsWith("خامات")) places.push({ at: "raw", title, order: 0 });
+  else if (packed >= 0 || home === "packets") places.push({ at: "packaged", title: itemShortName(code) ?? title, order: packed >= 0 ? packed : 999 });
+  else if (home === "sacks" || home === "dars") places.push({ at: "sacks", title: sackTitle(code), order: sackRank(code) });
+  else if (!places.length) places.push({ at: "other", title, order: 0 });
+  return places;
+}
 const nowOf = (t: PriceTarget) => t.tiers[0]?.price ?? 0;
 function cardsOf(targets: PriceTarget[], retail: RetailTarget[], erp: Awaited<ReturnType<typeof erpPrices>>, moves: Record<string, string>): PriceCard[] {
   const cards = new Map<string, PriceCard>();
   const add = (key: string, code: string | null, title: string, unit: string, mode: "kg" | "ton" | "unit", target: PriceTarget, home: string, note?: string) => {
     const moved = cfg.categories.some((c) => c.id === moves[key]) && moves[key] !== home;
-    const card = cards.get(key) ?? { key, code, title, category: moved ? moves[key] : home, moved, mode: null, modes: [], missing: [], prices: [], ...(note ? { note } : {}) };
+    const card = cards.get(key) ?? { key, code, title, category: moved ? moves[key] : home, moved, mode: null, modes: [], missing: [], prices: [], ...(note ? { note } : {}), places: placesOf(code, title, code ? erp.groups.get(code) : undefined, home), unsold: notForSale(code ?? key) };
     card.prices.push({ unit, mode, on: true, calc: null, target });
     cards.set(key, card);
   };
@@ -168,7 +183,8 @@ function cardsOf(targets: PriceTarget[], retail: RetailTarget[], erp: Awaited<Re
   for (const t of targets) {
     const one = t.items.length === 1 ? t.items[0].code : null;
     if (one) add(one, one, t.title, unitName(one, erp.units.get(one)), "unit", t, homeOf(one, erp.groups.get(one)), t.id.startsWith("erp:") && FACTORY.sacks.askPrice.includes(one) ? "سعره بيتكتب في الفاتورة" : undefined);
-    else if (t.items.length) add(t.id, null, t.title, "باكت", "unit", t, homeOf(t.items[0].code, erp.groups.get(t.items[0].code)), t.items.map((i) => i.name).join(" · "));
+    // 📦 كارت لكل صنف زي أرصدة المخازن، والسعر (الشرايح) واحد للمجموعة - a card per item, as on the stock board; the group shares one (tiered) price
+    else if (t.items.length) for (const i of t.items) add(i.code, i.code, i.name, "باكت", "unit", t, homeOf(i.code, erp.groups.get(i.code)));
     else add(t.id, null, t.title, "شيكارة", "unit", t, "sacks", "صفحة أسعار العملاء بس"); // 🧺 cfg.sacks
   }
   return Array.from(cards.values()).map(withMode);
@@ -205,6 +221,21 @@ export async function moveCard(key: unknown, category: unknown, by: string): Pro
   if (category !== null) moves[card.key] = category as string;
   await saveControl(MOVES, moves, by);
   return { title: card.title, before: label(card.category), after: category === null ? "قسم المجموعة" : label(category as string) };
+}
+// 🗑️↩️ للمحذوف مؤقتاً ومنه (اللي مكانه الأصلي هناك بياخد قسم الشكاير) - into the temporary bin and back (one whose own home is there goes to the sacks)
+export async function trashCard(key: unknown, on: boolean, by: string): Promise<{ title: string }> {
+  const card = (await pricesPayload()).cards.find((c) => c.key === key);
+  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
+  if ((card.category === LAST) === on) return { title: card.title };
+  return moveCard(card.key, on ? LAST : card.moved ? null : cfg.categories[0].id, by);
+}
+// 🚫 مش للبيع: في Neon بس، وERPNext زي ما هو - not for sale: kept in Neon only, ERPNext untouched
+export async function setForSale(key: unknown, sale: boolean, by: string): Promise<{ title: string }> {
+  const card = (await pricesPayload()).cards.find((c) => c.key === key);
+  if (!card) throw new PriceError("الصنف ده مش في القايمة", 404);
+  if (card.unsold !== sale) return { title: card.title };
+  await patchControl("not_for_sale", { [card.code ?? card.key]: sale ? null : new Date().toISOString() }, by);
+  return { title: card.title };
 }
 async function planRetail(targetId: string, day: string, today: string, prices: unknown): Promise<Plan> {
   const all = await retailTargets(today);

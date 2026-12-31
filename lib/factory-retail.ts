@@ -1,6 +1,6 @@
 // 🏪 مخزن القطاعي (سيرفر): موجود ولا لأ، وأصنافه (الكونفج) بأسعار المصنع العادية ورصيدها. قراية بس
 // The retail warehouse (server): whether it exists, and its items (config) at the factory's normal prices with their stock. Read only
-import { isRemoved } from "./removed-products";
+import { isRemoved, notForSale } from "./removed-products";
 import { loadPriceVersions } from "./control-store";
 import { bagPriceRows, erpItemUnits, prices, unitPriceRows, vanStock } from "./rep-sales";
 import { priceVersionOn, versionPrice } from "./price-book";
@@ -122,9 +122,9 @@ export function sellUnits(code: string, units: Units, list: Map<string, { rate: 
 export async function retailOptions(date: string): Promise<NonNullable<RepOptions["retail"]>> {
   const problem = await retailProblem();
   if (problem) return { problem, products: [], sacks: [] };
-  const bagList = retailBagItems();
+  const bagList = retailBagItems().filter((i) => !notForSale(i.code));
   // 🙈 بيظهر من الشكاير اللي في الكونفج بس؛ الخشب والدرس والباقي مستخبيين (الصنف نفسه زي ما هو) - only the config's sacks show; wood, درس and the rest are hidden (items untouched)
-  const sackList = (await retailSackItems()).filter((i) => retailItem(i.code));
+  const sackList = (await retailSackItems()).filter((i) => retailItem(i.code) && !notForSale(i.code));
   const codes = [...bagList.map((i) => i.code), ...sackList.map((i) => i.code)];
   const [list, priced, stock, units] = await Promise.all([prices(codes, true, date), unitPrices(sackList.map((i) => i.code), date), vanStock(RETAIL.warehouse, codes), erpItemUnits(codes), loadPriceVersions()]);
   const version = priceVersionOn(date);

@@ -1378,7 +1378,7 @@ export const dashboardConfig = {
       { id: "dars", icon: "⚫", label: "الدرس", groups: ["منتج تام"], names: ["ضرس", "درس", "شيكارة درس"] },
       { id: "packets", icon: "📦", label: "الباكتات", groups: ["منتج تام"], names: ["باكت", "كارتون", "كرتون"] },
       { id: "bags", icon: "🧂", label: "الأكياس الفرط", groups: ["منتج تام"], names: ["كيس"] },
-      { id: "other", icon: "📋", label: "تاني", groups: ["خامات فحم"], names: [] },
+      { id: "other", icon: "🗑️", label: "المحذوف مؤقتاً", groups: ["خامات فحم"], names: [] },
     ] as { id: string; icon: string; label: string; groups: string[]; names: string[] }[],
     // 🛒 منتجات /prices بالترتيب (كل واحد كارت لوحده). itemCode = كود الصنف في ERPNext (مش الاسم، فتغيير الاسم في
     // ERPNext مش بيبوظ حاجة)، name = الاسم على الصفحة، bags = عدد الأكياس في الباكت (الشريحة "📦 الباكت = …")، bag =

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
-import { addProduct, clearPreview, clearProduct, moveCard, PriceError, pricesPayload, productUse, removeProduct, setPrices, setProductPhoto } from "@/lib/control-prices";
+import { addProduct, clearPreview, clearProduct, moveCard, PriceError, pricesPayload, productUse, removeProduct, setForSale, setPrices, setProductPhoto, trashCard } from "@/lib/control-prices";
 import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
 import { logOperation } from "@/lib/ops-log";
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST (الأدمن بس - admins only): { action: "set", key, mode?, from, prices: { targetId: number[] } } | { action: "category", key, category | null }
-// | { action: "add", product } | { action: "photo", code, image | null } | { action: "use" | "remove", code }
+// | { action: "trash", key, on } | { action: "sale", key, on } | { action: "add", product } | { action: "photo", code, image | null } | { action: "use" | "remove", code }
 // | { action: "clear", preview?, clear: ClearInput } (الرصيد قبل الحذف - the stock before a delete)
 export async function POST(request: NextRequest) {
   const { viewer, error } = controlAdmin(request);
@@ -60,6 +60,16 @@ export async function POST(request: NextRequest) {
     if (body.action === "category") {
       const m = await run(() => moveCard(body.key, body.category ?? null, viewer.name));
       await logOperation({ ...entry, action: "price_category", status: "ok", http: 200, request: { key: body.key, category: body.category ?? null }, summary: `${m.title}: ${m.before} ← ${m.after}`, before: { القسم: m.before }, after: { القسم: m.after } });
+      return json({ ok: true });
+    }
+    if (body.action === "trash" || body.action === "sale") {
+      if (typeof body.on !== "boolean") return json({ error: "طلب غلط" }, 400);
+      const on = body.on;
+      const sale = body.action === "sale";
+      const action = sale ? "item_sale" : "item_trash";
+      const { title } = await logged(action, id, () => (sale ? setForSale(body.key, on, viewer.name) : trashCard(body.key, on, viewer.name)));
+      await logOperation({ ...entry, action, status: "ok", http: 200, request: { key: id, on }, summary: `${title} — ${sale ? (on ? "↩️ رجع للبيع" : "🚫 مش للبيع: اتشال من الأسعار والفواتير") : on ? "🗑️ اتنقل للمحذوف مؤقتاً" : "↩️ رجع للأسعار"}` });
+      if (sale) refresh();
       return json({ ok: true });
     }
     if (body.action === "set") {

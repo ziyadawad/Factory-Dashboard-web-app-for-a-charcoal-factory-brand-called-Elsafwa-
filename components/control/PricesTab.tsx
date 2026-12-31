@@ -3,9 +3,10 @@
 // 💲 الأسعار: كارت لكل منتج بطريقة بيعه (بالوزن أو بالوحدة) وسعره والناقص منه. الأدمن: سعر جديد، منتج جديد، صورة، وشيل منتج
 // Prices: a card per product with how it is sold (by weight or unit), its price and what is missing. Admins: a new price, a new product, its photo, retiring one
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Camera, MoreVertical } from "lucide-react";
+import { AlertTriangle, Camera, MoreVertical, Store, TreePine, Warehouse, type LucideIcon } from "lucide-react";
 import { mutate as mutateAll } from "swr";
-import type { PriceCard, PricesPayload, PriceTarget } from "@/lib/control-types";
+import type { PriceCard, PricePlace, PricesPayload, PriceTarget } from "@/lib/control-types";
+import { dashboardConfig } from "@/config/dashboard.config";
 import type { PriceMode } from "@/lib/item-modes";
 import { withOldCasuarina } from "@/lib/casuarina";
 import { photosUrl } from "@/lib/item-photos";
@@ -20,76 +21,118 @@ const URL_ = "/api/control/prices";
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const dayText = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}/${d.slice(0, 4)}`;
 const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/[^\d.]/g, "");
-const ALL = "all";
-const OTHER = "other"; // «تاني»: قسم لوحده في آخر الصفحة - its own section at the very end
-// 🎨 لون كل قسم، زي أقسام أرصدة المخازن - a colour per section, like the stock page's sections
-const ACCENT = ["#FF7A00", "#38BDF8", "#FFC400", "#A16207", "#94A3B8", "#22C55E", "#C084FC", "#F472B6"];
+const TRASH = "other"; // 🗑️ «المحذوف مؤقتاً» (كان «تاني») - the temporary bin (was «تاني»)
+const COLORS = dashboardConfig.page2.colors; // نفس ألوان أقسام أرصدة المخازن - the stock page's section colours
 const plain = (t: string) => withOldCasuarina(t).toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
 const modeText = (m: PriceMode, unit: string) => (m === "unit" ? unit : MODE_LABEL[m]);
-type Dialog = { kind: "price" | "history" | "remove"; card: PriceCard } | { kind: "add" };
+type Dialog = { kind: "price" | "history" | "remove" | "clear"; card: PriceCard } | { kind: "add" };
 
-// 🗂️ الأسعار بالأقسام: بحث، وتاب لكل قسم بعدده والناقص، والكروت الناقصة الأول - prices by category: a search, a tab per category with its count and
-// what is missing, and the incomplete cards first
+// 📦 لوحة واحدة بنفس أقسام وترتيب أرصدة المخازن: القطاعي ← المخزن الرئيسي ← المواد الخام. «المحذوف مؤقتاً» و«مش للبيع» زرارين صغيرين
+// One board in the stock page's sections and order: retail → main → raw materials. The temporary bin and «not for sale» are two small buttons
+type At = PricePlace["at"];
+const BOARD: { id: string; title: string; icon: LucideIcon; accent: string; parts: { at: At; title?: string; accent: string }[] }[] = [
+  { id: "retail", title: "القطاعي", icon: Store, accent: "#38BDF8", parts: [{ at: "retail", accent: "#38BDF8" }] },
+  {
+    id: "main", title: "المخزن الرئيسي", icon: Warehouse, accent: COLORS.packaged,
+    parts: [{ at: "packaged", title: "المنتجات المعبأة", accent: COLORS.packaged }, { at: "sacks", title: "الشكاير", accent: COLORS.sacks }, { at: "other", title: "أصناف تانية", accent: "#94A3B8" }],
+  },
+  { id: "raw", title: "المواد الخام", icon: TreePine, accent: COLORS.rawMaterials, parts: [{ at: "raw", accent: COLORS.rawMaterials }] },
+];
 export default function PricesTab({ admin, active }: { admin: boolean; active: boolean }) {
   const { data, error, mutate } = usePolling<PricesPayload>(URL_, getJson, 5 * 60_000, active, { keepPreviousData: true });
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [shelf, setShelf] = useState<"trash" | "unsold" | null>(null);
   const list = useMemo(() => {
     const words = plain(q).split(/\s+/).filter(Boolean);
-    return (data?.cards ?? [])
-      .filter((c) => words.every((w) => plain(`${c.title} ${c.note ?? ""} ${c.key}`).includes(w)))
-      .sort((a, b) => Number(b.missing.length > 0) - Number(a.missing.length > 0));
+    return (data?.cards ?? []).filter((c) => c.category !== TRASH && !c.unsold && words.every((w) => plain(`${c.title} ${c.note ?? ""} ${c.key} ${c.places.map((x) => x.title).join(" ")}`).includes(w)));
   }, [data, q]);
   if (!data) return <p className={`py-10 text-center text-[17px] ${error ? "text-statusRed" : "text-gray-400"}`}>{error ? errorText(error) : "جاري التحميل…"}</p>;
-  const current = q.trim() ? ALL : tab ?? data.categories[0].id; // البحث في كل الأقسام - a search covers every category
-  const sections = data.categories.map((c, i) => ({ ...c, accent: ACCENT[i % ACCENT.length], cards: list.filter((x) => x.category === c.id) }));
-  const main = sections.filter((c) => c.id !== OTHER);
-  const shown = [...main.filter((c) => current === ALL || c.id === current), ...sections.filter((c) => c.id === OTHER)].filter((c) => c.cards.length > 0);
-  const tabs = [...main, { id: ALL, icon: "🗂️", label: "الكل" }].map((c) => ({ ...c, cards: list.filter((x) => c.id === ALL || x.category === c.id) }));
+  const cardsAt = (at: At) => list.flatMap((c) => c.places.filter((x) => x.at === at).map((place) => ({ c, place }))).sort((a, b) => a.place.order - b.place.order || a.place.title.localeCompare(b.place.title, "ar"));
+  const board = BOARD.map((s) => ({ ...s, parts: s.parts.map((x) => ({ ...x, cards: cardsAt(x.at) })).filter((x) => x.cards.length > 0) })).filter((s) => s.parts.length > 0);
+  const trash = data.cards.filter((c) => c.category === TRASH);
+  const unsold = data.cards.filter((c) => c.category !== TRASH && c.unsold);
   const close = () => setDialog(null);
+  const small = `${btnPlain} min-h-[44px] !text-[14px] max-[639px]:flex-1 max-[639px]:!px-2`;
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 دوّر على صنف…" aria-label="بحث" className={`${field} w-full sm:w-80`} />
+        <button type="button" data-shelf="unsold" onClick={() => setShelf("unsold")} className={small}><span>🚫 مش للبيع ({unsold.length})</span></button>
+        <button type="button" data-shelf="trash" onClick={() => setShelf("trash")} className={small}><span>🗑️ المحذوف مؤقتاً ({trash.length})</span></button>
         {admin && <button type="button" onClick={() => setDialog({ kind: "add" })} className={`${btnMain} ms-auto min-h-[44px] max-[639px]:w-full`}>➕ منتج جديد</button>}
       </div>
-      <div role="group" aria-label="أقسام الأسعار" className="tab-bar grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
-        {tabs.map((c) => {
-          const missing = c.cards.filter((x) => x.missing.length).length;
-          return (
-            <button key={c.id} type="button" data-price-tab={c.id} aria-pressed={current === c.id} onClick={() => (setQ(""), setTab(c.id))} className={`flex min-h-[56px] items-center gap-2 rounded-2xl border px-3 py-1.5 text-start transition-colors ${current === c.id ? "border-brandOrange bg-brandOrange/15" : "border-cardBorder bg-card hover:bg-cardBorder/60"}`}>
-              <span className="text-[24px] leading-none" aria-hidden>{c.icon}</span>
-              <span className="min-w-0 flex-1 text-[15px] font-extrabold leading-tight text-white">
-                {c.label}
-                {missing > 0 && <span className="block whitespace-nowrap text-[12px] font-bold text-statusRed">{missing} ناقص</span>}
-              </span>
-              <b className="font-numbers text-[17px] text-gray-300">{c.cards.length}</b>
-            </button>
-          );
-        })}
-      </div>
       {data.retailNote && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">🏪 {data.retailNote}</p>}
-      {shown.map((c) => (
-        <section key={c.id} data-price-category={c.id} className="relative rounded-2xl border border-cardBorder bg-card px-3 pb-3 pt-2" style={{ backgroundImage: `linear-gradient(to left, ${c.accent}0f, transparent 60%)` }}>
-          <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1 rounded-e-none rounded-s-[15px]" style={{ backgroundColor: c.accent }} />
-          <h2 className="mb-2.5 flex items-center gap-2 text-[20px] font-bold leading-[1.6] text-white"><span aria-hidden>{c.icon}</span>{c.label}</h2>
-          <div data-m-cols className="grid grid-cols-2 items-stretch gap-x-2 gap-y-3 max-[359px]:grid-cols-1 sm:grid-cols-[repeat(auto-fill,_minmax(200px,1fr))]">
-            {c.cards.map((x) => <Card key={x.key} c={x} accent={c.accent} data={data} admin={admin} onOpen={(kind) => setDialog({ kind, card: x })} onChanged={() => mutate()} />)}
-          </div>
+      {board.map((s) => (
+        <section key={s.id} data-price-section={s.id} className="relative rounded-2xl border border-cardBorder bg-card px-3 pb-3 pt-2" style={{ backgroundImage: `linear-gradient(to left, ${s.accent}0f, transparent 60%)` }}>
+          <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1 rounded-e-none rounded-s-[15px]" style={{ backgroundColor: s.accent }} />
+          <h2 className="mb-2 flex items-center gap-2 text-[22px] font-bold leading-[1.6] text-white"><s.icon aria-hidden size={24} className="shrink-0" style={{ color: s.accent }} />{s.title}</h2>
+          {s.parts.map((x, i) => (
+            <div key={x.at} data-price-part={x.at}>
+              {i > 0 && <div className="my-3 h-px bg-cardBorder" />}
+              {x.title && <h3 className="mb-2 text-[17px] font-bold leading-[1.6]" style={{ color: x.accent }}>{x.title}</h3>}
+              <div data-m-cols className={`grid grid-cols-2 items-stretch gap-x-2 gap-y-3 max-[359px]:grid-cols-1 ${x.at === "retail" ? "sm:grid-cols-[repeat(auto-fill,_minmax(145px,1fr))]" : "sm:grid-cols-[repeat(auto-fill,_minmax(170px,1fr))]"}`}>
+                {x.cards.map(({ c, place }) => <Card key={c.key} c={c} title={place.title} accent={x.accent} admin={admin} onOpen={(kind) => setDialog({ kind, card: c })} onChanged={() => mutate()} />)}
+              </div>
+            </div>
+          ))}
         </section>
       ))}
-      {!shown.length && <p className="py-8 text-center text-gray-400">{q.trim() ? "مفيش صنف بالاسم ده" : "مفيش أصناف في القسم ده"}</p>}
+      {!board.length && <p className="py-8 text-center text-gray-400">{q.trim() ? "مفيش صنف بالاسم ده" : "مفيش أصناف"}</p>}
+      {shelf && !dialog && <Shelf kind={shelf} cards={shelf === "trash" ? trash : unsold} admin={admin} onClose={() => setShelf(null)} onChanged={() => mutate()} onOpen={(kind, card) => setDialog({ kind, card })} />}
       {dialog?.kind === "price" && <PriceSheet c={dialog.card} data={data} onClose={close} onSaved={() => mutate()} />}
-      {dialog?.kind === "remove" && <RemoveSheet c={dialog.card} data={data} onClose={close} onDone={() => mutate()} />}
-      {dialog?.kind === "add" && <AddSheet data={data} first={current === ALL ? data.categories[0].id : current} onClose={close} onDone={(category) => (setQ(""), setTab(category), void mutate(), void mutateAll(photosUrl()))} />}
+      {(dialog?.kind === "remove" || dialog?.kind === "clear") && <RemoveSheet c={dialog.card} clearOnly={dialog.kind === "clear"} data={data} onClose={close} onDone={() => mutate()} />}
+      {dialog?.kind === "add" && <AddSheet data={data} onClose={close} onDone={() => (setQ(""), void mutate(), void mutateAll(photosUrl()))} />}
       {dialog?.kind === "history" && <History c={dialog.card} onClose={close} />}
     </div>
   );
 }
 
+// 🗑️ المحذوف مؤقتاً: رجّعه · حوّل/صفّي · احذف نهائي. 🚫 مش للبيع: رجّعه للبيع - the temporary bin and the not-for-sale list
+function Shelf({ kind, cards, admin, onClose, onChanged, onOpen }: { kind: "trash" | "unsold"; cards: PriceCard[]; admin: boolean; onClose: () => void; onChanged: () => Promise<unknown>; onOpen: (kind: "clear" | "remove", c: PriceCard) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const back = async (c: PriceCard) => {
+    setBusy(c.key);
+    setError(null);
+    try {
+      await postJson(URL_, kind === "trash" ? { action: "trash", key: c.key, on: false } : { action: "sale", key: c.key, on: true });
+      await onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const b = `${btnPlain} min-h-[44px] flex-1 whitespace-nowrap !px-2 !text-[14px]`;
+  return (
+    <Modal title={kind === "trash" ? `🗑️ المحذوف مؤقتاً (${cards.length})` : `🚫 مش للبيع (${cards.length})`} onClose={onClose}>
+      <p className="mb-3 text-[14px] text-gray-400">{kind === "trash" ? "متشالين من لوحة الأسعار بس، والرصيد زي ما هو." : "مستخبيين من الأسعار وكل الفواتير، وظاهرين في أرصدة المخازن."}</p>
+      <ul className="flex flex-col gap-2" data-shelf-list={kind}>
+        {cards.map((c) => (
+          <li key={c.key} data-shelf-item={c.key} className="flex flex-col gap-2 rounded-xl border border-cardBorder bg-background/50 p-2.5">
+            <div className="flex items-center gap-2.5">
+              <span className="block h-[44px] w-[40px] shrink-0 leading-none"><ItemArt code={c.key} name={c.title} /></span>
+              <span className="min-w-0 flex-1 break-words text-[16px] font-bold text-white">{c.title}{c.note && <span className="block text-[12px] font-semibold text-gray-400">{c.note}</span>}</span>
+            </div>
+            {admin && (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy !== null} onClick={() => void back(c)} className={b}>{busy === c.key ? "لحظة…" : kind === "trash" ? "↩️ رجّعه" : "↩️ رجّعه للبيع"}</button>
+                {kind === "trash" && c.code && <button type="button" disabled={busy !== null} onClick={() => onOpen("clear", c)} className={b}>🔁 حوّل / صفّي</button>}
+                {kind === "trash" && <button type="button" disabled={busy !== null} onClick={() => onOpen("remove", c)} className={`${b} !text-statusRed`}>🗑️ احذف نهائي</button>}
+              </div>
+            )}
+          </li>
+        ))}
+        {!cards.length && <li className="py-6 text-center text-gray-400">فاضي</li>}
+      </ul>
+      {error && <p role="alert" className="mt-3 font-bold text-statusRed">{error}</p>}
+    </Modal>
+  );
+}
+
 // كارت بشكل أرصدة المخازن، والضغطة عليه بتفتح السعر - a card in the stock page's look; a tap opens the price
-function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; accent: string; data: PricesPayload; admin: boolean; onOpen: (kind: "price" | "history" | "remove") => void; onChanged: () => void }) {
+function Card({ c, title, accent, admin, onOpen, onChanged }: { c: PriceCard; title: string; accent: string; admin: boolean; onOpen: (kind: "price" | "history" | "remove") => void; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -129,10 +172,10 @@ function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; acc
     >
       {missing && <span data-status className="absolute -top-2.5 left-2 z-[1] flex max-w-[calc(100%-16px)] items-center gap-1 rounded-full border border-statusRed bg-background px-2 text-[11px] font-bold leading-[18px] text-statusRed"><AlertTriangle className="h-3 w-3 shrink-0" /><span className="truncate">ناقص: {c.missing.join(" و")}</span></span>}
       <div className="flex min-w-0 items-center gap-2">
-        <span className="block h-[52px] w-[46px] shrink-0 leading-none"><ItemArt code={c.key.startsWith("group:") ? c.prices[0].target.items[0].code : c.key} name={c.title} /></span>
+        <span className="block h-[52px] w-[46px] shrink-0 leading-none"><ItemArt code={c.key} name={c.title} /></span>
         <h3 className="min-w-0 flex-1 break-words text-[16px] font-bold leading-snug text-white">
-          {tap ? <button type="button" aria-label={`غيّر سعر ${c.title}`} className="text-start">{c.title}</button> : c.title}
-          {c.note && <span className="block text-[12px] font-semibold leading-tight text-gray-400">{c.note}</span>}
+          {tap ? <button type="button" aria-label={`غيّر سعر ${c.title}`} className="text-start">{title}</button> : title}
+          {c.note && !c.note.startsWith("في القطاعي") && <span className="block text-[12px] font-semibold leading-tight text-gray-400">{c.note}</span>}
         </h3>
         <button type="button" onClick={(e) => (e.stopPropagation(), setMenu((x) => !x))} aria-expanded={menu} aria-label={`خيارات ${c.title}`} className="-me-2 grid h-11 w-8 shrink-0 place-items-center self-start text-gray-400 hover:text-white"><MoreVertical size={20} /></button>
       </div>
@@ -151,16 +194,8 @@ function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; acc
             <button type="button" onClick={() => (setMenu(false), onOpen("history"))} className={`${item} text-gray-100`}>📜 تاريخ السعر</button>
             {admin && c.code && <button type="button" onClick={() => (setMenu(false), file.current?.click())} className={`${item} text-gray-100`}>📷 غيّر الصورة</button>}
             {admin && c.code && <button type="button" onClick={() => void act("بترجع…", { action: "photo", code: c.code, image: null })} className={`${item} text-gray-100`}>🖼️ رجّع الصورة الأصلية</button>}
-            {admin && (
-              <label className="block px-3 py-1.5 text-[13px] text-gray-400">
-                انقله لقسم
-                <select value="" onChange={(e) => e.target.value && void act("بينقل…", { action: "category", key: c.key, category: e.target.value === HOME ? null : e.target.value })} aria-label={`انقل ${c.title} لقسم تاني`} className={`${field} mt-1 w-full !py-1.5 !text-[15px]`}>
-                  <option value="">اختار…</option>
-                  {c.moved && <option value={HOME}>↩️ قسمه الأصلي</option>}
-                  {data.categories.filter((x) => x.id !== c.category).map((x) => <option key={x.id} value={x.id}>{x.icon} {x.label}</option>)}
-                </select>
-              </label>
-            )}
+            {admin && <button type="button" onClick={() => void act("لحظة…", { action: "sale", key: c.key, on: false })} className={`${item} text-gray-100`}>🚫 مش للبيع</button>}
+            {admin && <button type="button" onClick={() => void act("بينقل…", { action: "trash", key: c.key, on: true })} className={`${item} text-gray-100`}>🗑️ للمحذوف مؤقتاً</button>}
             {admin && <button type="button" onClick={() => (setMenu(false), onOpen("remove"))} className={`${item} text-statusRed`}>🗑️ حذف المنتج</button>}
           </div>
         </>
@@ -168,7 +203,6 @@ function Card({ c, accent, data, admin, onOpen, onChanged }: { c: PriceCard; acc
     </article>
   );
 }
-const HOME = "home";
 
 function PriceLine({ p }: { p: PriceCard["prices"][number] }) {
   const t = p.target;
@@ -264,7 +298,7 @@ function PriceSheet({ c, data, onClose, onSaved }: { c: PriceCard; data: PricesP
     const v = mode === "both" && other ? Number(valueOf(other.target)[0]) : 0;
     return v > 0 ? `محسوب ${fmt(m === "ton" ? v * 1000 : v / 1000)}` : undefined;
   };
-  const packets = c.key.startsWith("group:") || c.prices.some((p) => p.target.id.startsWith("item:"));
+  const packets = c.prices.some((p) => /^(item|group):/.test(p.target.id));
   return (
     <Modal title={`✏️ ${c.title}`} onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), ready && !busy && void save())} className="flex flex-col gap-4" data-price-sheet>
@@ -282,6 +316,7 @@ function PriceSheet({ c, data, onClose, onSaved }: { c: PriceCard; data: PricesP
           <input type="date" value={from} min={data.today} onChange={(e) => setFrom(e.target.value)} className={`${field} w-0 flex-1 font-numbers`} />
           <span className="w-3" />
         </label>
+        {(rows[0]?.target.items.length ?? 0) > 1 && <p className="text-[14px] font-bold text-sky-300">السعر ده واحد لـ: {rows[0].target.items.map((i) => i.name).join(" · ")}</p>}
         {packets && from === data.today && changed.length > 0 && <p className="text-[14px] text-statusAmber">⚠️ هيشتغل فورًا عند المناديب: فاتورة اتعملت من غير نت بالسعر القديم هتترفض لحد ما تتراجع</p>}
         {error && <p role="alert" className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">{error}</p>}
         <button type="submit" disabled={busy || !ready} className={`${btnMain} min-h-[50px] !text-[18px]`}>{busy ? "بيتحفظ…" : "💾 احفظ"}</button>
@@ -294,7 +329,7 @@ function PriceSheet({ c, data, onClose, onSaved }: { c: PriceCard; data: PricesP
 // Deleting a product: with stock, it is written off or converted first. ERPNext won't delete one with history, so it is disabled and hidden
 type Use = { code: string; moves: number; uom: string; stock: { warehouse: string; title: string; qty: number }[] };
 type Cleared = { lines: { code: string; warehouse: string; uom: string; before: number; after: number }[] };
-function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesPayload; onClose: () => void; onDone: () => void }) {
+function RemoveSheet({ c, clearOnly = false, data, onClose, onDone }: { c: PriceCard; clearOnly?: boolean; data: PricesPayload; onClose: () => void; onDone: () => void }) {
   // الكارت اللي بأكتر من صنف: أنهي واحد؟ وشيكارة صفحة العملاء مش صنف في ERPNext - a card of several items asks which one; a customer-page sack isn't an ERPNext item
   const inside = c.code ? [{ code: c.code, name: c.title }] : c.prices.flatMap((p) => p.target.items.map((i) => ({ code: i.code, name: i.name })));
   const pageOnly = !inside.length;
@@ -344,12 +379,13 @@ function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesP
       setPreview(null);
       setHow(null);
       await look(code!); // الرصيد الجديد قبل الحذف - the new stock before the delete
+      if (clearOnly) return void (setDone("اتسجل في ERPNext، والرصيد اتصفّى ✅"), onDone());
       await remove(code!);
     });
   const short = (w: string) => w.replace(/ - AC$/, "");
   const choice = "min-h-[56px] rounded-xl border px-3 text-[16px] font-extrabold";
   return (
-    <Modal title={`🗑️ حذف: ${name}`} onClose={busy ? () => {} : onClose}>
+    <Modal title={`${clearOnly ? "🔁 حوّل / صفّي" : "🗑️ حذف"}: ${name}`} onClose={busy ? () => {} : onClose}>
       <div className="flex flex-col gap-3 text-[16px] text-gray-200" data-remove>
         {done ? (
           <>
@@ -370,7 +406,7 @@ function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesP
           !error && <p className="text-gray-400">بيشوف رصيده في المخازن…</p>
         ) : preview ? (
           <>
-            <p className="font-bold">{how === "repack" ? `🔁 هيتحوّل لـ «${others.find((x) => x.code === to)?.name}» وبعدها يتحذف:` : "🗑️ الرصيد هيتصرف وبعدها المنتج يتحذف:"}</p>
+            <p className="font-bold">{how === "repack" ? `🔁 هيتحوّل لـ «${others.find((x) => x.code === to)?.name}»${clearOnly ? "" : " وبعدها يتحذف"}:` : `🗑️ الرصيد هيتصرف${clearOnly ? "" : " وبعدها المنتج يتحذف"}:`}</p>
             <ul className="flex flex-col gap-1.5">
               {preview.lines.map((l, i) => (
                 <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl border border-cardBorder bg-background/50 px-3 py-2">
@@ -379,7 +415,7 @@ function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesP
                 </li>
               ))}
             </ul>
-            <button type="button" disabled={busy} onClick={() => void confirmClear()} className={`${btnRed} min-h-[50px]`}>{busy ? "بيتسجل في ERPNext…" : "✅ أكّد وسجّل واحذف"}</button>
+            <button type="button" disabled={busy} onClick={() => void confirmClear()} className={`${btnRed} min-h-[50px]`}>{busy ? "بيتسجل في ERPNext…" : clearOnly ? "✅ أكّد وسجّل" : "✅ أكّد وسجّل واحذف"}</button>
             <button type="button" disabled={busy} onClick={() => setPreview(null)} className={btnPlain}>رجوع</button>
           </>
         ) : stock.length ? (
@@ -410,6 +446,8 @@ function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesP
               </>
             )}
           </>
+        ) : clearOnly ? (
+          <p className="font-bold">مالوش رصيد في أي مخزن، فمفيش حاجة تتصفّى.</p>
         ) : (
           <>
             <p>{use.moves ? "رصيده صفر. عليه حركات قديمة في ERPNext، فهيتعطل ويستخبى من كل مكان والحركات زي ما هي." : "مالوش رصيد ولا حركات: هيتمسح من ERPNext."}</p>
@@ -424,8 +462,8 @@ function RemoveSheet({ c, data, onClose, onDone }: { c: PriceCard; data: PricesP
 }
 
 // ➕ منتج جديد في ERPNext - a new ERPNext item
-function AddSheet({ data, first, onClose, onDone }: { data: PricesPayload; first: string; onClose: () => void; onDone: (category: string) => void }) {
-  const [category, setCategory] = useState(first);
+function AddSheet({ data, onClose, onDone }: { data: PricesPayload; onClose: () => void; onDone: () => void }) {
+  const [category, setCategory] = useState(data.categories[0].id);
   const [name, setName] = useState("");
   const [uom, setUom] = useState("");
   const [mode, setMode] = useState<PriceMode>("both");
@@ -448,7 +486,7 @@ function AddSheet({ data, first, onClose, onDone }: { data: PricesPayload; first
     setError(null);
     try {
       const out = await postJson<{ note: string | null }>(URL_, { action: "add", product: { key: key.current, name, category, uom: unit, mode: used, photo, prices: Object.fromEntries(inputs.map((m) => [m, Number(prices[m]) || 0])) } });
-      onDone(category);
+      onDone();
       if (out.note) setNote(out.note);
       else onClose();
     } catch (e) {
@@ -471,7 +509,7 @@ function AddSheet({ data, first, onClose, onDone }: { data: PricesPayload; first
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم المنتج" aria-label="اسم المنتج" maxLength={100} className={`${field} w-0 flex-1 !text-[18px]`} />
         </div>
         <label className={line}><span>القسم</span>
-          <select value={category} onChange={(e) => setCategory(e.target.value)} className={`${field} w-0 flex-1`} aria-label="القسم">{data.categories.map((x) => <option key={x.id} value={x.id}>{x.icon} {x.label}</option>)}</select>
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className={`${field} w-0 flex-1`} aria-label="القسم">{data.categories.filter((x) => x.id !== TRASH).map((x) => <option key={x.id} value={x.id}>{x.icon} {x.label}</option>)}</select>
         </label>
         <label className={line}><span>وحدة المخزن</span>
           <select value={unit} onChange={(e) => setUom(e.target.value)} className={`${field} w-0 flex-1`} aria-label="وحدة المخزن"><option value="">اختار…</option>{units.map((u) => <option key={u} value={u}>{u}</option>)}</select>
