@@ -16,7 +16,6 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { erpEditJournal, erpOutcomeUnknown, erpPost, erpPostAs, erpReturnInvoice, ErpUnavailableError, salesErpAuth } from "./erp";
 import { correctionDay } from "./correction-days";
-import { healMoves } from "./date-move";
 import { FACTORY, isFactory, RepConfig } from "./rep-auth";
 import { assertNotMainTreasury, erpReasonAr, forgetRepLists, paymentForInvoice, payTargets, RepError } from "./rep-sales";
 import { allowedAccounts, changePayment, invoicePayments, lineText, planChange, type InvoicePayments } from "./invoice-payments";
@@ -452,8 +451,6 @@ export async function applyEdit(body: EditRequest, actor: Actor): Promise<{ edit
     if (!claimed[0]) throw new RepError("بيتسجل دلوقتي — استنى ثواني وافتح الفاتورة تاني", 409);
     return { edit: await run(toEdit(claimed[0]), actor), payments: await view(existing.invoice) };
   }
-  // ↩️ دفعة وقفت في النص من تعديل قبل كده بترجع الأول - a payment left half-way by an earlier edit is put back first
-  if (body.kind === "discount" || body.kind === "return") await healMoves();
   const { plan, data } = await planEdit(body, actor);
   // الطلب بيتحفظ عشان الإعادة تعمل نفس المستند - the request is kept so a retry makes the same document
   const request: Record<string, unknown> = { kind: body.kind, invoice: plan.invoice, discount: body.discount, items: body.items, line: body.line, amount: body.amount, to: body.to, target: body.target, source: body.source, ...(plan.details.request ?? {}) };

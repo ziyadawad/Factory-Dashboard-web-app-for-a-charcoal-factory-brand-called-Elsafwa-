@@ -19,7 +19,7 @@ type Answer = { result?: MoveResult; error?: string; crossMonth?: boolean };
 async function post(body: Record<string, unknown>): Promise<Answer> {
   const res = await fetch("/api/audit/move", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const out = (await res.json().catch(() => ({}))) as Answer;
-  return res.ok || out.result || out.error ? out : { error: res.status === 504 ? "ERPNext اتأخر — استنى دقيقة وحدّث الصفحة قبل ما تجرّب تاني" : `HTTP ${res.status}` };
+  return res.ok || out.result || out.error ? out : { error: res.status === 504 ? "ERPNext اتأخر — استنى دقيقتين وحدّث؛ لو ظهر «⚠️ وقفت في النص» فوق افتحه واضغط «رجّعها»" : `HTTP ${res.status}` };
 }
 
 // الزرار: لمستخدمين مبيعات المناديب (ومش في لينك مشاركة) - the button: the sales page's users (never on a share link)

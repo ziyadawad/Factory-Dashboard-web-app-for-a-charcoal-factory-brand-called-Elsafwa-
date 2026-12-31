@@ -199,8 +199,6 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
   if (viewer.admin) return true;
   if (ADMIN_ONLY.has(id)) return false;
   switch (id) {
-    case "date_move":
-      return !viewer.legacy && (viewer.all || has("sales"));
     case "wallet_confirm":
       return !viewer.legacy && (viewer.all || has("wallets"));
     case "wallet_review": // 🔍 زيها: الأدمن، واللي يديهاله - the same: the admins and whoever they grant it to
@@ -363,8 +361,8 @@ export function viewerFromTokenSync(value: string | undefined, sign: (text: stri
 
 // ===== الصلاحيات - permissions =====
 export const isAdminApi = (path: string) => ADMIN_APIS.some((api) => matches(api, path));
-// 📅 تغيير تاريخ العملية: أي حد عنده صفحة مبيعات المناديب (والـ "ALL") — مش لينك مشاركة. بيتسجل في سجل العمليات
-// Changing an operation's date: anyone with the reps' sales page (and "ALL" users) — never a share link. Logged
+// 📅 تغيير تاريخ العملية: الأدمن بس. بيتسجل في سجل العمليات
+// Changing an operation's date: the admins only. Logged
 export const DATE_MOVE_API = "/api/audit/move";
 export const canMoveDates = (viewer: Viewer) => can(viewer, "date_move");
 // 📥 تأكيد فلوس المحافظ من المناديب: أي حد عنده صفحة الخزن والمحافظ — مش لينك مشاركة. بيتسجل (مين / إمتى)
@@ -417,6 +415,8 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === FACTORY_SELL_API) return seesFactorySell(viewer);
   // 🏪 القطاعي: التعبئة للأدمن بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling is for the admins only; the stock and history also show to the control page's viewers
   if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer) && sectionOn(viewer, "control.stock"));
+  // 🔒 عمليات الأدمن بس (تاريخ / تعديل / إلغاء فاتورة أو دفعة): الكتابة ممنوعة على غيره - admin-only actions: writes are refused to anyone else
+  if (isWrite(method) && actionsOf(path, method, body).some((a) => a.adminOnly && !can(viewer, a.id))) return false;
   const part = MANAGE_APIS.find((a) => a.path === path && (a.any || isWrite(method)));
   if (part) return manages(viewer, part.id);
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change

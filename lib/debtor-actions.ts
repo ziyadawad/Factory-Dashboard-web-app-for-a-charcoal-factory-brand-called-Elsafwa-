@@ -9,7 +9,7 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { actorInRemark, stripActor } from "./actor-context";
 import { cancelPreview, type CancelPreview } from "./audit-admin";
 import { isDay } from "./cairo-day";
-import { copyOf, healMoves } from "./date-move";
+import { copyOf } from "./date-move";
 import { forgetDebtors } from "./debtors";
 import { debtorBalance, DEBTORS_ACCOUNT, erpList, num, r2 } from "./debtor-ledger";
 import { DEBTOR_DOC, type DebtorAction, type DebtorOptions, type DebtorPreview, type DebtorRequest } from "./debtor-types";
@@ -353,12 +353,11 @@ export async function debtorDo(req: DebtorRequest): Promise<{ docs: string[]; ba
       return { docs: [found], balance, before: balance, amount: num(req.amount), summary: `${LABEL[req.action]} ${req.party}: متسجل قبل كده → ${found}` };
     }
   }
-  await healMoves(); // أي تغيير وقف في النص بيرجع الأول - anything left half-way is put back first
   const party = String(req.party ?? "");
   const lock = `debtor:${party}`;
   const plan = await planOf(req);
   if (typeof req.expect !== "number" || Math.abs(req.expect - plan.preview.balance.before) > 0.004) throw new DebtorError(`الرصيد اتغير وبقى ${money(plan.preview.balance.before)} — راجع تاني قبل ما تأكد`, 409);
-  if (!(await beginChange(lock, plan.heal))) throw new DebtorError("فيه عملية تانية على المدين ده دلوقتي — استنى شوية وجرّب تاني", 409);
+  if (!(await beginChange(lock, plan.heal, { what: `💳 ${party}`.slice(0, 200) }))) throw new DebtorError("فيه عملية تانية على المدين ده دلوقتي — استنى شوية وجرّب تاني", 409);
   let keep = false;
   try {
     // تاني قراية جوه القفل: عملية خلصت بين الفحص والقفل - read again inside the lock: an action may have finished in between

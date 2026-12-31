@@ -1,4 +1,5 @@
 import { actorName, viewerOf } from "@/lib/viewer";
+import { shareScopeOf } from "@/lib/share";
 import { NextRequest, NextResponse } from "next/server";
 import { auditShareWrite } from "@/lib/share-audit";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
 }
 
 // ✏️🗑️ { action: "edit_entry" | "cancel_entry", id, qtys?, reason, key, preview? }: الأدمن بس - the admins only
-// POST { action: "direct", rep, kind, source, items, note, key } | { action: "approve", id, items?, source? } | { action: "reject", id, reason? }
+// POST { action: "direct", rep, kind, source, items, note, key, when? } | { action: "approve", id, items?, source?, when?: { date, time } } | { action: "reject", id, reason }
 async function postHandler(request: NextRequest) {
   const denied = dashboardAuthError(request);
   if (denied) return denied;
@@ -54,11 +55,14 @@ async function postHandler(request: NextRequest) {
       const out = await changeLoadEntry({ action: body.action === "edit_entry" ? "edit" : "cancel", id: body.id, qtys: body.qtys, reason: body.reason, key: body.key, preview: body.preview === true }, actor);
       return NextResponse.json({ ok: true, ...out }, { headers: NO_STORE });
     }
+    // 🔒 الموافقة والرفض للأدمن بس؛ وتحميل من غير أدمن بيبقى طلب مستني - approving / rejecting: the admins only; a non-admin's load is a waiting request
+    const admin = !shareScopeOf(request) && !!viewerOf(request)?.admin;
+    if (!admin && (body.action === "approve" || body.action === "reject")) return NextResponse.json({ error: "🔒 الموافقة على التحميل للأدمن بس" }, { status: 403, headers: NO_STORE });
     const load =
       body.action === "direct"
-        ? await directLoad(body, actor)
+        ? await directLoad(body, actor, admin)
         : body.action === "approve"
-          ? await approveLoad(body.id, body.items, body.source, actor)
+          ? await approveLoad(body.id, body.items, body.source, actor, body.when)
           : body.action === "reject"
             ? await rejectLoad(body.id, body.reason, actor)
             : null;

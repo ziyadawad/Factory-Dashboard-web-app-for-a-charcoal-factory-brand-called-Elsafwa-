@@ -268,7 +268,7 @@ function categoryOfDoc(d: Doc, boxes: Boxes): TlCategory {
 const CATEGORY: Record<string, TlCategory> = {
   settlement: "deposits", settle_link_day: "deposits", tasweya_deposit: "deposits", wallet_confirm: "wallets", transfer_decision: "collections", pending_payment: "collections",
   tasweya_open: "vouchers", tasweya_move: "vouchers", tasweya_return: "vouchers", treasury_cleanup: "vouchers",
-  van_load: "stock", van_load_decision: "stock", transfer_submit: "other",
+  van_load: "stock", van_load_decision: "stock", change_restore: "edits", transfer_submit: "other",
   operator_exit: "production", kiln_status: "production", scale: "production", batch_edit: "production",
   customer: "customers", customer_note: "customers", customer_link: "customers", rep_customer: "customers", new_customer_decision: "customers", customer_location: "customers", customer_edit: "customers", customer_hide: "customers", customer_move: "customers", customer_removal_decision: "customers", customer_unhide: "customers", customer_export: "customers", customer_delete: "customers", debt_ok: "customers",
 };
@@ -674,7 +674,7 @@ async function halfDone(start: string, end: string): Promise<TlCheck[]> {
     }
   };
   const lists = await Promise.all([
-    q(`SELECT 'تغيير وقف في النص: ' || key AS title, NULL::numeric AS amount, at, '' AS who, '' AS error FROM erp_half_done WHERE first_at >= $1::timestamptz AND first_at < $2::timestamptz`),
+    q(`SELECT 'تغيير وقف في النص: ' || COALESCE(what || ' · ', '') || key AS title, NULL::numeric AS amount, at, COALESCE(by_who, '') AS who, '' AS error FROM erp_half_done WHERE first_at >= $1::timestamptz AND first_at < $2::timestamptz`),
     q(`SELECT 'تأكيد محفظة ' || pe AS title, amount, created_at AS at, confirmed_by AS who, error FROM wallet_confirmations WHERE status <> 'done' AND created_at >= $1::timestamptz AND created_at < $2::timestamptz`),
     q(`SELECT 'توريد — ' || rep_name AS title, amount, created_at AS at, created_by AS who, error FROM rep_treasury_settlements WHERE status IN ('approving', 'failed') AND created_at >= $1::timestamptz AND created_at < $2::timestamptz`),
     q(`SELECT 'تحميل / تفريغ — ' || rep_name AS title, NULL::numeric AS amount, created_at AS at, created_by AS who, error FROM van_load_requests WHERE status IN ('approving', 'failed') AND created_at >= $1::timestamptz AND created_at < $2::timestamptz`),

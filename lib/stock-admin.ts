@@ -9,7 +9,7 @@ import { fixCasuarina } from "./casuarina";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { addDays, isDay } from "./cairo-day";
 import { cancelPreview } from "./audit-admin";
-import { copyOf, healMoves } from "./date-move";
+import { copyOf } from "./date-move";
 import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, stockTimeOn, type StockNeed } from "./erp-amend-safe";
 import { erpAddSellingPrice, erpCreateItem, erpCreateWarehouse, erpDocUrl, erpGet, erpGetRaw, erpMaterialsCost, erpOutcomeUnknown, erpPost, erpStockDoc, erpToday, ErpWriteBlocked } from "./erp";
 import { normItem } from "./item-identity";
@@ -601,13 +601,12 @@ export async function planChange(input: StockChange, vanOk = false, time?: strin
   return { preview, doctype: d.doctype, name: d.name, raw: d.raw, copy };
 }
 export async function applyChange(input: StockChange, vanOk = false, time?: string): Promise<{ plan: ChangePlan; result: StockResult }> {
-  await healMoves(); // ↩️ أي تعديل وقف في النص بيرجع الأول - anything left half-way is put back first
   const plan = await planChange(input, vanOk, time);
   if (plan.preview.problem) throw new StockError(plan.preview.problem, 409);
   const result = (name: string): StockResult => ({ doctype: plan.doctype, name, url: erpDocUrl(plan.doctype, name) });
   const lock = `stock-doc:${plan.name}`;
   // السجل قبل أول إلغاء: لو السيرفر وقف في النص المستند بيرجع لوحده - recorded before the cancel: if the server stops half-way it comes back
-  if (!(await beginChange(lock, plan.copy ? [{ doctype: plan.doctype, name: plan.name }] : []))) throw new StockError("المستند ده بيتغير دلوقتي من مكان تاني — استنى دقيقة", 409);
+  if (!(await beginChange(lock, plan.copy ? [{ doctype: plan.doctype, name: plan.name }] : [], { what: `📦 ${plan.doctype} ${plan.name}` }))) throw new StockError("المستند ده بيتغير دلوقتي من مكان تاني — استنى دقيقة", 409);
   let lost = false;
   try {
     await cancelSafely(plan.doctype, plan.name);

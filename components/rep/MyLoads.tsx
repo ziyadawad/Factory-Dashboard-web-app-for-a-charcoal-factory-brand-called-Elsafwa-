@@ -1,9 +1,9 @@
 "use client";
 
-// 🚚 تحميل: المندوب بيكتب اللي حمّله (نفس كروت الأصناف وأزرار الكمية) + ملاحظة ← «تحميل العربية»: بيتسجل في ERPNext على طول
-// في أي وقت ومن غير موافقة، ورصيد العربية بيتحدث
-// Load: the rep enters what he loaded (same item cards and qty buttons) + a note → "load the van": posted to ERPNext at once,
-// any time, no approval, and the van stock updates
+// 🚚 طلب تحميل: المندوب بيكتب الكميات (نفس كروت الأصناف وأزرار الكمية) + ملاحظة ← «ابعت طلب التحميل» ← مستني موافقة الأدمن.
+// مفيش حاجة بتتسجل في ERPNext ورصيد العربية مبيتغيرش غير بعد الموافقة، ولو اترفض السبب بيبان
+// A load request: the rep enters quantities (same item cards and qty buttons) + a note → "send the request" → waits for an admin.
+// Nothing is posted to ERPNext and the van stock doesn't change before the approval; a rejection shows its reason
 import { useItemPhotos } from "@/lib/item-photos";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
@@ -21,9 +21,9 @@ const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? 
 const cairoTime = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
 const STATUS: Record<VanLoad["status"], { label: string; cls: string }> = {
-  pending: { label: "⏳ لسه ما اتسجلش", cls: "border-statusAmber/60 bg-statusAmber/10 text-statusAmber" },
+  pending: { label: "⏳ مستني موافقة الإدارة", cls: "border-statusAmber/60 bg-statusAmber/10 text-statusAmber" },
   approving: { label: "⏳ بيتسجل دلوقتي", cls: "border-sky-400/60 bg-sky-400/10 text-sky-300" },
-  approved: { label: "✅ اتعتمد", cls: "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" },
+  approved: { label: "✅ اتوافق عليه", cls: "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" },
   rejected: { label: "❌ اترفض", cls: "border-statusRed/60 bg-statusRed/10 text-statusRed" },
   cancelled: { label: "↩️ لغيته", cls: "border-white/10 bg-white/5 text-gray-400" },
   failed: { label: "⚠️ ما اتسجلش", cls: "border-statusRed/60 bg-statusRed/10 text-statusRed" },
@@ -87,6 +87,11 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  // الرسالة فوق والزرار تحت: الشاشة بتروح عليها - the message is at the top, the button at the bottom: the screen goes to it
+  const msgRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (msg) msgRef.current?.scrollIntoView({ block: "center" });
+  }, [msg]);
   const [key, setKey] = useState(newKey);
   const [confirmCancel, setConfirmCancel] = useState<number | null>(null);
   const onVanChangedRef = useRef(onVanChanged);
@@ -137,8 +142,7 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
     setMsg(null);
     try {
       await repFetch<{ load: VanLoad }>("/api/rep/loads", { json: { items, note, key } });
-      onVanChangedRef.current?.();
-      setMsg({ text: "✅ اتحمّلت", ok: true });
+      setMsg({ text: "⏳ الطلب اتبعت — مستني موافقة الإدارة", ok: true });
       setCart({});
       setNote("");
       setKey(newKey());
@@ -179,11 +183,11 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
       {van && <VanNowBox van={latestNow(van, logNow)} after={afterMap} afterLabel="بعد التحميل" />}
 
       <div className="rounded-2xl border border-cardBorder bg-card/80 p-4">
-        <h2 className="text-[22px] font-extrabold text-white">🚚 حمّلت إيه؟</h2>
-        <p className="text-[14px] text-gray-400">اكتب الكميات اللي حمّلتها في العربية واضغط «تحميل العربية». رصيد العربية بيتحدث على طول.</p>
+        <h2 className="text-[22px] font-extrabold text-white">🚚 عايز تحمّل إيه؟</h2>
+        <p className="text-[14px] text-gray-400">اكتب الكميات واضغط «ابعت طلب التحميل». الإدارة بتوافق، وبعدها رصيد العربية بيتحدث لوحده وتقدر تبيع منه.</p>
       </div>
 
-      {msg && <p className={`rounded-2xl border px-4 py-3 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
+      {msg && <p ref={msgRef} data-load-msg className={`rounded-2xl border px-4 py-3 text-[16px] font-bold ${msg.ok ? "border-statusGreen/60 bg-statusGreen/10 text-statusGreen" : "border-statusRed/60 bg-statusRed/10 text-statusRed"}`}>{msg.text}</p>}
 
       {sections.map((sec) => (
         <div key={sec.title} className="flex flex-col gap-2">
@@ -198,10 +202,10 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
 
       {/* ===== تحميلاتي - my loads ===== */}
       <div className="flex flex-col gap-2">
-        <h3 className="text-[18px] font-extrabold text-white">تحميلاتي</h3>
+        <h3 className="text-[18px] font-extrabold text-white">طلبات التحميل</h3>
         {listError && <p className="text-[14px] text-statusAmber">{listError}</p>}
         {loads === null && <p className="text-center text-gray-400 py-4">جاري التحميل…</p>}
-        {loads?.length === 0 && <p className="text-center text-gray-400 py-4">مفيش تحميلات لسه</p>}
+        {loads?.length === 0 && <p className="text-center text-gray-400 py-4">مفيش طلبات لسه</p>}
         {loads?.map((l) => {
           const st = STATUS[l.status];
           const edited = l.approvedItems && JSON.stringify(l.approvedItems) !== JSON.stringify(l.items);
@@ -214,9 +218,10 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
                 </span>
               </div>
               <p className={`text-[16px] text-gray-100 ${edited ? "line-through opacity-60" : ""}`}>{line(l.items)}</p>
-              {edited && <p className="text-[16px] font-bold text-statusGreen">اتعتمد بالتعديل: {line(l.approvedItems!)}</p>}
+              {edited && <p className="text-[16px] font-bold text-statusGreen">اتوافق عليه بالتعديل: {line(l.approvedItems!)}</p>}
               {l.note && <p className="text-[14px] text-gray-400">📝 {l.note}</p>}
               {l.status === "rejected" && <p className="text-[15px] text-statusRed">{l.rejectReason ? `السبب: ${l.rejectReason}` : "من غير سبب"}</p>}
+              {l.status === "pending" && <p className="text-[13px] text-gray-400">لسه ما اتحسبش في رصيد العربية</p>}
               {l.status === "failed" && l.error && <p className="text-[15px] text-statusRed">{l.error}</p>}
               {l.status === "approved" && <p className="text-[13px] text-gray-400">رصيد العربية اتحدث ✓</p>}
               {l.status === "pending" &&
@@ -248,7 +253,7 @@ export default function MyLoads({ options, refreshKey = 0, onVanChanged }: { opt
       <div className="fixed inset-x-0 bottom-[calc(68px+env(safe-area-inset-bottom))] z-30 border-t border-white/10 bg-background/90 px-4 py-3 backdrop-blur-md md:bottom-0">
         <div className="mx-auto flex max-w-[560px] gap-2">
           <button type="button" disabled={!items.length || !!busy} onClick={send} className="h-14 flex-1 rounded-2xl bg-brandOrange text-[19px] font-extrabold text-white disabled:opacity-40">
-            {busy === "send" ? "جاري التسجيل…" : `🚚 تحميل العربية (${total})`}
+            {busy === "send" ? "جاري الإرسال…" : `📨 ابعت طلب التحميل (${total})`}
           </button>
         </div>
       </div>

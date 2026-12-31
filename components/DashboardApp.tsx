@@ -34,6 +34,8 @@ import { clearLaunchMark, HOME_PAGE_ID, setLaunchMark } from "@/lib/home-launch"
 import { announceGoHome } from "@/lib/go-home";
 import { useNewOrders } from "@/lib/order-alerts";
 import { requestVanLoadOpen, useVanLoadPending } from "@/lib/van-load-alerts";
+import { deviceNotice } from "@/lib/device-notice";
+import HalfDone from "./HalfDone";
 import LauncherPage from "@/components/home/LauncherPage";
 import StillHerePrompt from "@/components/home/StillHerePrompt";
 import type { HomeTileConfig } from "@/lib/types";
@@ -701,6 +703,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   silentRef.current = silentHere;
   const vanSeen = useRef<Set<number> | null>(null);
   const vanLastChime = useRef(0);
+  const isAdmin = !share && !!viewer?.admin; // الموافقة عند الأدمن بس - only an admin approves
   const vanIdsKey = (vanPending.data?.ids ?? []).join(",");
   useEffect(() => {
     if (!vanOn || !vanPending.data) return;
@@ -713,6 +716,13 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       chime.play();
       vanLastChime.current = Date.now();
     }
+    // 🔔 إشعار بتفاصيل كل طلب جديد (وإشعار الجهاز للأدمن لو مفعّله) - a notice with each new request's details (plus a device notification for an admin who turned it on)
+    for (const l of (vanPending.data.loads ?? []).filter((x) => fresh.includes(x.id)).slice(-3)) {
+      const title = `${l.repName}: طلب ${l.kind === "load" ? "تحميل" : "تفريغ"} ${l.total} باكت`;
+      const sub = l.items.map((i) => `${i.name} ${i.qty}`).join(" · ");
+      addToast({ icon: "🚚", title, sub, color: "#ff6c00", onGo: () => (salesIndex >= 0 && pageIndexRef.current !== salesIndex && navigate(salesIndex, 1), requestVanLoadOpen(l.repId, l.id)) });
+      if (isAdmin) deviceNotice(`🚚 ${title}`, sub, `van-load-${l.id}`);
+    }
     // من الرئيسية: نروح لصفحة المناديب ونرجع (نفس سلوك الأحداث) - from the launcher: visit the sales page and come back
     if (onLauncherRef.current && !launcherMuted && !pinnedRef.current && salesIndex >= 0 && !alertOn && !waOn) {
       fromHomeRef.current = true;
@@ -724,9 +734,9 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
       }, dashboardConfig.home.eventSeconds * 1000);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vanIdsKey]);
+  }, [vanIdsKey, !!vanPending.data]); // أول رد فاضي بيتحسب، فأول طلب بعده يبقى جديد - an empty first answer counts, so the first request after it is new
   useEffect(() => {
-    if (!vanOn || vanTotal <= 0) return;
+    if (!vanOn || !isAdmin || vanTotal <= 0) return;
     const every = dashboardConfig.sales.vanLoading.alertEveryMinutes * 60_000;
     const id = window.setInterval(() => {
       if (silentRef.current || Date.now() - vanLastChime.current < every - 1000) return;
@@ -735,7 +745,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
     }, 15_000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vanTotal > 0, vanOn]);
+  }, [vanTotal > 0, vanOn, isAdmin]);
   const openVanLoads = useCallback(() => {
     if (salesIndex >= 0 && pageIndexRef.current !== salesIndex) navigate(salesIndex, 1);
     const rep = vanPending.data?.oldestRep;
@@ -1083,6 +1093,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
         }
         actions={
           <>
+            <HalfDone active={isAdmin} />
             {/* 🚚 طلبات تحميل مستنية: الضغط = صفحة المناديب ولوحة أقدم مندوب - pending van loads: tap = the sales page + the oldest rep's sheet */}
             {vanOn && vanTotal > 0 && (
               <button
@@ -1090,7 +1101,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
                 onClick={openVanLoads}
                 className={`${pageId === "sales" ? "hdr-optional" : ""} relative px-3 py-1.5 rounded-xl border border-statusRed/80 bg-statusRed/15 text-white text-sm font-extrabold whitespace-nowrap shadow-[0_0_14px_rgba(239,68,68,0.5)] hover:bg-statusRed/25 transition-colors animate-pulse-dot`}
                 aria-label={`${vanTotal} ${vanTotal === 1 ? "طلب تحميل" : "طلبات تحميل"}`}
-                title="طلبات تحميل عربيات مستنية المراجعة"
+                title="طلبات تحميل عربيات مستنية موافقة الأدمن"
               >
                 🚚 <span className="font-numbers">{vanTotal}</span>
                 {/* على صفحة المناديب الشارة على كارت كل مندوب كمان، فبتستخبى في أضيق درجة - on the reps page every card has its own badge, so this one may hide at the tightest step */}

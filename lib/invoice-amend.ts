@@ -425,9 +425,12 @@ export interface AmendResult {
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function applyAmend(asked: AmendRequest, actor: Actor): Promise<AmendResult> {
+  const startedAt = Date.now();
   const req = await onLatest(asked);
   const plan = await buildPlan(req, actor);
   if (plan.problems.length) throw new RepError(plan.problems.join(" · "), 409);
+  // ⏱️ السيرفر بيقف بعد 60 ثانية: ERPNext بطيء = مفيش حاجة بتبدأ - the server stops at 60 s: when ERPNext is slow, nothing starts
+  if (Date.now() - startedAt > 55_000 - Math.min(45_000, plan.cancel.length * 20_000)) throw new RepError("ERPNext بطيء دلوقتي — مفيش حاجة اتغيرت. جرّب تاني بعد شوية", 503);
   const preview = publicOf(plan);
   const sql = await editsDb();
   if (!sql) throw new RepError("قاعدة البيانات مش متاحة — التعديل لازم يتسجل", 503);
@@ -448,7 +451,7 @@ export async function applyAmend(asked: AmendRequest, actor: Actor): Promise<Ame
 
   // 🧷 السجل قبل أول إلغاء: لو السيرفر وقع في النص كله بيرجع - the record before the first cancel: a crash half-way is put back
   const lockKey = `amend:${req.invoice}`;
-  if (!(await beginChange(lockKey, restoreOrder(plan, plan.cancel).map((d) => ({ doctype: d.doctype, name: d.name }))))) {
+  if (!(await beginChange(lockKey, restoreOrder(plan, plan.cancel).map((d) => ({ doctype: d.doctype, name: d.name })), { by: actor.by }))) {
     await sql.query(`UPDATE ${EDITS_TABLE} SET status = 'failed', error = 'locked' WHERE id = $1`, [editId]);
     throw new RepError("الفاتورة دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
   }

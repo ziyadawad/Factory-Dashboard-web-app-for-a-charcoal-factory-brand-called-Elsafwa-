@@ -10,7 +10,7 @@
 import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpDocUrl, erpGetRaw, erpPost, erpToday } from "./erp";
-import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, healHalfDone, latestDoc, stockTimeOn } from "./erp-amend-safe";
+import { amendSafely, arabicErpError, beginChange, cancelSafely, endChange, latestDoc, restoreHalfDone, stockTimeOn } from "./erp-amend-safe";
 import { editJournals } from "./leftover-money";
 import { getCollection, moveCollectionDay, setCollectionMoving, type RepCollection } from "./rep-collections";
 import { treasuryAccounts } from "./rep-treasury";
@@ -542,10 +542,13 @@ export interface MoveResult {
 }
 // before = بيتنادى بالمستندات كاملة قبل أول إلغاء (نسخة احتياطي)؛ لو وقع مفيش حاجة بتتلغى - called with the whole documents before the first
 // cancel (a backup); if it throws, nothing is cancelled
-export async function moveOperation(target: MoveTarget, newDate: string, reason: string, crossMonthOk: boolean, before?: (docs: Record<string, unknown>[]) => Promise<void>): Promise<MoveResult> {
+export async function moveOperation(target: MoveTarget, newDate: string, reason: string, crossMonthOk: boolean, before?: (docs: Record<string, unknown>[]) => Promise<void>, who: { by?: string; startedAt?: number } = {}): Promise<MoveResult> {
   const plan = await buildPlan(target, newDate);
   if (plan.problems.length) throw new MoveError(plan.problems.join(" · "), 409);
   if (plan.crossMonth && !crossMonthOk) throw new MoveError("النقل بين شهرين محتاج موافقة (العمولة وإجماليات الشهرين هيتغيروا)", 409, true);
+  // ⏱️ السيرفر بيقف بعد 60 ثانية: لو ERPNext بطيء والوقت مش هيكفي، مفيش حاجة بتبدأ (كده الفاتورة متقفش في النص)
+  // The server stops at 60 s: when ERPNext is slow and the time left won't do, nothing starts (so no invoice is left half-way)
+  if (who.startedAt && Date.now() - who.startedAt > 57_000 - Math.min(45_000, plan.docs.length * 20_000)) throw new MoveError("ERPNext بطيء دلوقتي — مفيش حاجة اتغيرت. جرّب تاني بعد شوية", 503);
   if (before) await before(Array.from(plan.snapshots.values()));
   const preview = publicOf(plan);
   const note = `📅 اتنقل من ${dmy(plan.oldDate)} لـ ${dmy(newDate)} - ${reason}`;
@@ -558,8 +561,8 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   // 🧷 السجل قبل أول إلغاء (نفس المستند من مكانين في نفس الوقت = وقف) - the record before the first cancel (also the lock)
   const order = [...plan.docs].reverse(); // الفاتورة الأول وبعدها الدفعات - the invoice first, then its payments
   const lockKey = `move:${plan.docs[plan.docs.length - 1].name}`;
-  if (!(await beginChange(lockKey, order.map((d) => ({ doctype: d.doctype, name: d.name }))))) throw new MoveError("العملية دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
-  let lost = false; // مستند ملغي ومرجعش: السجل بيفضل والمرة الجاية ترجّعه - a cancelled doc that didn't come back: the record stays
+  if (!(await beginChange(lockKey, order.map((d) => ({ doctype: d.doctype, name: d.name, to: d.to })), { by: who.by, what: `📅 تغيير تاريخ من ${dmy(plan.oldDate)} لـ ${dmy(newDate)}` }))) throw new MoveError("العملية دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
+  let lost = false; // مستند ملغي ومرجعش: السجل بيفضل والأدمن بيرجّعه بإيده - a cancelled doc that didn't come back: the record stays for an admin to restore
 
   if (plan.collection) await setCollectionMoving(plan.collection.id, true);
   // 💵 تحصيلات نازلة على الفاتورة: عليها علامة «بيتنقل» لحد ما ترجع تتربط - collections on the invoice carry the "moving" mark until re-linked
@@ -604,7 +607,7 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
         recovered.push({ doctype: d.doctype, old: d.name, new: made.name, date: d.date });
       } catch (e) {
         lost = true;
-        error = `${error ?? ""} · ⚠️ ${d.name} اتلغى ولسه مرجعش — هيرجع لوحده مع أول تغيير جاي (أو من ERPNext: Amend وبعدها Submit): ${arabicErpError(e)}`.replace(/^ · /, "");
+        error = `${error ?? ""} · ⚠️ ${d.name} اتلغى ولسه مرجعش — الأدمن يرجّعه من «⚠️ وقفت في النص» فوق (أو من ERPNext: Amend وبعدها Submit): ${arabicErpError(e)}`.replace(/^ · /, "");
       }
     }
     if (recovered.length && !moved.length && !lost) error = `${error} — كل حاجة رجعت ليومها ${dmy(plan.oldDate)}`;
@@ -644,9 +647,10 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   return { ok: !error && moved.length === plan.docs.length, moved, recovered, error, customer, preview };
 }
 
-// ↩️ أي تغيير وقف في النص قبل كده (نقل أو تعديل) بيرجع قبل ما نبدأ واحد جديد - anything a move / edit left half-way is put back first
-export const healMoves = () =>
-  healHalfDone(
+// ↩️ تغيير وقف في النص: الأدمن بيرجّعه بضغطة (عمره ما بيرجع لوحده) - a change left half-way: an admin restores it with a press (never on its own)
+export const restoreHalf = (key: string) =>
+  restoreHalfDone(
+    key,
     (snap, date, note, refMap) => copyOf(snap, date, note, date, refMap),
     (doctype, name) => erpGetRaw(doctype, name),
     // 🗂️ السجلات بتمشي ورا الرقم الجديد (من غيرها التحصيل بيبان ملغي) - our records follow the new number (else the collection looks cancelled)

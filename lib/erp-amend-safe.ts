@@ -2,7 +2,8 @@
 // متابعة السلسلة (‎-1 ← -2 …) لآخر نسخة معتمدة، وسجل في Neon قبل أول إلغاء عشان لو السيرفر وقع في النص المرة الجاية ترجّعه
 // Cancel + amend that never leaves a cancelled document without a replacement: retries on a deadlock / no answer (after
 // checking it wasn't saved), follows the chain (-1 ← -2 …) to the latest submitted version, and a Neon record written
-// before the first cancel, so if the server dies half-way the next call puts it back
+// before the first cancel, so if the server dies half-way an admin can put it back (never on its own)
+import { currentActor } from "./actor-context";
 import { waitUntil } from "@vercel/functions";
 import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
@@ -168,25 +169,25 @@ export async function stockTimeOn(own: string[], needs: StockNeed[] | null, day:
 
 // ===== 🧷 السجل قبل أول إلغاء - the record before the first cancel =====
 const TABLE = "erp_half_done";
-const STALE = "3 minutes"; // أطول من أطول طلب - longer than the longest request
+const STALE = "90 seconds"; // أطول من أطول طلب (60 ثانية) - longer than the longest request (60 s)
 let ready: Promise<unknown> | null = null;
 async function db() {
   const url = basketDatabaseUrl();
   if (!url) return null;
   const sql = neon(url);
-  ready ??= sql.query(`CREATE TABLE IF NOT EXISTS ${TABLE} (key text PRIMARY KEY, docs jsonb NOT NULL, at timestamptz NOT NULL DEFAULT now(), first_at timestamptz NOT NULL DEFAULT now())`, []).catch((e) => ((ready = null), Promise.reject(e)));
+  ready ??= sql.query(`CREATE TABLE IF NOT EXISTS ${TABLE} (key text PRIMARY KEY, docs jsonb NOT NULL, at timestamptz NOT NULL DEFAULT now(), first_at timestamptz NOT NULL DEFAULT now())`, []).then(() => sql.query(`ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS by_who text, ADD COLUMN IF NOT EXISTS what text`, [])).catch((e) => ((ready = null), Promise.reject(e)));
   await ready;
   return sql;
 }
-type Half = { doctype: string; name: string };
+type Half = { doctype: string; name: string; to?: string }; // to = يومه الجديد (نقل تاريخ) - its new day (a date move)
 // false = نفس المستند بيتغير دلوقتي من مكان تاني. docs بترتيب الرجوع (الفاتورة الأول) - false = the same document is being
 // changed elsewhere right now. docs in restore order (the invoice first)
-export async function beginChange(key: string, docs: Half[]): Promise<boolean> {
+export async function beginChange(key: string, docs: Half[], who: { by?: string; what?: string } = {}): Promise<boolean> {
   const sql = await db();
   if (!sql) return true;
   const rows = (await sql.query(
-    `INSERT INTO ${TABLE} (key, docs) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING RETURNING key`,
-    [key, JSON.stringify(docs)]
+    `INSERT INTO ${TABLE} (key, docs, by_who, what) VALUES ($1, $2::jsonb, $3, $4) ON CONFLICT (key) DO NOTHING RETURNING key`,
+    [key, JSON.stringify(docs), who.by ?? currentActor()?.user ?? null, who.what ?? null]
   )) as unknown[];
   return rows.length > 0;
 }
@@ -194,43 +195,68 @@ export async function endChange(key: string): Promise<void> {
   const sql = await db();
   if (sql) await sql.query(`DELETE FROM ${TABLE} WHERE key = $1`, [key]);
 }
-// اللي وقف في النص (السيرفر وقع / كل المحاولات فشلت): كل مستند ملغي من غير نسخة بيرجع بتاريخه الأصلي
-// What stopped half-way (the server died / every retry failed): each cancelled doc without a copy comes back on its original date
-export async function healHalfDone(copy: (snapshot: Doc, date: string, note: string, refMap: Map<string, string>) => Doc, read: (doctype: string, name: string) => Promise<Doc>, follow?: (doctype: string, old: string, now: string) => Promise<void>): Promise<string[]> {
-  const healed: string[] = [];
-  try {
-    const sql = await db();
-    if (!sql) return healed;
-    const rows = (await sql.query(`UPDATE ${TABLE} SET at = now() WHERE at < now() - interval '${STALE}' AND first_at > now() - interval '7 days' RETURNING key, docs`, [])) as { key: string; docs: Half[] }[];
-    for (const row of rows) {
-      const refMap = new Map<string, string>();
-      let ok = true;
-      let done = false; // النسخة الجديدة موجودة: مرتجع / إضافة اتلغوا عشان اتدمجوا فيها - the new copy exists: its return / add-on were merged into it
-      for (const d of row.docs) {
-        try {
-          if (done && d.doctype === "Sales Invoice") continue;
-          const snap = await read(d.doctype, d.name);
-          if (Number(snap.docstatus) !== 2) continue;
-          const live = await latestDoc(d.doctype, d.name);
-          if (live !== d.name) {
-            refMap.set(d.name, live);
-            await follow?.(d.doctype, d.name, live);
-            if (d === row.docs[0]) done = true;
-            continue;
+// ⚠️ اللي وقف في النص (السيرفر وقع / كل المحاولات فشلت): بيبان للأدمن بس، ومفيش حاجة بترجع لوحدها
+// What stopped half-way (the server died / every retry failed): shown to the admins; nothing comes back on its own
+export type HalfDone = { key: string; what: string; by: string; at: string; docs: { doctype: string; name: string; state: "live" | "replaced" | "cancelled" | "unknown"; now: string | null }[] };
+const KINDS: Record<string, string> = { move: "📅 تغيير تاريخ", amend: "✏️ تعديل فاتورة", cut: "✏️ خصم / مرتجع", debtor: "💳 مدينون", "stock-doc": "📦 حركة مخزن" };
+export async function listHalfDone(read: (doctype: string, name: string) => Promise<Doc>): Promise<HalfDone[]> {
+  const sql = await db();
+  if (!sql) return [];
+  const rows = (await sql.query(`SELECT key, docs, by_who, what, first_at, now() AS x FROM ${TABLE} WHERE at < now() - interval '${STALE}' AND jsonb_array_length(docs) > 0 ORDER BY first_at DESC LIMIT 20`, [])) as { key: string; docs: Half[]; by_who: string | null; what: string | null; first_at: string }[];
+  return Promise.all(
+    rows.map(async (r) => ({
+      key: r.key,
+      what: r.what ?? KINDS[r.key.split(":")[0]] ?? r.key,
+      by: r.by_who ?? "",
+      at: new Date(r.first_at).toISOString(),
+      docs: await Promise.all(
+        r.docs.map(async (d) => {
+          try {
+            if (Number((await read(d.doctype, d.name)).docstatus) !== 2) return { ...d, state: "live" as const, now: d.name };
+            const now = await latestDoc(d.doctype, d.name);
+            return { ...d, state: now === d.name ? ("cancelled" as const) : ("replaced" as const), now: now === d.name ? null : now };
+          } catch {
+            return { ...d, state: "unknown" as const, now: null };
           }
-          const made = await amendSafely(d.doctype, copy(snap, String(snap.posting_date).slice(0, 10), "↩️ رجع لوحده بعد تغيير وقف في النص", refMap));
-          refMap.set(d.name, made.name);
-          await follow?.(d.doctype, d.name, made.name);
-          healed.push(`${d.name} ← ${made.name}`);
-        } catch (e) {
-          ok = false;
-          console.error(`[half-done] ${d.name}:`, text(e));
-        }
+        })
+      ),
+    }))
+  );
+}
+// ↩️ بضغطة أدمن بس: كل مستند ملغي من غير نسخة بيرجع. لو الفاتورة نفسها اتنقلت خلاص، دفعتها بترجع على يومها الجديد
+// Only on an admin's press: each cancelled doc without a copy comes back. When its invoice did move, the payment follows it to the new day
+export async function restoreHalfDone(key: string, copy: (snapshot: Doc, date: string, note: string, refMap: Map<string, string>) => Doc, read: (doctype: string, name: string) => Promise<Doc>, follow?: (doctype: string, old: string, now: string) => Promise<void>): Promise<{ made: { doctype: string; old: string; name: string }[]; errors: string[] } | null> {
+  const sql = await db();
+  if (!sql) return null;
+  const rows = (await sql.query(`UPDATE ${TABLE} SET at = now() WHERE key = $1 AND at < now() - interval '${STALE}' RETURNING docs`, [key])) as { docs: Half[] }[];
+  if (!rows[0]) return null; // حد تاني ضغط / خلصت - someone else pressed, or it is done
+  const docs = rows[0].docs;
+  const made: { doctype: string; old: string; name: string }[] = [];
+  const errors: string[] = [];
+  const refMap = new Map<string, string>();
+  let done = false; // النسخة الجديدة موجودة: مرتجع / إضافة اتلغوا عشان اتدمجوا فيها - the new copy exists: its return / add-on were merged into it
+  for (const d of docs) {
+    try {
+      if (done && d.doctype === "Sales Invoice") continue;
+      const snap = await read(d.doctype, d.name);
+      if (Number(snap.docstatus) !== 2) continue;
+      const live = await latestDoc(d.doctype, d.name);
+      if (live !== d.name) {
+        refMap.set(d.name, live);
+        await follow?.(d.doctype, d.name, live);
+        if (d === docs[0]) done = true;
+        continue;
       }
-      if (ok) await endChange(row.key);
+      const day = done && d.to ? d.to : String(snap.posting_date).slice(0, 10);
+      const x = await amendSafely(d.doctype, copy(snap, day, "↩️ الأدمن رجّعه بعد تغيير وقف في النص", refMap));
+      refMap.set(d.name, x.name);
+      await follow?.(d.doctype, d.name, x.name);
+      made.push({ doctype: d.doctype, old: d.name, name: x.name });
+    } catch (e) {
+      errors.push(`${d.name}: ${arabicErpError(e)}`);
+      console.error(`[half-done] ${d.name}:`, text(e));
     }
-  } catch (e) {
-    console.error("[half-done] check failed:", text(e));
   }
-  return healed;
+  if (!errors.length) await endChange(key);
+  return { made, errors };
 }

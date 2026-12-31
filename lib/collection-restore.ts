@@ -45,7 +45,7 @@ export async function restoreCollection(id: number, by: string): Promise<{ recei
   const dead = todo.filter((t) => Number(t.doc.docstatus) === 2);
   // نفس قفل نقل التاريخ: مش هيتعملوا مع بعض - the date move's own lock: the two never run together
   const key = todo.length ? `move:${todo[0].at}` : "";
-  if (dead.length && !(await beginChange(key, dead.map((t) => ({ doctype: "Payment Entry", name: t.at }))))) throw new RepError("التحصيل ده بيتغير دلوقتي — استنى شوية وجرّب تاني", 409);
+  if (dead.length && !(await beginChange(key, dead.map((t) => ({ doctype: "Payment Entry", name: t.at })), { what: "↩️ ترجيع تحصيل" }))) throw new RepError("التحصيل ده بيتغير دلوقتي — استنى شوية وجرّب تاني", 409);
   const names = new Map(todo.map((t) => [t.pe, t.at]));
   const made: { doctype: string; name: string }[] = [];
   let credit = 0;

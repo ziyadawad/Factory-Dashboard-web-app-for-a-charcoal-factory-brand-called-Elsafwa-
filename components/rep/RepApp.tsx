@@ -284,6 +284,33 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       setRefreshing(false);
     }
   };
+  // ⚡ أرقام على طول: كل 15 ثانية (والتطبيق قدامه) بنسأل «حصلت كتابة؟»؛ لو آه رصيد العربية وفواتير النهارده والإجماليات والخزنة بيتقروا
+  // من جديد، فبعد أي إلغاء / تعديل / موافقة تحميل يعمل فاتورة على طول
+  // Instant numbers: every 15 s (app on screen) ask "did anything change?"; if so the van stock, today's invoices, totals and box are
+  // read again, so right after a cancel / edit / load approval he can make a new invoice
+  const loadTreasury = treasury.load;
+  const pulseRef = useRef<number | null>(null);
+  useEffect(() => {
+    const check = async () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      const got = await repFetch<{ at: number }>("/api/rep/pulse").catch(() => null);
+      if (!got) return;
+      const before = pulseRef.current;
+      pulseRef.current = got.at;
+      if (before === null || got.at <= before) return;
+      void loadOptions();
+      void loadTreasury();
+      setListVersion((v) => v + 1);
+      setLoadsVersion((v) => v + 1);
+    };
+    void check();
+    const id = setInterval(check, 15_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [loadOptions, loadTreasury]);
   const refreshQueue = useCallback(async () => setQueue(await queued()), []);
   // الطابور: لوحده = المستنية بس (لما النت يرجع / كل 30 ثانية)، "ابعت" = حتى اللي اترفضت
   // The queue: on its own = waiting ones only (back online / every 30 s); "send" = refused ones too
@@ -846,7 +873,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         ) : (
           <p className="py-16 text-center text-gray-400">{optionsError ? "مش قادر يجيب الأصناف دلوقتي — اضغط 🔄 تحديث" : "جاري التحميل…"}</p>
         ))}
-      {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
+      {/* 🚚 طلبات التحميل (طلب بس، الأدمن بيوافق) - load requests (a request only; the office approves) */}
       {tab === "loads" && !factory && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
       {tab === "today" && (
         <MyInvoices

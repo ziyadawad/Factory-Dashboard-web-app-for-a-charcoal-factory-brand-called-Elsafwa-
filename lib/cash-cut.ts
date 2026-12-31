@@ -88,7 +88,7 @@ export function resized(snap: Doc, amount: number, note: string, invoice?: strin
 export async function withCashCuts<T>(invoice: string, cuts: CashCut[], note: string, isUnknown: (e: unknown) => boolean, post: () => Promise<T>): Promise<T> {
   if (!cuts.length) return post();
   const key = `cut:${invoice}`;
-  if (!(await beginChange(key, cuts.map((c) => ({ doctype: "Payment Entry", name: c.pe }))))) throw new RepError("الفاتورة دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
+  if (!(await beginChange(key, cuts.map((c) => ({ doctype: "Payment Entry", name: c.pe })), { what: `✏️ ${note}`.slice(0, 200) }))) throw new RepError("الفاتورة دي بتتغير دلوقتي — استنى شوية وجرّب تاني", 409);
   const done: { snap: Doc; from: string; made: string | null; full: number }[] = [];
   let posting = false;
   try {

@@ -535,7 +535,7 @@ async function moveRest(job: LoadJob, i: number, by: string): Promise<LoadStep["
       const manual = docs.map((d) => [d.name, isManualDoc(d)] as const).filter(([, who]) => who);
       if (manual.length && !job.manualOk) throw new MoveError(`${manual.map(([n, who]) => `${n} اتعمل يدوي بواسطة ${who}`).join("، ")} — محتاج موافقتك`, 409);
       await backup(job.id, docs);
-    });
+    }, { by, startedAt: Date.now() });
     const now = result.moved.find((m) => m.doctype === "Sales Invoice")?.new;
     await setItem(job, i, result.ok ? { state: "done", error: undefined, ...(now ? { now } : {}) } : { state: "failed", error: result.error ?? "النقل مكملش" });
     return { target, result, reason };

@@ -6,8 +6,9 @@
 // "open this rep's sheet" signal (from the header badge to the sales page, even before that page is mounted)
 import { useEffect, useRef } from "react";
 import { usePolling } from "./usePolling";
+import type { PendingLoad } from "./van-loads";
 
-export type VanLoadSummary = { total: number; byRep: Record<string, number>; ids: number[]; oldestRep: string | null };
+export type VanLoadSummary = { total: number; byRep: Record<string, number>; ids: number[]; oldestRep: string | null; loads: PendingLoad[] };
 export const VAN_LOADS_URL = "/api/sales/van-loads";
 
 const fetcher = async (url: string): Promise<VanLoadSummary> => {

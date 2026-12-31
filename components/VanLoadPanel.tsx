@@ -1,10 +1,11 @@
 "use client";
 
-// 🚚 تحميل العربية (صفحة مبيعات المناديب، الدخول بالباسورد بس): طلبات المندوب المستنية فوق (✅ اعتماد / ✏️ تعديل / ❌ رفض)،
-// وتحتها تحميل / تفريغ مباشر بنفس أصناف تطبيق المناديب، والسجل. الاعتماد = Stock Entry جديد (Material Transfer) + submit
-// في ERPNext، مرة واحدة بس للطلب. من السجل الأدمن بس يعدّل / يلغي تحميل متسجل (VanLoadFix)، ولغيره الغلط بيتصلح بتفريغ
-// Van loading (reps sales page, password login only): the rep's pending requests on top (approve / edit / reject), then
-// a direct load / unload with the rep app's items, and the history. Approval = ONE new submitted Stock Entry per request
+// 🚚 تحميل العربية (صفحة مبيعات المناديب): الطلبات المستنية فوق، والأدمن بس بيوافق (✅ بالتاريخ والوقت والكميات اللي يختارها) أو
+// يرفض بسبب. وتحتها تحميل / تفريغ بنفس أصناف تطبيق المناديب: الأدمن بيتسجل على طول، وغيره بيتبعت طلب مستني. الموافقة = Stock
+// Entry جديد (Material Transfer) + submit في ERPNext مرة واحدة بس للطلب. ومن السجل الأدمن بس يعدّل / يلغي تحميل متسجل (VanLoadFix)
+// Van loading (reps sales page): waiting requests on top; only an admin approves (choosing date, time and quantities) or rejects with
+// a reason. Below, a load / unload with the rep app's items: an admin's is posted at once, anyone else's becomes a waiting request.
+// Approval = ONE new submitted Stock Entry per request. Only an admin edits / cancels a posted load (VanLoadFix)
 import { useItemPhotos } from "@/lib/item-photos";
 import { useAllowed, useViewer } from "@/lib/share-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import type { VanLoad, VanLoadItem, VanLoadKind, VanNow } from "@/lib/van-loads"
 import VanNowBox from "./VanNowBox";
 import { LoadMoveButton, OpenLoadMoves } from "./BatchMove";
 import VanLoadFix from "./VanLoadFix";
+import LoadWhen, { isFuture, whenFrom, type When } from "./LoadWhen";
 import VanMovesLog, { latestNow } from "./VanMovesLog";
 
 type Product = { code: string; name: string; section?: number; image: string | null; icon?: string; van: number; source: number };
@@ -40,9 +42,9 @@ const cairoTime = (iso: string | null) =>
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const QUICK = [5, 10, 20];
 const STATUS: Record<VanLoad["status"], { label: string; cls: string }> = {
-  pending: { label: "⏳ مستني المراجعة", cls: "text-statusAmber border-statusAmber/60 bg-statusAmber/10" },
+  pending: { label: "⏳ مستني موافقة الأدمن", cls: "text-statusAmber border-statusAmber/60 bg-statusAmber/10" },
   approving: { label: "⏳ بيتسجل في ERPNext", cls: "text-sky-300 border-sky-400/60 bg-sky-400/10" },
-  approved: { label: "✅ اتعتمد", cls: "text-statusGreen border-statusGreen/60 bg-statusGreen/10" },
+  approved: { label: "✅ اتوافق عليه", cls: "text-statusGreen border-statusGreen/60 bg-statusGreen/10" },
   rejected: { label: "❌ اترفض", cls: "text-statusRed border-statusRed/60 bg-statusRed/10" },
   cancelled: { label: "↩️ المندوب لغاه", cls: "text-gray-400 border-cardBorder bg-white/5" },
   failed: { label: "⚠️ ما اتسجلش", cls: "text-statusRed border-statusRed/60 bg-statusRed/10" },
@@ -78,7 +80,7 @@ function LoadCard({ l, names, focus = false, children }: { l: VanLoad; names: Ma
       <div className="flex flex-wrap items-center gap-2 text-[14px]">
         <span className={`rounded-full border px-2.5 font-bold leading-[1.8] ${st.cls}`}>{l.status === "cancelled" && l.stockEntry ? "🗑️ اتلغى بعد التسجيل" : l.auto && l.status === "approved" ? "✅ اتحمّلت" : st.label}</span>
         <span className="font-bold text-white">{l.kind === "load" ? "🚚 تحميل" : "↩️ تفريغ"}</span>
-        <span className="text-gray-400">#{l.id} · {l.origin !== "rep" ? "من لوحة المتابعة" : l.auto ? "من تطبيق المندوب" : "طلب المندوب"} · {cairoTime(l.createdAt)}</span>
+        <span className="text-gray-400">#{l.id} · {l.origin === "factory" ? `طلب ${l.createdBy}` : l.origin !== "rep" ? "من لوحة المتابعة" : l.auto ? "من تطبيق المندوب" : "طلب المندوب"} · {cairoTime(l.createdAt)}</span>
         {l.stockEntry && (
           <a href={l.stockEntryUrl ?? undefined} target="_blank" rel="noopener noreferrer" className="font-numbers font-bold text-sky-300 hover:underline" dir="ltr">
             {l.stockEntry}
@@ -136,6 +138,11 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  // ✅ موافقة على طلب: التاريخ والوقت (بيبدأ بوقت الطلب) - approving a request: its date and time (starts at the request's own)
+  const [approving, setApproving] = useState<number | null>(null);
+  const [at, setAt] = useState<When>(() => whenFrom(Date.now()));
+  // 🚚 تحميل الأدمن المباشر: null = دلوقتي - the admin's direct load: null = now
+  const [directAt, setDirectAt] = useState<When | null>(null);
   // مفتاح الحفظ المباشر: نفس المفتاح لو اتعاد (مفيش تكرار)، جديد بعد النجاح - the direct-save key: kept on retry, new after success
   const [key, setKey] = useState(newKey);
 
@@ -146,8 +153,8 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
   }, [onClose]);
 
   const names = useMemo(() => new Map((data?.products ?? []).map((p) => [p.code, p.name])), [data]);
-  const pending = (data?.requests ?? []).filter((l) => l.origin === "rep" && (l.status === "pending" || l.status === "approving"));
-  const history = (data?.requests ?? []).filter((l) => !(l.origin === "rep" && (l.status === "pending" || l.status === "approving")));
+  const pending = (data?.requests ?? []).filter((l) => l.origin !== "dashboard" && (l.status === "pending" || l.status === "approving"));
+  const history = (data?.requests ?? []).filter((l) => !(l.origin !== "dashboard" && (l.status === "pending" || l.status === "approving")));
   const curKind: VanLoadKind = editing ? editing.kind : kind;
   // المتاح = رصيد المخزن اللي الحركة طالعة منه - available = the balance of the warehouse the move leaves from
   const availableOf = (p: Product) => Math.max(0, Math.floor(curKind === "load" ? p.source : p.van));
@@ -193,25 +200,29 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
   const save = async () => {
     if (!chosen.length || busy) return;
     if (editing) {
-      const done = await post({ action: "approve", id: editing.id, items: chosen, source: data?.source }, "save");
+      const done = await post({ action: "approve", id: editing.id, items: chosen, source: data?.source, when: at }, "save");
       if (done) {
-        setMsg({ text: `✅ اتعتمد طلب #${done.id} — ${done.stockEntry}`, ok: true });
+        setMsg({ text: `✅ اتوافق على طلب #${done.id} — ${done.stockEntry}`, ok: true });
         setEditing(null);
         setQty({});
       }
       return;
     }
-    const done = await post({ action: "direct", rep: repId, kind, source: data?.source, items: chosen, note, key }, "save");
+    const done = await post({ action: "direct", rep: repId, kind, source: data?.source, items: chosen, note, key, ...(admin && directAt ? { when: directAt } : {}) }, "save");
     if (done) {
-      setMsg({ text: `✅ ${kind === "load" ? "اتحمّلت" : "اتفرّغت"} — ${done.stockEntry}`, ok: true });
+      setMsg({ text: done.status === "pending" ? `⏳ الطلب #${done.id} اتبعت — مستني موافقة الأدمن` : `✅ ${kind === "load" ? "اتحمّلت" : "اتفرّغت"} — ${done.stockEntry}`, ok: true });
       setQty({});
       setNote("");
+      setDirectAt(null);
       setKey(newKey());
     }
   };
   const approve = async (l: VanLoad) => {
-    const done = await post({ action: "approve", id: l.id }, `a${l.id}`);
-    if (done) setMsg({ text: `✅ اتعتمد طلب #${done.id} — ${done.stockEntry}`, ok: true });
+    const done = await post({ action: "approve", id: l.id, when: at }, `a${l.id}`);
+    if (done) {
+      setMsg({ text: `✅ اتوافق على طلب #${done.id} — ${done.stockEntry}`, ok: true });
+      setApproving(null);
+    }
   };
   const reject = async (l: VanLoad) => {
     const done = await post({ action: "reject", id: l.id, reason }, `r${l.id}`);
@@ -223,6 +234,8 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
   };
   const startEdit = (l: VanLoad) => {
     setEditing(l);
+    setApproving(null);
+    setAt(whenFrom(l.createdAt));
     setQty(Object.fromEntries((l.approvedItems ?? l.items).map((i) => [i.code, i.qty])));
     setMsg(null);
   };
@@ -232,11 +245,11 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
   const saveButton = (cls: string) => (
     <button
       type="button"
-      disabled={!chosen.length || over.length > 0 || !!busy}
+      disabled={!chosen.length || over.length > 0 || !!busy || isFuture(editing ? at : directAt ?? { date: "", time: "" })}
       onClick={save}
       className={`rounded-xl text-[18px] font-extrabold text-white disabled:opacity-40 ${cls} ${curKind === "load" ? "bg-brandOrange" : "bg-sky-500"}`}
     >
-      {busy === "save" ? "جاري التسجيل في ERPNext…" : editing ? `✅ اعتماد بالتعديل (${n0(total)})` : curKind === "load" ? `🚚 حمّل ${n0(total)} في العربية` : `↩️ فرّغ ${n0(total)} من العربية`}
+      {busy === "save" ? "جاري التسجيل في ERPNext…" : editing ? `✅ موافقة بالتعديل (${n0(total)})` : !admin ? `📨 ابعت طلب ${curKind === "load" ? "تحميل" : "تفريغ"} (${n0(total)})` : curKind === "load" ? `🚚 حمّل ${n0(total)} في العربية` : `↩️ فرّغ ${n0(total)} من العربية`}
     </button>
   );
   const btn = "rounded-xl border px-3 py-1.5 text-[15px] font-extrabold disabled:opacity-40";
@@ -267,24 +280,37 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
           {/* ===== طلبات المندوب المستنية - the rep's pending requests ===== */}
           {pending.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h3 className="text-[18px] font-extrabold text-statusAmber">⏳ طلبات المندوب المستنية</h3>
+              <h3 className="text-[18px] font-extrabold text-statusAmber">⏳ طلبات مستنية موافقة الأدمن</h3>
               <ul className="flex flex-col gap-2">
                 {pending.map((l) => (
-                  <LoadCard key={l.id} l={l} names={names}>
+                  <LoadCard key={l.id} l={l} names={names} focus={l.id === focusLoad}>
                     {rejecting === l.id ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب (اختياري)" className="flex-1 min-w-[220px] rounded-xl border border-cardBorder bg-background px-3 py-1.5 text-[15px] text-white outline-none focus:border-statusRed" autoFocus />
-                        <button type="button" disabled={!!busy} onClick={() => reject(l)} className={`${btn} border-statusRed/70 bg-statusRed/15 text-statusRed`}>
+                        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="سبب الرفض (المندوب هيشوفه)" data-reject-reason className="flex-1 min-w-[220px] rounded-xl border border-cardBorder bg-background px-3 py-1.5 text-[15px] text-white outline-none focus:border-statusRed" autoFocus />
+                        <button type="button" disabled={!!busy || !reason.trim()} onClick={() => reject(l)} className={`${btn} border-statusRed/70 bg-statusRed/15 text-statusRed`}>
                           {busy === `r${l.id}` ? "…" : "❌ تأكيد الرفض"}
                         </button>
                         <button type="button" onClick={() => setRejecting(null)} className={`${btn} border-cardBorder text-gray-300`}>
                           رجوع
                         </button>
                       </div>
-                    ) : !allowed ? null : (
+                    ) : approving === l.id ? (
+                      <div data-approve-box className="flex flex-col gap-2 rounded-xl border border-statusGreen/50 bg-statusGreen/5 p-3">
+                        <p className="text-[15px] font-bold text-gray-200">يتسجل في ERPNext بتاريخ ووقت:</p>
+                        <LoadWhen value={at} onChange={setAt} asked={l.createdAt} />
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" data-approve-yes disabled={!!busy || isFuture(at)} onClick={() => approve(l)} className={`${btn} min-h-[44px] flex-1 border-statusGreen/70 bg-statusGreen/20 text-statusGreen`}>
+                            {busy === `a${l.id}` ? "جاري التسجيل…" : "✅ وافق وسجّل"}
+                          </button>
+                          <button type="button" onClick={() => setApproving(null)} className={`${btn} min-h-[44px] border-cardBorder text-gray-300`}>
+                            رجوع
+                          </button>
+                        </div>
+                      </div>
+                    ) : !admin ? null : (
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" disabled={!!busy || (l.status === "approving" && Date.now() - Date.parse(l.updatedAt) < 60_000)} onClick={() => approve(l)} className={`${btn} border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
-                          {busy === `a${l.id}` ? "جاري التسجيل…" : "✅ اعتماد"}
+                        <button type="button" disabled={!!busy || (l.status === "approving" && Date.now() - Date.parse(l.updatedAt) < 60_000)} data-approve onClick={() => (setApproving(l.id), setRejecting(null), setAt(whenFrom(l.createdAt)))} className={`${btn} min-h-[44px] border-statusGreen/70 bg-statusGreen/15 text-statusGreen`}>
+                          ✅ موافقة
                         </button>
                         <button type="button" disabled={!!busy || l.status === "approving"} onClick={() => startEdit(l)} className={`${btn} border-sky-400/70 bg-sky-400/10 text-sky-300`}>
                           ✏️ تعديل
@@ -306,7 +332,7 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
               <div className="flex flex-wrap items-center gap-3">
                 {editing ? (
                   <p className="flex-1 text-[17px] font-extrabold text-sky-300">
-                    ✏️ بتعدّل طلب المندوب #{editing.id} — عدّل الكميات واضغط «اعتماد بالتعديل»
+                    ✏️ بتعدّل الطلب #{editing.id} — عدّل الكميات واضغط «موافقة بالتعديل»
                     <button type="button" onClick={() => (setEditing(null), setQty({}))} className="ms-3 rounded-lg border border-cardBorder px-2 text-[14px] text-gray-300">
                       إلغاء التعديل
                     </button>
@@ -404,6 +430,12 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
               {!editing && (
                 <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة (اختياري)" maxLength={300} className="rounded-xl border border-cardBorder bg-background px-3 py-2 text-[15px] text-white outline-none focus:border-brandOrange" />
               )}
+              {editing && <LoadWhen value={at} onChange={setAt} asked={editing.createdAt} />}
+              {!editing && admin && (directAt ? <LoadWhen value={directAt} onChange={setDirectAt} /> : (
+                <button type="button" onClick={() => setDirectAt(whenFrom(Date.now()))} className="min-h-[36px] self-start rounded-lg border border-cardBorder px-3 text-[14px] font-bold text-gray-300 hover:bg-white/5">
+                  📅 بتاريخ ووقت تاني؟
+                </button>
+              ))}
               {over.length > 0 && (
                 <p className="text-[15px] font-bold text-statusRed">
                   الرصيد مش كفاية: {over.map((p) => `${toEnglishDigits(p.name)} (موجود ${n0(availableOf(p))})`).join("، ")}
@@ -411,7 +443,7 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
               )}
               <div className="flex items-center gap-3">
                 {allowed && saveButton("max-[1023px]:hidden px-6 py-2.5")}
-                <p className="text-[13px] text-gray-500">بيعمل Stock Entry (Material Transfer) جديد ويعمله submit. الغلط بيتصلح بحركة عكسية، مش بالإلغاء.</p>
+                <p className="text-[13px] text-gray-500">{admin ? "بيعمل Stock Entry (Material Transfer) جديد ويعمله submit." : "بيتبعت طلب للأدمن، ومفيش حاجة بتتسجل في ERPNext قبل الموافقة."}</p>
               </div>
             </section>
           )}

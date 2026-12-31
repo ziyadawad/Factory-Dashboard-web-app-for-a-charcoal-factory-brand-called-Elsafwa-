@@ -7,15 +7,15 @@ import { logged } from "@/lib/ops-log";
 import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // التسجيل على طول في ERPNext - posting straight to ERPNext
+export const maxDuration = 60;
 
 // 🏭 المصنع ملوش عربية ولا تاب تحميل - the factory has no van and no load tab
 const NO_TRUCK = () => repJson({ error: "المصنع ملوش عربية تتحمّل" }, 403);
 
-// 🚚 «تحميل العربية»: POST بيعمل Stock Entry لعربية المندوب ويعمله submit على طول، في أي وقت ومن غير موافقة (repCreateLoad)
-// GET = تحميلاته (آخر 14 يوم) + حمولة العربية دلوقتي، DELETE = إلغاء واحد وقف قبل ما يتسجل
-// A load is posted at once: POST submits a Stock Entry into the rep's van, any time, no approval. GET = his loads (14 days) + the
-// current van load; DELETE = cancels one stuck before it was posted
+// 🚚 «طلب تحميل»: POST بيسجل طلب بس، والـ Stock Entry بيتعمل لما الأدمن يوافق (repCreateLoad ← approveLoad)
+// GET = طلباته (آخر 14 يوم) + حمولة العربية دلوقتي، DELETE = إلغاء طلب لسه مستني
+// A load is a request: POST only records it; the Stock Entry is made when an admin approves. GET = his requests (14 days) + the
+// current van load; DELETE = cancels one still waiting
 export async function GET(request: NextRequest) {
   await syncWrites();
   const { rep, error } = repAuth(request);

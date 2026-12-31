@@ -73,17 +73,18 @@ export interface ActionDef {
   adminOnly?: true; // الأدمن بس، من غير زرار في صلاحيات المستخدمين - the admins only, with no toggle in the users' permissions
 }
 export const ACTIONS: ActionDef[] = [
-  { id: "date_move", title: "📅 تغيير تاريخ عملية", apis: ["/api/audit/move"], money: true },
+  // 🔒 اللي بيلغي / يعمل amend لفاتورة أو دفعة = الأدمن بس، ومبتتدّيش لحد - whatever cancels or amends an invoice / payment: the admins only, never granted
+  { id: "date_move", title: "📅 تغيير تاريخ عملية", apis: ["/api/audit/move"], money: true, adminOnly: true },
   { id: "deposit", title: "⬆️ توريد للخزنة الرئيسية", apis: ["/api/sales/treasuries/settle"], money: true },
   { id: "tasweya", title: "🧾 التسوية (توريد / رجوع)", apis: ["/api/sales/treasuries/tasweya"], money: true },
   { id: "treasury_entry", title: "➕ تدخيل خزنة (وارد / صارف على الخزنة الرئيسية)", apis: ["/api/treasury/entry"], money: true },
   { id: "wallet_confirm", title: "📥 تأكيد فلوس المحافظ", apis: ["/api/wallets/receipts"], money: true },
   { id: "wallet_review", title: "🔍 مراجعة المحفظة مع الإكسل", apis: ["/api/wallets/review"], read: true, money: false },
-  { id: "invoice_edit", title: "✏️ تعديل فاتورة (خصم / مرتجع / دفع)", apis: ["/api/sales/invoice-edits", "/api/sales/invoice-payments", "/api/sales/invoice-amend", "/api/sales/pending-payments"], money: true },
-  { id: "invoice_cancel", title: "🗑️ إلغاء فاتورة / طلبات الإلغاء", apis: ["/api/sales/invoice-delete", "/api/sales/cancel-requests"], money: true },
-  { id: "collection_edit", title: "💵 تعديل التحصيلات", apis: ["/api/sales/collection-edits"], money: true },
+  { id: "invoice_edit", title: "✏️ تعديل فاتورة (خصم / مرتجع / دفع)", apis: ["/api/sales/invoice-edits", "/api/sales/invoice-payments", "/api/sales/invoice-amend", "/api/sales/pending-payments"], money: true, adminOnly: true },
+  { id: "invoice_cancel", title: "🗑️ إلغاء فاتورة / طلبات الإلغاء", apis: ["/api/sales/invoice-delete", "/api/sales/cancel-requests"], money: true, adminOnly: true },
+  { id: "collection_edit", title: "💵 تعديل التحصيلات", apis: ["/api/sales/collection-edits"], money: true, adminOnly: true },
   { id: "transfers", title: "💸 تأكيد / رفض تحويل آجل", apis: ["/api/sales/transfers"], money: true },
-  { id: "van_loads", title: "🚚 موافقة / رفض تحميل", apis: ["/api/sales/van-loads"], money: false },
+  { id: "van_loads", title: "🚚 طلب تحميل / تفريغ (الموافقة للأدمن بس)", apis: ["/api/sales/van-loads"], money: false },
   { id: "debts", title: "📋 مديونيات مش في الكشف", apis: ["/api/sales/debt-review"], money: true },
   { id: "debtors_edit", title: "💳 المدينون المتنوعون (دفع / صرف / تعديل / إلغاء / تسوية)", apis: ["/api/debtors/action"], money: true },
   // 👑 الافتراضي للأدمن الأساسي بس، وهو بس اللي بيديها (حتى الأدمن التاني) - the primary admin only by default, and only that admin grants it (to second admins too)
@@ -111,7 +112,7 @@ export const SCREEN_ACTIONS: Partial<Record<ScreenId, ActionId[]>> = {
   wallets: ["wallet_confirm", "wallet_review"],
   debtors: ["debtors_edit"],
   production: ["kiln_status"],
-  sales: ["date_move", "tasweya", "invoice_edit", "invoice_cancel", "collection_edit", "transfers", "van_loads", "debts", "orders"],
+  sales: ["tasweya", "transfers", "van_loads", "debts", "orders"],
   customers: ["customer_edit", "customer_delete", "customer_export", "new_customers"],
   whatsapp: ["wa_send"],
 };

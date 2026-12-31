@@ -47,6 +47,7 @@ import {
   RepCollectionRequest, RepCollectionRow, RepCustomer, RepInvoiceHit, RepInvoiceRequest, RepInvoiceRow, RepMonthInvoices, RepNewCustomer, RepOptions, RepPayMethod, RepPayTarget, RepPayTargets, RepProduct, RepReceipt, RepToday,
 } from "./rep-types";
 import { noCache } from "./no-cache";
+import { lastWrite } from "./last-write";
 
 const SEGMENTS = ["جملة", "قطاعي"] as const;
 
@@ -362,17 +363,17 @@ function areasOf(ids: string[], all: RepCustomer[]): string[] {
 }
 
 // ===== كاش الأصناف والعملاء (options) - the options cache =====
-// طازة دقيقتين؛ بعدها النسخة القديمة بتترد على طول والجديدة بتتجاب في الخلفية (stale-while-revalidate)، ونسخة في Redis
+// طازة دقيقتين ولحد أول كتابة؛ بعدها الجديدة بتتستنى (والقديمة بس لو ERPNext اتأخر)، ونسخة في Redis
 // عشان السيرفر الجديد (cold start) يرد من غير ما يستنى ERPNext. طلبات ERPNext هنا مهلتها 6 ثواني ومعاها إعادة.
-// Fresh for 2 minutes; after that the old copy is answered at once and a new one is fetched in the background
-// (stale-while-revalidate), with a copy in Redis so a new server (cold start) answers without waiting on ERPNext.
+// Fresh for 2 minutes and until the next write; after that a new one is waited for (the old copy only when ERPNext is
+// slow), with a copy in Redis so a new server (cold start) answers without waiting on ERPNext.
 // ERPNext requests here have a 6 s timeout, with retries.
 const OPTIONS_FRESH_MS = 2 * 60_000;
 const OPTIONS_TTL_S = 24 * 3600;
 // v2 = أكواد الأصناف "name:<الكود الجديد>" (النسخ القديمة بالأكواد القديمة متتقراش) - v2 = "name:<new code>" item keys
 const optionsKey = (id: string) => `rep:options:v2:${id}`;
 const optionsMem = new Map<string, { at: number; value: RepOptions }>();
-const optionsLoading = new Map<string, Promise<RepOptions>>();
+const optionsLoading = new Map<string, { at: number; task: Promise<RepOptions> }>();
 const optionsGen = new Map<string, number>(); // بيزيد مع كل مسح، فتحميل قديم ميكتبش فوق - bumped on every drop
 
 // شغل بعد الرد (Vercel waitUntil لو موجود) - work after the response (Vercel waitUntil when available)
@@ -385,8 +386,9 @@ function inBackground(task: Promise<unknown>) {
 }
 
 function loadOptions(rep: RepConfig): Promise<RepOptions> {
+  // تحميل بدأ قبل آخر كتابة ممكن يكون قرا الرصيد القديم: تحميل جديد - a load that began before the last write may hold the old stock: start anew
   const running = optionsLoading.get(rep.id);
-  if (running) return running;
+  if (running && running.at > lastWrite()) return running.task;
   const gen = optionsGen.get(rep.id) ?? 0;
   const started = Date.now();
   const task = withErpTimeout(6000, () => buildOptions(rep))
@@ -398,8 +400,8 @@ function loadOptions(rep: RepConfig): Promise<RepOptions> {
       }
       return value;
     })
-    .finally(() => optionsLoading.delete(rep.id));
-  optionsLoading.set(rep.id, task);
+    .finally(() => optionsLoading.get(rep.id)?.task === task && optionsLoading.delete(rep.id));
+  optionsLoading.set(rep.id, { at: started, task });
   return task;
 }
 
@@ -419,10 +421,13 @@ export async function repOptions(rep: RepConfig): Promise<RepOptions> {
   // 🏪 «القطاعي لسه متعملش»: متتقالش من نسخة محفوظة، ERPNext بيتسأل كل مرة - "retail isn't set up yet" never comes from a saved copy: ERPNext is asked each time
   // 💼 ونفس الكلام لنقدي المصنع لحد ما طريقة الدفع تتعمل - and the same for the factory's cash until its mode of payment exists
   if (hit?.value.retail?.problem || hit?.value.payTargets?.cash.problem === FACTORY_CASH_MISSING) return loadOptions(rep).catch(() => hit!.value);
-  if (hit && !noCache() && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
+  if (hit && !noCache(hit.at) && Date.now() - hit.at < OPTIONS_FRESH_MS) return hit.value;
   if (hit) {
-    inBackground(loadOptions(rep));
-    return hit.value;
+    // 🔄 قديمة (وقتها عدّى، أو حصل إلغاء / تعديل / تحميل بعدها): رصيد العربية الجديد بيتستنى، والقديمة بس لو ERPNext ما ردش
+    // Old (its time passed, or a cancel / edit / load came after it): the new van stock is waited for; the old copy only when ERPNext doesn't answer
+    const fresh = loadOptions(rep);
+    inBackground(fresh);
+    return Promise.race([fresh.catch(() => hit!.value), new Promise<RepOptions>((r) => setTimeout(() => r(hit!.value), 8_000))]);
   }
   return loadOptions(rep);
 }

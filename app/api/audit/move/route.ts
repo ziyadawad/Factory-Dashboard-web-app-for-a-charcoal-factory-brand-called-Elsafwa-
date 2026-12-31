@@ -6,7 +6,7 @@ import { logOperation, type OpInput } from "@/lib/ops-log";
 import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { clientIp } from "@/lib/login-limit";
-import { dmy, healMoves, MoveError, movePreview, moveOperation, resolveTarget, type MoveResult, type MoveTarget } from "@/lib/date-move";
+import { dmy, MoveError, movePreview, moveOperation, resolveTarget, type MoveResult, type MoveTarget } from "@/lib/date-move";
 import { batchCheck, checkLoad, dropLoadMove, loadJob, loadPlan, openLoadJobs, startLoadMove, stepLoadMove } from "@/lib/load-move";
 import type { LoadJob } from "@/lib/load-move-types";
 import { isFactory, repById } from "@/lib/rep-auth";
@@ -82,8 +82,9 @@ async function loadAction(action: string, body: Record<string, unknown>, viewer:
 //      { action: "apply", …same, date, crossMonth?: true }
 //      { action: "batch", invoices, payments, day, date } | { action: "load_plan" | "load_check" | "load_start" | "load_step" | "load_drop" | "load_open", rep, … }
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const viewer = viewerOf(request);
-  if (shareScopeOf(request) || !viewer || !(viewer.admin || canMoveDates(viewer))) return NextResponse.json({ error: "📅 تغيير التاريخ لمستخدمين مبيعات المناديب بس" }, { status: viewer ? 403 : 401, headers: NO_STORE });
+  if (shareScopeOf(request) || !viewer || !(viewer.admin || canMoveDates(viewer))) return NextResponse.json({ error: "🔒 تغيير التاريخ للأدمن بس" }, { status: viewer ? 403 : 401, headers: NO_STORE });
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -94,9 +95,6 @@ export async function POST(request: NextRequest) {
   const date = String(body.date ?? "");
   const base = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/audit/move", ip: clientIp(request) };
   try {
-    // ↩️ حاجة وقفت في النص قبل كده بترجع الأول - anything left half-way is put back first
-    const healed = await withErpTimeout(15_000, healMoves);
-    if (healed.length) await logOperation({ ...base, actor: "system", action: "date_move", status: "ok", http: 200, summary: `↩️ رجع لوحده بعد تغيير وقف في النص: ${healed.join("، ")}` });
     const names = (v: unknown) => (Array.isArray(v) ? Array.from(new Set(v.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9-]{3,60}$/.test(x)))) : []);
     // ☑️ كذا فاتورة مع بعض: المخزن والخزن يكفوهم كلهم؟ - several invoices together: do the stock and the boxes cover them all?
     if (action === "batch") return NextResponse.json({ check: await withErpTimeout(20_000, () => batchCheck(names(body.invoices), names(body.payments), String(body.day ?? ""), date)) }, { headers: NO_STORE });
@@ -109,7 +107,7 @@ export async function POST(request: NextRequest) {
     const reason = (typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, 200) : "") || `بواسطة ${viewer.name}`;
     let result;
     try {
-      result = await withErpTimeout(15_000, () => moveOperation(target, date, reason, body.crossMonth === true));
+      result = await withErpTimeout(15_000, () => moveOperation(target, date, reason, body.crossMonth === true, undefined, { by: viewer.name, startedAt }));
     } catch (error) {
       await logOperation({ ...base, action: "date_move", status: "failed", http: error instanceof MoveError ? error.status : 500, summary: `📅 تغيير تاريخ اترفض: ${error instanceof Error ? error.message.slice(0, 300) : ""}`, request: { target, date, reason } });
       throw error;

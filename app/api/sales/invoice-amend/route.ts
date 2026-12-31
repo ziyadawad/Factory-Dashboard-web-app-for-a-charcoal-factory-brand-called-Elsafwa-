@@ -5,7 +5,6 @@ import { shareScopeOf } from "@/lib/share";
 import { withErpTimeout } from "@/lib/erp";
 import { RepError } from "@/lib/rep-sales";
 import { amendPreview, applyAmend, mergeCandidates, type AmendRequest } from "@/lib/invoice-amend";
-import { healMoves } from "@/lib/date-move";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { logged } from "@/lib/ops-log";
 import { syncWrites } from "@/lib/last-write";
@@ -39,7 +38,6 @@ async function postHandler(request: NextRequest) {
     const actor = { by: actorName(request) };
     if (body.action === "preview") return NextResponse.json({ preview: await withErpTimeout(25_000, () => amendPreview(body, actor)) }, { headers: NO_STORE });
     if (body.action !== "apply") throw new RepError("طلب غلط");
-    await withErpTimeout(15_000, healMoves); // ↩️ حاجة وقفت في النص قبل كده بترجع الأول - anything left half-way is put back first
     const out = await withErpTimeout(25_000, () => applyAmend(body, actor));
     return NextResponse.json(out, { headers: NO_STORE }); // النتيجة فيها الخطأ لو حصل - the result carries the error if any
   } catch (e) {

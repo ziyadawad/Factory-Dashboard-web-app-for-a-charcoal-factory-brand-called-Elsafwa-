@@ -32,6 +32,7 @@ export const OP_LABELS: Record<string, string> = {
   collection_gone: "🚫 تحصيل اتلغت في ERPNext",
   van_load: "🚚 طلب تحميل / تفريغ",
   van_load_decision: "🚚 موافقة / رفض تحميل",
+  change_restore: "↩️ ترجيع عملية وقفت في النص",
   transfer_submit: "⏳ تحويل آجل (المندوب)",
   transfer_decision: "⏳ تأكيد / رفض تحويل آجل",
   transfer_delete: "🗑️ مسح طلب تحويل",

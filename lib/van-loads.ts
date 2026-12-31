@@ -1,13 +1,13 @@
-// 🚚 تحميل العربيات: طلبات المناديب (Neon) + اعتماد الداشبورد = Stock Entry جديد (Material Transfer) بيتعمله submit
-// - المندوب بيضغط «تحميل العربية» في أي وقت ← Stock Entry + submit على طول من غير موافقة، وبيبان في 🔔 جرس مبيعات المناديب
-// - الداشبورد: تحميل / تفريغ مباشر. ✅ اعتماد / ❌ رفض لطلب وقف في النص بس (مفيش رد من ERPNext)
+// 🚚 تحميل العربيات: طلبات (Neon) + موافقة الأدمن = Stock Entry جديد (Material Transfer) بيتعمله submit
+// - المندوب (أو أي حد مش أدمن من لوحة المتابعة) بيبعت طلب بس. مفيش Stock Entry قبل ما الأدمن يوافق
+// - الأدمن: ✅ موافقة (بالتاريخ والوقت والكميات اللي يختارها) / ❌ رفض بسبب، وتحميل / تفريغ مباشر بنفسه
 // - الأدمن بس يلغي / يعدّل Stock Entry من السجل (إلغاء + amend)، من changeLoadEntry
 // - الاعتماد مرة واحدة بس: قفل في Neon (approving) قبل ERPNext، و[van-load:<id>] في الـ remarks بيتدوّر عليه قبل أي إعادة
 // - كل حاجة بتتسجل في van_load_log: مين، إمتى، القديم ← الجديد، واسم الـ Stock Entry
-// Van loading: a rep's load is posted at once, any time, as a NEW submitted Stock Entry (Material Transfer), no approval, and
-// shows in the sales page's bell. The dashboard loads / unloads directly; approve / reject is only for a load that got stuck. Only an admin may cancel / amend an entry, from the
-// history (changeLoadEntry). Approval happens once: a Neon lock (approving) before
-// ERPNext, and [van-load:<id>] in the remarks is looked up before any retry. Everything is logged in van_load_log
+// Van loading: a rep (or any non-admin on the dashboard) only sends a request; NO Stock Entry exists before an admin approves
+// it. The admin approves (choosing the date, time and quantities), rejects with a reason, or loads / unloads directly. Only
+// an admin may cancel / amend an entry, from the history (changeLoadEntry). Approval happens once: a Neon lock (approving)
+// before ERPNext, and [van-load:<id>] in the remarks is looked up before any retry. Everything is logged in van_load_log
 import { selfDeletes } from "./cancel-requests";
 import { fixCasuarina } from "./casuarina";
 import { neon, NeonQueryFunction } from "./neon-db";
@@ -15,17 +15,19 @@ import { dashboardConfig } from "@/config/dashboard.config";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpCreateVanTransfer, erpDocUrl, erpOutcomeUnknown, erpPost, ErpWriteBlocked } from "./erp";
 import { isFactory, repById, type RepConfig } from "./rep-auth";
+import { cairoTimeOf, cairoToday } from "./cairo-day";
+import { stockTimeOn } from "./erp-amend-safe";
 import { currentName } from "./user-names";
 import { catalog, catalogSections, erpReasonAr, forgetRepOptions, RepError } from "./rep-sales";
 
 const cfg = dashboardConfig.sales.vanLoading;
-// المندوب سجّل على طول من تطبيقه - posted by the rep himself from his app
+// (قديم) المندوب سجّل على طول من تطبيقه - (old rows) posted by the rep himself from his app
 const AUTO_ACTOR = "تلقائي";
 const app = dashboardConfig.sales.repApp;
 
 export type VanLoadKind = "load" | "unload";
 export type VanLoadStatus = "pending" | "approving" | "approved" | "rejected" | "cancelled" | "failed";
-export type VanLoadOrigin = "rep" | "dashboard";
+export type VanLoadOrigin = "rep" | "factory" | "dashboard"; // factory = طلب من لوحة المتابعة من غير أدمن (مستني موافقة) - asked from the dashboard by a non-admin (waits for approval)
 export interface VanLoadItem {
   code: string; // كود الصنف في ERPNext - the ERPNext item code
   qty: number;
@@ -51,7 +53,7 @@ export interface VanLoad {
   createdAt: string;
   decidedAt: string | null;
   updatedAt: string;
-  auto: boolean; // المندوب سجّله على طول من غير موافقة - the rep posted it at once, without approval
+  auto: boolean; // (قديم) المندوب سجّله على طول من غير موافقة - (old) the rep posted it at once, without approval
 }
 
 const SCHEMA = [
@@ -133,7 +135,7 @@ const toLoad = (r: Record<string, unknown>): VanLoad => ({
   repId: String(r.rep_id),
   repName: String(r.rep_name ?? ""),
   kind: r.kind === "unload" ? "unload" : "load",
-  origin: r.origin === "dashboard" ? "dashboard" : "rep",
+  origin: r.origin === "dashboard" || r.origin === "factory" ? r.origin : "rep",
   status: (STATUSES.includes(r.status as VanLoadStatus) ? r.status : "pending") as VanLoadStatus,
   items: itemsOf(r.items) ?? [],
   approvedItems: itemsOf(r.approved_items),
@@ -286,7 +288,7 @@ export async function historyLoads(repId: string, entries: string[], from: strin
   const sql = await db();
   const rows = (await sql.query(
     `SELECT * FROM van_load_requests
-     WHERE rep_id = $1 AND NOT (origin = 'rep' AND status IN ('pending', 'approving'))
+     WHERE rep_id = $1 AND NOT (origin <> 'dashboard' AND status IN ('pending', 'approving'))
        AND (stock_entry = ANY($2::text[])
          OR (COALESCE(decided_at, created_at) AT TIME ZONE 'Africa/Cairo')::date BETWEEN $3::date AND $4::date)
      ORDER BY COALESCE(decided_at, created_at) DESC
@@ -295,15 +297,18 @@ export async function historyLoads(repId: string, entries: string[], from: strin
   )) as Record<string, unknown>[];
   return rows.map(toLoad);
 }
-// الطلبات المستنية من المناديب (للشارات والصوت) - the reps' pending requests (badges and the chime)
+// الطلبات المستنية موافقة الأدمن (للشارات والصوت والجرس) - the requests waiting for an admin (badges, chime, bell)
+export type PendingLoad = { id: number; repId: string; repName: string; kind: VanLoadKind; items: { name: string; qty: number }[]; total: number; note: string; by: string; at: string; error: string | null };
 export async function pendingSummary() {
   const sql = await db();
-  const all = (await sql.query(
-    `SELECT id, rep_id, created_at, auto FROM van_load_requests WHERE origin = 'rep' AND status IN ('pending', 'approving') ORDER BY created_at ASC`
+  const rows = (await sql.query(
+    `SELECT * FROM van_load_requests WHERE origin <> 'dashboard' AND status IN ('pending', 'approving') ORDER BY created_at ASC LIMIT 200`
   )) as Record<string, unknown>[];
-  // اللي بيتسجل لوحده دلوقتي مش مستني حد؛ لو وقف في النص أكتر من 3 دقايق بيبان - one posting itself right now waits for nobody; stuck
-  // for over 3 minutes, it shows
-  const rows = all.filter((r) => !(r.auto === true && Date.now() - new Date(String(r.created_at)).getTime() < 180_000));
+  const names = new Map(catalog().map((c) => [c.code, c.name.replace(/^باكت /, "")]));
+  const loads = rows.map(toLoad).map((l): PendingLoad => ({
+    id: l.id, repId: l.repId, repName: l.repName, kind: l.kind, note: l.note, by: l.createdBy, at: l.createdAt, error: l.error,
+    items: l.items.map((i) => ({ name: names.get(i.code) ?? i.code, qty: i.qty })), total: l.items.reduce((t, i) => t + i.qty, 0),
+  }));
   const byRep: Record<string, number> = {};
   for (const r of rows) byRep[String(r.rep_id)] = (byRep[String(r.rep_id)] ?? 0) + 1;
   return {
@@ -311,6 +316,7 @@ export async function pendingSummary() {
     byRep,
     ids: rows.map((r) => Number(r.id)),
     oldestRep: rows[0] ? String(rows[0].rep_id) : null,
+    loads,
   };
 }
 async function getLoad(id: number): Promise<VanLoad | null> {
@@ -324,11 +330,11 @@ export async function loadHistory(id: number) {
   return rows.map((r) => ({ at: iso(r.at), actor: whoOf(r.actor), action: String(r.action), old: itemsOf(r.old_items), new: itemsOf(r.new_items), stockEntry: r.stock_entry ? String(r.stock_entry) : null, note: r.note ? String(r.note) : null }));
 }
 
-// ===== المندوب: تحميل جديد، وإلغاء واحد وقف قبل ما يتسجل - the rep: a new load, and cancelling one stuck before it was posted =====
+// ===== المندوب: طلب تحميل جديد، وإلغاء طلب لسه مستني - the rep: a new load request, and cancelling one still waiting =====
 export async function repLoads(rep: RepConfig): Promise<VanLoad[]> {
   return listLoads({ repId: rep.id, days: cfg.historyDays });
 }
-// 🚚 في أي وقت: بيتسجل على طول - any time: posted at once
+// 🚚 طلب بس: مفيش Stock Entry قبل ما الأدمن يوافق (approveLoad) - a request only: no Stock Entry before an admin approves (approveLoad)
 export async function repCreateLoad(rep: RepConfig, body: { items?: unknown; note?: unknown; key?: unknown }): Promise<VanLoad> {
   const items = cleanItems(body.items);
   const note = cleanText(body.note, 300);
@@ -338,35 +344,34 @@ export async function repCreateLoad(rep: RepConfig, body: { items?: unknown; not
   // written (unless this very press was already posted)
   if (!(key && (await loadByKey(key)))) {
     const stock = await binQty([from], items.map((i) => i.code)).catch(() => null);
-    if (!stock) throw new RepError("مش قادر يقرا رصيد المخزن دلوقتي — جرب تاني", 503);
-    const short = shortageText(items, stock, from);
+    // ERPNext مش بيرد: الطلب بيتسجل، والرصيد بيتفحص تاني وقت الموافقة - no answer: the request is kept; the stock is checked again on approval
+    const short = stock && shortageText(items, stock, from);
     if (short) throw new RepError(short, 409);
   }
   const sql = await db();
   const rows = (await sql.query(
-    `INSERT INTO van_load_requests (client_key, rep_id, rep_name, kind, origin, items, note, from_wh, to_wh, created_by, auto)
-     VALUES ($1, $2, $3, 'load', 'rep', $4::jsonb, $5, $6, $7, $8, true) ON CONFLICT (client_key) DO NOTHING RETURNING *`,
+    `INSERT INTO van_load_requests (client_key, rep_id, rep_name, kind, origin, items, note, from_wh, to_wh, created_by)
+     VALUES ($1, $2, $3, 'load', 'rep', $4::jsonb, $5, $6, $7, $8) ON CONFLICT (client_key) DO NOTHING RETURNING *`,
     [key, rep.id, rep.name, JSON.stringify(items), note, from, to, `${rep.name} (المندوب)`]
   )) as Record<string, unknown>[];
   if (!rows[0]) {
     // نفس الطلب اتبعت قبل كده (ضغطتين / إعادة) - the same request was already sent (double tap / retry)
     const again = key ? await loadByKey(key) : null;
-    if (again) return again.status === "cancelled" || again.status === "approved" ? again : postAuto(again);
+    if (again) return again;
     throw new RepError("الطلب ما اتسجلش — جرب تاني", 500);
   }
   const load = toLoad(rows[0]);
   await logAction(load.id, `${rep.name} (المندوب)`, "create", { new: items, note: note || null });
-  return postAuto(load);
+  return load;
 }
 async function loadByKey(key: string): Promise<VanLoad | null> {
   const sql = await db();
   const rows = (await sql.query(`SELECT * FROM van_load_requests WHERE client_key = $1`, [key])) as Record<string, unknown>[];
   return rows[0] ? toLoad(rows[0]) : null;
 }
-const postAuto = (load: VanLoad) => approveLoad(load.id, undefined, undefined, AUTO_ACTOR);
 
-// ===== 🔔 جرس مبيعات المناديب: كل تحميل مندوب عمله (إشعار بس)، والجديد = بعد آخر مرة المستخدم فتح الجرس =====
-// The sales page's bell: every load a rep made (info only); new = after the user last opened the bell
+// ===== 🔔 جرس مبيعات المناديب: تحميلات المناديب اللي اتعتمدت، والجديد = بعد آخر مرة المستخدم فتح الجرس =====
+// The sales page's bell: the reps' approved loads; new = after the user last opened the bell
 export type LoadNotice = { id: number; repId: string; repName: string; items: { name: string; qty: number }[]; total: number; note: string; at: string; isNew: boolean };
 // 🗑️ فاتورة المندوب حذفها بنفسه (معلومة بس) - an invoice the rep deleted themselves (info only)
 export type DeleteNotice = { id: number; repName: string; invoice: string; customer: string; amount: number; reason: string; at: string; isNew: boolean };
@@ -378,7 +383,7 @@ export async function loadBell(user: string, withDeletes: boolean): Promise<Load
     sql.query(`SELECT seen_at FROM van_load_seen WHERE username = $1`, [user]),
     sql.query(
       `SELECT * FROM van_load_requests
-       WHERE origin = 'rep' AND kind = 'load' AND status = 'approved' AND decided_at > now() - ($1::int * interval '1 day')
+       WHERE origin <> 'dashboard' AND kind = 'load' AND status = 'approved' AND decided_at > now() - ($1::int * interval '1 day')
        ORDER BY decided_at DESC LIMIT 100`,
       [cfg.historyDays]
     ),
@@ -428,6 +433,7 @@ export const DASHBOARD_ACTOR = "الإدارة (لوحة المتابعة)";
 export async function rejectLoad(idRaw: unknown, reasonRaw: unknown, actor = DASHBOARD_ACTOR): Promise<VanLoad> {
   const id = Number(idRaw);
   const reason = cleanText(reasonRaw, 200);
+  if (!reason) throw new RepError("اكتب سبب الرفض — المندوب هيشوفه");
   const sql = await db();
   const rows = (await sql.query(
     `UPDATE van_load_requests SET status = 'rejected', reject_reason = $2, decided_by = $3, decided_at = now(), updated_at = now() WHERE id = $1 AND status = 'pending' RETURNING *`,
@@ -438,9 +444,10 @@ export async function rejectLoad(idRaw: unknown, reasonRaw: unknown, actor = DAS
   return toLoad(rows[0]);
 }
 
+// 🔒 الأدمن بس بيتسجل على طول؛ أي حد تاني = طلب مستني موافقة - only an admin posts at once; anyone else makes a request that waits
 // تحميل / تفريغ مباشر من الداشبورد: صف جديد (المفتاح بيمنع التكرار) وبعدين نفس طريق الاعتماد
 // A direct load / unload from the dashboard: a new row (the key prevents duplicates), then the same approval path
-export async function directLoad(body: { rep?: unknown; kind?: unknown; source?: unknown; items?: unknown; note?: unknown; key?: unknown }, actor = DASHBOARD_ACTOR): Promise<VanLoad> {
+export async function directLoad(body: { rep?: unknown; kind?: unknown; source?: unknown; items?: unknown; note?: unknown; key?: unknown; when?: unknown }, actor = DASHBOARD_ACTOR, admin = false): Promise<VanLoad> {
   const rep = vanRepOf(String(body.rep ?? ""));
   const kind: VanLoadKind = body.kind === "unload" ? "unload" : "load";
   const items = cleanItems(body.items);
@@ -452,9 +459,15 @@ export async function directLoad(body: { rep?: unknown; kind?: unknown; source?:
   const sql = await db();
   const rows = (await sql.query(
     `INSERT INTO van_load_requests (client_key, rep_id, rep_name, kind, origin, items, note, from_wh, to_wh, created_by)
-     VALUES ($1, $2, $3, $4, 'dashboard', $5::jsonb, $6, $7, $8, $9) ON CONFLICT (client_key) DO NOTHING RETURNING *`,
-    [key, rep.id, rep.name, kind, JSON.stringify(items), note, from, to, actor]
+     VALUES ($1, $2, $3, $4, $10, $5::jsonb, $6, $7, $8, $9) ON CONFLICT (client_key) DO NOTHING RETURNING *`,
+    [key, rep.id, rep.name, kind, JSON.stringify(items), note, from, to, actor, admin ? "dashboard" : "factory"]
   )) as Record<string, unknown>[];
+  if (!admin) {
+    const mine = rows[0] ? toLoad(rows[0]) : await loadByKey(key);
+    if (!mine) throw new RepError("ما اتسجلش — جرب تاني", 500);
+    if (rows[0]) await logAction(mine.id, actor, "create", { new: items, note: note || null });
+    return mine;
+  }
   let id: number;
   if (rows[0]) {
     id = Number(rows[0].id);
@@ -464,7 +477,7 @@ export async function directLoad(body: { rep?: unknown; kind?: unknown; source?:
     if (!again[0]) throw new RepError("ما اتسجلش — جرب تاني", 500);
     id = Number(again[0].id);
   }
-  return approveLoad(id, undefined, undefined, actor);
+  return approveLoad(id, undefined, undefined, actor, body.when);
 }
 
 // مدة القفل: لو اعتماد شغال (أو اتقطع) من أقل من كده = "بيتسجل دلوقتي"، بعدها الإعادة بتدوّر على الـ marker الأول
@@ -480,8 +493,20 @@ const findByMarker = async (marker: string): Promise<string | null> => {
   return null;
 };
 
+// 📅🕐 تاريخ ووقت التحميل اللي الأدمن اختاره (null = دلوقتي). مفيش مستقبل - the date and time the admin picked (null = now); never the future
+const MAX_BACK_DAYS = 60;
+export function whenOf(raw: unknown): { date: string; time: string } | null {
+  if (raw === undefined || raw === null) return null;
+  const { date, time } = raw as { date?: unknown; time?: unknown };
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new RepError("التاريخ أو الوقت غلط");
+  const [today, now] = [cairoToday(), cairoTimeOf(new Date()).slice(0, 5)];
+  if (date > today || (date === today && time > now)) throw new RepError("مينفعش وقت لسه مجاش");
+  if (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`) > MAX_BACK_DAYS * 86_400_000) throw new RepError(`التاريخ أقدم من ${MAX_BACK_DAYS} يوم`);
+  return { date, time };
+}
+
 // ✅ اعتماد: Stock Entry جديد + submit مرة واحدة بس للطلب - approve: ONE new submitted Stock Entry per request
-export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?: unknown, actor = DASHBOARD_ACTOR): Promise<VanLoad> {
+export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?: unknown, actor = DASHBOARD_ACTOR, whenRaw?: unknown): Promise<VanLoad> {
   const id = Number(idRaw);
   if (!Number.isInteger(id)) throw new RepError("طلب غلط");
   const sql = await db();
@@ -490,6 +515,7 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
   if (current.status === "approved") return current; // اتعمل قبل كده (ضغطتين / إعادة) - already done
   if (current.status === "rejected" || current.status === "cancelled") throw new RepError(current.status === "rejected" ? "الطلب ده اترفض" : "المندوب لغى الطلب ده", 409);
   const rep = vanRepOf(current.repId);
+  const when = whenOf(whenRaw);
 
   // التعديل والمخزن قبل القفل (وهو مستني بس) - edits and the source before the lock (while pending only)
   const edited = itemsRaw === undefined || itemsRaw === null ? null : cleanItems(itemsRaw);
@@ -555,6 +581,17 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
       await backTo(failStatus, msg);
       throw new RepError(msg, 409);
     }
+    // 📅 يوم / وقت قديم: المخزن اللي طالعة منه كان فيه كفاية ساعتها وبعدها؟ - an earlier moment: did the source have enough then and since?
+    if (when) {
+      const today = cairoToday();
+      const fits = await stockTimeOn(["-"], items.map((i) => ({ item: i.code, warehouse: from, qty: i.qty })), when.date, `${when.time}:00`, when.date === today ? `${cairoTimeOf(new Date()).slice(0, 5)}:00` : null).catch(() => null);
+      const late = fits && !fits.problem && fits.time.slice(0, 5) !== when.time ? `المخزن مكانش فيه كفاية الساعة ${when.time} — أول وقت ينفع في اليوم ده ${fits.time.slice(0, 5)}` : null;
+      const why = !fits ? "مش قادر يراجع رصيد اليوم ده من ERPNext — جرب تاني" : fits.problem ?? late;
+      if (why) {
+        await backTo(failStatus, why);
+        throw new RepError(why, fits ? 409 : 503);
+      }
+    }
     const what = load.kind === "load" ? "تحميل" : "تفريغ";
     const doc = {
       doctype: "Stock Entry",
@@ -564,7 +601,8 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
       from_warehouse: from,
       to_warehouse: to,
       docstatus: 1,
-      remarks: `${what} عربية ${rep.name} (${rep.van}) ${actor === AUTO_ACTOR ? "من تطبيق المناديب" : `من لوحة المتابعة (${actor})`}${load.origin === "rep" ? ` — طلب المندوب #${id}` : ""}${load.note ? ` — ${load.note}` : ""} ${marker}`,
+      ...(when ? { set_posting_time: 1, posting_date: when.date, posting_time: `${when.time}:00` } : {}),
+      remarks: `${what} عربية ${rep.name} (${rep.van}) ${actor === AUTO_ACTOR ? "من تطبيق المناديب" : `من لوحة المتابعة (${actor})`}${load.origin !== "dashboard" ? ` — ${load.origin === "rep" ? "طلب المندوب" : `طلب ${load.createdBy}`} #${id}` : ""}${load.note ? ` — ${load.note}` : ""} ${marker}`,
       items: items.map((i) => ({ item_code: i.code, qty: i.qty, s_warehouse: from, t_warehouse: to, cost_center: app.costCenter, branch: app.branch })),
     };
     try {
@@ -593,7 +631,7 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
     `UPDATE van_load_requests SET status = 'approved', stock_entry = $2, decided_by = $3, decided_at = now(), approving_at = NULL, error = NULL, updated_at = now() WHERE id = $1 RETURNING *`,
     [id, seName, actor]
   )) as Record<string, unknown>[];
-  await logAction(id, actor, "approve", { new: items, stockEntry: seName });
+  await logAction(id, actor, "approve", { new: items, stockEntry: seName, note: when ? `📅 ${when.date.split("-").reverse().join("/")} ${when.time}` : null });
   forgetRepOptions(rep);
   return toLoad(done[0]);
 }
