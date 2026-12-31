@@ -28,7 +28,7 @@ async function list<T>(body: Doc): Promise<T[]> {
 }
 type Copy = { name: string; docstatus: number };
 const copiesOf = (doctype: string, name: string) => list<Copy>({ doctype, filters: [["amended_from", "=", name]], fields: ["name", "docstatus"], order_by: "creation desc" });
-const liveCopy = async (doctype: string, name: string) => (await copiesOf(doctype, name)).find((c) => Number(c.docstatus) === 1)?.name ?? null;
+export const liveCopy = async (doctype: string, name: string) => (await copiesOf(doctype, name)).find((c) => Number(c.docstatus) === 1)?.name ?? null;
 
 // آخر نسخة معتمدة من المستند (لو هو معتمد أو ملوش نسخ = هو نفسه) - the latest submitted version (itself when submitted or never amended)
 export async function latestDoc(doctype: string, name: string): Promise<string> {

@@ -527,7 +527,8 @@ export async function stockDoc(doctype: unknown, name: unknown, vanOk = false): 
   return { doctype: d.doctype, name: d.name, date: s(d.raw.posting_date).slice(0, 10), type: s(d.raw.stock_entry_type || d.doctype), note: cleanNote(s(d.raw.remarks)), lines: linesOf(d.view).map(({ idx, code, name: title, uom, qty, from, to }) => ({ idx, code, name: title, uom, qty, from, to })) };
 }
 interface ChangePlan { preview: StockPreview; doctype: StockDoctype; name: string; raw: Row; copy: Row | null }
-export async function planChange(input: StockChange, vanOk = false): Promise<ChangePlan> {
+// time = وقت محسوب من برّه (نقل التحميل حسب العربية والمخزن مع بعض) - a time worked out by the caller (the load move weighs the van and the store together)
+export async function planChange(input: StockChange, vanOk = false, time?: string): Promise<ChangePlan> {
   if (input?.action !== "cancel" && input?.action !== "edit") throw new StockError("طلب غلط");
   if (!KEY.test(s(input.key))) throw new StockError("طلب غلط");
   const reason = cleanReason(input.reason);
@@ -584,7 +585,8 @@ export async function planChange(input: StockChange, vanOk = false): Promise<Cha
     if (date !== oldDate) preview.facts.unshift({ label: "التاريخ", value: `${oldDate.split("-").reverse().join("/")} ← ${date.split("-").reverse().join("/")}` });
     const latest = date === erpToday() ? clockNow().slice(11) : "23:59:00";
     const needs = reco ? [] : kept.filter((l) => l.from).map((l) => ({ item: l.code, warehouse: l.from!, qty: l.qty * l.factor }));
-    const at = await stockTimeOn([d.name], needs, date, s(d.raw.posting_time), latest);
+    const at = await stockTimeOn([d.name], needs, date, time ?? s(d.raw.posting_time), latest);
+    if (time && !at.problem && at.time !== time) at.problem = "المخزن اتغير وانت بتنقل — اعمل المعاينة تاني";
     copy.posting_time = at.time;
     preview.problem = at.problem;
     preview.date = date;
@@ -598,9 +600,9 @@ export async function planChange(input: StockChange, vanOk = false): Promise<Cha
   preview.problem ??= shortage(preview.lines);
   return { preview, doctype: d.doctype, name: d.name, raw: d.raw, copy };
 }
-export async function applyChange(input: StockChange, vanOk = false): Promise<{ plan: ChangePlan; result: StockResult }> {
+export async function applyChange(input: StockChange, vanOk = false, time?: string): Promise<{ plan: ChangePlan; result: StockResult }> {
   await healMoves(); // ↩️ أي تعديل وقف في النص بيرجع الأول - anything left half-way is put back first
-  const plan = await planChange(input, vanOk);
+  const plan = await planChange(input, vanOk, time);
   if (plan.preview.problem) throw new StockError(plan.preview.problem, 409);
   const result = (name: string): StockResult => ({ doctype: plan.doctype, name, url: erpDocUrl(plan.doctype, name) });
   const lock = `stock-doc:${plan.name}`;

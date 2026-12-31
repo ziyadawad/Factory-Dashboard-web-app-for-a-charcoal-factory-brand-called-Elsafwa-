@@ -13,8 +13,9 @@ import { shortDate } from "./DatePick";
 import PeriodChips, { dayOfPeriod, type Period } from "./PeriodChips";
 
 type Target = { kind: "invoice"; name: string } | { kind: "collection"; id: number };
-type State = "check" | "ok" | "blocked" | "busy" | "done" | "failed";
-interface Line { target: Target; label: string; state: State; why?: string; notes?: string[]; manual?: string[]; pes?: string[]; cross?: boolean }
+type State = "check" | "ok" | "blocked" | "busy" | "off" | "back" | "done" | "failed";
+interface Line { target: Target; label: string; hold?: string; // 🔁 بترجع في نفس يومها ده - returns to this same day
+  state: State; why?: string; notes?: string[]; manual?: string[]; pes?: string[]; cross?: boolean }
 export type SaleItem = { name: string; label: string };
 
 class Refused extends Error {
@@ -68,13 +69,14 @@ const Tick = ({ on, onChange, children, id }: { on: boolean; onChange: (on: bool
     {children}
   </label>
 );
-const ICON: Record<State, string> = { check: "⏳", ok: "🟢", blocked: "⛔", busy: "🔄", done: "✅", failed: "❌" };
+const ICON: Record<State, string> = { check: "⏳", ok: "🟢", blocked: "⛔", busy: "🔄", off: "⏸️", back: "🔄", done: "✅", failed: "❌" };
 const Lines = ({ lines }: { lines: Line[] }) => (
   <ul data-lines className="flex flex-col divide-y divide-cardBorder/60 rounded-xl border border-cardBorder bg-background/40">
     {lines.map((l) => (
       <li key={keyOf(l.target)} data-line={l.state} className="px-3 py-1.5 text-[15px] text-gray-100">
         {ICON[l.state]} {toEnglishDigits(l.label)}
         {l.target.kind === "invoice" && <bdi className="mr-1.5 font-numbers text-[12px] text-gray-500">{l.target.name}</bdi>}
+        {l.hold && <span data-hold className="block text-[13px] text-gray-400">🔁 بتتلغي لحظات وبترجع في نفس يومها ({shortDate(l.hold)}) لأنها اتباعت من التحميل ده</span>}
         {l.why && <span className="block text-[14px] font-bold text-statusRed">{l.why}</span>}
         {!!l.manual?.length && <span className="block text-[13px] font-bold text-statusRed">✋ يدوي: {l.manual.join("، ")}</span>}
         {l.notes?.map((n, i) => <span key={i} className="block text-[13px] text-gray-400">{n}</span>)}
@@ -92,7 +94,7 @@ async function previewAll(lines: Line[], date: string, alive: () => boolean, onL
   const work = async () => {
     for (let i = next++; i < lines.length && alive(); i = next++) {
       try {
-        const { preview: p } = await post<{ preview: MovePreview }>({ action: "preview", ...lines[i].target, date, with: names(lines) });
+        const { preview: p } = await post<{ preview: MovePreview }>({ action: "preview", ...lines[i].target, date, with: names(lines), ...(lines[i].hold ? { date: lines[i].hold, hold: true } : {}) });
         // 🚚 مع التحميل: المخزن بيتحسب بعدين والتحميل في يومه الجديد (load_check) - with a load, the stock is judged afterwards with the
         // load on its new day (load_check)
         const problems = withLoad ? p.problems.filter((x) => !x.startsWith("📦")) : p.problems;
@@ -230,8 +232,8 @@ export function OpenLoadMoves({ rep, onDone }: { rep: string; onDone: () => void
     <>
       {jobs.map((j) => (
         <div key={j.id} data-open-job className="flex flex-wrap items-center gap-2 rounded-xl border border-statusAmber/60 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">
-          <span className="min-w-[200px] flex-1">⏸️ نقل التحميل {j.doc} من {shortDate(j.day)} لـ {shortDate(j.date)} لسه مكملش</span>
-          <button type="button" onClick={() => setOpen(j)} className={`${btn} bg-brandOrange text-black`}>▶️ كمّل</button>
+          <span className="min-w-[200px] flex-1">⏸️ نقل التحميل {j.doc} من {shortDate(j.day)} لـ {shortDate(j.date)} {j.phase ? "لسه مكملش" : `ساب تحميل مكرر (${j.bridge}) — محتاج مراجعة قبل ما أي واحد يتلغي`}</span>
+          {j.phase && <button type="button" onClick={() => setOpen(j)} className={`${btn} bg-brandOrange text-black`}>▶️ كمّل</button>}
         </div>
       ))}
       {open && <LoadMoveDialog rep={rep} doc={open.doc} resume={open} onClose={() => (setOpen(null), read(), onDone())} />}
@@ -239,7 +241,7 @@ export function OpenLoadMoves({ rep, onDone }: { rep: string; onDone: () => void
   );
 }
 
-const fromJob = (j: LoadJob): Line[] => j.items.map((i) => ({ target: i.kind === "invoice" ? { kind: "invoice", name: i.name! } : { kind: "collection", id: i.id! }, label: i.label, state: i.state === "wait" ? "ok" : i.state, why: i.error }));
+const fromJob = (j: LoadJob): Line[] => j.items.map((i) => ({ target: i.kind === "invoice" ? { kind: "invoice", name: i.name! } : { kind: "collection", id: i.id! }, label: i.label, hold: i.hold, state: i.state === "wait" ? "ok" : i.state, why: i.error }));
 function LoadMoveDialog({ rep, doc, resume, onClose }: { rep: string; doc: string; resume?: LoadJob; onClose: (changed: boolean) => void }) {
   const { period, setPeriod, date, run } = useDay();
   const [plan, setPlan] = useState<LoadPlan | null>(null);
@@ -277,7 +279,9 @@ function LoadMoveDialog({ rep, doc, resume, onClose }: { rep: string; doc: strin
       const ok = out.filter((l) => l.state === "ok");
       const { check: c } = await post<{ check: LoadCheck }>({ action: "load_check", rep, doc, date: to, invoices: names(ok), payments: ok.flatMap((l) => l.pes ?? []) });
       if (!alive()) return;
-      setLines(block(out, c.blocked));
+      const held = await previewAll(c.held.map((h): Line => ({ target: { kind: "invoice", name: h.name }, label: h.label, hold: h.day, state: "check" })), to, alive, () => {}, true);
+      if (!alive()) return;
+      setLines([...held, ...block(out, c.blocked).filter((l) => !held.some((h) => keyOf(h.target) === keyOf(l.target)))]);
       setCheck(c);
       setPhase("ready");
     } catch (e) {
@@ -289,66 +293,45 @@ function LoadMoveDialog({ rep, doc, resume, onClose }: { rep: string; doc: strin
   // ⛔ فاتورة وقفت من المخزن: التحميل كله بيستنى قرارك - an invoice blocked by the stock holds the whole move
   const good = lines.filter((l) => l.state === "ok");
   const manual = [...(plan?.manualBy ? [`التحميل ${plan.doc} (${plan.manualBy})`] : []), ...good.flatMap((l) => l.manual ?? [])];
-  const canGo = !!check && !check.problems.length && !check.blocked.length && (!manual.length || okManual) && (!check.crossMonth || cross);
+  const heldBad = lines.some((l) => l.hold && l.state === "blocked");
+  const canGo = !!check && !check.problems.length && !check.blocked.length && !check.needDay.length && !heldBad && (!manual.length || okManual) && (!check.crossMonth || cross);
 
-  const go = async () => {
+  // ▶️ السيرفر بيختار الخطوة الجاية كل مرة، فالإعادة عمرها ما تعمل حاجة مرتين - the server picks each step, so a retry never does anything twice
+  const STEP: Record<string, string> = { off: "⏸️ بيلغي مؤقتا الفواتير اللي اتباعت من التحميل…", swap: "🚚 بينقل التحميل لليوم الجديد…", on: "🧾 بيرجّع الفواتير…", pay: "💳 بيرجّع الدفعات…", rest: "🔄 باقي المبيعات والتحصيلات…" };
+  const running = useRef(false);
+  const go = async (drop = false) => {
+    if (running.current) return;
+    running.current = true;
     setPhase("run");
     setError(null);
     touched.current = true;
     const release = holdRefresh();
     try {
       if (!job.current) {
-        setStep("🚚 بينزل التحميل في اليوم الجديد…");
-        job.current = (await post<{ job: LoadJob }>({ action: "load_start", rep, doc, date, items: good.map((l) => l.target), manualOk: okManual, crossMonth: cross })).job;
-        setLines((x) => [...fromJob(job.current!), ...x.filter((l) => l.state === "blocked")]);
+        setStep("⏳ لحظة…");
+        job.current = (await post<{ job: LoadJob }>({ action: "load_start", rep, doc, date, items: good.filter((l) => !l.hold).map((l) => l.target), held: good.filter((l) => l.hold).map((l) => (l.target as { name: string }).name), manualOk: okManual, crossMonth: cross })).job;
       }
-      const id = job.current.id;
-      let failed = 0;
-      for (let i = 0; i < job.current.items.length; i++) {
-        if (job.current.items[i].state === "done") continue;
-        setStep(`🔄 ${job.current.items[i].kind === "invoice" ? "الفواتير" : "التحصيلات"}… (${i + 1} من ${job.current.items.length})`);
-        const set = (patch: Partial<Line>) => setLines((x) => x.map((o, k) => (k === i ? { ...o, ...patch } : o)));
-        set({ state: "busy", why: undefined });
-        try {
-          const out = await post<{ result: MoveResult | null; job?: LoadJob }>({ action: "load_item", rep, job: id, at: i });
-          if (out.job) job.current = out.job;
-          const ok = !out.result || out.result.ok;
-          if (!ok) failed++;
-          set(ok ? { state: "done" } : { state: "failed", why: out.result?.error ?? "مكملش" });
-        } catch (e) {
-          failed++;
-          set({ state: "failed", why: text(e) });
-          if (e instanceof Refused && e.lost) throw e;
-        }
+      if (drop) job.current = (await post<{ job: LoadJob }>({ action: "load_drop", rep, job: job.current.id })).job;
+      for (let n = 0; job.current.status === "open"; n++) {
+        if (n > job.current.items.length * 4 + 20) throw new Refused("النقل واقف — استنى دقيقة ودوس «كمّل»");
+        setLines(fromJob(job.current));
+        setStep(job.current.back ? "↩️ بيرجّع كل حاجة زي ما كانت…" : STEP[job.current.phase ?? "off"]);
+        job.current = (await post<{ job: LoadJob }>({ action: "load_step", rep, job: job.current.id })).job;
       }
-      if (failed) throw new Refused(`${failed} ماتنقلوش (السبب جنبهم). «كمّل» بيجرّبهم تاني ويقفل التحميل، والباقي اتنقل`);
-      setStep("🚚 بيقفل التحميل القديم…");
-      job.current = (await post<{ job: LoadJob }>({ action: "load_finish", rep, job: id })).job;
+      setLines(fromJob(job.current));
       setPhase("done");
     } catch (e) {
       setError(text(e));
       setPhase(job.current ? "stopped" : "ready");
     } finally {
+      running.current = false;
       release();
       void refreshAll();
     }
   };
-  const end = async (action: "load_finish" | "load_drop") => {
-    setPhase("run");
-    setError(null);
-    setStep("⏳ لحظة…");
-    try {
-      job.current = (await post<{ job: LoadJob }>({ action, rep, job: job.current!.id })).job;
-      if (action === "load_drop") return onClose(true);
-      setPhase("done");
-    } catch (e) {
-      setError(text(e));
-      setPhase("stopped");
-    } finally {
-      void refreshAll();
-    }
-  };
-  const doneCount = lines.filter((l) => l.state === "done").length;
+  const doneCount = lines.filter((l) => l.state === "done" && !l.hold).length;
+  const heldCount = good.filter((l) => l.hold).length;
+  const failed = lines.filter((l) => l.state === "failed").length;
   return (
     <Shell title={`📅 غيّر تاريخ التحميل${plan ? ` — ${shortDate(plan.day)}` : ""}`} busy={phase === "run"} onClose={() => onClose(touched.current)}>
       {!resume && (
@@ -369,8 +352,15 @@ function LoadMoveDialog({ rep, doc, resume, onClose }: { rep: string; doc: strin
       {plan && withDay && !lines.length && phase !== "check" && <p className="text-[15px] text-gray-400">مفيش مبيعات ولا تحصيلات في اليوم ده.</p>}
       {phase === "check" && <p className="text-[15px] font-bold text-brandOrange">⏳ بيراجع المخزن والدفعات والخزن…</p>}
       {check?.problems.map((p, i) => <Red key={i}>⛔ {p}</Red>)}
+      {phase === "ready" && !!check?.needDay.length && (
+        <Red id="need-day">
+          ⛔ فيه مبيعات في نفس اليوم اتباعت من التحميل ده: {check.needDay.map((x) => toEnglishDigits(x)).join("، ")}.{" "}
+          {withDay ? "وهي مش هتتنقل للسبب اللي جنبها، فالتحميل مينفعش يتنقل من غيرها." : "التحميل مينفعش يتنقل من غيرها — علّم «انقل معاه مبيعات وتحصيلات اليوم ده» فوق."}
+        </Red>
+      )}
+      {phase === "ready" && heldBad && <Red>⛔ فيه فاتورة اتباعت من التحميل ومش هتعرف تتلغي وترجع (السبب جنبها)، فالتحميل مش هيتنقل</Red>}
       {phase === "ready" && !!check?.blocked.length && <Red>⛔ فيه فواتير المخزن مش هيكفيها في اليوم الجديد، فالتحميل مش هيتنقل</Red>}
-      {phase === "ready" && lines.some((l) => l.state === "blocked") && !check?.blocked.length && !check?.problems.length && <p className="text-[15px] font-bold text-statusAmber">⚠️ اللي عليه ⛔ هيفضل في يومه، والباقي هيتنقل.</p>}
+      {phase === "ready" && lines.some((l) => l.state === "blocked") && !heldBad && !check?.needDay.length && !check?.blocked.length && !check?.problems.length && <p className="text-[15px] font-bold text-statusAmber">⚠️ اللي عليه ⛔ هيفضل في يومه، والباقي هيتنقل.</p>}
       {phase === "ready" && manual.length > 0 && (
         <div data-manual className="flex flex-col gap-1 rounded-xl border-2 border-statusRed bg-statusRed/15 px-3 py-2 text-[15px] font-bold text-statusRed">
           <span>⚠️ مستندات اتعملت يدوي في ERPNext (مش من البرنامج): {manual.join("، ")}</span>
@@ -381,20 +371,25 @@ function LoadMoveDialog({ rep, doc, resume, onClose }: { rep: string; doc: strin
       {error && <Red id="error">⛔ {error}</Red>}
       {phase === "ready" && date && (
         <button type="button" data-go disabled={!canGo} onClick={() => void go()} className={`${btn} bg-green-700 text-white`}>
-          ✅ تأكيد: انقل التحميل{good.length ? ` ومعاه ${good.length} عملية` : " لوحده"} لـ {shortDate(date)}
+          ✅ تأكيد: انقل التحميل{good.length > heldCount ? ` ومعاه ${good.length - heldCount} عملية` : " لوحده"} لـ {shortDate(date)}
         </button>
       )}
       {phase === "run" && <p className="text-[15px] font-bold text-brandOrange">{step} ماتقفلش الصفحة</p>}
       {phase === "stopped" && job.current && (
         <div className="flex flex-wrap gap-2">
           <button type="button" data-continue onClick={() => void go()} className={`${btn} bg-brandOrange text-black`}>▶️ كمّل</button>
-          {lines.some((l) => l.state === "failed") && <button type="button" onClick={() => void end("load_finish")} className={`${btn} border border-cardBorder text-gray-200`}>سيب اللي ماتنقلش واقفل التحميل</button>}
-          {doneCount === 0 && <button type="button" onClick={() => void end("load_drop")} className={`${btn} border border-statusRed/60 text-statusRed`}>↩️ الغي النقل</button>}
+          {!job.current.back && (job.current.phase === "off" || job.current.phase === "swap") && <button type="button" data-drop onClick={() => void go(true)} className={`${btn} border border-statusRed/60 text-statusRed`}>↩️ الغي النقل ورجّع كل حاجة</button>}
         </div>
       )}
       {phase === "done" && job.current && (
         <>
-          <p data-result className="rounded-xl border border-statusGreen/50 bg-statusGreen/10 px-3 py-2 text-[16px] font-bold text-statusGreen">✅ التحميل اتنقل لـ {shortDate(job.current.date)} ({job.current.newDoc}){doneCount ? ` ومعاه ${doneCount} عملية` : ""}</p>
+          {job.current.status === "dropped" ? (
+            <Red id="dropped">↩️ التحميل ماتنقلش، وكل حاجة رجعت زي ما كانت{job.current.note ? `: ${job.current.note}` : ""}</Red>
+          ) : (
+            <p data-result className="rounded-xl border border-statusGreen/50 bg-statusGreen/10 px-3 py-2 text-[16px] font-bold text-statusGreen">✅ التحميل اتنقل لـ {shortDate(job.current.date)} ({job.current.newDoc}){doneCount ? ` ومعاه ${doneCount} عملية` : ""}</p>
+          )}
+          {failed > 0 && <Red id="failed">⚠️ {failed} فضلوا في يومهم (السبب جنبهم) — تقدر تنقلهم من صفحة المندوب</Red>}
+          {job.current.status === "done" && job.current.note && <Red id="note">{job.current.note}</Red>}
           <button type="button" onClick={() => onClose(true)} className={`${btn} border border-cardBorder text-gray-200`}>تمام</button>
         </>
       )}

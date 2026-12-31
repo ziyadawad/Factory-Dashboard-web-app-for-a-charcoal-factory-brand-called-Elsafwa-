@@ -69,6 +69,7 @@ interface Plan extends MovePreview {
   invoice: string | null; // الفاتورة اللي بتتنقل (والدفعات بعدها) - the moved invoice (its payments follow)
 }
 
+const SAME_DAY = "العملية أصلا في اليوم ده";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -145,8 +146,10 @@ function correctionOf(doctype: string, d: Doc): string | null {
 
 // ===== 🔎 المعاينة (قراية بس) - the preview (read only) =====
 // together = فواتير بتتنقل لنفس اليوم معاها (تحصيل نازل عليها مش مشكلة) - invoices moving to the same day with it (a collection on them is fine)
-export async function movePreview(target: MoveTarget, newDate: string, together: Set<string> = new Set()): Promise<MovePreview> {
-  return publicOf(await buildPlan(target, newDate, together));
+// hold = الفاتورة هترجع في نفس يومها (تحميل بيتنقل تحتها) - hold = the invoice returns to its own day (a load moving under it)
+export async function movePreview(target: MoveTarget, newDate: string, together: Set<string> = new Set(), hold = false): Promise<MovePreview> {
+  const p = publicOf(await buildPlan(target, newDate, together));
+  return hold ? { ...p, problems: p.problems.filter((x) => x !== SAME_DAY) } : p;
 }
 
 // اللي بيروح للمتصفح (من غير المستندات كاملة) - what goes to the browser (without the whole documents)
@@ -348,7 +351,7 @@ async function buildPlan(target: MoveTarget, newDate: string, together: Set<stri
   const days = Array.from(new Set(moving.map((d) => d.date)));
   oldDate = days[0] ?? oldDate;
   if (days.length > 1) problems.push(`مستندات العملية بتواريخ مختلفة (${days.map(dmy).join("، ")}) — مينفعش تتنقل مرة واحدة`);
-  if (oldDate === newDate) problems.push("العملية أصلا في اليوم ده");
+  if (oldDate === newDate) problems.push(SAME_DAY);
   const crossMonth = !!oldDate && oldDate.slice(0, 7) !== newDate.slice(0, 7);
   if (crossMonth) notes.push(`⚠️ النقل بين شهرين (${oldDate.slice(0, 7)} ← ${newDate.slice(0, 7)}): العمولة وإجماليات الشهرين هيتغيروا`);
 
@@ -391,7 +394,7 @@ export async function boxesAfterMove(payments: string[], oldDate: string, newDat
   return (await treasuryImpact(payments, oldDate, newDate)).filter((t) => !t.ok).map((t) => `💼 خزنة ${t.repName} هتبقى بالسالب يوم ${dmy(t.worstDay ?? newDate)}: ${fmt(t.worstAfter ?? 0)} ج.م لو كلهم اتنقلوا`);
 }
 
-async function partyBalance(customer: string): Promise<number> {
+export async function partyBalance(customer: string): Promise<number> {
   const rows = await list<{ bal: number }>({
     doctype: "GL Entry",
     filters: [["party_type", "=", "Customer"], ["party", "=", customer], ["is_cancelled", "=", 0]],
@@ -492,6 +495,42 @@ async function collectionsWith(pes: string[]): Promise<number[]> {
   return Array.from(out);
 }
 
+// 🗂️ سجلاتنا في Neon بتمشي ورا الأرقام الجديدة - our Neon records follow the new numbers
+export async function followNames(all: { doctype: string; old: string; new: string }[], linked: number[], edits: boolean): Promise<void> {
+  for (const m of all.filter((x) => linked.length && x.doctype === "Payment Entry"))
+    await sqlOf().query(`UPDATE rep_collections SET parts = replace(parts::text, $1, $2)::jsonb, updated_at = now() WHERE parts @> $3::jsonb`, [JSON.stringify(m.old), JSON.stringify(m.new), JSON.stringify([{ pe: m.old }])]);
+  for (const c of linked) await setCollectionMoving(c, false);
+  // 📥 تأكيد المحفظة على النسخة الجديدة - the wallet confirmation follows the new copy
+  for (const m of all.filter((x) => x.doctype === "Payment Entry")) {
+    const sql = sqlOf();
+    const exists = (await sql.query(`SELECT to_regclass('wallet_confirmations') AS t`)) as { t: string | null }[];
+    if (exists[0]?.t) await sql.query(`UPDATE wallet_confirmations SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
+  }
+  // ✏️ سجلات التعديل في Neon بتشاور على المستند الجديد (من غيرها التعديل يبان "اتلغى") - the edit records point at the new doc
+  if (edits && all.length) {
+    const sql = sqlOf();
+    for (const m of all) {
+      for (const table of [EDITS, "invoice_payment_changes"]) {
+        const exists = (await sql.query(`SELECT to_regclass($1) AS t`, [table])) as { t: string | null }[];
+        if (!exists[0]?.t) continue;
+        if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET details = jsonb_set(details, '{line}', to_jsonb($2::text)) WHERE details->>'line' = $1`, [m.old, m.new]);
+        else await sql.query(`UPDATE invoice_payment_changes SET source = $2 WHERE source = $1`, [m.old, m.new]);
+        if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET docs = replace(docs::text, $1, $2)::jsonb WHERE docs::text LIKE '%' || $1 || '%'`, [JSON.stringify(m.old), JSON.stringify(m.new)]);
+        else await sql.query(`UPDATE invoice_payment_changes SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
+        if (m.doctype === "Sales Invoice") await sql.query(`UPDATE ${table} SET invoice = $2 WHERE invoice = $1`, [m.old, m.new]);
+      }
+    }
+  }
+}
+
+// 🚚 خطة عملية للتحميل اللي بيتنقل تحتها: المستندات كاملة والتحصيلات المربوطة. hold = بترجع في نفس يومها. المخزن بيتحسب هناك
+// An operation's plan for a load moving under it: whole documents + linked collections. hold = it returns to its own day. Stock is judged there
+export async function planAround(name: string, newDate: string, hold: boolean) {
+  const p = await buildPlan({ kind: "invoice", name }, newDate);
+  const problems = p.problems.filter((x) => !x.startsWith("📦") && !(hold && x === SAME_DAY));
+  return { docs: p.docs, snapshots: Array.from(p.snapshots.values()), problems, manual: p.manual, customer: p.customer, linked: await collectionsWith(p.docs.filter((d) => d.doctype === "Payment Entry").map((d) => d.name)) };
+}
+
 // ===== ✅ التنفيذ - the move =====
 export interface MoveResult {
   ok: boolean;
@@ -583,30 +622,7 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
         if (all.length) await moveCollectionDay(c.id, parts, moved.length ? newDate : c.movedDay ?? plan.oldDate);
         else await setCollectionMoving(c.id, false);
       }
-      for (const m of all.filter((x) => linked.length && x.doctype === "Payment Entry"))
-        await sqlOf().query(`UPDATE rep_collections SET parts = replace(parts::text, $1, $2)::jsonb, updated_at = now() WHERE parts @> $3::jsonb`, [JSON.stringify(m.old), JSON.stringify(m.new), JSON.stringify([{ pe: m.old }])]);
-      for (const c of linked) await setCollectionMoving(c, false);
-      // 📥 تأكيد المحفظة على النسخة الجديدة - the wallet confirmation follows the new copy
-      for (const m of all.filter((x) => x.doctype === "Payment Entry")) {
-        const sql = sqlOf();
-        const exists = (await sql.query(`SELECT to_regclass('wallet_confirmations') AS t`)) as { t: string | null }[];
-        if (exists[0]?.t) await sql.query(`UPDATE wallet_confirmations SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
-      }
-      // ✏️ سجلات التعديل في Neon بتشاور على المستند الجديد (من غيرها التعديل يبان "اتلغى") - the edit records point at the new doc
-      if ((plan.target.kind === "correction" || plan.invoice) && all.length) {
-        const sql = sqlOf();
-        for (const m of all) {
-          for (const table of [EDITS, "invoice_payment_changes"]) {
-            const exists = (await sql.query(`SELECT to_regclass($1) AS t`, [table])) as { t: string | null }[];
-            if (!exists[0]?.t) continue;
-            if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET details = jsonb_set(details, '{line}', to_jsonb($2::text)) WHERE details->>'line' = $1`, [m.old, m.new]);
-            else await sql.query(`UPDATE invoice_payment_changes SET source = $2 WHERE source = $1`, [m.old, m.new]);
-            if (table === EDITS) await sql.query(`UPDATE ${EDITS} SET docs = replace(docs::text, $1, $2)::jsonb WHERE docs::text LIKE '%' || $1 || '%'`, [JSON.stringify(m.old), JSON.stringify(m.new)]);
-            else await sql.query(`UPDATE invoice_payment_changes SET pe = $2 WHERE pe = $1`, [m.old, m.new]);
-            if (m.doctype === "Sales Invoice") await sql.query(`UPDATE ${table} SET invoice = $2 WHERE invoice = $1`, [m.old, m.new]);
-          }
-        }
-      }
+      await followNames(all, linked, plan.target.kind === "correction" || !!plan.invoice);
     } catch (dbError) {
       error = `${error ? `${error} · ` : ""}Neon: ${dbError instanceof Error ? dbError.message : String(dbError)}`;
     }

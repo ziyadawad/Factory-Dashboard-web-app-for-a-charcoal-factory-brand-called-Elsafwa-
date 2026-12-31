@@ -4,7 +4,9 @@ export interface LoadJobItem {
   name?: string; // الفاتورة - the invoice
   id?: number; // التحصيل - the collection
   label: string;
-  state: "wait" | "done" | "failed";
+  hold?: string; // اليوم - the day. 🔁 في يوم تاني بس اتباعت من التحميل: بتتلغي لحظات وبترجع في نفس يومها - on another day but sold from the load: off for a moment, back on its own day
+  off?: boolean; // لازم تتلغي قبل ما التحميل يتحرك - must be off before the load moves
+  state: "wait" | "off" | "back" | "done" | "failed"; // off = ملغية مؤقتا، back = الفاتورة رجعت ولسه دفعاتها - off for now; back = the invoice returned, its payments not yet
   now?: string; // رقمها الجديد - its new number
   error?: string;
 }
@@ -20,14 +22,19 @@ export interface LoadPlan {
 export interface LoadCheck {
   problems: string[]; // أي واحدة = مفيش نقل - any = no move
   blocked: { name: string; reason: string }[];
-  bridge: boolean; // محتاج تحميل مؤقت - needs a temporary load
+  off: string[]; // فواتير اليوم اللي هتتلغي وترجع حوالين نقل التحميل - the day's invoices taken off and put back around the load
+  held: { name: string; label: string; day: string; manual: string | null }[]; // ومعاهم فواتير أيام تانية بترجع في يومها - and other days' invoices, back on their own day
+  needDay: string[]; // فواتير اليوم اللي معتمدة على التحميل ومش متعلّمة - the day's invoices that depend on the load and aren't included
   crossMonth: boolean;
 }
 export interface LoadJob {
   id: number;
   repId: string;
   doc: string;
-  bridge: string | null;
+  bridge: string | null; // 🕰️ تحميل مؤقت من النسخة القديمة للنقل (مش بيتعمل تاني) - a temporary load from the old way of moving (never made now)
+  phase: "off" | "swap" | "on" | "pay" | "rest" | null; // null = نقل قديم - an old-style move
+  back: boolean; // ↩️ بيرجّع كل حاجة زي ما كانت - putting everything back
+  time: string;
   newDoc: string | null;
   day: string;
   date: string;

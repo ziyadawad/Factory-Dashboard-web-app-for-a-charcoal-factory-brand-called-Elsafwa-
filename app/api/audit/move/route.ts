@@ -7,7 +7,7 @@ import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { clientIp } from "@/lib/login-limit";
 import { dmy, healMoves, MoveError, movePreview, moveOperation, resolveTarget, type MoveResult, type MoveTarget } from "@/lib/date-move";
-import { batchCheck, checkLoad, dropLoadMove, finishLoadMove, loadJob, loadPlan, moveLoadItem, openLoadJobs, startLoadMove } from "@/lib/load-move";
+import { batchCheck, checkLoad, dropLoadMove, loadJob, loadPlan, openLoadJobs, startLoadMove, stepLoadMove } from "@/lib/load-move";
 import type { LoadJob } from "@/lib/load-move-types";
 import { isFactory, repById } from "@/lib/rep-auth";
 import { canMoveDates, type Viewer } from "@/lib/access";
@@ -50,35 +50,37 @@ async function loadAction(action: string, body: Record<string, unknown>, viewer:
   if (action === "load_check") return json({ check: await run(() => checkLoad(rep, body.doc, body.date, names(body.invoices), names(body.payments))) });
   const job = action === "load_start" ? null : await loadJob(body.job);
   if (job && job.repId !== rep.id) return json({ error: "النقل ده مش لنفس المندوب" }, 400);
-  if (action === "load_item" && job) {
-    const reason = `مع تحميل ${job.doc} — بواسطة ${viewer.name}`;
-    const out = await run(() => moveLoadItem(job, body.at, reason));
-    if (out.result) await logMove(base, out.result.preview.target, job.date, reason, job.crossOk, out.result);
-    return json(out, !out.result || out.result.ok ? 200 : 502);
-  }
-  const what: Record<string, string> = { load_start: "بدأ نقل", load_finish: "اتنقل", load_drop: "اترجع في نقل" };
-  if (!what[action]) return json({ error: "طلب غلط" }, 400);
   const line = (j: LoadJob | null) => (j ? `تحميل ${rep.name} ${j.doc} من ${dmy(j.day)} لـ ${dmy(j.date)}` : `تحميل ${rep.name} ${String(body.doc ?? "")}`);
-  try {
-    const done = await run(() => (action === "load_start" ? startLoadMove(rep, body, viewer.name) : action === "load_finish" ? finishLoadMove(rep, body.job, viewer.name) : dropLoadMove(rep, body.job)));
-    const left = done.items.filter((i) => i.state !== "done").length;
-    await logOperation({
-      ...base, action: "load_move", status: "ok", http: 200,
-      summary: `📅 ${what[action]} ${line(done)}${done.items.length ? ` ومعاه ${done.items.length} عملية${action === "load_finish" && left ? ` (${left} ماتنقلوش)` : ""}` : ""}`,
-      docs: [done.doc, done.newDoc, done.bridge].filter((x): x is string => !!x).map((name) => ({ doctype: "Stock Entry", name })),
-      before: { date: done.day, doc: done.doc }, after: { date: action === "load_finish" ? done.date : done.day, doc: done.newDoc },
-      request: { job: done.id, manualOk: done.manualOk, items: done.items.map((i) => ({ from: i.name ?? i.id, to: i.now ?? null, state: i.state })) },
+  const log = (j: LoadJob, summary: string) =>
+    logOperation({
+      ...base, action: "load_move", status: "ok", http: 200, summary: `📅 ${line(j)}: ${summary}`,
+      docs: [j.doc, j.newDoc].filter((x): x is string => !!x).map((name) => ({ doctype: "Stock Entry", name })),
+      before: { date: j.day, doc: j.doc }, after: { date: j.newDoc ? j.date : j.day, doc: j.newDoc },
+      request: { job: j.id, manualOk: j.manualOk, items: j.items.map((i) => ({ from: i.name ?? i.id, to: i.now ?? null, state: i.state })) },
     });
-    return json({ job: done });
+  try {
+    if (action === "load_start") {
+      const started = await run(() => startLoadMove(rep, body, viewer.name));
+      await log(started, `بدأ النقل${started.items.length ? ` ومعاه ${started.items.length} عملية` : ""}`);
+      return json({ job: started });
+    }
+    if (action === "load_step") {
+      const out = await run(() => stepLoadMove(rep, body.job, viewer.name));
+      if (out.event) await log(out.job, out.event);
+      if (out.moved) await logMove(base, out.moved.target, out.job.date, out.moved.reason, out.job.crossOk, out.moved.result);
+      return json({ job: out.job });
+    }
+    if (action === "load_drop") return json({ job: await run(() => dropLoadMove(body.job)) });
+    return json({ error: "طلب غلط" }, 400);
   } catch (error) {
-    await logOperation({ ...base, action: "load_move", status: "failed", http: error instanceof MoveError ? error.status : 502, summary: `📅 ${line(job)}: اترفض — ${error instanceof MoveError ? error.message.slice(0, 300) : arabicErpError(error)}`, request: { job: job?.id ?? null, date: body.date } });
+    await logOperation({ ...base, action: "load_move", status: "failed", http: error instanceof MoveError ? error.status : 502, summary: `📅 ${line(job)}: وقف — ${error instanceof MoveError ? error.message.slice(0, 300) : arabicErpError(error)}`, request: { job: job?.id ?? null, date: body.date ?? null } });
     throw error;
   }
 }
 
 // POST { action: "preview", kind+id | kind:"invoice"+name | doctype+name, date }
 //      { action: "apply", …same, date, crossMonth?: true }
-//      { action: "batch", invoices, payments, day, date } | { action: "load_plan" | "load_check" | "load_start" | "load_item" | "load_finish" | "load_drop" | "load_open", rep, … }
+//      { action: "batch", invoices, payments, day, date } | { action: "load_plan" | "load_check" | "load_start" | "load_step" | "load_drop" | "load_open", rep, … }
 export async function POST(request: NextRequest) {
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer || !(viewer.admin || canMoveDates(viewer))) return NextResponse.json({ error: "📅 تغيير التاريخ لمستخدمين مبيعات المناديب بس" }, { status: viewer ? 403 : 401, headers: NO_STORE });
@@ -101,7 +103,7 @@ export async function POST(request: NextRequest) {
     if (action.startsWith("load_")) return await loadAction(action, body, viewer, base, names);
     const target = await withErpTimeout(15_000, () => resolveTarget(body));
     const together = new Set(Array.isArray(body.with) ? body.with.filter((x): x is string => typeof x === "string").slice(0, 200) : []);
-    if (action === "preview") return NextResponse.json({ preview: await withErpTimeout(15_000, () => movePreview(target, date, together)) }, { headers: NO_STORE });
+    if (action === "preview") return NextResponse.json({ preview: await withErpTimeout(15_000, () => movePreview(target, date, together, body.hold === true && viewer.admin)) }, { headers: NO_STORE });
     if (action !== "apply") return NextResponse.json({ error: "طلب غلط" }, { status: 400, headers: NO_STORE });
     // السبب اختياري (الزرار بيقول مين ومن يوم لـ يوم) - the reason is optional (the log says who and from → to)
     const reason = (typeof body.reason === "string" ? body.reason.replace(/\s+/g, " ").trim().slice(0, 200) : "") || `بواسطة ${viewer.name}`;
