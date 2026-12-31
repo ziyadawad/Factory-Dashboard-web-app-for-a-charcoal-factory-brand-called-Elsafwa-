@@ -170,6 +170,35 @@ if (item.document) {
 // Baileys:  await sock.sendMessage(item.groupId, { document: buffer, mimetype: item.document.mime, fileName: item.document.fileName })
 ```
 
+### 🖼️ صور فواتير المصنع — تحديث مطلوب في البرنامج · Factory invoice pictures — the program needs this update
+
+أول ما فاتورة تتحفظ من تطبيق المصنع، الداشبورد بيرسم صورتها ويحطها في نفس الطابور ومعاها كلام صغير. **الصور بتتعرض بس على برنامج بيقول إنه بيعرف
+يبعتها** (`images=1`)؛ من غير التحديث الفاتورة بتستنى 48 ساعة (`whatsapp.factoryInvoices.keepHours`) وبعدها بتبقى ❌. رسالة الإلغاء كلام عادي.
+The moment an invoice is saved in the factory app the dashboard draws its picture and queues it with a short caption. **Pictures are only offered to a
+program that says it can send them** (`images=1`); without the update an invoice waits 48 hours and then fails. A cancel message is plain text.
+
+1. زوّد `images=1` على السؤال: `GET /api/wa/outbox?limit=10&docs=1&images=1`. Add `images=1` to the poll.
+2. لو الرسالة فيها `image`: نزّلها بهيدر `x-it-secret` وابعتها **صورة** (مش document) و`text` هو الكلام اللي تحتها.
+   When an item has `image`, download it with the `x-it-secret` header and send it as a **picture** (not a document) with `text` as its caption.
+3. استنى 3 ثواني بين كل صورة واللي بعدها، وابعت الـ `PATCH` زي أي رسالة. Wait 3 s between pictures, and `PATCH` as for any message.
+
+```jsonc
+{ "id": 77, "groupId": "120363012345678901@g.us", "text": "🧾 فاتورة رقم …\n👤 العميل: …", "reply": null,
+  "image": { "fileName": "ACC-SINV-….png", "mime": "image/png", "size": 48211, "url": "/api/wa/outbox/file?id=77" } }
+```
+
+```js
+// whatsapp-web.js — جوه اللوب، قبل إرسال الكلام العادي - inside the loop, before the plain-text send
+if (item.image) {
+  const res = await fetch(BASE + item.image.url, { headers: { "x-it-secret": SECRET } });
+  if (!res.ok) throw new Error(`file ${res.status}`);
+  const media = new MessageMedia(item.image.mime, Buffer.from(await res.arrayBuffer()).toString("base64"), item.image.fileName);
+  sent = await client.sendMessage(item.groupId, media, { caption: item.text });
+  await new Promise((r) => setTimeout(r, 3000));
+}
+// Baileys:  await sock.sendMessage(item.groupId, { image: buffer, caption: item.text })
+```
+
 الحدود والباسورد على السيرفر (`whatsapp.sendLimits`: رسالة كل 10 ثواني، 30 في الساعة). كل محاولة بتتسجل في "سجل الإرسال".
 Limits and the password are enforced on the server; every attempt is logged in "سجل الإرسال".
 

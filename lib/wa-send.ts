@@ -111,7 +111,7 @@ const outboxItem = (r: Record<string, unknown>): WaOutboxItem => ({
   groupId: String(r.group_id),
   groupName: String(r.group_name ?? ""),
   text: String(r.body ?? ""),
-  ...(r.media_id ? { document: { fileName: String(r.file_name ?? "file"), mime: String(r.mime ?? "application/octet-stream"), size: Number(r.file_size ?? 0), url: `/api/wa/outbox/file?id=${Number(r.id)}` } } : {}),
+  ...(r.media_id ? { [String(r.mime ?? "").startsWith("image/") ? "image" : "document"]: { fileName: String(r.file_name ?? "file"), mime: String(r.mime ?? "application/octet-stream"), size: Number(r.file_size ?? 0), url: `/api/wa/outbox/file?id=${Number(r.id)}` } } : {}),
   reply: r.reply_id ? { id: String(r.reply_id), sender: String(r.reply_sender ?? ""), text: String(r.reply_text ?? "") } : null,
   senderLabel: String(r.sender_label ?? ""),
   status: r.status === "sent" || r.status === "failed" ? r.status : "pending",
@@ -138,7 +138,7 @@ export async function queueMessage(input: { groupId: unknown; text: unknown; rep
 
   // الحدود (من الطابور نفسه، لكل الداشبورد) - the limits (from the outbox itself, whole dashboard)
   const [stats] = await q(
-    `SELECT max(created_at) AS last_at, count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hour FROM wa_outbox`
+    `SELECT max(created_at) AS last_at, count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hour FROM wa_outbox WHERE expires_at IS NULL` // فواتير المصنع مبتتحسبش على حد الشات - the factory's invoices don't use up the chat's limit
   );
   const lastAt = stats?.last_at ? new Date(String(stats.last_at)).getTime() : 0;
   const wait = Math.ceil((lastAt + cfg.sendLimits.minSecondsBetween * 1000 - Date.now()) / 1000);
@@ -176,6 +176,24 @@ export async function queueDocument(input: { groupId: string; fileName: string; 
   );
   await log({ groupId: group.id, groupName: group.name, text, result: "queued", outboxId: Number(row.id) });
   return Number(row.id);
+}
+// 📲 فاتورة مصنع (lib/factory-wa): الصورة (أو كلام الإلغاء) بتدخل الطابور وصفها بيتعلّم «queued» في نفس الأمر، ولو اتلغت في النص مبتدخلش
+// A factory invoice (lib/factory-wa): the picture (or the cancel's text) is queued and its row marked in one statement; dropped meanwhile = not queued
+export async function queueForInvoice(i: { table: string; rowId: number; groupId: string; groupName: string; text: string; media: { id: string; fileName: string; mime: string; size: number } | null; keepHours: number }): Promise<void> {
+  const rows = await q(
+    `WITH o AS (
+       INSERT INTO wa_outbox (group_id, group_name, body, sender_label, media_id, file_name, mime, file_size, expires_at)
+       SELECT $2, $3, $4, $5, $6, $7, $8, $9::int, now() + ($10::int * interval '1 hour') FROM ${i.table} WHERE id = $1 AND status = 'running' RETURNING id)
+     UPDATE ${i.table} SET status = 'queued', error = NULL, outbox_id = (SELECT id FROM o) WHERE id = $1 AND status = 'running' RETURNING outbox_id`,
+    [i.rowId, i.groupId, i.groupName, i.text, cfg.sendLabel, i.media?.id ?? null, i.media?.fileName ?? null, i.media?.mime ?? null, i.media?.size ?? null, i.keepHours]
+  );
+  if (rows[0]) await log({ groupId: i.groupId, groupName: i.groupName, text: i.text, result: "queued", outboxId: Number(rows[0].outbox_id) });
+}
+// شيل رسالة لسه محدش خدها (أو فشلت خلاص). false = اتبعتت أو بتتبعت دلوقتي - take back a message nobody claimed (or one that failed); false = sent or being sent
+export async function voidPending(id: number): Promise<boolean> {
+  if (!id) return true;
+  const rows = await q(`UPDATE wa_outbox SET status = 'failed', error = COALESCE(error, 'cancelled'), done_at = COALESCE(done_at, now()) WHERE id = $1 AND (status = 'failed' OR (status = 'pending' AND claimed_at IS NULL)) RETURNING id`, [id]);
+  return rows.length > 0;
 }
 export async function outboxMedia(id: number): Promise<string | null> {
   if (!Number.isInteger(id) || id <= 0) return null;
@@ -220,12 +238,15 @@ let lastCleanup = 0;
 // Pending items: one claimed over a minute ago and not finished is offered again (the agent died midway);
 // very old ones are cancelled so they are never sent late
 // docs = الإيجنت قال إنه بيعرف يبعت ملفات (?docs=1)، وإلا الملفات مبتتعرضش عليه - the agent said it can send files; otherwise it is never offered one
-export async function claimOutbox(limit = 10, docs = false): Promise<WaOutboxItem[]> {
-  const [waiting] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending'`);
+// images = وبيعرف يبعت صور بكلام تحتها (?images=1) - and it can send pictures with a caption
+export async function claimOutbox(limit = 10, docs = false, images = false): Promise<WaOutboxItem[]> {
+  // اللي البرنامج يقدر يبعته بس بيتعد، وإلا صورة مستنية تحديثه كانت هتصحّي Neon كل 5 ثواني - only what the program can send is counted; else a picture
+  // waiting for its update would wake Neon every 5 s
+  const [waiting] = await q(`SELECT count(*)::int AS n FROM wa_outbox WHERE status = 'pending' AND (media_id IS NULL OR CASE WHEN mime LIKE 'image/%' THEN $1::boolean ELSE $2::boolean END)`, [images, docs]);
   if (!Number(waiting?.n ?? 0)) return [];
   await q(
     `UPDATE wa_outbox SET status = 'failed', error = 'expired', done_at = now()
-     WHERE status = 'pending' AND created_at < now() - ($1::int * interval '1 minute')`,
+     WHERE status = 'pending' AND COALESCE(expires_at, created_at + ($1::int * interval '1 minute')) < now()`,
     [cfg.outboxMaxAgeMinutes]
   );
   if (Date.now() - lastCleanup > 6 * 3600_000) {
@@ -238,10 +259,10 @@ export async function claimOutbox(limit = 10, docs = false): Promise<WaOutboxIte
   const rows = await q(
     `UPDATE wa_outbox SET claimed_at = now()
      WHERE id IN (
-       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds') AND ($2::boolean OR media_id IS NULL)
+       SELECT id FROM wa_outbox WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < now() - interval '60 seconds') AND (media_id IS NULL OR CASE WHEN mime LIKE 'image/%' THEN $3::boolean ELSE $2::boolean END)
        ORDER BY created_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED)
      RETURNING *`,
-    [Math.min(Math.max(limit, 1), 50), docs]
+    [Math.min(Math.max(limit, 1), 50), docs, images]
   );
   return rows.map(outboxItem).sort((a, b) => a.id - b.id);
 }

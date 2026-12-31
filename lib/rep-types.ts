@@ -282,6 +282,7 @@ export interface RepInvoiceRow extends RepInvoiceHit {
   source?: "retail" | "main"; // 🏪 المصنع بس - the factory only
   bags?: number; // الأكياس (قطاعي) - bags sold (retail)
   kg?: number; // ⚖️ اللي اتباع بالكيلو والطن، بالكيلو - sold by kilo / ton, in kilos
+  wa?: import("./factory-wa-types").InvoiceWa; // 📲 المصنع بس: اتبعتت على الواتساب؟ - the factory only: sent on WhatsApp?
   by?: SaleBy; // 🏭 مين عملها ومنين - the factory: who made it and where
 }
 export interface SaleBy { manual: boolean; who: string | null } // manual = من ERPNext بإيده، مش من تطبيق - manual = made by hand in ERPNext, not by an app

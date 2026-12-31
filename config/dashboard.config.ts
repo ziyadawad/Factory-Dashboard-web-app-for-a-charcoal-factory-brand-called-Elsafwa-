@@ -802,6 +802,11 @@ export const dashboardConfig = {
     passwordTries: 5,
     passwordLockMinutes: 15,
     outboxMaxAgeMinutes: 30,
+    // 📲 فاتورة المصنع ← جروبها أول ما تتحفظ. الأسامي دي البداية بس: الأدمن بيغيّر الجروب من إدارة المصنع ← الإعدادات. keepHours =
+    // كمبيوتر الـ IT مقفول؟ الفاتورة بتستناه المدة دي وبعدها ❌ + «ابعت تاني»
+    // A factory invoice → its group the moment it is saved. These names are only the start: the admin changes the group in the settings tab.
+    // keepHours = how long an invoice waits for an offline IT PC before it turns into a failure with "send again"
+    factoryInvoices: { groups: { retail: "مبيعات مخزن القطاعى", packets: "مصنع التعبئه", sacks: "مبيعات مصنع الإنتاج" }, keepHours: 48 },
     // لون كل جروب: بالاسم أو الـ id، والباقي بالترتيب من colors - a color per group by name or id; others cycle colors
     groupColors: {} as Record<string, string>,
     colors: ["#22C55E", "#3B82F6", "#F97316", "#A855F7", "#EC4899", "#14B8A6", "#EAB308", "#EF4444", "#06B6D4", "#84CC16"],

@@ -4,6 +4,7 @@ import { erpPost, erpToday } from "./erp";
 import { isCollectionPayment } from "./leftover-money";
 import { retailMovesOf } from "./factory-moves";
 import { FACTORY } from "./rep-auth";
+import { waStates } from "./factory-wa";
 import { collectionRow, forgetRepLists, listLiveCollections, METHOD_LABEL, repDayInvoices } from "./rep-sales";
 import { accountBalances } from "./rep-treasury";
 import type { FactoryDay, FactorySide } from "./rep-types";
@@ -57,6 +58,8 @@ export async function factoryDay(dayRaw: string | null): Promise<FactoryDay> {
       return null;
     }),
   ]);
+  // 📲 حالة كل فاتورة على الواتساب؛ لو مش متاحة السجل بيفتح من غيرها - every invoice's WhatsApp state; the log opens without it when unavailable
+  const wa = await waStates(invoices.map((i) => i.name)).catch((e) => (console.error("[factory] whatsapp states failed:", e instanceof Error ? e.message : e), null));
   const collections = (cols ?? []).map((c) => collectionRow(c)).filter((c) => c.date === day);
   const live = invoices.filter((i) => !i.cancelled);
   const sum = (f: (i: (typeof live)[number]) => number) => r2(live.reduce((s, i) => s + f(i), 0));
@@ -78,7 +81,7 @@ export async function factoryDay(dayRaw: string | null): Promise<FactoryDay> {
   return {
     day,
     today,
-    invoices,
+    invoices: wa ? invoices.map((i) => (wa.has(i.name) ? { ...i, wa: wa.get(i.name) } : i)) : invoices,
     collections,
     moves: moves ?? [],
     movesOk: moves !== null,

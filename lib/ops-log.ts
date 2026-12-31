@@ -231,6 +231,8 @@ function actionOf(path: string, method: string, body: Record<string, unknown> | 
       return method === "DELETE" ? "logout" : "login";
     case "/api/rep/invoice":
       return body?.addOnTo ? "add_on" : "invoice";
+    case "/api/rep/invoice-wa":
+      return "invoice_wa";
     case "/api/rep/cancel":
       return a === "delete" ? "invoice_delete" : "cancel_request";
     case "/api/rep/edit-request":

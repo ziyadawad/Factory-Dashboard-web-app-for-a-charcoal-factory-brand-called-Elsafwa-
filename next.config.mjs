@@ -29,6 +29,7 @@ const nextConfig = {
       "/api/salaries/export": ["./public/brand/**"],
       "/api/salaries/export-daily": ["./public/brand/**"],
       // 🗓️ كروم اللي بيعمل PDF التقارير اليومية - the Chrome that makes the daily reports' PDF
+      "/api/factory-wa/run": ["./node_modules/@sparticuz/chromium/**", "./node_modules/playwright-core/**"], // 📲 صورة فاتورة المصنع - the factory invoice's picture
       "/api/daily-reports/run": ["./node_modules/@sparticuz/chromium/**", "./node_modules/playwright-core/**"],
     },
   },

@@ -42,14 +42,18 @@ const BUSY_MS = 100_000; // أطول من عمر الطلب (60 ثانية): م�
 
 // ===== برنامج الواتساب بيعرف يبعت ملفات؟ - can the WhatsApp program send files? =====
 const AGENT_KEY = "daily-reports:agent-docs";
-let marked = 0;
-export async function markDocsAgent(): Promise<void> {
-  if (Date.now() - marked < 60_000) return;
-  marked = Date.now();
-  await getCache().set(AGENT_KEY, marked, { ttl: 30 * 24 * 3600, name: "" }).catch(() => undefined);
+const IMAGES_KEY = "factory-wa:agent-images"; // 🖼️ وصور بكلام (فواتير المصنع) - and pictures with a caption (the factory's invoices)
+const marked = new Map<string, number>();
+async function mark(key: string): Promise<void> {
+  if (Date.now() - (marked.get(key) ?? 0) < 60_000) return;
+  marked.set(key, Date.now());
+  await getCache().set(key, Date.now(), { ttl: 30 * 24 * 3600, name: "" }).catch(() => undefined);
 }
-export async function agentState(): Promise<DailyAgent> {
-  const at = Number(await getCache().get(AGENT_KEY).catch(() => 0)) || 0;
+export const markDocsAgent = () => mark(AGENT_KEY);
+export const markImagesAgent = () => mark(IMAGES_KEY);
+export const imagesAgentState = () => agentState(IMAGES_KEY);
+export async function agentState(key = AGENT_KEY): Promise<DailyAgent> {
+  const at = Number(await getCache().get(key).catch(() => 0)) || 0;
   return !at ? "old" : Date.now() - at < 5 * 60_000 ? "on" : "off";
 }
 

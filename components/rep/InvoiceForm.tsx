@@ -14,6 +14,7 @@ import { sackTotals } from "@/lib/sack-text";
 import { codeOfKey } from "@/lib/rep-item-key";
 import { bagKey, isBagKey, isWeight, kgPer, loadText, MAX_SACKS, NO_PRICE, NO_STOCK, plainKey, qtyOk, RETAIL, round6, sackWord, stockText, UNIT_LABEL, unitKey, unitOfKey, weightText, wholeBags, type SaleSource } from "@/lib/retail";
 import FactoryShare from "./FactoryShare";
+import InvoiceWaLine from "./InvoiceWaLine";
 import { BrowserPrintButton, FactoryPrinterLine } from "./FactoryPrinter";
 import { tierRange, type GroupState } from "@/lib/price-tiers";
 import { OldPrice, TierStrip } from "../prices/TierStrip";
@@ -1155,6 +1156,7 @@ export default function InvoiceForm({
               <span dir={saved.temporary ? "rtl" : "ltr"} className="inline-block font-numbers">{saved.name}</span>
             </p>
           )}
+          {factory && saved && !saved.temporary && <InvoiceWaLine key={saved.name} invoice={saved.name} fresh />}
           {saved?.paymentError && <p className="text-center text-[15px] font-bold text-statusRed">⚠ {saved.paymentError}</p>}
           {printError && (
             <p role="alert" className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-center text-[15px] font-bold text-statusRed">

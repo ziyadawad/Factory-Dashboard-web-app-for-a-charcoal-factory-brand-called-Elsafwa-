@@ -3,6 +3,7 @@
 // Cancel + amend that never leaves a cancelled document without a replacement: retries on a deadlock / no answer (after
 // checking it wasn't saved), follows the chain (-1 ← -2 …) to the latest submitted version, and a Neon record written
 // before the first cancel, so if the server dies half-way the next call puts it back
+import { waitUntil } from "@vercel/functions";
 import { neon } from "./neon-db";
 import { basketDatabaseUrl } from "./customer-store";
 import { erpAdminCancel, erpAmendMoved, erpOutcomeUnknown, erpPost, ErpUnavailableError, ErpWriteBlocked } from "./erp";
@@ -66,7 +67,10 @@ export async function amendSafely(doctype: string, doc: Doc, translate = false):
   const from = String(doc.amended_from);
   for (let i = 1; ; i++) {
     try {
-      return await erpAmendMoved(doctype, doc, translate);
+      const made = await erpAmendMoved(doctype, doc, translate);
+      // 📲 فاتورة مصنع اتبعتت على الواتساب واتعدلت ← النسخة الجديدة بتتبعت كمان - a factory invoice sent on WhatsApp was edited → its new copy goes too
+      if (doctype === "Sales Invoice") waitUntil(import("./factory-wa").then((m) => m.invoiceAmended(from, made.name)).catch((e) => console.error(`[factory-wa] amend ${from}:`, text(e))));
+      return made;
     } catch (e) {
       if (e instanceof ErpWriteBlocked) throw e;
       const duplicate = /Duplicate/i.test(text(e));

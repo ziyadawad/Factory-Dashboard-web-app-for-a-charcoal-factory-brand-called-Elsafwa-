@@ -8,8 +8,10 @@ import { ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRefreshSignal } from "@/lib/refresh-bus";
 import type { FactoryDay, FactoryMove, RepCollectionRow, RepInvoiceRow, RepReceipt, SaleBy } from "@/lib/rep-types";
+import { waText } from "@/lib/factory-wa-types";
 import { cairoToday, DayPick } from "../DatePick";
 import { money, repFetch } from "./api";
+import { WA_LOOK } from "./InvoiceWaLine";
 
 const KEY = "elsafwa:rep:list:factory-day"; // بتتمسح مع الخروج (LIST_KEY) - cleared on logout (LIST_KEY)
 export function useFactoryDay(day: string, refreshKey: number) {
@@ -140,6 +142,7 @@ export default function FactoryLog({ day, onDay, data, error, onDetails, onBack 
                 <span className="mt-0.5 flex flex-wrap gap-1.5">
                   {(r.invoice || r.move) && <span className={`rounded-full border px-2 text-[12px] font-bold leading-[1.7] ${r.move || r.invoice?.source === "retail" ? "border-sky-400/60 text-sky-300" : "border-cardBorder text-gray-300"}`}>{r.move || r.invoice?.source === "retail" ? "🏪 قطاعي" : "🏭 رئيسي"}</span>}
                   <Badge by={r.by} />
+                  {r.invoice?.wa && <span data-wa={r.invoice.wa.state} className={`rounded-full border px-2 text-[12px] font-bold leading-[1.7] ${WA_LOOK[r.invoice.wa.state]}`}>📲 {waText(r.invoice.wa)}</span>}
                 </span>
               </span>
               <span className="shrink-0 text-end">

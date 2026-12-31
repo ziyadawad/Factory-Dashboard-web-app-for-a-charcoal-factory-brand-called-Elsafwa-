@@ -3,6 +3,7 @@
 // Is a document still valid in ERPNext? (read only) docstatus 1 = valid, 2 = cancelled, not found = deleted. Valid ones
 // are re-checked after a minute (ERPNext isn't hit on every request); cancelled / deleted stay so (a cancel never comes
 // back). If ERPNext doesn't answer = "unknown" (nothing is dropped)
+import { waitUntil } from "@vercel/functions";
 import { erpPost } from "./erp";
 
 export type DocState = "valid" | "draft" | "cancelled" | "deleted" | "unknown";
@@ -80,4 +81,6 @@ export async function docStates(doctype: string, names: string[], opts: { fresh?
 export function markGone(doctype: string, name: string) {
   gone.set(`${doctype}|${name}`, "cancelled");
   okAt.delete(`${doctype}|${name}`);
+  // 📲 فاتورة مصنع اتبعتت على الواتساب ← رسالة إلغاء لنفس الجروب - a factory invoice sent on WhatsApp → a cancel message to the same group
+  if (doctype === "Sales Invoice") waitUntil(import("./factory-wa").then((m) => m.invoiceGone(name)).catch((e) => console.error(`[factory-wa] cancel ${name}:`, e instanceof Error ? e.message : e)));
 }

@@ -11,6 +11,7 @@ import { drawPaper, type FactoryPrintSettings, loadPrintSettings, PAPERS, paperW
 import type { RepReceipt } from "@/lib/rep-types";
 import { Corrections, ReceiptDetails } from "./Printing";
 import FactoryShare from "./FactoryShare";
+import InvoiceWaLine from "./InvoiceWaLine";
 import { BrowserPrintButton, FactoryPrinterLine, ThermalPreview } from "./FactoryPrinter";
 import { SOURCE_TEXT } from "@/lib/retail";
 
@@ -94,6 +95,7 @@ export default function FactoryReceipt({ receipt, invoice, onClose, onError, onS
         </div>
         {receipt.source && <p data-source={receipt.source} className={`self-start rounded-full border px-3 text-[15px] font-extrabold leading-[1.9] ${receipt.source === "retail" ? "border-sky-400/60 bg-sky-400/10 text-sky-300" : "border-cardBorder bg-white/5 text-gray-200"}`}>المصدر: {SOURCE_TEXT[receipt.source]}</p>}
         {receipt.temporary && <p className="rounded-xl border border-statusAmber/50 bg-statusAmber/10 px-3 py-2 text-[15px] font-bold text-statusAmber">⏳ لسه متسجلتش — هتتبعت لوحدها أول ما النت يرجع</p>}
+        {!collection && !receipt.temporary && <InvoiceWaLine invoice={receipt.name} old />}
         {receipt.paymentError && <p className="rounded-xl border border-statusRed/50 bg-statusRed/10 px-3 py-2 text-[15px] font-bold text-statusRed">⚠ {receipt.paymentError}</p>}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto">
           <ReceiptDetails receipt={receipt} />

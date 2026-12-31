@@ -104,6 +104,7 @@ export const OP_LABELS: Record<string, string> = {
   stock_clear: "📦 تصفية رصيد قبل الحذف",
   stock_warehouse: "🏬 مخزن جديد",
   daily_report: "🗓️ تقرير يومي",
+  invoice_wa: "📲 فاتورة على الواتساب",
   stock_receipt: "📦 إضافة رصيد",
   stock_issue: "📦 صرف من المخزن",
   stock_transfer: "📦 تحويل بين مخازن",

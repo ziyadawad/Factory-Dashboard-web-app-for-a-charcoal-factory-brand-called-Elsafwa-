@@ -62,6 +62,8 @@ const SCHEMA = [
      created_at timestamptz NOT NULL DEFAULT now(), claimed_at timestamptz, done_at timestamptz)`,
   // 📎 ملف مع الرسالة (التقارير اليومية) - a file with the message (the daily reports)
   `ALTER TABLE wa_outbox ADD COLUMN IF NOT EXISTS media_id text, ADD COLUMN IF NOT EXISTS file_name text, ADD COLUMN IF NOT EXISTS mime text, ADD COLUMN IF NOT EXISTS file_size int`,
+  // ⏳ ميعاد إلغاء لوحده (فواتير المصنع بتستنى أطول)؛ فاضي = outboxMaxAgeMinutes - its own deadline (factory invoices wait longer); empty = outboxMaxAgeMinutes
+  `ALTER TABLE wa_outbox ADD COLUMN IF NOT EXISTS expires_at timestamptz`,
   `CREATE INDEX IF NOT EXISTS wa_outbox_status ON wa_outbox (status, created_at)`,
   `CREATE INDEX IF NOT EXISTS wa_outbox_group ON wa_outbox (group_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS wa_send_log (

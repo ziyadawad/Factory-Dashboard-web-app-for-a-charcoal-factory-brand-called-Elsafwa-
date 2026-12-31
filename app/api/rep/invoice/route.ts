@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { repAuth } from "@/lib/rep-auth";
+import { isFactory, repAuth } from "@/lib/rep-auth";
+import { invoiceSaved } from "@/lib/factory-wa";
 import { repErrorResponse, repJson } from "@/lib/rep-http";
 import { createInvoice, invoiceReceipt } from "@/lib/rep-sales";
 import { withErpTimeout } from "@/lib/erp";
@@ -32,7 +33,9 @@ async function postHandler(request: NextRequest) {
   try {
     const body = (await request.json()) as RepInvoiceRequest;
     // كل طلب لـ ERPNext مهلته 15 ثانية - every ERPNext request gets 15 s
-    return repJson(await withErpTimeout(15_000, () => createInvoice(rep, body)));
+    const made = await withErpTimeout(15_000, () => createInvoice(rep, body));
+    if (isFactory(rep)) await invoiceSaved(made.receipt, request.nextUrl.origin); // 📲 صورتها لجروب الواتساب (في الخلفية) - its picture to the WhatsApp group (in the background)
+    return repJson(made);
   } catch (e) {
     return repErrorResponse(e, "invoice");
   }
