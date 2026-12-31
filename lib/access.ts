@@ -518,6 +518,7 @@ const OWN_AUTH = [
   "/api/operator/*",
   "/api/order-requests/*",
   "/api/rep/version",
+  "/api/wa/check",
   "/api/wa/ingest",
   "/api/wa/outbox",
   "/api/wa/outbox/file",
