@@ -4,17 +4,13 @@
 // One employee's monthly report (one landscape A4 page, white and print-friendly)
 import { DayStatus, EmployeeAttendance, EmployeeDay, EmployeeSalary } from "@/lib/types";
 import { formatDayName, formatNumber, formatTime12 } from "@/lib/format";
+import { HrSheet, INK, Ltr, slashDate, TONE, WIDE } from "./ready-reports/hr-sheet";
 import { monthName } from "./SalesCommon";
-
-// A4 عرضي بالبكسل (96dpi) - landscape A4 in px (96dpi)
-const PAGE_W = 1123;
-const PAGE_H = 794;
 
 type Tone = { bg: string; border: string; text: string; note: string };
 
 // ألوان فاتحة للطباعة - light print colours
 const T = {
-  page: "#ffffff",
   card: "#f6f8fb",
   border: "#d5dde8",
   text: "#0f172a",
@@ -24,20 +20,20 @@ const T = {
   red: "#dc2626",
   amber: "#b45309",
   sky: "#0369a1",
-  gray: "#6b7280",
+  // فاتحة، والغياب بس غامق: بيتميز في الطباعة الأبيض وأسود - light, absence alone is dark: it stands out in a black and white print
   cell: {
-    present: { bg: "#16A34A", border: "#128a3e", text: "#ffffff", note: "#ecfdf3" },
-    absent: { bg: "#DC2626", border: "#b91c1c", text: "#ffffff", note: "#fff1f1" },
-    half: { bg: "#F59E0B", border: "#d98a06", text: "#1f1300", note: "#3b2500" },
-    friday: { bg: "#2563EB", border: "#1d4ed8", text: "#ffffff", note: "#eaf1ff" },
-    off: { bg: "#9CA3AF", border: "#868e9b", text: "#ffffff", note: "#f8fafc" },
+    present: { bg: TONE.present.background, border: "#5FAF7C", text: TONE.present.color, note: TONE.present.color },
+    absent: { bg: TONE.absent.background, border: "#8E1414", text: "#ffffff", note: "#ffffff" },
+    half: { bg: TONE.half.background, border: "#D98A06", text: TONE.half.color, note: TONE.half.color },
+    leave: { bg: TONE.leave.background, border: "#5B86D6", text: TONE.leave.color, note: TONE.leave.color },
+    friday: { bg: "#CDEFEA", border: "#0F766E", text: "#0B4F49", note: "#0B4F49" },
+    off: { bg: TONE.off.background, border: "#B4BAC6", text: TONE.off.color, note: TONE.off.color },
     empty: { bg: "#ffffff", border: "#d9e0ea", text: "#a3aec0", note: "#a3aec0" },
   } satisfies Record<string, Tone>,
 };
 
 const WEEK_HEADER = ["السبت", "الأحد", "الاتنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"];
 const CELL_NOTE: Partial<Record<DayStatus, string>> = { absent: "غائب", leave: "إجازة", off: "جمعة", holiday: "إجازة رسمية" };
-const FONT = "'Cairo Variable', 'Cairo Numbers', Arial, sans-serif";
 
 const fmt = (value: number) => formatNumber(Math.round(value * 100) / 100);
 
@@ -50,7 +46,8 @@ function dayTone(day: EmployeeDay, open: boolean): Tone {
   if (open) return T.cell.empty;
   if (day.status === "present") return T.cell.present;
   if (day.status === "absent") return T.cell.absent;
-  if (day.status === "leave" || day.status === "off" || day.status === "holiday") return T.cell.off;
+  if (day.status === "leave") return T.cell.leave;
+  if (day.status === "off" || day.status === "holiday") return T.cell.off;
   return T.cell.empty;
 }
 
@@ -123,7 +120,8 @@ function Legend() {
       {item(T.cell.absent, "غائب")}
       {item(T.cell.half, "نص يوم")}
       {item(T.cell.friday, "جمعة شغل")}
-      {item(T.cell.off, "إجازة / جمعة / إجازة رسمية")}
+      {item(T.cell.leave, "إجازة")}
+      {item(T.cell.off, "جمعة / إجازة رسمية")}
       {item(T.cell.empty, "لسه / قبل البصمة أو التعيين")}
     </div>
   );
@@ -163,7 +161,8 @@ function SalaryBox({ salary }: { salary: EmployeeSalary | null | undefined }) {
         ["أيام الحضور", salary.presentDays, "", T.green],
         ["أيام الغياب", salary.absentDays, "", T.red],
         ["أجر الأيام (الأيام × اليومية)", salary.presentDays * salary.dailyRate, "", T.text],
-        ["الخصومات", salary.deductions, "−", T.red],
+        // خصومات اليومية جواها السلف، والسلف ليها سطرها - a daily worker's deductions include the advances, which have their own line
+        ["الخصومات", salary.deductions - salary.advanceTotal, "−", T.red],
         ["السلف", salary.advanceTotal, "−", T.red],
         ["المكافآت", salary.bonuses, "+", T.green],
         ["الإضافي (بيتقبض كاش لوحده)", salary.overtime.total, "+", T.sky],
@@ -246,18 +245,6 @@ export function AttendanceReport({
   const dayValue = !salary || salary.kind === "none" ? 0 : salary.kind === "daily" ? salary.dailyRate : salary.perDay;
   const fridays = person.days.reduce((s, d) => s + (d.fridayWork ?? 0), 0);
   const halves = person.days.filter((d) => d.half).length;
-  const now = new Date();
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
-  const stat = (label: string, value: number, color: string) => (
-    <div
-      style={{ background: T.card, border: `1.5px solid ${T.border}`, borderTop: `6px solid ${color}`, borderRadius: 12, textAlign: "center", padding: "0 4px 2px" }}
-    >
-      <p dir="ltr" style={{ margin: 0, fontSize: 30, fontWeight: 900, lineHeight: 1.4, color: value ? color : T.muted }}>
-        {fmt(value)}
-      </p>
-      <p style={{ margin: 0, fontSize: 12.5, color: T.heading, fontWeight: 800, whiteSpace: "nowrap" }}>{label}</p>
-    </div>
-  );
   const info = (label: string, value: string | null, ltr = false) => (
     <span style={{ display: "inline-flex", gap: 6, whiteSpace: "nowrap", background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: "0 12px" }}>
       <span style={{ color: T.muted }}>{label}</span>
@@ -266,32 +253,21 @@ export function AttendanceReport({
       </span>
     </span>
   );
+  const first = person.days[0]?.date;
+  const last = person.days.filter((d) => d.status !== "future").at(-1)?.date;
   return (
-    <div
-      dir="rtl"
-      style={{
-        width: PAGE_W,
-        height: PAGE_H,
-        boxSizing: "border-box",
-        padding: "12px 28px 10px",
-        background: T.page,
-        color: T.text,
-        fontFamily: FONT,
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-        overflow: "hidden",
-      }}
-    >
-      {/* الهيدر - header */}
-      <div style={{ display: "flex", alignItems: "center", gap: 14, borderBottom: `2px solid ${T.border}`, paddingBottom: 10 }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={logo} alt="" width={38} height={62} style={{ width: 38, height: 62, objectFit: "contain" }} />
-        <div style={{ minWidth: 0 }}>
-          <p style={{ margin: 0, fontSize: 14, color: T.heading, fontWeight: 800 }}>تقرير الموظف — شهر {reportMonth(month)}</p>
-          <p style={{ margin: 0, fontSize: 25, fontWeight: 800, lineHeight: 1.45 }}>{person.name}</p>
-        </div>
-        <div style={{ marginInlineStart: "auto", flexShrink: 0, display: "flex", gap: 8, fontSize: 14, lineHeight: 2 }}>
+    <HrSheet size={WIDE} logo={logo} title="تقرير الموظف" sub={`شهر ${reportMonth(month)}`} date={first && last ? <>من <Ltr>{slashDate(first)}</Ltr> إلى <Ltr>{slashDate(last)}</Ltr></> : reportMonth(month)} stats={[
+      { label: "أيام الحضور", value: fmt(person.presentDays), tone: "present" },
+      { label: "أيام الغياب", value: fmt(person.absentDays), tone: "absent" },
+      { label: "إجازة", value: fmt(person.leaveDays), tone: "leave" },
+      { label: "جمع اشتغلها", value: fmt(fridays), tone: "off" },
+      { label: "نص يوم", value: fmt(halves), tone: "half" },
+    ]}>
+     <div style={{ height: "100%", display: "flex", flexDirection: "column", gap: 8, textAlign: "right", color: T.text, fontWeight: 500, lineHeight: 1.5 }}>
+      {/* الاسم والبيانات - the name and details */}
+      <div style={{ display: "flex", alignItems: "center", gap: 14, background: INK.tint, borderInlineStart: `6px solid ${INK.orange}`, borderRadius: 6, padding: "2px 12px" }}>
+        <p style={{ margin: 0, minWidth: 0, fontSize: 21, fontWeight: 900, lineHeight: 1.5, color: INK.navy, whiteSpace: "nowrap" }}>{person.name}</p>
+        <div style={{ marginInlineStart: "auto", flexShrink: 0, display: "flex", gap: 8, fontSize: 13, lineHeight: 1.8 }}>
           {info("كود البصمة", person.code, true)}
           {dayValue > 0 && (
             <span
@@ -311,13 +287,6 @@ export function AttendanceReport({
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 20 }}>
         {/* الملخص والمرتب (اليمين) - summary + salary (right) */}
         <div style={{ width: 430, flexShrink: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
-            {stat("أيام الحضور", person.presentDays, T.green)}
-            {stat("أيام الغياب", person.absentDays, T.red)}
-            {stat("إجازة", person.leaveDays, T.gray)}
-            {stat("جمع اشتغلها", fridays, T.sky)}
-            {stat("نص يوم", halves, T.amber)}
-          </div>
           <div style={{ background: T.card, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "4px 14px" }}>
             <p style={{ margin: 0, fontWeight: 900, color: T.heading, fontSize: 14 }}>أيام الغياب</p>
             <p style={{ margin: 0, lineHeight: 1.7, fontSize: 14, fontWeight: 600, color: person.absentDates.length ? T.red : T.muted }}>
@@ -332,19 +301,7 @@ export function AttendanceReport({
           <Calendar person={person} openToday={openToday} />
         </div>
       </div>
-
-      {/* أماكن التلات توقيعات - the three signature places */}
-      <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 30px 0" }}>
-        {[0, 1, 2].map((i) => <div key={i} style={{ width: 170, borderBottom: "1.5px dotted #555" }} />)}
-      </div>
-
-      {/* الفوتر - footer */}
-      <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${T.border}`, paddingTop: 6, fontSize: 12, color: T.muted }}>
-        <span>
-          تاريخ التقرير: <span dir="ltr">{date}</span> — {formatTime12(now)}
-        </span>
-        <span style={{ fontWeight: 700 }}>لوحة متابعة الصفوة</span>
-      </div>
-    </div>
+     </div>
+    </HrSheet>
   );
 }

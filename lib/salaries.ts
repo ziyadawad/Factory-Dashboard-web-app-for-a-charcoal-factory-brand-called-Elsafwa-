@@ -8,7 +8,7 @@ import { ErpError, erpDocUrl, erpPost, erpToday } from "./erp";
 import { openLoans } from "./advance-due";
 import { normalizeText } from "./dup-fingerprint";
 import {
-  AdvanceDue, DailyWeek, DuplicateInfo, EmployeeDay, EmployeeSalary, OvertimeEntry, OvertimeSummary, OvertimeWeek, SalaryAdjustment, SalaryDuplicate, SectionSalaries,
+  AdvanceDue, AttendanceDetails, DailyWeek, DuplicateInfo, EmployeeAttendance, EmployeeDay, EmployeeSalary, OvertimeEntry, OvertimeSummary, OvertimeWeek, SalaryAdjustment, SalaryDuplicate, SectionSalaries,
 } from "./types";
 import { noCache } from "./no-cache";
 
@@ -130,7 +130,11 @@ function lastDayOf(month: string): string {
 
 // month = الشهر المختار من منتقي الحضور (النهارده = asOf آخر الشهر للشهور الفائتة) - the panel picker's month
 async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Promise<SectionSalaries> {
-  const attendance = await attendanceDetails(key, pickedMonth);
+  return compute(await attendanceDetails(key, pickedMonth), () => key === "daily");
+}
+// الحساب نفسه لأي مجموعة موظفين (قسم أو المصنع كله)، inDaily = في قسم عمال اليومية
+// The calculation itself for any group (one section or everybody); inDaily = the person is in the daily workers' section
+async function compute(attendance: Pick<AttendanceDetails, "today" | "month" | "people">, inDaily: (id: string) => boolean): Promise<SectionSalaries> {
   const { today, month } = attendance;
   const monthStart = `${month}-01`;
   const ids = attendance.people.map((p) => p.id);
@@ -298,7 +302,7 @@ async function load(key: AttendanceSectionKey, pickedMonth?: string | null): Pro
     const dailyRate = money(Number(employee?.[config.dailyRateField] ?? 0) || 0);
     const dailyStructure = !!assignment && daily.has(assignment.salary_structure);
     const hasMonthly = !dailyStructure && (structureTotal > 0 || ctc > 0);
-    const isDaily = !hasMonthly && (dailyRate > 0 || dailyStructure || key === "daily");
+    const isDaily = !hasMonthly && (dailyRate > 0 || dailyStructure || inDaily(person.id));
     const source: EmployeeSalary["source"] = isDaily ? null : structureTotal > 0 ? "structure" : ctc > 0 ? "employee" : null;
     const kind: EmployeeSalary["kind"] = isDaily ? "daily" : source ? "monthly" : "none";
     const total = source === "structure" ? structureTotal : source === "employee" ? ctc : 0;
@@ -606,4 +610,15 @@ export async function sectionSalaries(key: AttendanceSectionKey, pickedMonth?: s
   const value = await load(key, pickedMonth);
   cache.set(cacheKey, { at: Date.now(), value });
   return value;
+}
+
+// 💰 كشف المرتبات: كل الأقسام في قراية واحدة، بنفس حساب صفحة كل موظف
+// The payroll sheet: every section in one read, with the very calculation of each employee's page
+export async function allSalaries(pickedMonth: string | null): Promise<{ salaries: SectionSalaries; people: (EmployeeAttendance & { page: AttendanceSectionKey })[] }> {
+  const keys = Object.keys(dashboardConfig.attendance.sections) as AttendanceSectionKey[];
+  const first = await attendanceDetails(keys[0], pickedMonth);
+  const all = await Promise.all(keys.map(async (page) => (await attendanceDetails(page, pickedMonth)).people.map((p) => ({ ...p, page }))));
+  const people = all.flat();
+  const daily = new Set(people.filter((p) => p.page === "daily").map((p) => p.id));
+  return { people, salaries: await compute({ today: first.today, month: first.month, people }, (id) => daily.has(id)) };
 }

@@ -9,17 +9,20 @@ import { X } from "lucide-react";
 import { HR_API, HR_REPORTS, hrModel, type HrDayPayload, type HrReportId } from "@/lib/hr-daily-types";
 import type { HrMonth } from "@/lib/hr-month-types";
 import type { PersonReport, ReportEmployee } from "@/lib/hr-report-types";
+import { PAYROLL_API, type Payroll } from "@/lib/payroll-types";
 import { useSection, useViewer, type ViewerInfo } from "@/lib/share-context";
 import { AttendanceReport, reportMonth } from "../AttendanceReport";
 import { btnMain, btnPlain, errorText, field, getJson, Modal } from "../control/ui";
 import MonthPicker from "../customers/MonthPicker";
 import { arabicDate, cairoToday, DateButton } from "../DatePick";
-import { HrPaper, MonthPaper, monthPages, TALL, untilDay, WIDE } from "../ready-reports/hr-papers";
+import { dayPapers, MonthPaper, monthPages, untilDay, WIDE } from "../ready-reports/hr-papers";
 import { normalizeSearch } from "./search";
+import { payrollExcel } from "./payroll-excel";
+import { payrollPapers } from "./PayrollPaper";
 import ReportViewer from "./ReportViewer";
 
-type TileId = HrReportId | "month" | "person" | "all";
-interface Tile { id: TileId; icon: string; name: string; file: string; needs: "day" | "staff" }
+type TileId = HrReportId | "month" | "person" | "all" | "pay";
+interface Tile { id: TileId; icon: string; name: string; file: string; needs: "day" | "staff" | "pay" }
 const TILES: Tile[] = [
   { id: "h1", icon: "🏭", name: "حضور وغياب مصنع الانتاج", file: "حضور-الانتاج", needs: "day" },
   { id: "h2", icon: "📦", name: "حضور وغياب مصنع التعبئة", file: "حضور-التعبئة", needs: "day" },
@@ -28,6 +31,7 @@ const TILES: Tile[] = [
   { id: "month", icon: "📅", name: "الحضور الشهري", file: "الحضور-الشهري", needs: "staff" },
   { id: "person", icon: "👤", name: "تقرير الموظف", file: "تقرير-موظف", needs: "staff" },
   { id: "all", icon: "🗂️", name: "التقرير اليومي المفصل", file: "التقرير-اليومي", needs: "day" },
+  { id: "pay", icon: "💰", name: "كشف المرتبات", file: "كشف-المرتبات", needs: "pay" },
 ];
 const FIRST_DAY = "2026-01-01";
 interface Asked { tile: Tile; day: string; month: string; person: ReportEmployee | null }
@@ -37,7 +41,9 @@ export function useReportTiles() {
   const viewer = useViewer();
   const day = seesDay(viewer);
   const staff = useSection("main.reports") && (viewer.scope?.pages.includes("main") ?? true);
-  return useMemo(() => TILES.filter((t) => (t.needs === "day" ? day : staff)), [day, staff]);
+  // 🔒 نفس صلاحية زرار «💰 المرتبات» (والسيرفر بيرفض غيرها) - the "💰 المرتبات" button's permission (the server refuses the rest)
+  const pay = useSection("main.salaries") && staff;
+  return useMemo(() => TILES.filter((t) => ({ day, staff, pay })[t.needs]), [day, staff, pay]);
 }
 
 export function ReportGrid({ day, onOverlayChange }: { day?: string; onOverlayChange?: (open: boolean) => void }) {
@@ -58,7 +64,7 @@ export function ReportGrid({ day, onOverlayChange }: { day?: string; onOverlayCh
         ))}
       </div>
       {ask && createPortal(<Ask tile={ask} day={day} onClose={() => setAsk(null)} onOpen={(x) => (setAsk(null), setOpen(x))} />, document.body)}
-      {open && (open.tile.id === "month" ? <MonthReport ask={open} onClose={() => setOpen(null)} /> : open.tile.id === "person" ? <Person ask={open} onClose={() => setOpen(null)} /> : <Day ask={open} onClose={() => setOpen(null)} />)}
+      {open && (open.tile.id === "month" ? <MonthReport ask={open} onClose={() => setOpen(null)} /> : open.tile.id === "pay" ? <Pay ask={open} onClose={() => setOpen(null)} /> : open.tile.id === "person" ? <Person ask={open} onClose={() => setOpen(null)} /> : <Day ask={open} onClose={() => setOpen(null)} />)}
     </>
   );
 }
@@ -99,6 +105,11 @@ function Ask({ tile, day: start, onClose, onOpen }: { tile: Tile; day?: string; 
                 : found.map((p) => <button key={p.id} type="button" data-person={p.id} aria-pressed={person?.id === p.id} onClick={() => setPerson(p)} className={`${btnPlain} !justify-start !min-h-[44px] shrink-0 text-start ${person?.id === p.id ? "!border-brandOrange !text-brandOrange" : ""}`}><span className="min-w-0 flex-1 truncate">{p.name}</span><span className="text-[13px] font-normal text-gray-400">{p.section}</span></button>)}
             </div>
           </>
+        ) : tile.id === "pay" ? (
+          <>
+            <div className={line}>الشهر<MonthPicker value={month} onChange={setMonth} /></div>
+            <p className="text-center text-[15px] font-bold text-gray-400">{month === today.slice(0, 7) ? `من يوم 1 لحد النهارده (${arabicDate(today)})` : "الشهر كله"}</p>
+          </>
         ) : (
           <div className={line}>{tile.id === "month" ? "من يوم 1 لحد يوم" : "اليوم"}<DateButton size="lg" value={day} min={FIRST_DAY} max={today} title="اختار اليوم" onChange={setDay} /></div>
         )}
@@ -115,7 +126,7 @@ function Day({ ask: { tile, day }, onClose }: OpenProps) {
   const { data, error } = useSWR<HrDayPayload>(`${HR_API}?day=${day}`, getJson, fetchOnce);
   const m = useMemo(() => (data ? hrModel(data) : null), [data]);
   const ids = tile.id === "all" ? HR_REPORTS.map((r) => r.id) : [tile.id as HrReportId];
-  return <ReportViewer title={`${tile.icon} ${tile.name} — ${arabicDate(day)}`} file={`${tile.file}-${dmy(day)}`} error={error ? errorText(error) : null} onClose={onClose} pages={m && ((logo) => ids.map((id) => ({ key: id, ...TALL, paper: <HrPaper id={id} day={day} m={m} logo={logo} /> })))} />;
+  return <ReportViewer title={`${tile.icon} ${tile.name} — ${arabicDate(day)}`} file={`${tile.file}-${dmy(day)}`} error={error ? errorText(error) : null} onClose={onClose} pages={m && ((logo) => dayPapers(ids, day, m, logo))} />;
 }
 function MonthReport({ ask: { tile, day }, onClose }: OpenProps) {
   const { data, error } = useSWR<HrMonth>(`/api/hr-reports?kind=month&month=${day.slice(0, 7)}`, getJson, fetchOnce);
@@ -127,4 +138,9 @@ function MonthReport({ ask: { tile, day }, onClose }: OpenProps) {
 function Person({ ask: { tile, month, person }, onClose }: OpenProps) {
   const { data, error } = useSWR<PersonReport>(`/api/hr-reports?kind=person&employee=${encodeURIComponent(person!.id)}&month=${month}`, getJson, fetchOnce);
   return <ReportViewer title={`${tile.icon} ${person!.name} — ${reportMonth(month)}`} file={`تقرير-${person!.name}-${month}`.replace(/[\\/:*?"<>|]+/g, " ")} error={error ? errorText(error) : null} onClose={onClose} pages={data ? (logo) => [{ key: "person", ...WIDE, paper: <AttendanceReport person={data.person} month={data.month} salary={data.salary} openToday={data.openToday} logo={logo} /> }] : null} />;
+}
+function Pay({ ask: { tile, month }, onClose }: OpenProps) {
+  const { data, error } = useSWR<Payroll>(`${PAYROLL_API}?month=${month}`, getJson, fetchOnce);
+  const empty = data && !data.sections.length ? "مفيش موظفين في الشهر ده" : null;
+  return <ReportViewer title={`${tile.icon} ${tile.name} — ${reportMonth(month)}`} file={`${tile.file}-${month}`} error={error ? errorText(error) : empty} onClose={onClose} pages={data && !empty ? (logo) => payrollPapers(data, logo) : null} excel={(logo) => payrollExcel(data!, reportMonth(month), logo)} />;
 }

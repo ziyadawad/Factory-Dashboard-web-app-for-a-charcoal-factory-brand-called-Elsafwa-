@@ -11,6 +11,7 @@ const cellOf = (d: EmployeeDay): HrMonthCell => {
   if (d.fridayWork) return d.fridayWork === 0.5 ? "h" : "p";
   if (d.status === "present") return d.half ? "h" : "p";
   if (d.status === "absent") return "a";
+  if (d.status === "leave") return "l";
   return d.status === "none" || d.status === "future" ? "" : "o"; // قبل التعيين / لسه مجاش: فاضي - before joining / not yet: blank
 };
 export async function hrMonth(raw: string | null): Promise<HrMonth> {

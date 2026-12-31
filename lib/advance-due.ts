@@ -10,7 +10,7 @@
 // - Employee Advance / an advance on the advances account / a Salary Adjustment "سلفة": no schedule → the salary rule:
 //   monthly staff from the salary of the month of its date, daily workers from the Saturday pay after its week.
 import { dashboardConfig } from "@/config/dashboard.config";
-import { ErpError, erpDocUrl, erpGet, erpPost, erpToday } from "./erp";
+import { ErpError, erpDocUrl, erpPost, erpToday } from "./erp";
 import { AdvanceDue } from "./types";
 
 const config = dashboardConfig.salaries;
@@ -49,17 +49,6 @@ function forgetOldBlocks() {
   if (blockedDoctypes.size && Date.now() - blockedAt > 10 * 60_000) blockedDoctypes.clear();
 }
 
-async function getDocOrNull<T>(doctype: string, name: string): Promise<T | null> {
-  try {
-    return (await erpGet<{ data: T }>(`/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`)).data;
-  } catch (e) {
-    if (isDenied(e)) {
-      blockedDoctypes.add(doctype);
-      return null;
-    }
-    throw e;
-  }
-}
 async function listOrNull<T>(doctype: string, body: Record<string, unknown>): Promise<T[] | null> {
   try {
     return await getList<T>(doctype, body);
@@ -114,8 +103,6 @@ function ruleDue(date: string, daily: boolean): { dueDate: string; text: string 
 // ===== القروض - loans =====
 type LoanDoc = {
   name: string;
-  applicant: string;
-  applicant_name: string | null;
   loan_amount: number | null;
   disbursed_amount: number | null;
   repayment_method: string | null;
@@ -123,28 +110,49 @@ type LoanDoc = {
   monthly_repayment_amount: number | null;
   repayment_start_date: string | null;
   total_principal_paid: number | null;
-  total_payment: number | null;
-  status: string | null;
   disbursement_date: string | null;
 };
 type ScheduleRow = { payment_date: string; principal_amount: number | null; interest_amount: number | null; total_payment: number | null };
 
-// القرض من جدوله (لو مسموح) - a loan from its schedule (when readable)
-async function loanFromSchedule(loanName: string, today: string): Promise<Omit<AdvanceDue, "id" | "employee" | "employeeName"> | null> {
-  const loan = await getDocOrNull<LoanDoc>("Loan", loanName);
-  if (!loan) return null;
-  const schedules = await listOrNull<{ name: string; status: string | null }>("Loan Repayment Schedule", {
-    filters: [["loan", "=", loanName], ["docstatus", "=", 1]],
-    fields: ["name", "status"],
-    order_by: "creation desc",
+type ScheduleDoc = { name: string; loan: string; status: string | null };
+type FromSchedule = Omit<AdvanceDue, "id" | "employee" | "employeeName">;
+const LOAN_FIELDS = ["name", "loan_amount", "disbursed_amount", "repayment_method", "repayment_periods", "monthly_repayment_amount", "repayment_start_date", "total_principal_paid", "disbursement_date"];
+
+// كل القروض من جداولها في 3 طلبات (كانت 3 طلبات لكل قرض، والقروض مئات) - every loan from its schedule in 3 requests (it used to be 3 per
+// loan, and there are hundreds)
+async function loansFromSchedules(names: string[], today: string): Promise<Map<string, FromSchedule>> {
+  const result = new Map<string, FromSchedule>();
+  if (!names.length || blockedDoctypes.has("Loan")) return result;
+  const loans = await listOrNull<LoanDoc>("Loan", { filters: [["name", "in", names]], fields: LOAN_FIELDS });
+  if (!loans?.length) return result;
+  const schedules = await listOrNull<ScheduleDoc>("Loan Repayment Schedule", { filters: [["loan", "in", names], ["docstatus", "=", 1]], fields: ["name", "loan", "status"], order_by: "creation desc" });
+  if (!schedules?.length) return result;
+  // النشط، وإلا الأحدث - the active one, else the newest
+  const chosen = new Map<string, ScheduleDoc>();
+  for (const s of schedules) {
+    const have = chosen.get(s.loan);
+    if (!have || (have.status !== "Active" && s.status === "Active")) chosen.set(s.loan, s);
+  }
+  const lines = await listOrNull<ScheduleRow & { parent: string }>("Repayment Schedule", {
+    parent: "Loan Repayment Schedule",
+    filters: [["parenttype", "=", "Loan Repayment Schedule"], ["parent", "in", Array.from(chosen.values()).map((s) => s.name)]],
+    fields: ["parent", "payment_date", "principal_amount", "interest_amount", "total_payment"],
+    order_by: "idx asc",
   });
-  if (!schedules || schedules.length === 0) return null;
-  const active = schedules.find((s) => s.status === "Active") ?? schedules[0];
-  const doc = await getDocOrNull<{ repayment_schedule: ScheduleRow[] }>("Loan Repayment Schedule", active.name);
-  if (!doc) return null;
+  if (!lines) return result;
+  const rowsOf = new Map<string, ScheduleRow[]>();
+  for (const r of lines) rowsOf.set(r.parent, [...(rowsOf.get(r.parent) ?? []), r]);
+  for (const loan of loans) {
+    const picked = chosen.get(loan.name);
+    if (picked) result.set(loan.name, fromScheduleRows(loan, rowsOf.get(picked.name) ?? [], today));
+  }
+  return result;
+}
+function fromScheduleRows(loan: LoanDoc, rows: ScheduleRow[], today: string): FromSchedule {
+  const loanName = loan.name;
   // المدفوع: أصل القرض المسدد بيغطي الأقساط بالترتيب - paid principal covers the installments in order
   let paidLeft = money(loan.total_principal_paid);
-  const schedule: AdvanceDue["schedule"] = (doc.repayment_schedule ?? [])
+  const schedule: AdvanceDue["schedule"] = rows
     .slice()
     .sort((a, b) => day(a.payment_date).localeCompare(day(b.payment_date)))
     .map((r) => {
@@ -224,8 +232,7 @@ export async function advanceDues(refs: AdvanceRef[]): Promise<Map<string, Advan
         fields: ["against_voucher", "debit", "credit", "posting_date"],
       })
     : [];
-  const fromSchedule = new Map<string, Awaited<ReturnType<typeof loanFromSchedule>>>();
-  for (const loan of loans) fromSchedule.set(loan, blockedDoctypes.has("Loan") ? null : await loanFromSchedule(loan, today));
+  const fromSchedule = await loansFromSchedules(loans, today);
 
   for (const ref of refs) {
     const who = kinds.get(ref.employee);

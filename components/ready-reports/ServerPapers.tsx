@@ -3,13 +3,13 @@
 // 🗓️ ورق التقرير لوحده (من غير أزرار) عشان السيرفر يطبعه PDF: نفس مكونات الورق اللي في التقارير الجاهزة وصفحة الحضور
 // A report's papers alone (no buttons) for the server's PDF: the same paper components as the ready reports and the attendance page
 import { Fragment } from "react";
-import { HR_REPORTS, hrModel, type HrDayPayload, type HrReportId } from "@/lib/hr-daily-types";
+import { hrModel, type HrDayPayload, type HrReportId } from "@/lib/hr-daily-types";
 import type { HrMonth } from "@/lib/hr-month-types";
 import type { PersonReport } from "@/lib/hr-report-types";
 import { REPORTS, reportModel, type ReadyOverride, type ReadySnapshot, type ReportId } from "@/lib/ready-reports-types";
 import { AttendanceReport } from "../AttendanceReport";
 import type { ViewerPage } from "../hr/ReportViewer";
-import { HrPaper, MonthPaper, monthPages, TALL, untilDay, WIDE } from "./hr-papers";
+import { dayPapers, MonthPaper, monthPages, untilDay, WIDE } from "./hr-papers";
 import { ReportPaper, sizeOf } from "./papers";
 
 export type PaperData =
@@ -28,7 +28,7 @@ function sheetsOf(d: PaperData): ViewerPage[] {
   }
   if (d.kind === "day") {
     const m = hrModel(d.data);
-    return HR_REPORTS.filter((r) => d.ids.includes(r.id)).map((r) => ({ key: r.id, ...TALL, paper: <HrPaper id={r.id} day={d.day} m={m} logo={LOGO} /> }));
+    return dayPapers(d.ids, d.day, m, LOGO);
   }
   if (d.kind === "month") {
     const m = untilDay(d.data, d.day);

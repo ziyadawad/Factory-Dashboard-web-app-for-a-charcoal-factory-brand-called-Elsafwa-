@@ -1,5 +1,5 @@
 // p حضر · h نص يوم · a غاب · o إجازة / جمعة · "" لسه أو قبل التعيين - present · half day · absent · leave / day off · not yet or before joining
-export type HrMonthCell = "p" | "h" | "a" | "o" | "";
+export type HrMonthCell = "p" | "h" | "a" | "l" | "o" | "";
 export interface HrMonthPerson {
   id: string;
   code: string | null;

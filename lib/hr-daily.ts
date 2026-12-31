@@ -195,6 +195,11 @@ export async function syncSheet(by: string): Promise<void> {
   await followErp(await list<EmpRow>("Employee", EMP_FIELDS), by);
 }
 // موظف ← قسمه في الشيت النهارده - employee → the sheet's section today
+// ومعاه الوظيفة والترتيب (كشف المرتبات) - with the job title and the order (the payroll sheet)
+export async function sheetPlaces(): Promise<Map<string, { section: string; title: string; pos: number }>> {
+  const rows = await q(`SELECT emp, section, title, pos FROM ${PEOPLE} WHERE emp IS NOT NULL AND ${alive} ORDER BY id DESC`, [today()]);
+  return new Map(rows.map((r) => [String(r.emp), { section: String(r.section), title: String(r.title), pos: Number(r.pos) }]));
+}
 export async function sheetSections(): Promise<Map<string, string>> {
   return new Map((await q(`SELECT emp, section FROM ${PEOPLE} WHERE emp IS NOT NULL AND ${alive} ORDER BY id DESC`, [today()])).map((r): [string, string] => [String(r.emp), String(r.section)]));
 }

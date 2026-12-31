@@ -12,7 +12,8 @@ import { pdfOf, pngOf, printShots, shootPapers } from "../ready-reports/export";
 
 export interface ViewerPage { key: string; w: number; h: number; paper: ReactNode }
 const LOGO = "/brand/logo-paper.png";
-export default function ReportViewer({ title, file, pages, error, onClose }: { title: string; file: string; pages: ((logo: string) => ViewerPage[]) | null; error: string | null; onClose: () => void }) {
+// excel = التقرير ده ليه ملف إكسيل كمان - this report also has an Excel file
+export default function ReportViewer({ title, file, pages, error, onClose, excel }: { title: string; file: string; pages: ((logo: string) => ViewerPage[]) | null; error: string | null; onClose: () => void; excel?: (logo: string) => Promise<Blob> }) {
   const [logo, setLogo] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -40,12 +41,13 @@ export default function ReportViewer({ title, file, pages, error, onClose }: { t
     return () => window.removeEventListener("keydown", key);
   }, [busy, onClose]);
   const list = logo && pages ? pages(logo) : null;
-  const run = async (kind: "print" | "pdf" | "png") => {
+  const run = async (kind: "print" | "pdf" | "png" | "xlsx") => {
     const nodes = Array.from(box.current?.querySelectorAll<HTMLElement>("[data-page]") ?? []).map((n) => n.firstElementChild as HTMLElement);
     if (busy || !nodes.length) return;
     setNote(null);
     setBusy("بيجهز…");
     try {
+      if (kind === "xlsx") return saveBlob(await excel!(logo!), `${file}.xlsx`);
       const shots = await shootPapers(nodes, (n) => nodes.length > 1 && setBusy(`صفحة ${n} من ${nodes.length}…`));
       if (kind === "print") await printShots(shots, file);
       else saveBlob(kind === "pdf" ? await pdfOf(shots, file) : await pngOf(shots), `${file}.${kind}`);
@@ -65,6 +67,7 @@ export default function ReportViewer({ title, file, pages, error, onClose }: { t
         <button type="button" disabled={off} onClick={() => run("print")} className={`${btnMain} max-[639px]:order-2 max-[639px]:flex-1`}>🖨️ طباعة</button>
         <button type="button" disabled={off} onClick={() => run("pdf")} className={`${btnPlain} max-[639px]:order-2 max-[639px]:flex-1`}>⬇️ PDF</button>
         <button type="button" disabled={off} onClick={() => run("png")} className={`${btnPlain} max-[639px]:order-2 max-[639px]:flex-1`}>🖼️ صورة</button>
+        {excel && <button type="button" disabled={off} onClick={() => run("xlsx")} className={`${btnPlain} max-[639px]:order-2 max-[639px]:flex-1`}>📊 Excel</button>}
         <button type="button" onClick={onClose} aria-label="إغلاق" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-cardBorder text-gray-300 hover:text-white max-[639px]:order-1"><X className="h-5 w-5" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-3">
