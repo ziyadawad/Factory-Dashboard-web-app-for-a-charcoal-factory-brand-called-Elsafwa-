@@ -11,13 +11,14 @@ import { isReadyAction } from "@/lib/ready-departments";
 import { ACTIONS, SECTIONS, type SectionId } from "@/lib/perms";
 import RepTools from "./RepTools";
 import RolePill from "./RolePill";
+import { actionsUnder, allHidden, ControlLevels, controlLevel, LevelPicker, screenLevel, SellAccounts, withScreen } from "./PermLevels";
 import PhotoPicker from "../profile/PhotoPicker";
 import { applyRole, draftOf, roleOf, ROLES, roleTitle, sameDraft, toControl, type Draft, type RoleId } from "@/lib/roles";
 import { moved, useReorder } from "./useReorder";
 import { Avatar, btnGreen, btnMain, btnPlain, btnRed, card, errorText, field, LOGO_USER, Modal, postJson, Toggle, when } from "./ui";
 
 const status = (u: ControlUser) => (u.control.off ? "⛔ متوقف" : u.online ? "🟢 أونلاين" : u.seen ? `آخر ظهور ${when(u.seen)}` : "أوفلاين");
-const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length;
+const changesOf = (u: ControlUser) => Object.keys(u.control.screens ?? {}).length + (u.control.hide?.length ?? 0) + Object.keys(u.control.actions ?? {}).length + (u.control.manage?.length ?? 0) + (u.control.sells ? 1 : 0);
 
 export default function UsersTab({ data, first, onChanged, onMessage }: { first: string | null; data: ControlPayload; onChanged: () => Promise<unknown>; onMessage: ((id: string) => void) | null }) {
   const [openId, setOpenId] = useState<string | null>(first);
@@ -195,7 +196,7 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
     else hide.add(id);
     return { ...x, hide };
   });
-  const sections = (screen: ScreenId | "control") =>
+  const sections = (screen: ScreenId) =>
     SECTIONS.filter((s) => s.screen === screen).map((s) => <Toggle key={s.id} on={!d.hide.has(s.id)} label={s.title} readOnly={readOnly} changed={d.hide.has(s.id)} onChange={(on) => setSection(s.id, on)} />);
   const actionToggle = (a: (typeof ACTIONS)[number]) => <Toggle key={a.id} on={d.actions[a.id]} label={a.title} texts={["مسموح", "ممنوع"]} readOnly={readOnly} changed={d.actions[a.id] !== base.actions[a.id]} onChange={(on) => setD((x) => ({ ...x, actions: { ...x.actions, [a.id]: on } }))} />;
   return (
@@ -252,29 +253,36 @@ function UserPanel({ u, admin, me, onClose, onChanged, onMessage }: { u: Control
             {d.admin && <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[15px] font-bold text-amber-200">🛡️ أدمن تاني: كل الصفحات وكل العمليات وإدارة المصنع بتحكم كامل. الحاجة الوحيدة الممنوعة: صلاحيات الأدمن الأساسي.</p>}
             {!d.admin && (
               <>
+            {!readOnly && (
+              <button type="button" data-hide-all onClick={() => (setCustom(true), setD((x) => allHidden(x, u)))} className={`${btnPlain} min-h-[44px] self-start`}>🙈 اخفي كل حاجة — وبعدها افتح اللي عايزه بس</button>
+            )}
             <div className="flex flex-col gap-2">
-              <h3 className="text-[17px] font-extrabold text-white">📄 الصفحات والأجزاء اللي جواها</h3>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <h3 className="text-[17px] font-extrabold text-white">⚙️ إدارة المصنع — كل قسم لوحده</h3>
+              <ControlLevels d={d} base={base} u={u} readOnly={readOnly} onChange={setD} />
+              {controlLevel(d, "control.reports") !== "hidden" && <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">{ACTIONS.filter((a) => isReadyAction(a.id)).map(actionToggle)}</div>}
+            </div>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[17px] font-extrabold text-white">🧾 أبلكيشن البيع — بيفتح حساب مين</h3>
+              <SellAccounts d={d} readOnly={readOnly} onChange={setD} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[17px] font-extrabold text-white">📄 صفحات الداشبورد</h3>
+              <p className="text-[14px] text-gray-400">تحكم = كل عمليات الصفحة. «التفاصيل» = تختار جزء جزء وعملية عملية.</p>
+              <div className="grid grid-cols-1 items-start gap-2 min-[900px]:grid-cols-2">
                 {SCREEN_IDS.map((s) => {
-                  const inner = SECTIONS.some((x) => x.screen === s);
+                  const inner = d.screens[s] && (SECTIONS.some((x) => x.screen === s) || actionsUnder(s).length > 0);
                   return (
-                    <div key={s} className="flex flex-col gap-1.5 rounded-2xl border border-cardBorder bg-background/30 p-2">
-                      <Toggle on={d.screens[s]} label={<b className="text-[17px]">{SCREENS[s].title}</b>} readOnly={readOnly} changed={d.screens[s] !== base.screens[s]} onChange={(on) => setD((x) => ({ ...x, screens: { ...x.screens, [s]: on } }))} />
-                      {inner && d.screens[s] && <div className="flex flex-col gap-1.5 ps-4">{sections(s)}</div>}
+                    <div key={s} className="flex flex-col gap-1.5">
+                      <LevelPicker id={s} value={screenLevel(d, s)} label={SCREENS[s].title} noManage={!actionsUnder(s).length} readOnly={readOnly} changed={d.screens[s] !== base.screens[s] || actionsUnder(s).some((a) => d.actions[a.id] !== base.actions[a.id])} onChange={(to) => setD((x) => withScreen(x, s, to))} />
+                      {inner && (
+                        <details className="rounded-xl border border-cardBorder/60 bg-background/30">
+                          <summary className="flex min-h-[44px] cursor-pointer items-center px-3 text-[14px] font-bold text-gray-300">التفاصيل ▾</summary>
+                          <div className="flex flex-col gap-1.5 p-2">{sections(s)}{actionsUnder(s).map(actionToggle)}</div>
+                        </details>
+                      )}
                     </div>
                   );
                 })}
-                  <div className="flex flex-col gap-1.5 rounded-2xl border border-cardBorder bg-background/30 p-2">
-                    <Toggle on={d.control} label={<b className="text-[17px]">⚙️ إدارة المصنع (مشاهدة)</b>} readOnly={readOnly} changed={d.control !== base.control} onChange={(control) => setD((x) => ({ ...x, control }))} />
-                    {d.control && <div className="flex flex-col gap-1.5 ps-4">{sections("control")}{ACTIONS.filter((a) => isReadyAction(a.id)).map(actionToggle)}</div>}
-                  </div>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <h3 className="text-[17px] font-extrabold text-white">🔐 العمليات</h3>
-              <p className="text-[14px] text-gray-400">العملية بتشتغل جوه الصفحة بتاعتها: لازم الصفحة كمان تبقى ظاهرة.</p>
-              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-                {ACTIONS.filter((a) => !isReadyAction(a.id) && !a.adminOnly).map(actionToggle)}
               </div>
             </div>
               </>

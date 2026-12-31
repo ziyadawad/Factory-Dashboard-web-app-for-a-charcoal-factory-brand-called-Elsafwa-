@@ -28,7 +28,8 @@ const load = async (url: string): Promise<SellToday> => {
 export default function SellPage({ active, onProblem }: { active: boolean; onProblem: (text: string) => void }) {
   const { data, error } = usePolling<SellToday>(SELL_URL, load, 60_000, active);
   const [busy, setBusy] = useState<string | null>(null);
-  const { repPhotos, repNames } = useViewer();
+  const { repPhotos, repNames, sells } = useViewer();
+  const mine = USERS.filter((u) => sells.includes(u.id)); // 🔒 حساباته بس، والسيرفر بيفحص - only this user's accounts; the server checks
   const factoryPhoto = repPhotos[sales.factory.id];
   const show = (v: number | null | undefined) => (typeof v === "number" ? formatNumber(Math.round(v)) : data || error ? "—" : "…");
   const open = async (u: (typeof USERS)[number]) => {
@@ -46,8 +47,8 @@ export default function SellPage({ active, onProblem }: { active: boolean; onPro
           النهارده: <b className="font-numbers text-[26px] text-rose-300">{show(data?.invoices)}</b> فاتورة ·<b className="font-numbers text-[26px] text-statusGreen">{show(data?.total)}</b> ج.م
         </p>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-5 gap-4 max-[1023px]:flex-none max-[1023px]:grid-cols-2 max-[639px]:!grid-cols-1 max-[639px]:gap-3">
-        {USERS.map((u) => {
+      <div className={`grid min-h-0 flex-1 gap-4 ${mine.length > 3 ? "grid-cols-5" : "grid-cols-3"} max-[1023px]:flex-none max-[1023px]:grid-cols-2 max-[639px]:!grid-cols-1 max-[639px]:gap-3`}>
+        {mine.map((u) => {
           const day = data?.users.find((x) => x.id === u.id);
           const color = u.factory ? "#F43F5E" : COLORS[u.id] ?? "#FF7A00";
           return (

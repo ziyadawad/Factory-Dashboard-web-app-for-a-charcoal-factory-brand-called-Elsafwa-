@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { controlAdmin, json } from "@/lib/control-gate";
+import { controlManager, json } from "@/lib/control-gate";
 import { DailyError, dailyPayload, deleteDaily, saveDaily, switchDaily } from "@/lib/daily-reports";
 import type { DailyInput } from "@/lib/daily-reports-types";
 import { itAgentSecret } from "@/lib/it-store";
@@ -16,7 +16,7 @@ const failed = (e: unknown) => {
 };
 // 🔒 الأدمن بس - admins only
 export async function GET(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.reports");
   if (!viewer) return error;
   try {
     return json(await dailyPayload());
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
 }
 // { action: "save", row } | { action: "on" | "delete" | "send", id, on? }
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.reports");
   if (!viewer) return error;
   const body = (await request.json().catch(() => ({}))) as { action?: unknown; id?: unknown; on?: unknown; row?: Partial<DailyInput> };
   const id = Number(body.id);

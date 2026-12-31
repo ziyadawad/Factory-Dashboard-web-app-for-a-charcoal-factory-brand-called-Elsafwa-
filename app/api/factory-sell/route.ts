@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { seesFactorySell } from "@/lib/access";
+import { seesFactorySell, sellAccounts, type Viewer } from "@/lib/access";
 import { controlSnapshot } from "@/lib/control-store";
 import { erpToday } from "@/lib/erp";
 import { noCache } from "@/lib/no-cache";
@@ -31,6 +31,14 @@ function viewerOr(request: NextRequest) {
   return { viewer, error: error ?? (viewer ? null : json({ error: "login required" }, 401)) };
 }
 
+// حساباته هو بس، والإجمالي بتاعها - only this user's accounts, and their total
+function only(all: SellToday, viewer: Viewer): SellToday {
+  const mine = sellAccounts(viewer);
+  const users = all.users.filter((u) => mine.includes(u.id));
+  const whole = users.every((u) => u.invoices !== null);
+  return { users, invoices: whole ? users.reduce((s, u) => s + u.invoices!, 0) : null, total: whole ? Math.round(users.reduce((s, u) => s + u.total!, 0) * 100) / 100 : null };
+}
+
 export async function GET(request: NextRequest) {
   await syncWrites();
   const { viewer, error } = viewerOr(request);
@@ -54,10 +62,10 @@ export async function GET(request: NextRequest) {
     // واحد مردش = مفيش إجمالي ناقص، ومبيتكيّشش - one missing = no partial total, and it isn't kept
     const whole = users.every((u) => u.invoices !== null);
     const value: SellToday = { users, invoices: whole ? users.reduce((s, u) => s + u.invoices!, 0) : null, total: whole ? round(users.reduce((s, u) => s + u.total!, 0)) : null };
-    if (!whole) return json(value);
+    if (!whole) return json(only(value, viewer));
     kept = { day, at: Date.now(), value };
   }
-  return json(kept.value);
+  return json(only(kept.value, viewer));
 }
 
 async function postHandler(request: NextRequest) {
@@ -67,6 +75,7 @@ async function postHandler(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
   const rep = repById(typeof body?.id === "string" ? body.id : "");
   if (!rep) return json({ error: "اليوزر ده مش موجود" }, 404);
+  if (!sellAccounts(viewer).includes(rep.id)) return json({ error: `🔒 حساب ${rep.name} مش من الحسابات المسموحة ليك` }, 403);
   if ((await controlSnapshot()).users[`rep:${rep.id}`]?.off) return json({ error: `حساب ${rep.name} متوقف — شغّله من المستخدمين والصلاحيات` }, 403);
   const response = json({ ok: true, name: rep.name });
   return setOpenedSession(response, rep, viewer.name) ? response : json({ error: `${rep.name} ملوش رقم سري على السيرفر لسه (REP_PINS)` }, 503);

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { controlAdmin, json } from "@/lib/control-gate";
+import { controlManager, json } from "@/lib/control-gate";
 import { readControl, saveControl } from "@/lib/control-store";
 import { imagesAgentState } from "@/lib/daily-reports";
 import { GROUPS_KEY, invoiceGroups } from "@/lib/factory-wa";
@@ -17,7 +17,7 @@ const down = (e: unknown) => {
 };
 // 📲 جروب كل نوع فاتورة مصنع. 🔒 الأدمن بس - each kind of factory invoice's group. Admins only
 export async function GET(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.settings");
   if (!viewer) return error;
   try {
     const [now, list, agent] = await Promise.all([invoiceGroups(), listGroups({}), imagesAgentState()]);
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 }
 // { target, groupId: "<id>" | null } — null = متبعتش النوع ده - null = don't send this kind
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.settings");
   if (!viewer) return error;
   const body = (await request.json().catch(() => ({}))) as { target?: unknown; groupId?: unknown };
   const target = WA_TARGETS.find((t) => t.id === body.target);

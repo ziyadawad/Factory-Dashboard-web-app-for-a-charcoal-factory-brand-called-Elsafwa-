@@ -13,7 +13,8 @@ const noop = () => {};
 // free = مفيش حاجة مفتوحة جوه الصفحة (الكيبورد والسحب شغالين) - free = nothing is open inside the page (keyboard and swipe on)
 export function usePagesNav(id: string, free: boolean, mobile: boolean) {
   const access = useAccess();
-  const { control, sell } = useViewer();
+  const { control, sells } = useViewer();
+  const sell = sells.length > 0;
   const share = useShareScope();
   const router = useRouter();
   const shareHref = useShareHref();

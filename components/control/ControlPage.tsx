@@ -69,6 +69,8 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
   const unread = useMessages().unread.length;
   const badges: Partial<Record<TabId, number>> = { "control.messages": unread, "control.log": news.pending + news.unseen };
   const needs = tab === "control.users" || tab === "control.settings" || (tab === "control.messages" && viewer.admin);
+  const manage = (id: TabId) => (viewer.manage as TabId[]).includes(id);
+  const viewOnly = tab !== null && tab !== "control.users" && !manage(tab);
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-[1023px]:h-auto" dir="rtl">
       <div className="tab-bar tab-bar-strong flex shrink-0 flex-wrap items-center gap-2 max-[1023px]:grid max-[1023px]:grid-cols-7 max-[639px]:grid-cols-4 max-[1023px]:gap-1" role="tablist" aria-label="إدارة المصنع">
@@ -87,7 +89,7 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
             {(badges[t.id] ?? 0) > 0 && <span className="absolute -top-1.5 end-1 grid h-5 min-w-5 place-items-center rounded-full bg-statusRed px-1 font-numbers text-[12px] text-white">{badges[t.id]!}</span>}
           </button>
         ))}
-        {!viewer.admin && <span className="ms-auto rounded-full border border-cardBorder px-3 py-1 text-[14px] font-bold text-gray-300 max-[1023px]:col-span-full max-[1023px]:ms-0 max-[1023px]:text-center">👁️ مشاهدة فقط</span>}
+        {viewOnly && <span className="ms-auto rounded-full border border-cardBorder px-3 py-1 text-[14px] font-bold text-gray-300 max-[1023px]:col-span-full max-[1023px]:ms-0 max-[1023px]:text-center">👁️ مشاهدة فقط</span>}
       </div>
       <div className={tab === "control.log" || tab === "control.messages" ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto pe-1 max-[1023px]:overflow-visible max-[1023px]:pe-0"} role="tabpanel">
         {tab === null ? (
@@ -97,9 +99,9 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
         ) : tab === "control.users" ? (
           <UsersTab key={user ?? ""} first={user} data={data!} onChanged={() => mutate().then(() => router.refresh())} onMessage={viewer.admin ? (id) => (setTo(id), setPicked("control.messages")) : null} />
         ) : tab === "control.messages" ? (
-          <MessagesTab admin={viewer.admin} users={data?.users ?? []} to={to} />
+          <MessagesTab admin={manage("control.messages")} users={data?.users ?? []} to={to} />
         ) : tab === "control.prices" ? (
-          <PricesTab admin={viewer.admin} active={active} />
+          <PricesTab admin={manage("control.prices")} active={active} />
         ) : tab === "control.log" ? (
           <div className="flex h-full min-h-0 gap-3 max-[1023px]:h-auto max-[1023px]:flex-col max-[1023px]:gap-2">
             <div className="min-h-0 min-w-0 flex-1"><AuditLogPage active={active} changes={changes} onChanges={setChanges} /></div>
@@ -112,11 +114,11 @@ export default function ControlPage({ active, onOverlayChange }: { active: boole
             )}
           </div>
         ) : tab === "control.stock" ? (
-          <StockTab admin={viewer.admin} active={active} />
+          <StockTab admin={manage("control.stock")} active={active} />
         ) : tab === "control.reports" ? (
           <ReadyReportsTab active={active} onOverlayChange={onOverlayChange} />
         ) : (
-          <SettingsTab data={data!} onChanged={() => mutate()} />
+          <SettingsTab admin={manage("control.settings")} data={data!} onChanged={() => mutate()} />
         )}
       </div>
     </div>

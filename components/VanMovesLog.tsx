@@ -109,7 +109,7 @@ const DocNo = ({ m, links }: { m: VanMove; links: boolean }) => (
   </>
 );
 
-function MoveCard({ m, names, links }: { m: VanMove; names: Record<string, string>; links: boolean }) {
+function MoveCard({ m, names, links, action }: { m: VanMove; names: Record<string, string>; links: boolean; action?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const retail = useContext(Retail);
   const t = TYPE[m.type];
@@ -132,6 +132,7 @@ function MoveCard({ m, names, links }: { m: VanMove; names: Record<string, strin
         {m.type === "count" ? toEnglishDigits(m.to ?? "") : `${toEnglishDigits(m.from ?? "خارج المخازن")} ← ${toEnglishDigits(m.to ?? (m.invoices ? "العملاء" : "خارج المخازن"))}`}
       </p>
       <Balance m={m} names={names} />
+      {action}
       {m.invoices && (
         <>
           <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="min-h-[40px] self-start rounded-lg border border-cardBorder px-3 text-[14px] font-bold text-gray-200 hover:bg-white/5">
@@ -164,13 +165,14 @@ const sameLoad = (a: VanNow, b: VanNow) => a.total === b.total && a.items.length
 // الصندوق فوق بياخد أحدث قراية من الاتنين - the box on top takes the newer of the two reads
 export const latestNow = <T extends VanNow | null | undefined>(a: T, b: VanNow | null): T | VanNow => (a && b ? (newer(b, a) ? b : a) : b ?? a);
 
-export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fallback, links = true, retail = false }: {
+export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, renderAction, fallback, links = true, retail = false }: {
   retail?: boolean; // 🏪 مخزن القطاعي - the retail warehouse
   base: string; // الـ API من غير الفترة - the API without the range
   fetcher: (url: string) => Promise<VanMoves>;
   now?: VanNow | null; // قراية الصندوق اللي فوق - the box's own read
   onNow: (v: VanNow) => void;
   renderLoad?: (l: VanLoad, extra: React.ReactNode) => React.ReactNode;
+  renderAction?: (m: VanMove, reload: () => void) => React.ReactNode; // 📅 زرار على كارت التحميل (الأدمن) - a button on a load's card (admins)
   fallback?: React.ReactNode; // لو ERPNext مش بيرد - when ERPNext doesn't answer
   links?: boolean;
 }) {
@@ -209,6 +211,7 @@ export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fal
   const rows: { at: string; key: string; cancelled: boolean; node: React.ReactNode }[] = [];
   for (const m of data?.moves ?? []) {
     const l = m.loadId ? cards.get(m.loadId) : undefined;
+    const action = !m.cancelled && m.type === "load" && m.docs[0] && !/ /.test(m.docs[0].no) ? renderAction?.(m, () => void mutate()) : null;
     const extra = (
       <>
         <div className="flex flex-wrap gap-2">
@@ -217,13 +220,14 @@ export default function VanMovesLog({ base, fetcher, now, onNow, renderLoad, fal
           <DocNo m={{ ...m, docs: m.docs.map((d) => ({ ...d, no: "" })) }} links={links} />
         </div>
         {data && <Balance m={m} names={data.names} />}
+        {action}
       </>
     );
     rows.push({
       at: m.at,
       key: m.key,
       cancelled: m.cancelled,
-      node: l && renderLoad && data ? (m.cancelled ? <div className="opacity-50 grayscale">{renderLoad(l, extra)}</div> : renderLoad(l, extra)) : <MoveCard m={m} names={data!.names} links={links} />,
+      node: l && renderLoad && data ? (m.cancelled ? <div className="opacity-50 grayscale">{renderLoad(l, extra)}</div> : renderLoad(l, extra)) : <MoveCard m={m} names={data!.names} links={links} action={action} />,
     });
   }
   if (renderLoad)

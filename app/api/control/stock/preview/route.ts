@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { AdminError } from "@/lib/audit-admin";
-import { controlAdmin, json } from "@/lib/control-gate";
+import { controlManager, json } from "@/lib/control-gate";
 import { withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { planChange, planStock, StockError } from "@/lib/stock-admin";
@@ -12,7 +12,7 @@ export const maxDuration = 60;
 // 👁️ قبل ← بعد (قراية بس). مسار لوحده عشان المعاينة متحدّثش الداشبورد كله - before → after (read only); its own path, so a
 // preview doesn't refresh the whole dashboard
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.stock");
   if (!viewer) return error;
   const body = (await request.json().catch(() => null)) as { input?: StockInput; change?: StockChange } | null;
   if (!body?.input === !body?.change) return json({ error: "طلب غلط" }, 400);

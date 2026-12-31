@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE } from "@/lib/api-auth";
 import { shareScopeOf } from "@/lib/share";
 import { viewerOf } from "@/lib/viewer";
-import { sectionOn, seesControl } from "@/lib/access";
+import { manages, sectionOn, seesControl } from "@/lib/access";
 import { peopleInLog } from "@/lib/control-users";
 import { logOperation, operationById, docsIn } from "@/lib/ops-log";
 import { timeline } from "@/lib/ops-timeline";
@@ -19,7 +19,7 @@ export const maxDuration = 60;
 // 🛡️ سجل العمليات: القراية لأصحاب صفحة «إدارة المصنع»، والكتابة للأدمن بس (الـ middleware كمان بيرفض) - reading: page 9's viewers; writing: the admin only (the middleware refuses too)
 function adminOnly(request: NextRequest): { error: NextResponse } | { admin: string } {
   const viewer = viewerOf(request);
-  if (shareScopeOf(request) || !viewer?.admin) return { error: NextResponse.json({ error: "للأدمن بس" }, { status: viewer ? 403 : 401, headers: NO_STORE }) };
+  if (shareScopeOf(request) || !viewer || !manages(viewer, "control.log")) return { error: NextResponse.json({ error: "🔒 مشاهدة بس" }, { status: viewer ? 403 : 401, headers: NO_STORE }) };
   return { admin: viewer.name };
 }
 function viewersOnly(request: NextRequest): NextResponse | null {

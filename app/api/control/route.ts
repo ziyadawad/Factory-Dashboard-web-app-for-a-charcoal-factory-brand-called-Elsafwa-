@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
-import { sectionOn, normalizeUser } from "@/lib/access";
-import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
+import { manages, sectionOn, normalizeUser } from "@/lib/access";
+import { controlManager, controlViewer, json } from "@/lib/control-gate";
 import { controlSettings, controlSnapshot, patchControl, saveControl } from "@/lib/control-store";
 import type { ControlPayload } from "@/lib/control-types";
 import { cleanControl, controlDiff, controlUsers, inOrder, isAdminUser, onlineCount, knownUser, userNames } from "@/lib/control-users";
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
   const tabs = SECTIONS.filter((s) => s.screen === "control" && sectionOn(viewer, s.id)).map((s) => s.id as SectionId);
   try {
     // 🏠 رقم كارت الرئيسية بس (من الكاش، من غير قاعدة البيانات) - the home tile's number only (from the cache, no database)
-    if (request.nextUrl.searchParams.get("summary") === "1") return json({ online: tabs.includes("control.users") ? await onlineCount() : null });
+    if (request.nextUrl.searchParams.get("summary") === "1") return json({ online: await onlineCount() });
     const [users, settings] = await Promise.all([tabs.includes("control.users") ? controlUsers() : [], controlSettings()]);
     return json({ me: viewer.name, admin: viewer.admin, primary: isAdminUser(viewer.name), tabs, users, settings } satisfies ControlPayload);
   } catch (e) {
@@ -33,9 +33,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST { action: "user", id, control } | { action: "job", id, job } | { action: "photo", id, image | null } | { action: "settings", patch }
-// | { action: "order", group: "users" | "reps", ids } (ziyad) — الأدمن بس - the admin only
+// | { action: "order", group: "users" | "reps", ids } (ziyad) — الأدمن بس، والإعدادات كمان للي بيتحكم فيها - the admins only; the settings also for whoever controls them
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.settings");
   if (!viewer) return error;
   let body: Record<string, unknown>;
   try {
@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
   const log = (op: Pick<OpInput, "action" | "status" | "summary"> & Partial<OpInput>) =>
     logOperation({ actor: viewer.name, actorKind: "user", source: "dashboard", method: "POST", path: "/api/control", ip: clientIp(request), http: op.status === "ok" ? 200 : 503, ...op });
   try {
+    if (body.action === "settings" ? !manages(viewer, "control.settings") : !viewer.admin) return json({ error: "🔒 المستخدمين والصلاحيات للأدمن بس" }, 403);
     const snap = await controlSnapshot();
     if (body.action === "settings") {
       const patch = (body.patch && typeof body.patch === "object" ? body.patch : {}) as Record<string, unknown>;

@@ -600,6 +600,15 @@ export async function approveLoad(idRaw: unknown, itemsRaw?: unknown, sourceRaw?
 
 // ===== ✏️🗑️ الأدمن: إلغاء / تعديل تحميل متسجل من السجل (إلغاء + amend، وبيتسجل) - the admin cancels / edits a posted load =====
 export type LoadChange = { action: "cancel" | "edit"; id: unknown; qtys?: unknown; reason?: unknown; key?: unknown; preview?: boolean };
+// 📅 التحميل اتنقل ليوم تاني: كارت الطلب بيشاور على المستند الجديد - the load moved to another day: its request card points at the new document
+export async function loadEntryMoved(old: string, now: string, actor: string, note: string): Promise<void> {
+  const sql = await db();
+  const rows = (await sql.query(`UPDATE van_load_requests SET stock_entry = $2, updated_at = now() WHERE stock_entry = $1 RETURNING id, rep_id`, [old, now])) as { id: number; rep_id: string }[];
+  for (const r of rows) {
+    await logAction(Number(r.id), actor, "amend", { stockEntry: now, note });
+    forgetRepOptions(vanRepOf(r.rep_id));
+  }
+}
 export async function changeLoadEntry(input: LoadChange, actor: string) {
   const id = Number(input.id);
   const load = Number.isInteger(id) ? await getLoad(id) : null;

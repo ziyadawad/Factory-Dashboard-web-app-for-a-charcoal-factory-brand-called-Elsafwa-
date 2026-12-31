@@ -13,6 +13,7 @@ import { toEnglishDigits } from "@/lib/format";
 import { usePolling } from "@/lib/usePolling";
 import type { VanLoad, VanLoadItem, VanLoadKind, VanNow } from "@/lib/van-loads";
 import VanNowBox from "./VanNowBox";
+import { LoadMoveButton, OpenLoadMoves } from "./BatchMove";
 import VanLoadFix from "./VanLoadFix";
 import VanMovesLog, { latestNow } from "./VanMovesLog";
 
@@ -416,12 +417,14 @@ export default function VanLoadPanel({ repId, focusLoad, onClose, onChanged }: {
           )}
 
           {/* ===== السجل - the history ===== */}
+          {admin && <OpenLoadMoves rep={repId} onDone={() => (sheet.mutate(), onChanged())} />}
           {data && (
             <VanMovesLog
               base={`/api/sales/van-loads?rep=${encodeURIComponent(repId)}&moves=1`}
               fetcher={jsonFetcher}
               now={data.vanNow}
               onNow={setLogNow}
+              renderAction={admin ? (m, reload) => <div><LoadMoveButton rep={repId} doc={m.docs[0].no} onDone={() => (reload(), sheet.mutate(), onChanged())} /></div> : undefined}
               renderLoad={(l, extra) => (
                 <LoadCard l={l} names={names} focus={l.id === focusLoad}>
                   {extra}

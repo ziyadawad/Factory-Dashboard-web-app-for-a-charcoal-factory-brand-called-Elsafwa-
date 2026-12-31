@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { X } from "lucide-react";
 import type { Settlement, TreasuryOverview } from "@/lib/rep-treasury";
+import { isSellUser } from "@/lib/access";
 import { useCanDeposit, useViewer } from "@/lib/share-context";
 import { dashboardConfig } from "@/config/dashboard.config";
 import { formatNumber, toEnglishDigits } from "@/lib/format";
@@ -437,7 +438,7 @@ export function RepTreasuriesSection({ data, error }: { data: TreasuriesData | u
   const [settle, setSettle] = useState(false);
   const { mutate } = useSWRConfig();
   const canSettle = useCanSettle();
-  const { sell } = useViewer();
+  const sell = isSellUser(useViewer());
   const factory = data?.reps.find((r) => r.repId === FACTORY_ID);
   return (
     <div className="rounded-2xl border border-cardBorder bg-card px-3 py-2 flex items-center gap-x-3 min-w-0 max-[2199px]:flex-wrap max-[2199px]:gap-y-2">

@@ -19,6 +19,7 @@ export interface ControlUser {
   control: UserControl;
   screens: ScreenId[]; // الافتراضي من config - config's default
   actions: Record<ActionId, boolean>; // الافتراضي من config - config's default
+  sells: string[]; // حسابات البيع الافتراضية - the default sales app accounts
 }
 export interface ControlPayload {
   me: string;

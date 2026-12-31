@@ -31,7 +31,7 @@ export default function ReadyReportsTab({ active, onOverlayChange }: Pick<PanelP
   const [dept, setDept] = useState<ReadyDeptId | null>(null);
   return (
     <div data-ready-reports className="flex flex-col gap-3">
-      {viewer.admin && <DailyReports active={active} />}
+      {viewer.manage.includes("control.reports") && <DailyReports active={active} />}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-cardBorder bg-card p-3 max-[1023px]:[&_button]:min-h-[44px]">
         <h2 className="text-[18px] font-extrabold text-white">📅 يوم التقارير</h2>
         <DayPick value={day} onChange={setDay} min="2026-01-01" title="يوم التقرير" />

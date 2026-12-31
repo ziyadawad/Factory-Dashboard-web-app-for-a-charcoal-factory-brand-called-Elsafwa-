@@ -1,9 +1,9 @@
 // 👁️ بيانات شاشة المعاينة: المستخدم وصلاحياته الفعلية (نفس دوال السيرفر اللي بتمنع) - the preview screen's data: the user and the
 // effective permissions (from the very functions that enforce them)
 import { dashboardConfig } from "@/config/dashboard.config";
-import { apiAllowed, can, firstScreenHref, SCREEN_IDS, SCREENS, sectionOn, seesControl, viewerScope, type Viewer } from "./access";
+import { apiAllowed, can, firstScreenHref, manages, sellAccounts, SELL_ACCOUNTS, SCREEN_IDS, SCREENS, sectionOn, seesControl, viewerScope, type Viewer } from "./access";
 import { controlSnapshot, controlSettings } from "./control-store";
-import { ACTIONS, SECTIONS } from "./perms";
+import { ACTIONS, MANAGE, SECTIONS } from "./perms";
 import { appUsers, isFactory } from "./rep-auth";
 import { VIEW_AS_REP_URL, type ViewAs } from "./view-as";
 import { photoUrl } from "./viewer";
@@ -51,7 +51,13 @@ export async function viewAsInfo(va: ViewAs, viewer: Viewer | null): Promise<Vie
     return { title: SCREENS[s].title, on, sections: on ? sections(s) : [] };
   });
   const control = seesControl(viewer);
-  pages.push({ title: viewer.admin ? "⚙️ إدارة المصنع (تحكم كامل)" : "⚙️ إدارة المصنع (مشاهدة)", on: control, sections: control ? sections("control") : [] });
+  const level = (title: string) => {
+    const m = MANAGE.find((x) => x.title === title);
+    return viewer.admin || !m ? title : `${title} — ${manages(viewer, m.id) ? "تحكم" : "مشاهدة"}`;
+  };
+  pages.push({ title: viewer.admin ? "⚙️ إدارة المصنع (تحكم كامل)" : "⚙️ إدارة المصنع", on: control, sections: control ? sections("control").map((s) => (s.on ? { ...s, title: level(s.title) } : s)) : [] });
+  const sells = sellAccounts(viewer);
+  pages.push({ title: "🧾 أبلكيشن البيع", on: sells.length > 0, sections: sells.length ? SELL_ACCOUNTS.map((a) => ({ title: a.name, on: sells.includes(a.id) })) : [] });
   return {
     // نفس صفحة البداية بعد الدخول - the same first page as after a login
     ...base, kind: "user", name: viewer.name, photo: photo ? photoUrl(viewer.name, photo) : null, color: null, url: !scope || scope.tiles.length > 1 ? "/?page=home" : firstScreenHref(viewer),

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { runAsActor } from "@/lib/actor-context";
 import { AdminError } from "@/lib/audit-admin";
-import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
+import { controlManager, controlViewer, json } from "@/lib/control-gate";
 import { ErpError, ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { arabicErpError } from "@/lib/erp-amend-safe";
 import { clientIp } from "@/lib/login-limit";
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
 
 // POST { confirm: true, newWarehouse } | { confirm: true, input } | { confirm: "تأكيد", change } — الأدمن بس - the admin only
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.stock");
   if (!viewer) return error;
   const body = (await request.json().catch(() => null)) as { confirm?: unknown; input?: StockInput; change?: StockChange; newWarehouse?: unknown } | null;
   const input = body?.input;

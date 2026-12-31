@@ -3,7 +3,7 @@
 // The permissions catalog edited on the "إدارة المصنع" page: the sections inside each page + the actions. No Node imports
 // (middleware, server and browser). Only the difference from config is stored: no difference = exactly as before
 import type { ScreenId } from "./access";
-import { READY_DEPTS, type ReadyAction } from "./ready-departments";
+import { isReadyAction, READY_DEPTS, type ReadyAction } from "./ready-departments";
 
 // جزء جوه صفحة: إخفاؤه = الـ APIs دي بترد 403، أو الأرقام بتتشال من الرد (strip) - a section inside a page: hiding it
 // makes these APIs answer 403, or takes the numbers out of the response (strip)
@@ -42,6 +42,20 @@ export const SECTIONS: SectionDef[] = [
   { id: "control.settings", screen: "control", title: "🛠️ الإعدادات", apis: [] },
 ];
 export const SECTION_IDS = SECTIONS.map((s) => s.id);
+
+// 🎛️ «تحكم» في قسم من إدارة المصنع لمستخدم مش أدمن: القسم ده بس، والسيرفر بيفحصه. «المستخدمين والصلاحيات» للأدمن بس، عمره ما بيتدّى
+// "Control" of one control-page section for a non-admin: that section only, checked on the server. Users and permissions are
+// the admins' alone and are never granted
+export type ManageId = Exclude<SectionId, `main.${string}` | `sales.${string}` | `wallets.${string}` | `customers.${string}` | "control.users"> | "control.reports";
+export const MANAGE: { id: ManageId; title: string; hint: string }[] = [
+  { id: "control.stock", title: "📦 المخزن والإنتاج", hint: "تعبئة وإنتاج وتحويل وصرف، وتعديل وإلغاء الحركات" },
+  { id: "control.prices", title: "💲 الأسعار", hint: "تغيير الأسعار، وإضافة وحذف المنتجات" },
+  { id: "control.messages", title: "💬 الرسائل والإشعارات", hint: "يبعت لأي حد وللجروبات" },
+  { id: "control.log", title: "🧾 سجل العمليات", hint: "يلغي مستندات في ERPNext ويمسح سطور — خطيرة" },
+  { id: "control.reports", title: "📑 التقارير الجاهزة", hint: "توليد وتعديل وإخفاء، والإرسال اليومي على الواتساب" },
+  { id: "control.settings", title: "🛠️ الإعدادات", hint: "تغيير إعدادات الداشبورد وجروبات الواتساب" },
+];
+export const MANAGE_IDS = MANAGE.map((m) => m.id);
 
 // عملية: الكتابة على المسارات دي. body = قيم action في الـ body (لو نفس المسار فيه أكتر من عملية)
 // An action: writes to these paths. body = the body's `action` values (when one path carries several actions)
@@ -90,6 +104,18 @@ export const ACTIONS: ActionDef[] = [
   { id: "hr_employees", title: "👤 الموظفين (إضافة / تعديل / نقل لقسم / إيقاف)", apis: ["/api/employees", "/api/employees/photo"], money: false },
 ];
 export const ACTION_IDS = ACTIONS.map((a) => a.id);
+// عمليات كل صفحة (لاختيار مخفي / مشاهدة / تحكم مرة واحدة) - each page's actions (for the hidden / view / control choice)
+export const SCREEN_ACTIONS: Partial<Record<ScreenId, ActionId[]>> = {
+  main: ["hr_input", "hr_employees"],
+  treasury: ["treasury_entry", "deposit"],
+  wallets: ["wallet_confirm", "wallet_review"],
+  debtors: ["debtors_edit"],
+  production: ["kiln_status"],
+  sales: ["date_move", "tasweya", "invoice_edit", "invoice_cancel", "collection_edit", "transfers", "van_loads", "debts", "orders"],
+  customers: ["customer_edit", "customer_delete", "customer_export", "new_customers"],
+  whatsapp: ["wa_send"],
+};
+export const READY_ACTIONS = ACTION_IDS.filter(isReadyAction);
 export const ADMIN_ONLY = new Set<ActionId>(ACTIONS.filter((a) => a.adminOnly).map((a) => a.id));
 
 // اللي متخزن لكل مستخدم: الفرق بس - what is stored per user: the difference only
@@ -99,6 +125,8 @@ export interface UserControl {
   screens?: Partial<Record<ScreenId | "control", boolean>>;
   hide?: SectionId[];
   actions?: Partial<Record<ActionId, boolean>>;
+  manage?: ManageId[]; // 🎛️ أقسام إدارة المصنع اللي بيتحكم فيها - the control-page sections this user controls
+  sells?: string[]; // 🧾 الحسابات اللي بيفتحها في أبلكيشن البيع (ids)؛ مش متخزن = الافتراضي - the sales app accounts this user opens; absent = the default
   name?: string; // 👤 الاسم اللي بيظهر (من «بروفايلي»)؛ اسم الدخول مبيتغيرش - the display name (from "my profile"); the login name never changes
   phone?: string;
   job?: string; // 💼 الوظيفة: كلام حر بيكتبه الأدمن، مالوش علاقة بالدور ولا الصلاحيات - the job title: free text by an admin, unrelated to the role or permissions

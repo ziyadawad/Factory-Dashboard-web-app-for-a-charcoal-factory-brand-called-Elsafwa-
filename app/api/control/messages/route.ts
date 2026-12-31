@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { manages } from "@/lib/access";
 import { json } from "@/lib/control-gate";
 import { MessageError, messagesFor, readMessages, replyMessage, sendMessage } from "@/lib/control-messages";
 import { markSeen } from "@/lib/control-store";
@@ -28,13 +29,13 @@ export async function GET(request: NextRequest) {
   if (!viewer) return json({ error: "login required" }, 401);
   if (!viewAsNow()) await markSeen(viewer.name); // 👁️ المعاينة متغيرش «آخر ظهور» - a preview never changes "last seen"
   try {
-    return json(await messagesFor(viewer.name, viewer.admin));
+    return json(await messagesFor(viewer.name, manages(viewer, "control.messages")));
   } catch (e) {
     return failed(e);
   }
 }
 
-// POST { action: "send", to[] | group, body, link? } (الجروبات للأدمن بس - groups: admins only) | { action: "reply", thread, to?, body } | { action: "read", ids[] }
+// POST { action: "send", to[] | group, body, link? } (الجروبات للأدمن واللي بيتحكم في الرسايل - groups: the admins and whoever controls messages) | { action: "reply", thread, to?, body } | { action: "read", ids[] }
 export async function POST(request: NextRequest) {
   const viewer = me(request);
   if (!viewer) return json({ error: "login required" }, 401);
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
       return json({ ok: true });
     }
     if (body.action === "send") {
-      const { to } = await sendMessage(viewer.name, viewer.admin, body);
+      const { to } = await sendMessage(viewer.name, manages(viewer, "control.messages"), body);
       await log("message_send", `لـ ${to.map((t) => names[t] ?? t).join("، ")}: ${String(body.body).trim().slice(0, 200)}`);
       return json({ ok: true });
     }

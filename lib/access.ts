@@ -7,7 +7,7 @@
 import { dashboardConfig } from "@/config/dashboard.config";
 import { seesNewCustomers } from "./new-customers-types";
 import { ADJUST_API } from "./hr-adjust-types";
-import { ACTIONS, ADMIN_ONLY, actionsOf, isWrite, sectionsOf, type ActionId, type SectionId, type UserControl } from "./perms";
+import { ACTIONS, ADMIN_ONLY, actionsOf, isWrite, sectionsOf, type ActionId, type ManageId, type SectionId, type UserControl } from "./perms";
 import { READY_DEPTS, type ReadyDeptId } from "./ready-departments";
 import { currentName } from "./user-names";
 
@@ -175,7 +175,22 @@ export function withDefaultRoles(stored: Record<string, UserControl>): Record<st
   for (const name of dashboardConfig.users.admins) out[name] = { ...out[name], role: out[name]?.role ?? "admin" };
   return out;
 }
-export const sectionOn = (viewer: Viewer, id: SectionId) => !viewer.control?.hide?.includes(id);
+// 🔒 «المستخدمين والصلاحيات» للأدمن بس، حتى المشاهدة - users and permissions: the admins only, even to view
+export const sectionOn = (viewer: Viewer, id: SectionId) => (id === "control.users" ? viewer.admin : !viewer.control?.hide?.includes(id));
+// 🎛️ بيتحكم في القسم ده من إدارة المصنع؟ الأدمن دايما، وغيره لو القسم ظاهرله والأدمن مديهوله - controls this control-page section? The admins
+// always; others when it shows for them and an admin granted it
+export const manages = (viewer: Viewer, id: ManageId): boolean =>
+  viewer.admin || (seesControl(viewer) && !!viewer.control?.manage?.includes(id) && (id === "control.reports" ? READY_DEPTS.some((d) => can(viewer, d.action)) : sectionOn(viewer, id)));
+// مسارات كل قسم: الكتابة (و any = القراية كمان) للي بيتحكم فيه - each section's paths: writing (any = reading too) needs its control
+const MANAGE_APIS: { path: string; id: ManageId; any?: true }[] = [
+  { path: "/api/control", id: "control.settings" }, // المستخدمين جواه للأدمن بس (في الـ route) - its user edits: admins only (in the route)
+  { path: "/api/control/prices", id: "control.prices" },
+  { path: "/api/control/stock", id: "control.stock" },
+  { path: "/api/control/stock/preview", id: "control.stock" },
+  { path: "/api/control/daily-reports", id: "control.reports", any: true },
+  { path: "/api/control/wa-groups", id: "control.settings", any: true },
+  { path: "/api/audit", id: "control.log" },
+];
 // العملية مسموحة؟ اللي الأدمن اختاره، وإلا الافتراضي بتاع config - is the action allowed? the admin's choice, else config's default
 export const actionChoice = (viewer: Viewer, id: ActionId): boolean | undefined => viewer.control?.actions?.[id];
 const treasurers = () => ((dashboardConfig.users as { treasurers?: string[] }).treasurers ?? []).map(normalizeUser);
@@ -228,19 +243,30 @@ export function actionDefault(viewer: Viewer, id: ActionId): boolean {
 // 🔑 أبلكيشن البيع من الداشبورد بضغطة: كوكي الجلسة فيه اسم اللي فتحها، والصلاحية بتتفحص مع كل طلب (اتشالت = الجلسة بتقفل)
 // The sales app opened from the dashboard in one tap: the session cookie names who opened it, and the permission is checked on every request
 export const openerInCookie = (value: string | undefined): string | null => (value ?? "").split(".").slice(3).join(".") || null;
-// 🔒 أبلكيشن البيع: sales.factory.sellUsers بس (مفيش زرار صلاحية بيزود حد) - the sales app: sellUsers only (no permission toggle adds anyone)
+// 🏭 توريد خزنة المصنع: sales.factory.sellUsers بس - depositing the factory's box: config's sellUsers only
 export const isSellUser = (viewer: Pick<Viewer, "name" | "legacy">) => !viewer.legacy && dashboardConfig.sales.factory.sellUsers.map(normalizeUser).includes(viewer.name);
-// اللي فاتح تطبيق البيع لسه من الأربعة وحسابه شغال؟ - is whoever opened the sales app still one of the four, with a live account?
-export function appOpenerOk(user: string, users: Record<string, UserControl>): boolean {
+// 🧾 أبلكيشن البيع: الحسابات اللي المستخدم ده بيفتحها. الأدمن = كلها، والباقي = اللي الأدمن اختاره، وإلا sellUsers = كلها وغيرهم ولا حاجة
+// The sales app: the accounts this user opens. Admins = all; others = what an admin chose, else sellUsers = all and nobody else any
+export const SELL_ACCOUNTS: { id: string; name: string }[] = [dashboardConfig.sales.factory, ...dashboardConfig.sales.reps].map((r) => ({ id: r.id, name: r.name }));
+export function sellAccounts(viewer: Pick<Viewer, "name" | "legacy" | "admin" | "control">): string[] {
+  const all = SELL_ACCOUNTS.map((a) => a.id);
+  if (viewer.legacy) return [];
+  if (viewer.admin) return all;
+  const picked = viewer.control?.sells;
+  return picked ? all.filter((id) => picked.includes(id)) : isSellUser(viewer) ? all : [];
+}
+// اللي فاتح التطبيق لسه مسموحله بالحساب ده وحسابه شغال؟ - may whoever opened the app still use this account, with a live login?
+export function appOpenerOk(user: string, users: Record<string, UserControl>, account: string): boolean {
   const viewer = viewerFor(user);
   if (!viewer || !dashboardUsers().has(viewer.name)) return false;
   const now = withControl(viewer, users[viewer.name]);
-  return !!now && isSellUser(now);
+  return !!now && sellAccounts(now).includes(account);
 }
 export const FACTORY_SELL_API = "/api/factory-sell";
-// كارت «البيع» وصفحته والدخول بضغطة من غير رقم: الأربعة بالتساوي (sellUsers في config) - the sell tile, its page and one-tap entry with no PIN: the four equally (config sellUsers)
-export const seesFactorySell = isSellUser;
-export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (!ADMIN_ONLY.has(id) && (actionChoice(viewer, id) ?? actionDefault(viewer, id)));
+// كارت «البيع» وصفحته والدخول بضغطة من غير رقم: اللي ليه حساب واحد على الأقل - the sell tile, its page and one-tap entry with no PIN: whoever has at least one account
+export const seesFactorySell = (viewer: Parameters<typeof sellAccounts>[0]) => sellAccounts(viewer).length > 0;
+// 🏪 تعبئة القطاعي جزء من التحكم في المخزن - filling the retail warehouse is part of controlling the stock
+export const can = (viewer: Viewer, id: ActionId): boolean => viewer.admin || (id === "retail_fill" && manages(viewer, "control.stock")) || (!ADMIN_ONLY.has(id) && (actionChoice(viewer, id) ?? actionDefault(viewer, id)));
 
 // ⚙️ صفحة 9 «إدارة المصنع»: الأدمن (تحكم كامل) + users.managers واللي الأدمن فتحهاله (مشاهدة بس)
 // Page 9: the admins (full control) + users.managers and whoever an admin opened it for (view only)
@@ -390,7 +416,9 @@ export function apiAllowed(viewer: Viewer, pathname: string, method: string, que
   if (path === ADJUST_API) return canHrInput(viewer) || (!isWrite(method) && (canReadyDept(viewer, "hr") || (viewer.screens.includes("main") && sectionOn(viewer, "main.salaries")))); // ⏱️
   if (path === FACTORY_SELL_API) return seesFactorySell(viewer);
   // 🏪 القطاعي: التعبئة للأدمن بس، والرصيد والسجل كمان للي بيشوف إدارة المصنع - retail: filling is for the admins only; the stock and history also show to the control page's viewers
-  if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer));
+  if (path === "/api/control/retail" || path === "/api/control/retail/preview") return can(viewer, "retail_fill") || (!isWrite(method) && seesControl(viewer) && sectionOn(viewer, "control.stock"));
+  const part = MANAGE_APIS.find((a) => a.path === path && (a.any || isWrite(method)));
+  if (part) return manages(viewer, part.id);
   if (path === "/api/sales/order-requests" && method.toUpperCase() === "PATCH") method = "GET"; // «اتفتح» بس، مش تغيير حالة - only marks as opened, not a status change
   if (path === "/api/attendance/status") return viewer.screens.includes("main") && (!isWrite(method) || (!viewer.legacy && can(viewer, "attendance_edit")));
   if (path === "/api/employees/files") return canHrFiles(viewer);
@@ -466,7 +494,7 @@ export function pageAllowed(viewer: Viewer, page: string): boolean {
   if (page === "home") return true;
   const def = dashboardConfig.pages.list.find((p) => p.id === page);
   if (def?.adminOnly) return seesControl(viewer);
-  if (page === "sell") return seesFactorySell(viewer); // «أبلكيشن البيع»: الأربعة بس - the sales app: the four only
+  if (page === "sell") return seesFactorySell(viewer); // «أبلكيشن البيع»: اللي ليه حسابات فيه - the sales app: whoever has accounts in it
   if (seesAll(viewer)) return true;
   return viewer.screens.some((s) => SCREENS[s].pages.includes(page));
 }

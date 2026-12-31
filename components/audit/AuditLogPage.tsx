@@ -194,7 +194,7 @@ export default function AuditLogPage({ active, changes, onChanges }: { active: b
 
   // زراير السطر (تعديل / تاريخ / إلغاء) زي ما هي، لسطور السجل بتاعنا بس - the row's buttons (edit / date / cancel), unchanged, for our own log rows only
   const buttons = (row: OpRow | null) => {
-    if (!row || !viewer.admin) return null; // المشاهدين: من غير زراير - the viewers: no buttons
+    if (!row || !viewer.manage.includes("control.log")) return null; // المشاهدين: من غير زراير - the viewers: no buttons
     const useful = row.action !== "login" && row.action !== "logout" && row.action !== "login_fail";
     const href = useful ? editHref(row) : null;
     // الفاتورة من السطر أو من مستنداته (فواتير الأبلكيشن) - the invoice from the row or its docs (app invoices)

@@ -379,7 +379,8 @@ function rowsOf(n: number): number[] {
 export default function LauncherPage({ active, onOpen, onWarm }: { active: boolean; onOpen: (tile: HomeTileConfig) => void; onWarm: (tile: HomeTileConfig) => void }) {
   // كروت الصفحات المسموحة بترتيبها (لينك المشاركة: نطاقه بس) - the allowed pages' tiles in their order (a share link: its scope only)
   const access = useAccess();
-  const { control, sell, hide, settings } = useViewer();
+  const { control, sells, hide, settings } = useViewer();
+  const sell = sells.length > 0;
   const share = useShareScope();
   const tiles = useMemo(() => navTiles(access, control && !share, sell), [access, control, sell, share]);
   const rows = rowsOf(tiles.length);

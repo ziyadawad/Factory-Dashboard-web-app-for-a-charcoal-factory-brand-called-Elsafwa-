@@ -57,7 +57,10 @@ export interface MovePreview {
   treasury: MoveTreasury[];
   problems: string[]; // أي واحدة = مفيش نقل - any = no move
   notes: string[];
+  manual: string[]; // ✋ مستندات اتعملت يدوي في ERPNext: «الرقم (مين)» - documents made by hand in ERPNext: "number (who)"
 }
+// ✋ اتعمل بإيد حد في ERPNext (مش من تطبيقاتنا)؟ اسمه، وإلا null - made by a person in ERPNext (not by our apps)? the name, else null
+export const isManualDoc = (d: Record<string, unknown>): string | null => (/^(dashboard|sales)@/i.test(String(d.owner ?? "")) || !d.owner ? null : String(d.owner).split("@")[0]);
 interface Plan extends MovePreview {
   snapshots: Map<string, Doc>; // name ← المستند كامل - the whole doc
   collection: RepCollection | null;
@@ -70,7 +73,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number) => r2(n).toLocaleString("en-US");
-const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+export const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 const urlOf = (doctype: string, name: string) => {
   try {
     return erpDocUrl(doctype, name);
@@ -141,12 +144,13 @@ function correctionOf(doctype: string, d: Doc): string | null {
 }
 
 // ===== 🔎 المعاينة (قراية بس) - the preview (read only) =====
-export async function movePreview(target: MoveTarget, newDate: string): Promise<MovePreview> {
-  return publicOf(await buildPlan(target, newDate));
+// together = فواتير بتتنقل لنفس اليوم معاها (تحصيل نازل عليها مش مشكلة) - invoices moving to the same day with it (a collection on them is fine)
+export async function movePreview(target: MoveTarget, newDate: string, together: Set<string> = new Set()): Promise<MovePreview> {
+  return publicOf(await buildPlan(target, newDate, together));
 }
 
 // اللي بيروح للمتصفح (من غير المستندات كاملة) - what goes to the browser (without the whole documents)
-const publicOf = (p: Plan): MovePreview => ({ target: p.target, kind: p.kind, title: p.title, oldDate: p.oldDate, newDate: p.newDate, crossMonth: p.crossMonth, docs: p.docs, customer: p.customer, treasury: p.treasury, problems: p.problems, notes: p.notes });
+const publicOf = (p: Plan): MovePreview => ({ target: p.target, kind: p.kind, title: p.title, oldDate: p.oldDate, newDate: p.newDate, crossMonth: p.crossMonth, docs: p.docs, customer: p.customer, treasury: p.treasury, problems: p.problems, notes: p.notes, manual: p.manual });
 
 const EDITS = /^[a-z_]{3,40}$/.test(process.env.INVOICE_EDITS_TABLE ?? "") ? process.env.INVOICE_EDITS_TABLE! : "invoice_edits";
 // الأرقام القديمة لنفس الفاتورة (X ← X-1 ← X-2) - the same invoice's earlier numbers
@@ -173,7 +177,7 @@ async function linkedOutside(doctype: string, name: string, ours: Set<string>): 
   }
 }
 
-async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
+async function buildPlan(target: MoveTarget, newDate: string, together: Set<string> = new Set()): Promise<Plan> {
   const today = erpToday();
   if (!DAY.test(newDate)) throw new MoveError("اختار اليوم الجديد");
   if (newDate > today) throw new MoveError("مينفعش تنقل لبكرة أو بعده");
@@ -234,7 +238,7 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
     const refs = Array.from(new Set(Array.from(snapshots.values()).flatMap((d) => ((d.references as Doc[]) ?? []).filter((r) => r.reference_doctype === "Sales Invoice").map((r) => String(r.reference_name)))));
     if (refs.length) {
       const sis = await list<{ name: string; posting_date: string }>({ doctype: "Sales Invoice", filters: [["name", "in", refs]], fields: ["name", "posting_date"] });
-      const late = sis.filter((s) => String(s.posting_date).slice(0, 10) > newDate);
+      const late = sis.filter((s) => String(s.posting_date).slice(0, 10) > newDate && !together.has(s.name));
       if (late.length) problems.push(`التحصيل نازل على فواتير بعد اليوم الجديد (${late.map((s) => `${s.name} ${dmy(String(s.posting_date).slice(0, 10))}`).join("، ")})`);
     }
   } else if (target.kind === "correction") {
@@ -276,16 +280,21 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
     for (const r of returns) others.set(r.name, "Sales Invoice");
     others.delete(target.name);
     for (const [name, dt] of Array.from(others)) problems.push(`الفاتورة مربوط بيها ${dt} ${name} (تعديل / مرتجع / قيد) — مينفعش تتنقل`);
-    const addPayment = (name: string, pe: Doc, to: string) => {
+    const addPayment = (name: string, pe: Doc, to: string, keeps = false) => {
       snapshots.set(name, pe);
-      docs.unshift({ doctype: "Payment Entry", name, date: String(pe.posting_date ?? "").slice(0, 10), to, stays: String(pe.posting_date ?? "").slice(0, 10) !== day, amount: r2(num(pe.paid_amount)), url: urlOf("Payment Entry", name) });
+      docs.unshift({ doctype: "Payment Entry", name, date: String(pe.posting_date ?? "").slice(0, 10), to, stays: keeps || String(pe.posting_date ?? "").slice(0, 10) !== day, amount: r2(num(pe.paid_amount)), url: urlOf("Payment Entry", name) });
     };
     const isCollection = (pe: Doc) => /^COL-/.test(String(pe.reference_no ?? "")) || /\[rep-collection:|^تحصيل - /.test(stripActor(String(pe.remarks ?? "")));
     for (const { name, pe } of await Promise.all(Array.from(new Set(peRefs.map((p) => p.name)), async (name) => ({ name, pe: await erpGetRaw("Payment Entry", name) })))) {
       const refs = (pe.references as Doc[]) ?? [];
       const onlyThis = refs.length > 0 && refs.every((x) => x.reference_doctype === "Sales Invoice" && x.reference_name === target.name);
       const peDay = String(pe.posting_date ?? "").slice(0, 10);
-      if (!onlyThis || isCollection(pe)) problems.push(`الدفعة ${name} نازلة على فواتير تانية / تحصيل — مينفعش تتنقل مع الفاتورة`);
+      // 💵 تحصيل نازل على الفاتورة (لوحدها أو مع غيرها): بيفضل في يومه بكل فلوسه، وبيترجع على نفس فواتيره بالرقم الجديد
+      // A collection on this invoice (alone or with others): it keeps its day and money, and goes back on the same invoices with the new number
+      if (isCollection(pe) && refs.every((x) => x.reference_doctype === "Sales Invoice")) {
+        notes.push(`💵 تحصيل ${fmt(num(pe.paid_amount))} (${dmy(peDay)}) هيفضل في يومه وهيرجع يتربط بالفاتورة`);
+        addPayment(name, pe, peDay, true);
+      } else if (!onlyThis || isCollection(pe)) problems.push(`الدفعة ${name} نازلة على فواتير تانية / تحصيل — مينفعش تتنقل مع الفاتورة`);
       else {
         // دفعة اتقبضت في يوم تاني: فلوسها بتفضل في يومها وبتترجع على النسخة الجديدة بس - received on another day: the money keeps
         // its day and is only put back on the new copy
@@ -330,6 +339,8 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
     const found = await Promise.all(checks.map(([table, where]) => rowsIf(table, where, [target.name])));
     checks.forEach(([, , label], i) => found[i] && problems.push(`الفاتورة عليها ${label} في الأبلكيشن — مينفعش تتنقل`));
     await walletCheck(docs.filter((d) => d.doctype === "Payment Entry" && !d.stays).map((d) => d.name));
+    const kept = docs.filter((d) => d.doctype === "Payment Entry" && d.stays).map((d) => d.name);
+    if (kept.length && (await rowsIf("wallet_confirmations", "pe = ANY($1::text[]) AND status <> 'done'", [kept]))) problems.push("تأكيد المحفظة لدفعة على الفاتورة لسه مكملش — استنى أو صلّحه الأول");
   }
 
   // كل المستندات من يوم واحد - all the documents from one day
@@ -371,7 +382,13 @@ async function buildPlan(target: MoveTarget, newDate: string): Promise<Plan> {
   const treasury = impact;
   for (const t of treasury.filter((x) => !x.ok)) problems.push(`💼 خزنة ${t.repName} هتبقى بالسالب يوم ${dmy(t.worstDay ?? "")}: ${fmt(t.worstAfter ?? 0)} ج.م`);
 
-  return { target, kind: target.kind, title, oldDate, newDate, crossMonth, docs, customer: cust, treasury, problems, notes, snapshots, collection, time, warehouse, invoice };
+  return { target, kind: target.kind, title, oldDate, newDate, crossMonth, docs, customer: cust, treasury, problems, notes, manual: Array.from(snapshots.values()).flatMap((d) => (isManualDoc(d) ? [`${d.name} (${isManualDoc(d)})`] : [])), snapshots, collection, time, warehouse, invoice };
+}
+
+// 💼 كذا دفعة من نفس اليوم مع بعض: أي خزنة هتبقى بالسالب - several of a day's payments together: any box that would go negative
+export async function boxesAfterMove(payments: string[], oldDate: string, newDate: string): Promise<string[]> {
+  if (!payments.length || oldDate === newDate) return [];
+  return (await treasuryImpact(payments, oldDate, newDate)).filter((t) => !t.ok).map((t) => `💼 خزنة ${t.repName} هتبقى بالسالب يوم ${dmy(t.worstDay ?? newDate)}: ${fmt(t.worstAfter ?? 0)} ج.م لو كلهم اتنقلوا`);
 }
 
 async function partyBalance(customer: string): Promise<number> {
@@ -465,6 +482,16 @@ export function copyOf(snapshot: Doc, date: string, note: string, oldDate: strin
   return out;
 }
 
+// التحصيلات اللي الدفعات دي أجزاء منها - the collections these payments are parts of
+async function collectionsWith(pes: string[]): Promise<number[]> {
+  const out = new Set<number>();
+  for (const pe of pes) {
+    if (!(await rowsIf("rep_collections", "parts @> $1::jsonb", [JSON.stringify([{ pe }])]))) continue;
+    for (const r of (await sqlOf().query(`SELECT id FROM rep_collections WHERE parts @> $1::jsonb`, [JSON.stringify([{ pe }])])) as { id: number }[]) out.add(Number(r.id));
+  }
+  return Array.from(out);
+}
+
 // ===== ✅ التنفيذ - the move =====
 export interface MoveResult {
   ok: boolean;
@@ -474,10 +501,13 @@ export interface MoveResult {
   customer: { before: number; after: number } | null;
   preview: MovePreview;
 }
-export async function moveOperation(target: MoveTarget, newDate: string, reason: string, crossMonthOk: boolean): Promise<MoveResult> {
+// before = بيتنادى بالمستندات كاملة قبل أول إلغاء (نسخة احتياطي)؛ لو وقع مفيش حاجة بتتلغى - called with the whole documents before the first
+// cancel (a backup); if it throws, nothing is cancelled
+export async function moveOperation(target: MoveTarget, newDate: string, reason: string, crossMonthOk: boolean, before?: (docs: Record<string, unknown>[]) => Promise<void>): Promise<MoveResult> {
   const plan = await buildPlan(target, newDate);
   if (plan.problems.length) throw new MoveError(plan.problems.join(" · "), 409);
   if (plan.crossMonth && !crossMonthOk) throw new MoveError("النقل بين شهرين محتاج موافقة (العمولة وإجماليات الشهرين هيتغيروا)", 409, true);
+  if (before) await before(Array.from(plan.snapshots.values()));
   const preview = publicOf(plan);
   const note = `📅 اتنقل من ${dmy(plan.oldDate)} لـ ${dmy(newDate)} - ${reason}`;
   const back = `📅 رجع ليومه بعد فشل النقل لـ ${dmy(newDate)} - ${reason}`;
@@ -493,6 +523,9 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
   let lost = false; // مستند ملغي ومرجعش: السجل بيفضل والمرة الجاية ترجّعه - a cancelled doc that didn't come back: the record stays
 
   if (plan.collection) await setCollectionMoving(plan.collection.id, true);
+  // 💵 تحصيلات نازلة على الفاتورة: عليها علامة «بيتنقل» لحد ما ترجع تتربط - collections on the invoice carry the "moving" mark until re-linked
+  const linked = plan.invoice ? await collectionsWith(plan.docs.filter((d) => d.doctype === "Payment Entry").map((d) => d.name)) : [];
+  for (const c of linked) await setCollectionMoving(c, true);
   try {
     // 1) الإلغاء بالترتيب (الدفعات قبل الفاتورة)؛ وقع في النص = اللي اتلغى يرجع - cancel in order (payments before the invoice);
     // a failure half-way = what was cancelled comes back
@@ -550,6 +583,9 @@ export async function moveOperation(target: MoveTarget, newDate: string, reason:
         if (all.length) await moveCollectionDay(c.id, parts, moved.length ? newDate : c.movedDay ?? plan.oldDate);
         else await setCollectionMoving(c.id, false);
       }
+      for (const m of all.filter((x) => linked.length && x.doctype === "Payment Entry"))
+        await sqlOf().query(`UPDATE rep_collections SET parts = replace(parts::text, $1, $2)::jsonb, updated_at = now() WHERE parts @> $3::jsonb`, [JSON.stringify(m.old), JSON.stringify(m.new), JSON.stringify([{ pe: m.old }])]);
+      for (const c of linked) await setCollectionMoving(c, false);
       // 📥 تأكيد المحفظة على النسخة الجديدة - the wallet confirmation follows the new copy
       for (const m of all.filter((x) => x.doctype === "Payment Entry")) {
         const sql = sqlOf();

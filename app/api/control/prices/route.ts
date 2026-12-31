@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
-import { controlAdmin, controlViewer, json } from "@/lib/control-gate";
+import { controlManager, controlViewer, json } from "@/lib/control-gate";
 import { addProduct, clearPreview, clearProduct, moveCard, PriceError, pricesPayload, productUse, removeProduct, setForSale, setPrices, setProductPhoto, trashCard } from "@/lib/control-prices";
 import { ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
 import { clientIp } from "@/lib/login-limit";
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
 // | { action: "trash", key, on } | { action: "sale", key, on } | { action: "add", product } | { action: "photo", code, image | null } | { action: "use" | "remove", code }
 // | { action: "clear", preview?, clear: ClearInput } (الرصيد قبل الحذف - the stock before a delete)
 export async function POST(request: NextRequest) {
-  const { viewer, error } = controlAdmin(request);
+  const { viewer, error } = controlManager(request, "control.prices");
   if (!viewer) return error;
   const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const entry = { actor: viewer.name, actorKind: "user" as const, source: "dashboard" as const, method: "POST", path: "/api/control/prices", ip: clientIp(request) };

@@ -3,7 +3,7 @@
 // The users' roles: each is a ready set of permissions, and what is stored is the permissions themselves (the difference from
 // config), so the shown role never disagrees with what is enforced. Only "second admin" is stored as a role. No server imports
 import { SCREEN_IDS, type ScreenId } from "./access";
-import { ACTIONS, type ActionId, type SectionId, type UserControl } from "./perms";
+import { ACTIONS, type ActionId, type ManageId, type SectionId, type UserControl } from "./perms";
 import { isReadyAction } from "./ready-departments";
 
 export type RoleId = "admin" | "manager" | "accountant" | "viewer" | "default" | "custom";
@@ -17,18 +17,20 @@ export const ROLES: { id: RoleId; title: string; hint: string }[] = [
 ];
 export const roleTitle = (id: RoleId) => ROLES.find((r) => r.id === id)!.title;
 
-export interface RoleBase { screens: ScreenId[]; actions: Record<ActionId, boolean>; manager: boolean } // الافتراضي من config - config's default
-export type Draft = { off: boolean; admin: boolean; screens: Record<ScreenId, boolean>; control: boolean; hide: Set<SectionId>; actions: Record<ActionId, boolean> };
+export interface RoleBase { screens: ScreenId[]; actions: Record<ActionId, boolean>; manager: boolean; sells: string[] } // الافتراضي من config - config's default
+export type Draft = { off: boolean; admin: boolean; screens: Record<ScreenId, boolean>; control: boolean; hide: Set<SectionId>; actions: Record<ActionId, boolean>; manage: Set<ManageId>; sells: Set<string> };
 export const draftOf = (u: RoleBase, c: UserControl): Draft => ({
   off: !!c.off,
   admin: c.role === "admin",
   screens: Object.fromEntries(SCREEN_IDS.map((s) => [s, c.screens?.[s] ?? u.screens.includes(s)])) as Record<ScreenId, boolean>,
   control: c.screens?.control ?? u.manager,
-  hide: new Set(c.hide ?? []),
+  hide: new Set((c.hide ?? []).filter((s) => s !== "control.users")),
+  manage: new Set(c.manage ?? []),
+  sells: new Set(c.sells ?? u.sells),
   actions: Object.fromEntries(ACTIONS.map((a) => [a.id, c.actions?.[a.id] ?? u.actions[a.id] ?? false])) as Record<ActionId, boolean>,
 });
 // قايمة كاملة: السيرفر بيحتفظ بالفرق بس - the full list: the server keeps only the difference
-export const toControl = (d: Draft) => ({ off: d.off, role: d.admin ? "admin" : "user", screens: { ...d.screens, control: d.control }, hide: Array.from(d.hide).sort(), actions: d.actions });
+export const toControl = (d: Draft) => ({ off: d.off, role: d.admin ? "admin" : "user", screens: { ...d.screens, control: d.control }, hide: Array.from(d.hide).sort(), actions: d.actions, manage: Array.from(d.manage).sort(), sells: Array.from(d.sells).sort() });
 export const sameDraft = (a: Draft, b: Draft) => JSON.stringify(toControl(a)) === JSON.stringify(toControl(b));
 
 const ACCOUNTANT_PAGES: ScreenId[] = ["main", "treasury", "wallets", "debtors", "charity", "suppliers", "sales", "customers", "month"];
@@ -40,15 +42,15 @@ export function applyRole(id: RoleId, u: RoleBase, d: Draft): Draft {
     case "admin":
       return { ...d, admin: true };
     case "manager":
-      return { ...d, admin: false, control: true, hide: new Set(), screens: screensWhere(() => true), actions: { ...actionsWhere(() => true), hr_employees: d.actions.hr_employees, retail_fill: d.actions.retail_fill, attendance_edit: d.actions.attendance_edit } }; // 👤 الموظفين بتتفتح لوحدها - employees are granted on their own
+      return { ...d, admin: false, control: true, hide: new Set(), manage: new Set(), screens: screensWhere(() => true), actions: { ...actionsWhere(() => true), hr_employees: d.actions.hr_employees, retail_fill: d.actions.retail_fill, attendance_edit: d.actions.attendance_edit } }; // 👤 الموظفين بتتفتح لوحدها - employees are granted on their own
     case "accountant":
       return {
-        ...d, admin: false, hide: new Set(Array.from(d.hide).filter((s) => s.startsWith("control."))), screens: screensWhere((s) => ACCOUNTANT_PAGES.includes(s)),
+        ...d, admin: false, manage: new Set(), hide: new Set(Array.from(d.hide).filter((s) => s.startsWith("control."))), screens: screensWhere((s) => ACCOUNTANT_PAGES.includes(s)),
         // 📑 التقارير جوه إدارة المصنع: من غير الصفحة بتفضل زي ما هي - reports live on the control page: without it they stay as they are
         actions: actionsWhere((a) => (!d.control && isReadyAction(a.id) ? d.actions[a.id] : ACCOUNTANT_ACTIONS.includes(a.id))),
       };
     case "viewer":
-      return { ...d, admin: false, actions: actionsWhere((a) => !!a.read && d.actions[a.id]) };
+      return { ...d, admin: false, manage: new Set(), actions: actionsWhere((a) => !!a.read && d.actions[a.id]) };
     case "default":
       return { ...draftOf(u, {}), off: d.off };
     default:

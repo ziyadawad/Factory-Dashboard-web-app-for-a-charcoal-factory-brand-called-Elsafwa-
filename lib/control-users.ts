@@ -1,11 +1,11 @@
 // 👥 المستخدمين في صفحة «إدارة المصنع»: مستخدمين config + المناديب، وتنضيف الفروق قبل الحفظ، والفرق للسجل
 // The control page's users: config's users + the reps, cleaning the differences before saving, and the diff for the log
 import { dashboardConfig } from "@/config/dashboard.config";
-import { actionDefault, withControl, dashboardUsers, isDefaultAdmin, isManager, normalizeUser, SCREEN_IDS, SCREENS, viewerFor, type ScreenId } from "./access";
+import { actionDefault, withControl, dashboardUsers, isDefaultAdmin, isManager, normalizeUser, SCREEN_IDS, SCREENS, SELL_ACCOUNTS, sellAccounts, viewerFor, type ScreenId } from "./access";
 import type { ControlUser } from "./control-types";
 import { controlSnapshot, lastSeen } from "./control-store";
 import { opsDb, OPS_TABLE } from "./ops-log";
-import { ACTION_IDS, ACTIONS, SECTION_IDS, SECTIONS, type ActionId, type UserControl } from "./perms";
+import { ACTION_IDS, ACTIONS, MANAGE, MANAGE_IDS, SECTION_IDS, SECTIONS, type ActionId, type UserControl } from "./perms";
 import { isReadyAction } from "./ready-departments";
 import { draftOf, roleOf, roleTitle, type RoleBase } from "./roles";
 import { currentName } from "./user-names";
@@ -85,14 +85,14 @@ export async function controlUsers(): Promise<ControlUser[]> {
     return [{
       ...base, kind: v.admin ? "admin" : "user", primary: v.admin, name: base.control.name ?? u, role: v.admin ? "الأدمن الأساسي — تحكم كامل" : base.control.role === "admin" ? "أدمن تاني — تحكم كامل" : v.all ? "صلاحيات كاملة" : v.screens.map((s) => SCREENS[s].title).join("، "),
       photo: uploaded ?? (v.admin ? dashboardConfig.users.adminProfile.photo : null), color: null, login: passwords.has(u), manager: isManager(u),
-      lastLogin: logins.get(`user|${u}`) ?? null, screens: v.screens, actions: Object.fromEntries(ACTION_IDS.map((a) => [a, actionDefault(v, a)])) as Record<ActionId, boolean>,
+      lastLogin: logins.get(`user|${u}`) ?? null, screens: v.screens, sells: sellAccounts(v), actions: Object.fromEntries(ACTION_IDS.map((a) => [a, actionDefault(v, a)])) as Record<ActionId, boolean>,
     }];
   });
   const reps = appUsers().map((r): ControlUser => {
     const { uploaded, ...base } = common(`rep:${r.id}`);
     return {
       ...base, kind: "rep", name: base.control.name ?? r.name, role: isFactory(r) ? "تطبيق الفواتير — المصنع" : `تطبيق المناديب — ${r.van}`, photo: uploaded ?? (isFactory(r) ? null : `/reps/${r.id}.jpg`),
-      color: (dashboardConfig.customers.repColors as Record<string, string>)[r.id] ?? "#FF7A00", login: !!pins[r.id], manager: false, primary: false, lastLogin: logins.get(`rep|${r.name}`) ?? null, screens: [],
+      color: (dashboardConfig.customers.repColors as Record<string, string>)[r.id] ?? "#FF7A00", login: !!pins[r.id], manager: false, primary: false, lastLogin: logins.get(`rep|${r.name}`) ?? null, screens: [], sells: [],
       actions: {} as Record<ActionId, boolean>,
     };
   });
@@ -102,7 +102,7 @@ export async function controlUsers(): Promise<ControlUser[]> {
 
 // بيفضل الفرق عن config بس، والقيم الغريبة بتترفض - only the difference from config is kept; unknown values are dropped
 export function cleanControl(id: string, raw: unknown, old: UserControl): UserControl {
-  const r = (raw && typeof raw === "object" ? raw : {}) as { off?: unknown; role?: unknown; screens?: Record<string, unknown>; hide?: unknown; actions?: Record<string, unknown> };
+  const r = (raw && typeof raw === "object" ? raw : {}) as { off?: unknown; role?: unknown; screens?: Record<string, unknown>; hide?: unknown; actions?: Record<string, unknown>; manage?: unknown; sells?: unknown };
   const out: UserControl = {};
   if (r.off === true) out.off = true;
   const v = knownUser(id) === "user" ? viewerFor(id) : null;
@@ -113,7 +113,7 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
     for (const s of SCREEN_IDS) if (typeof r.screens?.[s] === "boolean" && r.screens[s] !== v.screens.includes(s)) screens[s] = r.screens[s] as boolean;
     if (typeof r.screens?.control === "boolean" && r.screens.control !== isManager(id)) screens.control = r.screens.control;
     if (Object.keys(screens).length) out.screens = screens;
-    const hide = Array.isArray(r.hide) ? SECTION_IDS.filter((s) => (r.hide as unknown[]).includes(s)) : [];
+    const hide = Array.isArray(r.hide) ? SECTION_IDS.filter((s) => s !== "control.users" && (r.hide as unknown[]).includes(s)) : [];
     if (hide.length) out.hide = hide;
     const actions: NonNullable<UserControl["actions"]> = {};
     // صفحة اتفتحتله ممكن تفتح عملياتها معاها: لو المكتوب «ممنوع» بيتخزن صريح، فاللي ظاهر هنا = اللي السيرفر بيعمله
@@ -122,6 +122,13 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
     // 📑 التقارير جوه إدارة المصنع: لأصحاب الصفحة بس - reports live on the control page: its viewers only
     for (const a of ACTION_IDS) if (((screens.control ?? isManager(id)) || !isReadyAction(a)) && typeof r.actions?.[a] === "boolean" && (r.actions[a] !== actionDefault(v, a) || r.actions[a] !== actionDefault(now, a))) actions[a] = r.actions[a] as boolean;
     if (Object.keys(actions).length) out.actions = actions;
+    // 🎛️ تحكم = القسم ظاهر الأول - control needs the section to be visible first
+    const manage = (screens.control ?? isManager(id)) && Array.isArray(r.manage) ? MANAGE_IDS.filter((m) => (r.manage as unknown[]).includes(m) && !hide.some((h) => h === m)) : [];
+    if (manage.length) out.manage = manage;
+    if (Array.isArray(r.sells)) {
+      const sells = SELL_ACCOUNTS.map((a) => a.id).filter((a) => (r.sells as unknown[]).includes(a));
+      if (sells.join() !== sellAccounts(v).join()) out.sells = sells;
+    }
   }
   for (const k of ["photo", "name", "phone", "job"] as const) if (old[k]) out[k] = old[k]; // 👤 بتوع «بروفايلي» - "my profile"'s own
   if (typeof old.games === "boolean") out.games = old.games;
@@ -131,7 +138,7 @@ export function cleanControl(id: string, raw: unknown, old: UserControl): UserCo
 // قبل / بعد للسجل: اللي اتغير بس، بالعربي - before / after for the log: only what changed, in Arabic
 export function controlDiff(id: string, a: UserControl, b: UserControl): { before: Record<string, string>; after: Record<string, string> } {
   const v = viewerFor(id);
-  const base: RoleBase | null = v && { screens: v.screens, actions: Object.fromEntries(ACTION_IDS.map((a) => [a, actionDefault(v, a)])) as Record<ActionId, boolean>, manager: isManager(id) };
+  const base: RoleBase | null = v && { screens: v.screens, actions: Object.fromEntries(ACTION_IDS.map((a) => [a, actionDefault(v, a)])) as Record<ActionId, boolean>, manager: isManager(id), sells: sellAccounts(v) };
   // role الفاضي = اللي في config - no stored role = config's
   const full = (c: UserControl): UserControl => (v ? { ...c, role: c.role ?? (isDefaultAdmin(id) ? "admin" : "user") } : c);
   const flat = (c: UserControl): Record<string, string> => ({
@@ -143,6 +150,8 @@ export function controlDiff(id: string, a: UserControl, b: UserControl): { befor
           "صفحة إدارة المصنع": c.screens?.control ?? isManager(id) ? "ظاهرة" : "مستخبية",
           ...Object.fromEntries(SECTIONS.map((s) => [`${s.title} (${s.screen === "control" ? "إدارة المصنع" : SCREENS[s.screen].title})`, c.hide?.includes(s.id) ? "مستخبي" : "ظاهر"])),
           ...Object.fromEntries(ACTIONS.map((x) => [x.title, c.actions?.[x.id] ?? actionDefault(v, x.id) ? "مسموح" : "ممنوع"])),
+          ...Object.fromEntries(MANAGE.map((m) => [`التحكم في ${m.title}`, c.manage?.includes(m.id) ? "تحكم" : "لأ"])),
+          "حسابات أبلكيشن البيع": SELL_ACCOUNTS.filter((a) => (c.sells ?? sellAccounts(v)).includes(a.id)).map((a) => a.name).join("، ") || "ولا حساب",
         }
       : {}),
   });

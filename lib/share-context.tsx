@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { SHARE_SCOPES, shareUrl, type ShareScope, type ShareScopeId } from "./share-scopes";
 import type { RoleTag } from "@/components/control/RolePill";
 import type { ScopeView } from "./access";
-import { settingsWith, type ActionId, type ControlSettings, type SectionId } from "./perms";
+import { settingsWith, type ActionId, type ManageId, type ControlSettings, type SectionId } from "./perms";
 import { dashboardConfig } from "@/config/dashboard.config";
 
 export type ShareView = ShareScope & { base: string };
@@ -51,14 +51,15 @@ export interface ViewerInfo {
   role: RoleTag | null; // 🎭 الدور زي «المستخدمين والصلاحيات» - the role as on the users page
   photo: string | null; // صورته جنب اسمه - the photo beside the name
   control: boolean; // ⚙️ بيشوف صفحة «إدارة المصنع» - sees the control page
-  sell: boolean; // 🧾 من بتوع «أبلكيشن البيع» - one of the sales app's users
+  sells: string[]; // 🧾 الحسابات اللي بيفتحها في «أبلكيشن البيع» (فاضي = ملوش) - the sales app accounts this user opens (empty = none)
+  manage: ManageId[]; // 🎛️ أقسام إدارة المصنع اللي بيتحكم فيها - the control-page sections this user controls
   hide: SectionId[]; // أجزاء مستخبية عنه - sections hidden from this user
   can: Partial<Record<ActionId, boolean>>; // العمليات المسموحة - the allowed actions
   settings: ControlSettings;
   repNames: Record<string, string>; // id المندوب ← الاسم اللي اختاره - rep id → the chosen display name
   repPhotos: Record<string, string>; // id المندوب ← صورة مرفوعة - rep id → an uploaded photo
 }
-const OPEN_VIEWER: ViewerInfo = { name: "", display: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, sell: false, hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {}, repNames: {} };
+const OPEN_VIEWER: ViewerInfo = { name: "", display: "", all: true, admin: false, legacy: false, scope: null, profile: null, role: null, photo: null, control: false, sells: [], manage: [], hide: [], can: {}, settings: settingsWith(null, dashboardConfig.erp.refreshSeconds), repPhotos: {}, repNames: {} };
 const ViewerContext = createContext<ViewerInfo>(OPEN_VIEWER);
 
 export function ShareScopeProvider({ share, viewer = null, children }: { share: { scope: ShareScopeId; base: string } | null; viewer?: ViewerInfo | null; children: ReactNode }) {

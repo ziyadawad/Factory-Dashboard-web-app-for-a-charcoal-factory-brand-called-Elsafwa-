@@ -132,7 +132,7 @@ export default function Dashboard({ share: shareInfo = null, viewer = null }: { 
   const access: AccessView | null = share ? SHARE_SCOPES[share] : (viewer?.scope ?? null);
   // ⚙️ «إدارة المصنع»: الأدمن + المشاهدين - the control page: the admin + its viewers
   const admin = !share && !!viewer?.control;
-  const sell = !share && !!viewer?.sell; // 🧾 «أبلكيشن البيع» - the sales app
+  const sell = !share && !!viewer?.sells.length; // 🧾 «أبلكيشن البيع» - the sales app
   const shown = (id: SectionId) => !!share || !viewer?.hide.includes(id);
   const REFRESH_MS = (viewer?.settings.refreshSeconds ?? dashboardConfig.erp.refreshSeconds) * 1000;
   const kilnAlertsOn = !access || access.pages.includes("production");

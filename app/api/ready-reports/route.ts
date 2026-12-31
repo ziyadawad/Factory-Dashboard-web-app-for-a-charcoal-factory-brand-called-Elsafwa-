@@ -1,7 +1,7 @@
 import { controlSettings } from "@/lib/control-store";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthError, NO_STORE } from "@/lib/api-auth";
-import { canReadyDept } from "@/lib/access";
+import { manages, canReadyDept } from "@/lib/access";
 import { cairoToday, isDay } from "@/lib/cairo-day";
 import { withErpTimeout } from "@/lib/erp";
 import { logOperation } from "@/lib/ops-log";
@@ -26,7 +26,7 @@ async function gate(request: NextRequest, dept: ReadyDeptId = "sales"): Promise<
   if (auth) return { error: auth };
   if (!(await controlSettings()).readyReports) return { error: bad("📑 التقارير الجاهزة مقفولة من الإعدادات", 403) };
   const viewer = viewerOf(request);
-  return viewer && canReadyDept(viewer, dept) ? { admin: viewer.admin } : { error: bad("🔒 مش مسموح", 403) };
+  return viewer && canReadyDept(viewer, dept) ? { admin: manages(viewer, "control.reports") } : { error: bad("🔒 مش مسموح", 403) };
 }
 const failed = (e: unknown) => {
   console.error("[ready-reports] failed:", e instanceof Error ? e.message : e);

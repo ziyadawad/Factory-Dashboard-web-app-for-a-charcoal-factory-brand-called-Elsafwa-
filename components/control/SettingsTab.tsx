@@ -10,7 +10,7 @@ import RetailFill from "./RetailFill";
 import ViewAsSection from "./ViewAsSection";
 import { btnMain, btnPlain, card, errorText, field, postJson, Toggle } from "./ui";
 
-export default function SettingsTab({ data, onChanged }: { data: ControlPayload; onChanged: () => Promise<unknown> }) {
+export default function SettingsTab({ admin, data, onChanged }: { admin: boolean; data: ControlPayload; onChanged: () => Promise<unknown> }) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const save = async (patch: Partial<ControlSettings>) => {
     setNote(null);
@@ -33,9 +33,9 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
             {SETTINGS.filter((s) => s.group === g).map((s) => (
               <div key={s.key} className="flex flex-col gap-1">
                 {s.kind === "toggle" ? (
-                  <Toggle on={data.settings[s.key] as boolean} label={s.title} texts={["شغال", "مقفول"]} readOnly={!data.admin} onChange={(on) => save({ [s.key]: on })} />
+                  <Toggle on={data.settings[s.key] as boolean} label={s.title} texts={["شغال", "مقفول"]} readOnly={!admin} onChange={(on) => save({ [s.key]: on })} />
                 ) : (
-                  <NumberRow key={String(data.settings[s.key])} def={s} value={data.settings[s.key] as number} readOnly={!data.admin} onSave={(v) => save({ [s.key]: v })} />
+                  <NumberRow key={String(data.settings[s.key])} def={s} value={data.settings[s.key] as number} readOnly={!admin} onSave={(v) => save({ [s.key]: v })} />
                 )}
                 <p className="px-1 text-[13px] text-gray-400">{s.hint}</p>
               </div>
@@ -48,7 +48,7 @@ export default function SettingsTab({ data, onChanged }: { data: ControlPayload;
           <a href={NEW_CUSTOMERS_URL} className={btnPlain}>🆕 افتح العملاء الجدد</a>
         </section>
         <RetailFill />
-        {data.admin && <InvoiceGroups />}
+        {admin && <InvoiceGroups />}
       </div>
       {data.primary && <ViewAsSection users={data.users} me={data.me} />}
     </div>

@@ -112,7 +112,7 @@ export function useRouteNav(): MobileNavItem[] {
   const shareHref = useShareHref();
   const share = useShareScope();
   const control = viewer.control && !share;
-  const sell = viewer.sell;
+  const sell = viewer.sells.length > 0;
   return useMemo(() => {
     const go = (href: string) => () => {
       markNav("open");

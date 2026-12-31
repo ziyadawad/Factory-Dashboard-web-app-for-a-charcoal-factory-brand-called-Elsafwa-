@@ -2,8 +2,8 @@
 // Who is signed in to the dashboard (server side): from the signed cookie, and the name recorded on every action
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { actionDefault, apiAllowed, can, isManager, LEGACY_VIEWER, normalizeUser, sectionOn, seesControl, seesFactorySell, viewerFor, viewerScope, withControl, type Viewer } from "./access";
-import { ACTIONS, type ActionId, type UserControl } from "./perms";
+import { actionDefault, apiAllowed, can, isManager, LEGACY_VIEWER, manages, normalizeUser, sectionOn, seesControl, sellAccounts, viewerFor, viewerScope, withControl, type Viewer } from "./access";
+import { ACTIONS, MANAGE_IDS, type ActionId, type UserControl } from "./perms";
 import { controlSettings, controlSnapshot, controlSnapshotOrNull } from "./control-store";
 import type { ViewerInfo } from "./share-context";
 import { draftOf, roleOf } from "./roles";
@@ -98,7 +98,7 @@ export async function pageViewerInfo(): Promise<ViewerInfo | null> {
     repPhotos: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.photo ? [[id.slice(4), photoUrl(id, c.photo)]] : []))),
     repNames: Object.fromEntries(Object.entries(snap.users).flatMap(([id, c]) => (id.startsWith("rep:") && c.name ? [[id.slice(4), c.name]] : []))),
     role: roleTag(viewer, snap.users[viewer.name]),
-    photo, control: seesControl(viewer), sell: seesFactorySell(viewer), hide: viewer.control?.hide ?? [], settings,
+    photo, control: seesControl(viewer), sells: sellAccounts(viewer), hide: viewer.admin ? [] : [...(viewer.control?.hide ?? []), "control.users"], manage: MANAGE_IDS.filter((id) => manages(viewer, id)), settings,
     can: Object.fromEntries(ACTIONS.map((a) => [a.id, can(viewer, a.id)])) as Record<ActionId, boolean>,
   };
 }
@@ -108,7 +108,7 @@ function roleTag(viewer: Viewer, stored: UserControl | undefined): RoleTag | nul
   const base = viewerFor(viewer.name);
   if (!base) return null;
   if (base.admin) return { id: "primary", all: true };
-  const user = { screens: base.screens, manager: isManager(base.name), actions: Object.fromEntries(ACTIONS.map((a) => [a.id, actionDefault(base, a.id)])) as Record<ActionId, boolean> };
+  const user = { screens: base.screens, manager: isManager(base.name), sells: sellAccounts(base), actions: Object.fromEntries(ACTIONS.map((a) => [a.id, actionDefault(base, a.id)])) as Record<ActionId, boolean> };
   return { id: roleOf(user, draftOf(user, stored ?? {})), all: base.all };
 }
 // v = نسخة الصورة، r=2 = المتصفحات كانت محتفظة بصور قديمة تحت أرقام جديدة (كاش Next) - v = the photo's version; r=2: browsers had kept old photos under new versions

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { can, seesControl } from "@/lib/access";
+import { can, sectionOn, seesControl } from "@/lib/access";
 import { runAsActor } from "@/lib/actor-context";
 import { json } from "@/lib/control-gate";
 import { ErpError, ErpWriteBlocked, withErpTimeout } from "@/lib/erp";
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
   await syncWrites();
   const viewer = viewerOf(request);
   if (shareScopeOf(request) || !viewer) return json({ error: "login required" }, 401);
-  if (!can(viewer, "retail_fill") && !seesControl(viewer)) return json({ error: "🔒 مش مسموح" }, 403);
+  if (!can(viewer, "retail_fill") && !(seesControl(viewer) && sectionOn(viewer, "control.stock"))) return json({ error: "🔒 مش مسموح" }, 403);
   try {
     return json(await withErpTimeout<unknown>(20_000, () => retailPayload()));
   } catch (e) {
