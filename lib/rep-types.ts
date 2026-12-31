@@ -68,9 +68,6 @@ export interface RepInfo {
 
 // طريقة دفع: كاش (خزنة المندوب) / فودافون كاش (محفظة) / انستاباي (حساب) - a payment method
 export type RepPayMethod = "cash" | "vodafone" | "instapay";
-// ⏳ تحويل آجل: جزء هيتحول بعدين — مش مدفوع في ERPNext (باقي على الفاتورة) ومتسجل كتحويل مستني
-// A transfer arriving later: not paid in ERPNext (outstanding) and tracked as a pending transfer
-export type RepPartMethod = RepPayMethod | "transfer";
 
 // محفظة أو حساب ممكن الفلوس تدخله. problem = ليه مينفعش (مفيش Mode of Payment أو حساب افتراضي)
 // A wallet / account the money can go to. problem = why it can't be used (no Mode of Payment or default account)
@@ -87,7 +84,7 @@ export interface RepPayTarget {
 // جزء من الدفع (الفاتورة ممكن تتدفع على كذا جزء: كاش + فودافون كاش + انستاباي، والباقي آجل)
 // One part of the payment (an invoice can be paid in parts: cash + Vodafone Cash + InstaPay, the rest on credit)
 export interface RepPayPart {
-  method: RepPartMethod;
+  method: RepPayMethod;
   target?: string | null; // المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account
   amount: number;
   ref?: string | null; // رقم العملية (اختياري) - the transaction number (optional)

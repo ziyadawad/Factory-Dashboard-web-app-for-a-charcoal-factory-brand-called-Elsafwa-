@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, Search, UserPlus, X } from "lucide-react";
 import Keypad from "../operator/Keypad";
-import { RepCustomer, RepOptions, RepPartMethod, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind, RepSellUnit } from "@/lib/rep-types";
+import { RepCustomer, RepOptions, RepPayMethod, RepPayTarget, RepProduct, RepReceipt, RepSaleKind, RepSellUnit } from "@/lib/rep-types";
 import { priceInvoice, priceRetailCart } from "@/lib/price-book";
 import { sackTotals } from "@/lib/sack-text";
 import { codeOfKey } from "@/lib/rep-item-key";
@@ -27,17 +27,17 @@ import PrinterBar from "./PrinterBar";
 import { showActions, showMissing } from "./scrollTo";
 
 export type Cart = Record<string, number>; // item code → qty
-// الدفع: نقدي / فودافون كاش / انستاباي / ⏳ تحويل آجل (كله) / آجل / تقسيم (كذا جزء من دول، والباقي آجل)
-// Payment: cash / Vodafone Cash / InstaPay / a later transfer (all of it) / credit / split (several parts; the rest is credit)
-export type PayMode = RepPartMethod | "credit" | "part";
+// الدفع: نقدي / فودافون كاش / انستاباي / آجل / تقسيم (كذا جزء من دول، والباقي آجل). اللي يدفع بعدين = آجل، وبعدها تحصيل عادي
+// Payment: cash / Vodafone Cash / InstaPay / credit / split (several parts; the rest is credit). Paying later = credit, then a normal collection
+export type PayMode = RepPayMethod | "credit" | "part";
 // جزء من الدفع على الموبايل (المبلغ كلام عشان الكيبورد) - one payment part on the phone (the amount is text for the keypad)
-export type DraftPart = { method: RepPartMethod; target: string | null; amount: string; ref: string };
-export const emptyPart = (method: RepPartMethod = "cash"): DraftPart => ({ method, target: null, amount: "", ref: "" });
+export type DraftPart = { method: RepPayMethod; target: string | null; amount: string; ref: string };
+export const emptyPart = (method: RepPayMethod = "cash"): DraftPart => ({ method, target: null, amount: "", ref: "" });
 export type Draft = {
   customer: RepCustomer | null;
   cart: Cart;
   pay: PayMode;
-  partMethod: RepPartMethod; // طريقة الجزء المدفوع - how the part is paid
+  partMethod: RepPayMethod; // طريقة الجزء المدفوع - how the part is paid
   target: string | null; // المحفظة / الحساب (فودافون كاش / انستاباي) - the wallet / account
   payRef: string; // رقم العملية (اختياري) - the transaction number (optional)
   partPaid: string;
@@ -107,23 +107,20 @@ export function formOptions(options: RepOptions, d: Draft): RepOptions {
 // سبب الخصم مكتوب سطر واحد - the discount reason on one line
 export const reasonOf = (d: Draft) => [d.discountReason, d.discountNote.trim()].filter(Boolean).join(" — ").slice(0, 120);
 
-export const METHOD_LABEL: Record<RepPartMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي", transfer: "تحويل آجل" };
-// فلوس دخلت دلوقتي (مش تحويل آجل) - money received now (not a later transfer)
-export const isMoney = (m: RepPartMethod): m is RepPayMethod => m !== "transfer";
+export const METHOD_LABEL: Record<RepPayMethod, string> = { cash: "نقدي", vodafone: "فودافون كاش", instapay: "انستاباي" };
 // المحافظ / الحسابات بتاعة الطريقة دي - the wallets / accounts for a method
-export const targetsFor = (options: RepOptions, method: RepPartMethod): RepPayTarget[] =>
-  method === "transfer" ? [] : method === "cash" ? [options.payTargets.cash] : options.payTargets[method];
+export const targetsFor = (options: RepOptions, method: RepPayMethod): RepPayTarget[] =>
+  method === "cash" ? [options.payTargets.cash] : options.payTargets[method];
 // انستاباي = حساب واحد (من غير اختيار)؛ الباقي اللي اتختار - InstaPay = one account (no picker); the rest as picked
-export const targetOf = (options: RepOptions, method: RepPartMethod, picked: string | null): string | null =>
-  method === "cash" || method === "transfer" ? null : method === "instapay" ? options.payTargets.instapay[0]?.id ?? null : picked;
+export const targetOf = (options: RepOptions, method: RepPayMethod, picked: string | null): string | null =>
+  method === "cash" ? null : method === "instapay" ? options.payTargets.instapay[0]?.id ?? null : picked;
 // أرقام فودافون كاش للمحفظة اللي اتختارت - the chosen wallet's Vodafone Cash numbers
-export const numbersOf = (options: RepOptions, method: RepPartMethod, target: string | null): string[] =>
+export const numbersOf = (options: RepOptions, method: RepPayMethod, target: string | null): string[] =>
   method === "vodafone" || method === "instapay" ? options.payTargets[method].find((w) => w.id === target)?.numbers ?? [] : [];
 
 // "فودافون كاش — كاش كريم عوض · رقم 123" للفاتورة - for the receipt
-export function methodText(options: RepOptions, method: RepPartMethod | null, target: string | null, ref: string): string | null {
+export function methodText(options: RepOptions, method: RepPayMethod | null, target: string | null, ref: string): string | null {
   if (!method) return null;
-  if (method === "transfer") return METHOD_LABEL.transfer;
   const t = method === "cash" ? null : targetsFor(options, method).find((x) => x.id === targetOf(options, method, target));
   return [method === "cash" ? METHOD_LABEL.cash : `${METHOD_LABEL[method]}${t ? ` — ${t.label}` : ""}`, ref.trim() && `رقم ${ref.trim()}`].filter(Boolean).join(" · ");
 }
@@ -173,27 +170,23 @@ export function totalsOf(draft: Draft, products: RepProduct[], options: RepOptio
   const total = Math.round((subtotal - discount) * 100) / 100;
   // الأجزاء: كل جزء بمبلغه (تقسيم)، أو جزء واحد بالإجمالي كله (كاش / فودافون / انستاباي) - the parts
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const targetFor = (m: RepPartMethod, picked: string | null) => (options ? targetOf(options, m, picked) : m === "cash" || m === "transfer" ? null : picked);
-  const parts: { method: RepPartMethod; target: string | null; amount: number; ref: string }[] =
+  const targetFor = (m: RepPayMethod, picked: string | null) => (options ? targetOf(options, m, picked) : m === "cash" ? null : picked);
+  const parts: { method: RepPayMethod; target: string | null; amount: number; ref: string }[] =
     draft.pay === "credit"
       ? []
       : draft.pay === "part"
-        ? (draft.parts ?? []).map((p) => ({ method: p.method, target: targetFor(p.method, p.target), amount: r2(Math.max(0, Number(p.amount) || 0)), ref: p.method === "transfer" ? "" : p.ref.trim() })).filter((p) => p.amount > 0)
+        ? (draft.parts ?? []).map((p) => ({ method: p.method, target: targetFor(p.method, p.target), amount: r2(Math.max(0, Number(p.amount) || 0)), ref: p.ref.trim() })).filter((p) => p.amount > 0)
         : total > 0
-          ? [{ method: draft.pay as RepPartMethod, target: targetFor(draft.pay as RepPartMethod, draft.target), amount: total, ref: draft.pay === "transfer" ? "" : draft.payRef.trim() }]
+          ? [{ method: draft.pay as RepPayMethod, target: targetFor(draft.pay as RepPayMethod, draft.target), amount: total, ref: draft.payRef.trim() }]
           : [];
   const partsSum = r2(parts.reduce((t, p) => t + p.amount, 0));
   const over = partsSum > total + 0.001; // المدفوع أكبر من الإجمالي - paid more than the total
-  // ⏳ تحويل آجل مش مدفوع: بيفضل من الباقي (في ERPNext باقي على الفاتورة) - a later transfer isn't paid: it stays in the remaining
-  const moneySum = r2(parts.filter((p) => isMoney(p.method)).reduce((t, p) => t + p.amount, 0));
-  const paid = Math.min(total, moneySum);
-  const transfer = r2(Math.max(0, Math.min(total - paid, partsSum - moneySum)));
+  const paid = Math.min(total, partsSum);
   // الطريقة اللي الفلوس دخلت بيها (null = مفيش فلوس دخلت)؛ في التقسيم = أول جزء فلوس - how the money came in (the first money part)
-  const method: RepPayMethod | null = paid <= 0 ? null : (parts.find((p) => isMoney(p.method))?.method as RepPayMethod | undefined) ?? null;
+  const method: RepPayMethod | null = paid <= 0 ? null : parts[0]?.method ?? null;
   const percent = subtotal > 0 ? (discount / subtotal) * 100 : 0;
   const remaining = r2(total - paid);
-  // credit = الآجل العادي (من غير التحويل) - plain credit (without the transfer)
-  return { lines, states: shop?.states ?? priced.states, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining, transfer, credit: r2(remaining - transfer) };
+  return { lines, states: shop?.states ?? priced.states, subtotal, discount, discountValue: value, percent, total, paid, method, parts, over, remaining };
 }
 
 function CustomerPicker({
@@ -666,8 +659,8 @@ export default function InvoiceForm({
   }, [saved]);
   // الطريقة لازم تبقى جاهزة: كاش = خزنة المندوب سليمة، غير كده محفظة / حساب متختار ومن غير مشكلة
   // The method must be ready: cash = the rep's cash box is fine; otherwise a chosen wallet / account with no problem
-  const partReady = (p: { method: RepPartMethod; target: string | null }) =>
-    p.method === "transfer" ? true : p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === targetOf(options, p.method, p.target) && !w.problem);
+  const partReady = (p: { method: RepPayMethod; target: string | null }) =>
+    p.method === "cash" ? !options.payTargets.cash.problem : !!targetsFor(options, p.method).find((w) => w.id === targetOf(options, p.method, p.target) && !w.problem);
   const setPart = (i: number, patch: Partial<DraftPart>) => setDraft({ ...draft, parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   // الخصم من غير حد: أي مبلغ لحد إجمالي الفاتورة بعد أسعار الشرايح (الإجمالي ميبقاش بالسالب)
   // No discount limit: any amount up to the invoice total after the tier prices (the total never goes below 0)
@@ -814,10 +807,8 @@ export default function InvoiceForm({
               ["cash", "💵 نقدي", "col-span-2"],
               ["vodafone", "📱 فودافون كاش", "col-span-2"],
               ["instapay", "🏦 انستاباي", "col-span-2"],
-              // 🏭 المصنع من غير تحويل آجل: اللي متدفعش = آجل، ولما يدفع = تحصيل - the factory has no later transfer: unpaid = credit, paid later = a collection
-              ...(factory ? [] : [["transfer", "⏳ تحويل آجل", "col-span-2"]]),
-              ["credit", "📒 آجل", factory ? "col-span-3" : "col-span-2"],
-              ["part", "✂️ تقسيم", factory ? "col-span-3" : "col-span-2"],
+              ["credit", "📒 آجل", "col-span-3"],
+              ["part", "✂️ تقسيم", "col-span-3"],
             ] as [PayMode, string, string][]
           ).map(([id, label, span]) => (
             <button
@@ -825,7 +816,7 @@ export default function InvoiceForm({
               type="button"
               onClick={() => {
                 // المحفظة بتتصفر لما الطريقة تتغير - the wallet resets when the method changes
-                const keep = id !== "credit" && id !== "part" && id !== "transfer" && draft.pay === id;
+                const keep = id !== "credit" && id !== "part" && draft.pay === id;
                 setDraft({ ...draft, pay: id, target: keep ? draft.target : null, payRef: keep ? draft.payRef : "", parts: draft.parts?.length ? draft.parts : [emptyPart()] });
                 setPad(id === "part" ? 0 : null);
               }}
@@ -842,13 +833,13 @@ export default function InvoiceForm({
               <div key={i} className="flex flex-col gap-2 rounded-xl border border-cardBorder bg-background/40 p-3">
                 <div className="flex items-center gap-2">
                   <span className="text-[14px] font-extrabold text-gray-400">جزء {i + 1}</span>
-                  <div className={`grid flex-1 gap-1.5 ${factory ? "grid-cols-3" : "grid-cols-2"}`}>
-                    {((factory ? ["cash", "vodafone", "instapay"] : ["cash", "vodafone", "instapay", "transfer"]) as RepPartMethod[]).map((m) => (
+                  <div className="grid flex-1 grid-cols-3 gap-1.5">
+                    {(["cash", "vodafone", "instapay"] as RepPayMethod[]).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setPart(i, { method: m, target: m === p.method ? p.target : null, ref: m === p.method ? p.ref : "" })}
-                        className={`h-10 rounded-lg border text-[14px] font-bold ${p.method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
+                        className={`min-h-10 rounded-lg border px-1 py-1 text-[14px] font-bold leading-tight ${p.method === m ? "border-brandOrange bg-brandOrange/15 text-brandOrange" : "border-cardBorder bg-background/60 text-gray-300"}`}
                       >
                         {METHOD_LABEL[m]}
                       </button>
@@ -874,8 +865,7 @@ export default function InvoiceForm({
                 </button>
                 {pad === i && <Keypad compact value={p.amount} maxLength={7} onChange={(v) => setPart(i, { amount: v })} />}
                 {p.method === "instapay" && <InstapayAccount options={options} />}
-                {p.method === "transfer" && <p className="text-[13px] font-bold text-sky-300">⏳ هيتحول بعدين — بيفضل على العميل لحد ما الإدارة تأكد إنه وصل</p>}
-                {p.method !== "cash" && p.method !== "transfer" && (
+                {p.method !== "cash" && (
                   <>
                     {p.method === "vodafone" && (
                     <div className="grid grid-cols-2 gap-1.5">
@@ -914,7 +904,7 @@ export default function InvoiceForm({
                 onClick={() => {
                   // الجزء الجديد بياخد الباقي على طول - the new part takes the rest at once
                   const rest = Math.max(0, Math.round((t.total - t.paid) * 100) / 100);
-                  setDraft({ ...draft, parts: [...draft.parts, { ...emptyPart(draft.parts.some((x) => x.method === "cash") ? "vodafone" : "cash"), amount: rest - t.transfer > 0 ? String(Math.round((rest - t.transfer) * 100) / 100) : "" }] });
+                  setDraft({ ...draft, parts: [...draft.parts, { ...emptyPart(draft.parts.some((x) => x.method === "cash") ? "vodafone" : "cash"), amount: rest > 0 ? String(rest) : "" }] });
                   setPad(null);
                 }}
                 className="h-11 rounded-xl border border-dashed border-brandOrange/60 text-[15px] font-extrabold text-brandOrange"
@@ -922,15 +912,9 @@ export default function InvoiceForm({
                 ➕ جزء تاني
               </button>
             )}
-            {t.transfer > 0 && !t.over && (
-              <p className="flex justify-between rounded-lg bg-sky-400/10 px-3 py-2 text-[15px] font-bold text-sky-300">
-                <span>⏳ تحويل آجل</span>
-                <span className="font-numbers">{money(t.transfer)}</span>
-              </p>
-            )}
             <p className={`flex justify-between rounded-lg px-3 py-2 text-[15px] font-bold ${t.over ? "bg-statusRed/15 text-statusRed" : "bg-background/40 text-gray-300"}`}>
               <span>{t.over ? "⚠ المدفوع أكبر من الإجمالي" : "الباقي آجل"}</span>
-              <span className="font-numbers">{money(t.over ? t.parts.reduce((x, p) => x + p.amount, 0) - t.total : t.credit)}</span>
+              <span className="font-numbers">{money(t.over ? t.parts.reduce((x, p) => x + p.amount, 0) - t.total : t.remaining)}</span>
             </p>
           </div>
         )}
@@ -981,11 +965,6 @@ export default function InvoiceForm({
           </>
         )}
         {t.method === "cash" && options.payTargets.cash.problem && <p className="text-[14px] font-bold text-statusRed">⚠ {options.payTargets.cash.problem}</p>}
-        {draft.pay === "transfer" && (
-          <p className="rounded-xl border border-sky-400/50 bg-sky-400/10 px-3 py-2 text-[14px] font-bold text-sky-300">
-            ⏳ الفاتورة كلها هتتحول بعدين — بتظهر في «تحويلات مستنية»، وأول ما يوصل اكتب اللي وصل والإدارة تأكد
-          </p>
-        )}
       </div>
 
       {/* 🏷️ خصم (مقفول لحد ما يتضغط) - the discount card (collapsed until tapped). مفيش خصم على الإضافة - none on an add-on */}

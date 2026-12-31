@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { refreshAll } from "@/lib/refresh-bus";
 import { useCairoDay } from "@/lib/useCairoDay";
 import { liveLocks } from "@/lib/wallet-lock";
-import { ArrowRight, HandCoins, LogOut, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowRight, LogOut, RefreshCw, Settings, X } from "lucide-react";
 import BackToDashboard from "./BackToDashboard";
 import ProfileSheet from "../profile/ProfileSheet";
 import RepShell from "./RepShell";
@@ -25,16 +25,14 @@ import { loadPrintSettings } from "@/lib/factory-print";
 import { printThermal, useFactoryPrinter } from "@/lib/factory-thermal";
 import { bagKey, bagsPer, isWeight, plainKey, round6, SOURCE_TEXT, unitKey, unitOfKey, type SaleSource } from "@/lib/retail";
 import { codeOfKey } from "@/lib/rep-item-key";
-import InvoiceForm, { Draft, emptyDraft, formOptions, isMoney, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
+import InvoiceForm, { Draft, emptyDraft, formOptions, methodText, numbersOf, reasonOf, totalsOf, typedRate } from "./InvoiceForm";
 import { PrinterSettings, ReceiptSheet } from "./Printing";
 import { connectPrinterEarly, needsBluefy, printErrorText, printReceiptAsking, warmUpPrinting } from "@/lib/rep-print";
 import MyProfile from "./MyProfile";
 import CustomerCard, { CardContext, type CardMode, type OpenCard } from "./CustomerCard";
 import CustomerTile, { type TileId } from "./CustomerTile";
-import MyTransfers, { openCount } from "./MyTransfers";
 import MyLoads from "./MyLoads";
 import Collect from "./Collect";
-import type { RepTransfer } from "@/lib/rep-transfers";
 import RepAvatar from "../RepAvatar";
 import RepMessages, { useRepMessages } from "./RepMessages";
 import type { MessageLink } from "@/lib/control-types";
@@ -45,7 +43,7 @@ import { appKey } from "@/lib/rep-item-key";
 import { inPreview } from "@/lib/view-as-client";
 
 const OPTIONS_KEY = "elsafwa:rep:options";
-type Tab = "new" | "today" | "transfers" | "settings" | "profile" | "loads" | "collect" | "home" | "customers"; // home / customers = 🏭 المصنع بس - the factory only
+type Tab = "new" | "today" | "settings" | "profile" | "loads" | "collect" | "home" | "customers"; // home / customers = 🏭 المصنع بس - the factory only
 type InstallEvent = Event & { prompt: () => Promise<void> };
 
 const nowCairo = () => {
@@ -63,8 +61,8 @@ function draftFromQueued(q: QueuedInvoice, options: RepOptions): Draft {
     options.customers.find((c) => c.id === r.customer) ?? ({ id: r.customer, name: q.receipt.customerName, phone: null, address: q.receipt.customerAddress } as RepCustomer);
   // مفتاح قديم (فاتورة اتعملت قبل تغيير الأكواد) ← المفتاح الحالي - an old key (made before the code change) → the current one
   const cart = Object.fromEntries(r.items.map((it) => [unitKey(appKey(it.code), it.unit), it.qty]));
-  // 🏭 المصنع من غير تحويل آجل: فاتورة قديمة بيه = آجل - the factory has no later transfers: an old one becomes credit
-  const parts = (r.payments ?? []).filter((p) => p.amount > 0 && !(options.rep.factory && p.method === "transfer"));
+  // «تحويل آجل» اتلغى: جزء قديم بيه = آجل - later transfers are gone: an old part of one becomes credit
+  const parts = (r.payments ?? []).filter((p) => p.amount > 0 && (p.method as string) !== "transfer");
   const base = {
     ...emptyDraft(), customer, cart,
     // 🏭 نوع الفاتورة ومخزن الشكاير والأسعار اللي اتكتبت - the factory: kind, sack warehouse and typed prices
@@ -240,34 +238,8 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     if (updateReady && !busyWithInvoice) window.location.reload();
   }, [updateReady, busyWithInvoice]);
 
-  // ⏳ التحويلات المستنية (الشارة على التاب): أول ما التطبيق يفتح، كل 60 ثانية، لما يرجع قدام، وبعد كل فاتورة
-  // Pending transfers (the tab badge): on open, every 60 s, when the app comes back to the foreground, after each invoice
-  const [transfers, setTransfers] = useState<RepTransfer[] | null>(null);
   // 💼 خزنتي (المناديب بس، مش المصنع): الرصيد في الهيدر والكارت في بروفايلي - my box (reps only): the header balance + the profile card
   const treasury = useRepTreasury(!!options && !options.rep.factory);
-  // 🏭 المصنع من غير تحويلات مستنية خالص - the factory has no pending transfers at all
-  const noTransfers = factoryUser || isFactoryApp;
-  const loadTransfers = useCallback(async () => {
-    if (noTransfers) return;
-    try {
-      setTransfers((await repFetch<{ transfers: RepTransfer[] }>("/api/rep/transfers")).transfers);
-    } catch {
-      setTransfers((t) => t ?? []);
-    }
-  }, [noTransfers]);
-  useEffect(() => {
-    loadTransfers();
-    const id = setInterval(() => document.visibilityState === "visible" && loadTransfers(), 60_000);
-    const onShow = () => document.visibilityState === "visible" && loadTransfers();
-    document.addEventListener("visibilitychange", onShow);
-    window.addEventListener("focus", onShow);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onShow);
-      window.removeEventListener("focus", onShow);
-    };
-  }, [loadTransfers]);
-
   const loadOptions = useCallback(async () => {
     try {
       const fetched = await repFetch<RepOptions>("/api/rep/options");
@@ -301,7 +273,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     setRefreshing(true);
     try {
       const signal = refreshAll(); // الكاش بيتعدّى + كل تاب بيحمّل تاني - caches skipped + every tab reloads
-      const [ok] = await Promise.all([loadOptions(), loadTransfers(), signal]);
+      const [ok] = await Promise.all([loadOptions(), signal]);
       setLoadsVersion((v) => v + 1);
       setListVersion((v) => v + 1);
       const at = new Date();
@@ -564,7 +536,6 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
       setListVersion((v) => v + 1);
       if (!edit) takeStock(draft.cart);
       markSaved(request.uuid, r.receipt, options, priceDate);
-      if ((r.receipt.transfer ?? 0) > 0) loadTransfers();
       treasury.load();
       loadOptions();
     } catch (e) {
@@ -597,13 +568,10 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
           total: t.total,
           paid: t.paid,
           remaining: t.remaining,
-          // الفلوس اللي دخلت بس؛ التحويل الآجل سطر لوحده (transfer) - only money received; the later transfer is its own line
-          paymentMethod: t.parts.filter((p) => isMoney(p.method)).map((p) => methodText(options, p.method, p.target, p.ref)).filter(Boolean).join(" + ") || null,
+          paymentMethod: t.parts.map((p) => methodText(options, p.method, p.target, p.ref)).filter(Boolean).join(" + ") || null,
           paymentNumbers: t.parts.flatMap((p) => numbersOf(options, p.method, p.target)),
           payments: t.parts
-            .filter((p) => isMoney(p.method))
             .map((p) => ({ text: methodText(options, p.method, p.target, p.ref) ?? "", amount: p.amount, numbers: numbersOf(options, p.method, p.target) })),
-          transfer: t.transfer,
           previousBalance: typeof balance === "number" ? balance : null,
           newBalance: typeof balance === "number" ? Math.round((balance + t.remaining) * 100) / 100 : null,
           companyName: options.companyName,
@@ -654,7 +622,7 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
     else window.location.reload();
   };
 
-  // يمين ← شمال (RTL). ⚙️ الإعدادات و💸 التحويلات بقوا زراير فوق - right → left (RTL); settings and transfers are top buttons
+  // يمين ← شمال (RTL). ⚙️ الإعدادات زرار فوق - right → left (RTL); settings is a top button
   const tabs: [Tab, string, string][] = [
     ["profile", "👤", "بروفايلي"],
     ["new", "🧾", "فاتورة جديدة"],
@@ -673,7 +641,6 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         ["settings", "⚙️", "الإعدادات"],
       ]
     : tabs;
-  const transferBadge = openCount(transfers);
   // تحت 440 عرض: الزراير 36 والمسافات أصغر وشارة ⏳ أصغر، وتحت 480 اللوجو بيستخبى، عشان الاسم والصورة يفضلوا مقروءين
   // Under 440 wide: 36 px buttons, tighter gaps and a smaller ⏳ chip; under 480 no logo, so the name and photo stay readable
   const iconBtn = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-card/80 text-gray-300 active:scale-95 transition-transform min-[440px]:h-10 min-[440px]:w-10" + (wide ? " min-[1280px]:h-12 min-[1280px]:w-12" : "");
@@ -765,28 +732,12 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         )}
         {fromDashboard && !opener && wide && <BackToDashboard className="max-[1279px]:px-2.5 max-[1279px]:text-[12px]" />}
         <RepMessages swr={messages} busy={busyWithInvoice} className={iconBtn} onOpen={openMessageLink} />
-        {/* 💸 التحويلات (كانت تاب تحت): الشارة الحمرا = اللي لسه مستني يتسجل، ومستخبية لو صفر
-            Transfers (was a bottom tab): the red badge = what still waits to be registered, hidden at zero */}
-        {!factory && <button
-          type="button"
-          onClick={() => (setCustomerQuery(null), setTile(null), setTab("transfers"))}
-          className={`relative ${iconBtn} ${tab === "transfers" ? "!border-brandOrange !text-brandOrange" : ""}`}
-          aria-label={transferBadge > 0 ? `التحويلات (${transferBadge} مستنية)` : "التحويلات"}
-          title="التحويلات"
-        >
-          <HandCoins size={20} />
-          {transferBadge > 0 && (
-            <span dir="ltr" className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-statusRed px-1 font-numbers text-[11px] font-extrabold leading-none text-white ring-2 ring-background">
-              {transferBadge > 9 ? "9+" : transferBadge}
-            </span>
-          )}
-        </button>}
         {/* المصنع: الإعدادات تاب تحت - the factory: settings is a bottom tab */}
         {!factory && <button type="button" onClick={() => (setCustomerQuery(null), setTile(null), setTab("settings"))} className={`${iconBtn} ${tab === "settings" ? "!border-brandOrange !text-brandOrange" : ""}`} aria-label="الإعدادات" title="الإعدادات">
           <Settings size={20} />
         </button>}
-        {/* 🔄 تحديث كل حاجة من غير reload: الكاش بيتعدّى (السيرفر + ERPNext)، الأصناف والتحويلات والحمولة والفواتير والخزنة والبروفايل
-            Refresh everything without a reload: caches skipped (server + ERPNext), items, transfers, load, invoices, box, profile */}
+        {/* 🔄 تحديث كل حاجة من غير reload: الكاش بيتعدّى (السيرفر + ERPNext)، الأصناف والحمولة والفواتير والخزنة والبروفايل
+            Refresh everything without a reload: caches skipped (server + ERPNext), items, load, invoices, box, profile */}
         <button type="button" onClick={refreshEverything} disabled={refreshing} className={iconBtn} aria-label="تحديث" title={refreshedAt ? `اتحدّث ✓ ${refreshedAt}` : "تحديث"}>
           <RefreshCw size={20} className={refreshing ? "animate-spin" : ""} />
         </button>
@@ -897,14 +848,6 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
         ))}
       {/* 🚚 طلبات التحميل (طلب بس، الإدارة بتعتمد) - load requests (a request only; the office approves) */}
       {tab === "loads" && !factory && <MyLoads options={options} refreshKey={loadsVersion} onVanChanged={loadOptions} />}
-      {tab === "transfers" && !factory && (
-        <MyTransfers
-          options={options}
-          list={transfers}
-          onReload={loadTransfers}
-          onSubmitted={(id) => setTransfers((ts) => ts?.map((t) => (t.id === id ? { ...t, status: "submitted_by_rep" } : t)) ?? ts)}
-        />
-      )}
       {tab === "today" && (
         <MyInvoices
           options={options}
@@ -975,7 +918,6 @@ export default function RepApp({ factoryUser = false, fromDashboard = false, ope
             refreshKey={listVersion}
             onSaved={() => {
               setListVersion((v) => v + 1);
-              loadTransfers();
               treasury.load();
             }}
           />

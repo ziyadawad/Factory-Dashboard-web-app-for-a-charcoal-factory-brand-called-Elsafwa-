@@ -1,37 +1,21 @@
 import { NextRequest } from "next/server";
 import { repAuth } from "@/lib/rep-auth";
-import { repErrorResponse, repJson } from "@/lib/rep-http";
-import { repSubmitTransfer, repTransfers } from "@/lib/rep-sales";
+import { repJson } from "@/lib/rep-http";
 import { logged } from "@/lib/ops-log";
-import { syncWrites } from "@/lib/last-write";
 
 export const dynamic = "force-dynamic";
 
-// ⏳ تحويلات المندوب المستنية (GET)، والمندوب بيكتب اللي وصل (POST { id, amount, method, target, ref, time, photo? }).
-// مفيش أي كتابة في ERPNext هنا — الإدارة بتأكد من الداشبورد
-// The rep's pending transfers (GET), and the rep reports what arrived (POST). Nothing is written to ERPNext here —
-// the dashboard confirms
+// 🚫 «تحويل آجل» اتلغى من تطبيق المناديب. نسخة قديمة لسه مفتوحة: القايمة فاضية، والتسجيل بيترفض، والتحويلات القديمة بتفضل زي ما هي
+// Later transfers are gone from the reps' app. For an older version still open: an empty list, submitting is refused, and the old
+// transfers stay as they are
 export async function GET(request: NextRequest) {
-  await syncWrites();
   const { rep, error } = repAuth(request);
-  if (!rep) return error;
-  try {
-    return repJson({ transfers: await repTransfers(rep) });
-  } catch (e) {
-    return repErrorResponse(e, "transfers");
-  }
+  return rep ? repJson({ transfers: [] }) : error;
 }
 
 async function postHandler(request: NextRequest) {
   const { rep, error } = repAuth(request);
-  if (!rep) return error;
-  try {
-    const body = (await request.json()) as Record<string, unknown>;
-    return repJson({ ok: true, ...(await repSubmitTransfer(rep, body)) });
-  } catch (e) {
-    return repErrorResponse(e, "transfer submit");
-  }
+  return rep ? repJson({ error: "«تحويل آجل» اتلغى — سجّل اللي وصل من 💵 تحصيل بتاريخ النهارده" }, 410) : error;
 }
-
-// 🛡️ كل كتابة بتتسجل في سجل العمليات - every write is recorded in the operations log
+// 🛡️ المحاولات بتتسجل في سجل العمليات - attempts are recorded in the operations log
 export const POST = logged(postHandler);
